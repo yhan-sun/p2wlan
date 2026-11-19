@@ -96,6 +96,9 @@ fn set_config_value(config: &mut Config, key: &str, value: &str) -> Result<(), S
                 serde_json::from_value(Value::String(value.trim().into()))
                     .map_err(|_| "relay-transport 必须是 auto_udp_first 或 tls_only".to_owned())?;
         }
+        "business-padding-16" => {
+            config.network.business_padding_16 = parse_bool_config(value, "business-padding-16")?;
+        }
         "udp-bind" => {
             let endpoint = parse_socket_addr(value, "udp-bind")?;
             config.network.udp_bind = endpoint.to_string();
