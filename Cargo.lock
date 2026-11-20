@@ -2579,6 +2579,7 @@ dependencies = [
  "flate2",
  "hex",
  "libc",
+ "p2pnet-netbind",
  "p2wlan-daemon",
  "reqwest",
  "rpassword",
