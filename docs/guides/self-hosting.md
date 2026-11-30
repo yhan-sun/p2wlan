@@ -141,6 +141,17 @@ server {
 
 认证仍在 Control，外部代理只负责 TLS 和转发。Relay 的 TCP/TLS 端口仍须直接放行到 P2WLAN，不能依赖面板的 443 代理。
 
+要让面板直接使用标准 80/443，可先停掉 nginx，用 Certbot standalone 为域名签发证书，再写入上面的配置并把证书路径改为 `/etc/letsencrypt/live/<域名>/`：
+
+    sudo apt-get install -y nginx certbot
+    sudo systemctl stop nginx
+    sudo certbot certonly --standalone -d ptype.top
+    sudo rm -f /etc/nginx/sites-enabled/default
+    # 写入监听 80/443 的反向代理配置，proxy_pass 指向摘要中的 Control 端口
+    sudo nginx -t && sudo systemctl enable --now nginx
+
+如果域名仍由 Cloudflare 代理，面板可以继续走 443，但 Relay 的 TCP/UDP 端口必须使用 DNS only 的主机名；否则 6669 等端口不会经过 Cloudflare。
+
 已有部署不会重新询问并生成一套新 JWT、管理台或 Relay 凭据；向导展示已保存的配置，让部署者确认升级和启动方式。升级时可显式修改 Relay/Control 端口（摘要选 `4`，或传 `--relay-endpoint tls://原主机:新端口`、`--control-port 新端口`）；安装器只改写端口字段和匹配的 Relay catalog、撤权 feed 与现有 HTTPS 入口，不轮换凭据、证书或数据库，并重建 Control/Relay/edge 容器以加载新配置。Relay 主机名仍须与证书 SAN 一致，因此只改端口，不改证书覆盖的主机名。已有公网部署也可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换；切到外部入口会移除 edge 容器但保留 `config/edge/nginx-*.conf` 和证书，便于之后恢复。更换 TLS 或调整其他既有参数仍按下文的配置与证书维护步骤显式进行。
 
 下面是选择 Docker 的新公网部署输入示例，省略环境准备、下载过程和实际版本号；域名与证书路径应替换为自己的值。带默认值的项目可直接按回车接受：
