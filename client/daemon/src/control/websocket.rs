@@ -321,8 +321,10 @@ async fn run_signal_websocket_with_lifecycle(
                     let mut server_has_telemetry = false;
                     let mut last_sequence = 0u64;
                     let mut last_message_at = std::time::Instant::now();
-                    let mut next_route_check =
-                        std::time::Instant::now() + SIGNAL_WS_ROUTE_CHECK_INTERVAL;
+                    let mut route_watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
+                        SIGNAL_WS_ROUTE_CHECK_INTERVAL.max(Duration::from_secs(3)),
+                        Duration::from_secs(15),
+                    );
                     let mut pending_route_change = None;
                     loop {
                         let now = std::time::Instant::now();
@@ -332,10 +334,8 @@ async fn run_signal_websocket_with_lifecycle(
                             debug!("WebSocket signaling connection became idle");
                             break;
                         }
-                        let route_wait = next_route_check.saturating_duration_since(now);
-                        let wait = idle_remaining.min(route_wait);
 
-                        let next_message = async { time::timeout(wait, socket.next()).await };
+                        let next_message = async { time::timeout(idle_remaining, socket.next()).await };
                         let telemetry_wait = async {
                             if ready && server_has_telemetry {
                                 if let Some(hub) = &telemetry_hub {
@@ -348,10 +348,30 @@ async fn run_signal_websocket_with_lifecycle(
                             std::future::pending::<bool>().await
                         };
 
-                        let (next_message, send_telemetry) = tokio::select! {
-                            msg = next_message => (Some(msg), false),
-                            _ = telemetry_wait => (None, true),
+                        let (next_message, send_telemetry, route_check_due) = tokio::select! {
+                            msg = next_message => (Some(msg), false, false),
+                            _ = telemetry_wait => (None, true, false),
+                            _ = route_watcher.wait_for_trigger(pending_route_change.is_some()), if !connected_route_signature.is_empty() => (None, false, true),
                         };
+
+                        if route_check_due {
+                            let observed = tokio::task::spawn_blocking(|| {
+                                crate::netenv::network_route_signature(&[])
+                            })
+                            .await
+                            .unwrap_or_default();
+                            if stable_websocket_route_change(
+                                &connected_route_signature,
+                                &mut pending_route_change,
+                                observed,
+                            ) {
+                                info!(
+                                    "WebSocket signaling route changed; reconnecting on the new physical path"
+                                );
+                                break;
+                            }
+                            continue;
+                        }
 
                         if send_telemetry {
                             if let Some(hub) = &telemetry_hub {
@@ -412,26 +432,6 @@ async fn run_signal_websocket_with_lifecycle(
                             Some(msg) => msg,
                             None => continue,
                         };
-
-                        let now = std::time::Instant::now();
-                        if now >= next_route_check {
-                            next_route_check = now + SIGNAL_WS_ROUTE_CHECK_INTERVAL;
-                            let observed = tokio::task::spawn_blocking(|| {
-                                crate::netenv::network_route_signature(&[])
-                            })
-                            .await
-                            .unwrap_or_default();
-                            if stable_websocket_route_change(
-                                &connected_route_signature,
-                                &mut pending_route_change,
-                                observed,
-                            ) {
-                                info!(
-                                    "WebSocket signaling route changed; reconnecting on the new physical path"
-                                );
-                                break;
-                            }
-                        }
 
                         let message = match next_message {
                             Ok(Some(message)) => message,

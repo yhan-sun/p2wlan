@@ -19,6 +19,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[path = "netenv/route_watch.rs"]
+pub(crate) mod route_watch;
+
 #[cfg(any(
     target_os = "macos",
     all(target_os = "linux", not(target_env = "ohos"))
@@ -386,9 +389,33 @@ pub fn default_route_interface() -> Option<String> {
     None
 }
 
+#[cfg(target_os = "windows")]
+fn resolve_windows_route_path(destination: &str) -> Option<(String, Option<String>)> {
+    let target_ip: std::net::IpAddr = if destination == "default" {
+        return PUBLIC_ROUTE_PROBES
+            .iter()
+            .find_map(|probe| resolve_windows_route_path(probe));
+    } else {
+        destination.parse().ok()?
+    };
+    let resolved = p2pnet_netbind::resolve_route(target_ip)?;
+    let interface = resolved
+        .interface_name
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| resolved.interface_index.map(|index| format!("ifindex-{index}")))?;
+    let source = resolved.preferred_source.map(|ip| ip.to_string());
+    Some((interface, source))
+}
+
+#[cfg(target_os = "windows")]
+pub fn default_route_interface() -> Option<String> {
+    resolve_windows_route_path("default").map(|(interface, _)| interface)
+}
+
 #[cfg(not(any(
     target_os = "macos",
-    all(target_os = "linux", not(target_env = "ohos"))
+    all(target_os = "linux", not(target_env = "ohos")),
+    target_os = "windows"
 )))]
 pub fn default_route_interface() -> Option<String> {
     None
@@ -432,9 +459,15 @@ fn route_path_for_destination(destination: &str) -> Option<(String, Option<Strin
     Some((interface, gateway))
 }
 
+#[cfg(target_os = "windows")]
+fn route_path_for_destination(destination: &str) -> Option<(String, Option<String>)> {
+    resolve_windows_route_path(destination)
+}
+
 #[cfg(not(any(
     target_os = "macos",
-    all(target_os = "linux", not(target_env = "ohos"))
+    all(target_os = "linux", not(target_env = "ohos")),
+    target_os = "windows"
 )))]
 fn route_path_for_destination(_destination: &str) -> Option<(String, Option<String>)> {
     None

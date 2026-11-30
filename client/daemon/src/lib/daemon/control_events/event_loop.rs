@@ -299,6 +299,7 @@ impl Daemon {
                 relay_transport: self.relay_transport.clone(),
                 relay_selection: self.relay_selection.clone(),
                 relay_available_tx: self.relay_available_tx.clone(),
+                relay_probe_kick_tx: Some(self.path_setup_kick_tx.clone()),
                 timeline: self.timeline.clone(),
                 inbound_tx: network_inbound_tx.clone(),
                 control: self.control.clone(),

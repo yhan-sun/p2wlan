@@ -23,7 +23,7 @@ use p2pnet_nat::{
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinSet;
-use tokio::time::{interval, sleep, timeout};
+use tokio::time::{sleep, timeout};
 use tracing::{debug, info, trace, warn};
 
 use crate::dataplane::global_dataplane_profiler;
@@ -486,6 +486,7 @@ mod punch_pacing;
 pub(crate) use punch_pacing::hard_hard_first_wave_pacing_margin;
 use punch_pacing::HardHardProbePacer;
 
+mod keepalive_recovery;
 mod punch_reports;
 
 #[cfg(test)]

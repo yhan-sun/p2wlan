@@ -481,6 +481,76 @@ impl Daemon {
             .await;
     }
 
+    /// Forward confirmed desktop OS routing changes into the control client so
+    /// suspended/switched laptops refresh HTTP pools and WebSocket signaling
+    /// without waiting for long-poll timeouts.
+    #[cfg(not(target_os = "android"))]
+    async fn spawn_desktop_network_route_control_watcher(&self) {
+        if self.config.network.manual {
+            return;
+        }
+        let control = self.control.clone();
+        let route_manager = self.route_manager.clone();
+        let mut shutdown_rx = self.shutdown_rx.clone();
+        let sample_routes = move || {
+            let iface = route_manager.current_interface();
+            let excluded = if iface.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![iface]
+            };
+            crate::netenv::network_route_signature(&excluded)
+        };
+        self.task_manager
+            .spawn("desktop-network-control", false, async move {
+                let initial = sample_routes.clone();
+                let mut baseline = tokio::task::spawn_blocking(initial)
+                    .await
+                    .unwrap_or_default();
+                let mut watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
+                    Duration::from_secs(5),
+                    Duration::from_secs(15),
+                );
+                let mut pending: Option<Vec<String>> = None;
+                let mut generation = 0u64;
+                loop {
+                    let triggered = tokio::select! {
+                        changed = shutdown_rx.changed() => {
+                            if changed.is_err() || *shutdown_rx.borrow() {
+                                false
+                            } else {
+                                continue;
+                            }
+                        }
+                        _ = watcher.wait_for_trigger(pending.is_some()) => true,
+                    };
+                    if !triggered {
+                        break;
+                    }
+                    let sampler = sample_routes.clone();
+                    let observed = tokio::task::spawn_blocking(sampler)
+                        .await
+                        .unwrap_or_default();
+                    if observed.is_empty() || observed == baseline {
+                        pending = None;
+                        continue;
+                    }
+                    if pending.as_deref() == Some(observed.as_slice()) {
+                        pending = None;
+                        baseline = observed.clone();
+                        generation = generation.saturating_add(1);
+                        control.network_changed(crate::AndroidNetworkChangeHint {
+                            kotlin_network_generation: generation,
+                            network_identity_hash: observed.join("|"),
+                        });
+                    } else {
+                        pending = Some(observed);
+                    }
+                }
+            })
+            .await;
+    }
+
     /// Return a clone of the shutdown sender so main can signal SIGTERM/SIGINT.
     pub fn shutdown_sender(&self) -> tokio::sync::watch::Sender<bool> {
         self.shutdown_tx.clone()
