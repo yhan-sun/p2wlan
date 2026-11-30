@@ -54,8 +54,8 @@ parser.add_argument('--http-port', type=int, help='public HTTP redirect port for
 parser.add_argument('--https-port', type=int, help='public HTTPS panel port for the built-in edge (default: 443)')
 parser.add_argument('--metrics-port', type=int, help='internal Relay readiness port (default: 18082)')
 parser.add_argument('--publish-host', help='Relay host bind IP; public 0.0.0.0, test 127.0.0.1')
-parser.add_argument('--edge-mode', choices=('builtin', 'external'),
-                    help='public Docker HTTPS entry: built-in edge (default) or an existing nginx/reverse proxy')
+parser.add_argument('--edge-mode', choices=('builtin', 'nginx', 'external'),
+                    help='public Docker HTTPS entry: built-in edge (default), host nginx on 80/443, or an existing reverse proxy')
 parser.add_argument('--dev-localhost', action='store_true')
 parser.add_argument('--no-start', action='store_true', help='prepare deployment without starting/recreating services')
 parser.add_argument('--dry-run', action='store_true', help='show a plan without Docker, downloads or filesystem changes')
@@ -66,6 +66,8 @@ interactive = args.interactive or len(sys.argv) == 2
 EDGE_IMAGE_DEFAULT = 'nginxinc/nginx-unprivileged:1.27-alpine'
 ACME_LIVE_DIR = Path(os.environ.get('P2WLAN_ACME_LIVE_DIR', '/etc/letsencrypt/live'))
 RENEWAL_HOOKS_DIR = Path(os.environ.get('P2WLAN_RENEWAL_HOOKS_DIR', '/etc/letsencrypt/renewal-hooks'))
+NGINX_SITE_DIR = Path(os.environ.get('P2WLAN_NGINX_SITE_DIR', '/etc/nginx/conf.d'))
+NGINX_ACME_WEBROOT = Path(os.environ.get('P2WLAN_ACME_WEBROOT', '/var/www/p2wlan-acme'))
 
 class InstallError(Exception):
     pass
@@ -98,7 +100,8 @@ def read_env(path, content=None):
                'P2WLAN_INSTALL_MODE', 'P2WLAN_SOURCE_DIR', 'P2WLAN_BUILD_IMAGE',
                'P2WLAN_BUILD_MANIFEST', 'P2WLAN_BUILD_PLATFORM',
                'P2WLAN_TLS_MODE', 'P2WLAN_TLS_DOMAIN', 'COMPOSE_PROFILES',
-               'P2WLAN_HTTP_PORT', 'P2WLAN_HTTPS_PORT', 'P2WLAN_EDGE_CONF', 'P2WLAN_EDGE_MODE'}
+               'P2WLAN_HTTP_PORT', 'P2WLAN_HTTPS_PORT', 'P2WLAN_EDGE_CONF', 'P2WLAN_EDGE_MODE',
+               'P2WLAN_NGINX_SITE'}
     for line in (path.read_text() if content is None else content.decode()).splitlines():
         if not line or line.startswith('#'):
             continue
@@ -110,6 +113,8 @@ def read_env(path, content=None):
         values[key] = value
     if values.get('P2WLAN_INSTALL_MODE', 'image') not in ('source', 'image'):
         fail('invalid saved installation mode')
+    if values.get('P2WLAN_EDGE_MODE', 'builtin') not in ('builtin', 'nginx', 'external'):
+        fail('invalid saved HTTPS entry mode')
     return values
 
 def write_env(path, values):
@@ -526,16 +531,21 @@ def edit_service_ports(terminal, plan):
     plan['relay_port'] = relay
     plan['endpoint'] = endpoint_with_port(plan['endpoint'], relay)
 
-def edit_edge_mode(terminal, plan):
+def edit_edge_mode(terminal, plan, directory):
+    previous = plan['edge_mode']
     terminal.write('  HTTPS 入口\n'
                    '    1) 内置 edge（自动生成 nginx 配置，使用 80/443 或摘要中的网页端口）\n'
-                   '    2) 复用已有 nginx/反向代理（不启动 edge，不占用 80/443）\n')
-    default = '1' if plan['edge_mode'] == 'builtin' else '2'
-    plan['edge_mode'] = {'1': 'builtin', '2': 'external'}[
-        choice(terminal, 'HTTPS入口', default, ('1', '2'))]
+                   '    2) 自动配置宿主机 nginx（80/443 反代到 Control，推荐）\n'
+                   '    3) 复用已有 nginx/反向代理（只停止 edge，不修改 nginx）\n')
+    default = {'builtin': '1', 'nginx': '2', 'external': '3'}[previous]
+    plan['edge_mode'] = {'1': 'builtin', '2': 'nginx', '3': 'external'}[
+        choice(terminal, 'HTTPS入口', default, ('1', '2', '3'))]
+    if plan['edge_mode'] == 'builtin' and previous == 'nginx' and nginx_site_path(directory).exists():
+        terminal.write('宿主机 nginx 仍占用 80/443；请先停止 nginx，或选择外部代理。保留宿主机 nginx 模式。\n')
+        plan['edge_mode'] = 'nginx'
     if plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto':
-        terminal.write('当前证书使用自动 HTTP-01 签发，无法同时复用外部入口；请先改用已有证书。保留内置 edge。\n')
-        plan['edge_mode'] = 'builtin'
+        terminal.write('当前证书使用自动 HTTP-01 签发，无法同时复用外部入口；请先改用已有证书。\n')
+        plan['edge_mode'] = previous if previous != 'external' else 'builtin'
 
 def suggest_free_port(start, used, host, project):
     candidates, candidate = [], start
@@ -834,15 +844,19 @@ def activate_compose(directory, stage, settings, previous_env, no_start, wait, *
                 atomic_write(blocked, f'Activation in progress. Snapshot: {snapshot or "no prior database"}\n'.encode())
     (stage / 'compose.yml').replace(compose_file)
     (stage / '.env').replace(env_file)
-    removal = (command + ['--profile', 'edge', 'rm', '--stop', '--force']
-               + list(removed_services)) if removed_services else None
+    def remove_edge_services():
+        if not removed_services:
+            return
+        present = run(command + ['--profile', 'edge', 'ps', '-q'] + list(removed_services), env=environment)
+        if present.strip():
+            run(command + ['--profile', 'edge', 'rm', '--stop', '--force'] + list(removed_services),
+                timeout=120, env=environment)
+
     if no_start:
-        if removal:
-            run(removal, timeout=120, env=environment)
+        remove_edge_services()
         return
     try:
-        if removal:
-            run(removal, timeout=120, env=environment)
+        remove_edge_services()
         run(command + starting, timeout=wait + 60, capture=False, env=environment)
         if settings.get('COMPOSE_PROFILES') == 'edge':
             check_panel(settings['P2WLAN_TLS_DOMAIN'], config, settings['P2WLAN_TLS_MODE'], int(settings.get('P2WLAN_HTTPS_PORT', 443)))
@@ -887,14 +901,16 @@ def ensure_certbot():
     except InstallError:
         fail('installing certbot failed; install it with apt-get, or use --tls-mode files')
 
-def request_certificate(domain, contact, hooks):
-    require_edge_port(80)
+def request_certificate(domain, contact, hooks, *, webroot=False):
+    if not webroot:
+        require_edge_port(80)
     ensure_certbot()
     print('[TLS] Requesting a certificate for ' + domain)
     contact_arguments = (['-m', contact, '--no-eff-email'] if contact
                          else ['--register-unsafely-without-email'])
+    method = (['--webroot', '-w', str(NGINX_ACME_WEBROOT)] if webroot else ['--standalone'])
     try:
-        run(['certbot', 'certonly', '--standalone', '--non-interactive', '--agree-tos',
+        run(['certbot', 'certonly'] + method + ['--non-interactive', '--agree-tos',
              '--keep-until-expiring', '--cert-name', domain, '--pre-hook', str(hooks / 'pre'),
              '--post-hook', str(hooks / 'post'), '--deploy-hook', str(hooks / 'deploy')] + contact_arguments + ['-d', domain], timeout=900, capture=False)
     except InstallError:
@@ -942,6 +958,151 @@ def self_signed_certificate(work, host):
         path.unlink()
     return str(cert), str(key), str(ca_crt)
 
+def nginx_site_path(directory):
+    return NGINX_SITE_DIR / ('p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12] + '.conf')
+
+def ensure_nginx():
+    if shutil.which('nginx'):
+        return
+    print('[HTTPS] Installing nginx with apt-get')
+    environment = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+    try:
+        run(['apt-get', 'update', '-qq'], timeout=600, capture=False, env=environment)
+        run(['apt-get', 'install', '-y', '-qq', 'nginx'], timeout=600, capture=False, env=environment)
+    except InstallError:
+        fail('installing nginx failed; install it with apt-get or choose the built-in edge')
+    if not shutil.which('nginx'):
+        fail('nginx is unavailable after installation')
+
+def nginx_test():
+    run(['nginx', '-t'], timeout=60)
+
+def nginx_reload():
+    try:
+        run(['nginx', '-s', 'reload'], timeout=60)
+    except InstallError:
+        try:
+            run(['nginx'], timeout=60)
+        except InstallError:
+            fail('nginx is not running and could not be started; check nginx configuration and service')
+
+NGINX_HTTP_ONLY = '''# Managed by the P2WLAN installer. Do not edit manually.
+server {
+    listen 80;
+    server_name __DOMAIN__;
+    location ^~ /.well-known/acme-challenge/ {
+        root __WEBROOT__;
+    }
+    location / {
+        return 404;
+    }
+}
+'''
+
+NGINX_SITE = '''# Managed by the P2WLAN installer. Do not edit manually.
+map $http_upgrade $__MAP__ {
+    default upgrade;
+    ''      close;
+}
+server {
+    listen 80;
+    server_name __DOMAIN__;
+    location ^~ /.well-known/acme-challenge/ {
+        root __WEBROOT__;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+server {
+    listen 443 ssl http2;
+    server_name __DOMAIN__;
+    ssl_certificate __CERT__;
+    ssl_certificate_key __KEY__;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1h;
+    client_max_body_size 8m;
+    location / {
+        proxy_pass http://127.0.0.1:__CONTROL__;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $__MAP__;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+'''
+
+def nginx_domain_conflict(domain, site):
+    roots = [NGINX_SITE_DIR]
+    if NGINX_SITE_DIR == Path('/etc/nginx/conf.d'):
+        roots.append(Path('/etc/nginx/sites-enabled'))
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.iterdir():
+            try:
+                if path.resolve() == site.resolve() or not path.is_file():
+                    continue
+                text = path.read_text()
+            except (OSError, UnicodeError):
+                continue
+            for match in re.finditer(r'(?m)^\s*server_name\s+([^;]+);', text):
+                if domain in match.group(1).split():
+                    return path
+    return None
+
+def write_nginx_site(directory, domain, control_port, cert=None, key=None, *, http_only=False):
+    ensure_nginx()
+    site = nginx_site_path(directory)
+    NGINX_SITE_DIR.mkdir(parents=True, exist_ok=True)
+    conflict = nginx_domain_conflict(domain, site)
+    if conflict is not None:
+        fail('existing nginx configuration already serves ' + domain + ': ' + str(conflict))
+    NGINX_ACME_WEBROOT.mkdir(parents=True, exist_ok=True)
+    NGINX_ACME_WEBROOT.chmod(0o755)
+    if http_only:
+        content = (NGINX_HTTP_ONLY.replace('__DOMAIN__', domain)
+                   .replace('__WEBROOT__', str(NGINX_ACME_WEBROOT)))
+    else:
+        if not cert or not key:
+            fail('nginx mode requires a certificate and private key')
+        token = 'p2wlan_' + hashlib.sha256(str(directory).encode()).hexdigest()[:12] + '_connection_upgrade'
+        content = (NGINX_SITE.replace('__DOMAIN__', domain)
+                   .replace('__WEBROOT__', str(NGINX_ACME_WEBROOT))
+                   .replace('__CERT__', str(cert))
+                   .replace('__KEY__', str(key))
+                   .replace('__CONTROL__', str(control_port))
+                   .replace('__MAP__', token))
+    previous = site.read_bytes() if site.exists() else None
+    atomic_write(site, content.encode(), 0o644)
+    try:
+        nginx_test()
+        nginx_reload()
+    except InstallError:
+        if previous is None:
+            site.unlink(missing_ok=True)
+        else:
+            atomic_write(site, previous, 0o644)
+        raise
+    return site
+
+def remove_nginx_site(directory):
+    site = nginx_site_path(directory)
+    if not site.exists():
+        return
+    site.unlink()
+    nginx_test()
+    try:
+        run(['nginx', '-s', 'reload'], timeout=60)
+    except InstallError:
+        pass
+
 def write_edge_config(config, domain, control_port, https_port):
     edge = config / 'edge'
     edge.mkdir(mode=0o700, exist_ok=True)
@@ -961,7 +1122,7 @@ def write_edge_config(config, domain, control_port, https_port):
             fail('unsafe managed HTTPS configuration file')
     return name
 
-def install_renewal_hooks(directory, domain, uid, gid, publish, relay_port):
+def install_renewal_hooks(directory, domain, uid, gid, publish, relay_port, nginx_site=None):
     # Certbot runs these commands as root. Keep all executables and state in its
     # own directory, outside the bind mounts writable by application containers.
     name = 'p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
@@ -979,6 +1140,7 @@ def install_renewal_hooks(directory, domain, uid, gid, publish, relay_port):
               + 'marker=' + shlex.quote(str(hooks / 'edge-stopped')) + '\n'
               + 'domain=' + shlex.quote(domain) + '\n'
               + 'relay=' + shlex.quote(relay) + '\n'
+              + 'nginx_site=' + shlex.quote(str(nginx_site) if nginx_site else '') + '\n'
               + f'uid={int(uid)}\ngid={int(gid)}\n'
               + """[ -f "$directory/.env" ] && [ -f "$directory/compose.yml" ] || exit 0
 http_port=$(sed -n 's/^P2WLAN_HTTP_PORT=//p' "$directory/.env")
@@ -1023,6 +1185,9 @@ for name in ('tls.crt', 'tls.key'):
 REPLACE
 if echo "$running" | grep -Fxq relay; then recreate relay; verify "$relay"; fi
 if echo "$running" | grep -Fxq edge; then recreate edge; verify "$https"; fi
+if [ -n "$nginx_site" ] && [ -f "$nginx_site" ]; then
+    nginx -t >/dev/null 2>&1 && nginx -s reload >/dev/null 2>&1 || true
+fi
 """,
     }
     for kind, script in scripts.items():
@@ -1070,7 +1235,7 @@ def bind_address(value, dev=False):
 
 def stored_edge_mode(settings):
     mode = settings.get('P2WLAN_EDGE_MODE')
-    if mode in ('builtin', 'external'):
+    if mode in ('builtin', 'nginx', 'external'):
         return mode
     return 'builtin' if settings.get('COMPOSE_PROFILES') == 'edge' else 'external'
 
@@ -1125,12 +1290,15 @@ def configure_new(terminal, plan, edit=False):
     else:
         terminal.write('  HTTPS 入口\n'
                        '    1) 内置 edge（自动生成 nginx 配置，默认使用 80/443）\n'
-                       '    2) 复用已有 nginx/反向代理（不启动 edge，不占用 80/443）\n')
+                       '    2) 自动配置宿主机 nginx（80/443 反代到 Control，推荐）\n'
+                       '    3) 复用已有 nginx/反向代理（不启动 edge，不占用 80/443）\n')
         if edit or args.edge_mode is None:
-            default = '1' if plan['edge_mode'] == 'builtin' else '2'
-            plan['edge_mode'] = {'1': 'builtin', '2': 'external'}[
-                choice(terminal, 'HTTPS入口', default, ('1', '2'))]
-        if plan['edge_mode'] == 'external':
+            default = {'builtin': '1', 'nginx': '2', 'external': '3'}[plan['edge_mode']]
+            plan['edge_mode'] = {'1': 'builtin', '2': 'nginx', '3': 'external'}[
+                choice(terminal, 'HTTPS入口', default, ('1', '2', '3'))]
+        if plan['edge_mode'] == 'nginx':
+            terminal.write('将安装/使用宿主机 nginx，在 80/443 上反向代理到 Control；需要可写 /etc/nginx 和 root 权限。\n')
+        elif plan['edge_mode'] == 'external':
             terminal.write('P2WLAN 不启动 edge；请让现有 nginx 转发到稍后确认的 127.0.0.1:Control 端口并配置 TLS。\n')
         relay_name = endpoint_parts(plan['endpoint'], False)[0]
         external = plan['edge_mode'] == 'external'
@@ -1422,7 +1590,7 @@ def install(resources):
     target_edge_mode = (args.edge_mode or (stored_edge_mode(settings) if existing
                                            else ('external' if args.dev_localhost else 'builtin')))
     if (args.http_port is not None or args.https_port is not None) and (
-            args.dev_localhost or target_edge_mode != 'builtin'):
+            args.dev_localhost or target_edge_mode == 'external'):
         fail('网页端口只适用于启用内置 edge 的公网 Docker 部署')
     selection = bool(args.source or args.version or args.image or args.local_image or args.manifest)
     source_bundle = None
@@ -1460,14 +1628,26 @@ def install(resources):
             port_number(metrics_port, (relay_port, control_port))
             if target_edge_mode == 'builtin':
                 check_edge_ports(control_port, relay_port, web['http_port'], web['https_port'])
+            elif target_edge_mode == 'nginx':
+                if args.http_port is not None or args.https_port is not None:
+                    fail('宿主机 nginx 模式固定使用 80/443，不接受网页端口参数')
+                if {control_port, relay_port} & {80, 443}:
+                    fail('宿主机 nginx 模式要求 Control 和 Relay 端口不是 80 或 443')
         elif target_edge_mode == 'builtin':
             check_edge_ports(int(settings['CONTROL_PORT']), int(settings['RELAY_PORT']), web['http_port'], web['https_port'])
+        elif target_edge_mode == 'nginx':
+            if args.http_port is not None or args.https_port is not None:
+                fail('宿主机 nginx 模式固定使用 80/443，不接受网页端口参数')
+            if {int(settings['CONTROL_PORT']), int(settings['RELAY_PORT'])} & {80, 443}:
+                fail('宿主机 nginx 模式要求 Control 和 Relay 端口不是 80 或 443')
         if source_bundle is not None:
             print('Would build source ' + expected['version'] + ' commit=' + expected['source_sha'] + ' with Docker Compose')
         else:
             print('Would deploy ' + (args.image or args.local_image or args.version or settings.get('P2WLAN_IMAGE', 'a fixed server release')))
         if target_edge_mode == 'builtin':
             print(f"网页端口：HTTP {web['http_port']} / HTTPS {web['https_port']}")
+        elif target_edge_mode == 'nginx':
+            print('HTTPS 入口：宿主机 nginx，HTTP 80 / HTTPS 443 反向代理到 Control')
         else:
             print('HTTPS 入口：复用现有 nginx/反向代理（不启动 edge）')
         print(f'Directory: {directory}; start={not args.no_start}; health timeout={args.wait_timeout}s')
@@ -1559,6 +1739,8 @@ def install(resources):
         plan['edge_mode'] = args.edge_mode
     if plan['dev']:
         plan['edge_mode'] = 'external'
+    if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
+        fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
     edge_mode_changed = existing and plan['edge_mode'] != saved_edge_mode
     if (plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto'
             and (not existing or edge_mode_changed) and (not terminal or args.edge_mode is not None)):
@@ -1584,7 +1766,8 @@ def install(resources):
                 ('目标版本', target_version), ('本机构建镜像' if source_bundle else '固定镜像', image), ('部署目录', str(directory)),
                 ('部署模式', '本机测试' if plan['dev'] else '公网部署'),
                 ('HTTPS入口', '本机测试' if plan['dev'] else
-                 ('内置 edge' if plan['edge_mode'] == 'builtin' else '复用现有 nginx/反向代理')),
+                 {'builtin': '内置 edge', 'nginx': '宿主机 nginx（80/443）',
+                  'external': '复用现有 nginx/反向代理'}[plan['edge_mode']]),
                 ('Relay地址', plan['endpoint']),
                 ('Control端口', plan['control_port']), ('Relay端口', plan['relay_port']),
                 ('metrics端口', plan['metrics_port']), ('Relay绑定IP', plan['publish_host']),
@@ -1597,12 +1780,19 @@ def install(resources):
             if plan['tls_cert'] and plan['tls_key']:
                 terminal.write(f'  证书链路径：{plan["tls_cert"]}\n  私钥路径：{plan["tls_key"]}\n')
             summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
+            summary_nginx = not plan['dev'] and plan['edge_mode'] == 'nginx'
             if plan['dev']:
                 terminal.write('Control 仅监听 loopback；本机测试不配置公网 HTTPS。\n')
             elif summary_edge:
                 panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                 terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n")
                 terminal.write('计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+            elif summary_nginx:
+                panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
+                terminal.write('HTTPS入口：宿主机 nginx，HTTP 80 / HTTPS 443 反向代理到 '
+                               f'127.0.0.1:{plan["control_port"]}\n')
+                terminal.write('计划访问地址\n服务端地址（Control）：https://' + panel + '/'
+                               '\n管理后台地址：https://' + panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
             else:
                 terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
                                f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')
@@ -1612,7 +1802,7 @@ def install(resources):
             if existing:
                 terminal.write('  4) 更改 Relay/Control 端口\n')
             if existing and not plan['dev']:
-                terminal.write('  5) 更改 HTTPS 入口（内置 edge / 现有 nginx）\n')
+                terminal.write('  5) 更改 HTTPS 入口（内置 edge / 宿主机 nginx / 现有 nginx）\n')
 
             def summary_actions():
                 return (('1', '2') + (('3',) if summary_edge else ()) + (('4',) if existing else ())
@@ -1625,12 +1815,19 @@ def install(resources):
                 elif action == '4':
                     edit_service_ports(terminal, plan)
                 else:
-                    edit_edge_mode(terminal, plan)
+                    edit_edge_mode(terminal, plan, directory)
                 summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
+                summary_nginx = not plan['dev'] and plan['edge_mode'] == 'nginx'
                 if summary_edge:
                     panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                     terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n"
                                    '计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+                elif summary_nginx:
+                    panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
+                    terminal.write('HTTPS入口：宿主机 nginx，HTTP 80 / HTTPS 443 反向代理到 '
+                                   f'127.0.0.1:{plan["control_port"]}\n'
+                                   '计划访问地址\n服务端地址（Control）：https://' + panel + '/'
+                                   '\n管理后台地址：https://' + panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
                 else:
                     terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
                                    f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')
@@ -1686,8 +1883,13 @@ def install(resources):
             plan['tls_cert'] = plan['tls_key'] = None
     args.dev_localhost, args.relay_endpoint = plan['dev'], plan['endpoint']
     edge_enabled = (not plan['dev']) and plan['edge_mode'] == 'builtin'
-    panel = (plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]) if edge_enabled else None
+    nginx_enabled = (not plan['dev']) and plan['edge_mode'] == 'nginx'
+    panel = (plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]) if (edge_enabled or nginx_enabled) else None
     def addresses():
+        if nginx_enabled:
+            return ('服务端地址（Control）：https://' + panel + '/'
+                    + '\n管理后台地址：https://' + panel + '/admin/'
+                    + '\nRelay 地址：' + plan['endpoint'])
         if not edge_enabled:
             return ('服务端本机地址（Control）：http://127.0.0.1:' + str(plan['control_port'])
                     + '\nRelay 地址：' + plan['endpoint']
@@ -1698,8 +1900,13 @@ def install(resources):
         check_edge_ports(plan['control_port'], plan['relay_port'], plan['http_port'], plan['https_port'])
         if not existing and not terminal and plan['tls_mode'] == 'auto':
             require_edge_port(80)
+    elif nginx_enabled:
+        if {plan['control_port'], plan['relay_port']} & {80, 443}:
+            fail('宿主机 nginx 模式要求 Control 和 Relay 端口不是 80 或 443')
+        if args.http_port is not None or args.https_port is not None:
+            fail('宿主机 nginx 模式固定使用 80/443，不接受网页端口参数')
     elif args.http_port is not None or args.https_port is not None:
-        fail('网页端口只适用于启用公网 HTTPS 入口的 Docker 部署')
+        fail('网页端口只适用于启用内置 edge 或宿主机 nginx 的公网 Docker 部署')
     args.control_port, args.metrics_port = plan['control_port'], plan['metrics_port']
     args.publish_host, args.no_start = plan['publish_host'], plan['no_start']
     if args.local_image and not args.dev_localhost:
@@ -1835,10 +2042,19 @@ def install(resources):
                     fail('new deployment requires --relay-endpoint and TLS files, or --dev-localhost')
                 self_signed_ca = None
                 if args.tls_mode == 'auto':
+                    nginx_site = nginx_site_path(directory) if nginx_enabled else None
                     hooks = install_renewal_hooks(directory, args.tls_domain, os.geteuid() or 10001,
                                                   os.getegid() if os.geteuid() else 10001,
-                                                  args.publish_host, plan['relay_port'])
-                    args.tls_cert, args.tls_key = request_certificate(args.tls_domain, args.tls_email, hooks)
+                                                  args.publish_host, plan['relay_port'], nginx_site=nginx_site)
+                    if nginx_enabled:
+                        write_nginx_site(directory, args.tls_domain, plan['control_port'], http_only=True)
+                    try:
+                        args.tls_cert, args.tls_key = request_certificate(
+                            args.tls_domain, args.tls_email, hooks, webroot=nginx_enabled)
+                    except InstallError:
+                        if nginx_enabled:
+                            remove_nginx_site(directory)
+                        raise
                 elif args.tls_mode == 'selfsigned':
                     args.tls_cert, args.tls_key, self_signed_ca = self_signed_certificate(
                         stage, endpoint_parts(endpoint, False)[0])
@@ -1909,9 +2125,16 @@ def install(resources):
                 settings.update(COMPOSE_PROFILES='edge',
                                 P2WLAN_HTTP_PORT=str(plan['http_port']), P2WLAN_HTTPS_PORT=str(plan['https_port']),
                                 P2WLAN_EDGE_CONF=write_edge_config(candidate, panel, args.control_port, plan['https_port']))
+                settings.pop('P2WLAN_NGINX_SITE', None)
             else:
                 settings.pop('COMPOSE_PROFILES', None)
                 settings.pop('P2WLAN_EDGE_CONF', None)
+                settings.pop('P2WLAN_HTTP_PORT', None)
+                settings.pop('P2WLAN_HTTPS_PORT', None)
+                if nginx_enabled:
+                    settings['P2WLAN_NGINX_SITE'] = str(nginx_site_path(directory))
+                else:
+                    settings.pop('P2WLAN_NGINX_SITE', None)
             if source_bundle:
                 settings.update(P2WLAN_SOURCE_DIR=str(saved_source), P2WLAN_BUILD_IMAGE=build_image,
                                 P2WLAN_BUILD_MANIFEST=source_bundle['metadata_hash'], P2WLAN_BUILD_PLATFORM=platform)
@@ -1933,11 +2156,12 @@ def install(resources):
                 print('[3/3] Pulling the HTTPS edge image')
                 run(['docker', 'pull', os.environ.get('P2WLAN_EDGE_IMAGE', EDGE_IMAGE_DEFAULT)],
                     timeout=600, capture=False)
-            if edge_enabled and args.tls_mode == 'auto':
+            if (edge_enabled or nginx_enabled) and args.tls_mode == 'auto':
                 if existing and not ports_changed:
                     hooks = install_renewal_hooks(directory, args.tls_domain, settings['P2WLAN_UID'],
                                                   settings['P2WLAN_GID'], settings['RELAY_PUBLISH_HOST'],
-                                                  settings['RELAY_PORT'])
+                                                  settings['RELAY_PORT'],
+                                                  nginx_site=nginx_site_path(directory) if nginx_enabled else None)
                     bind_renewal_hooks(directory, args.tls_domain, hooks)
                 elif not existing:
                     bind_renewal_hooks(directory, args.tls_domain, hooks)
@@ -1955,18 +2179,26 @@ def install(resources):
             if not args.no_start:
                 print('[3/3] Starting Control/Relay and waiting for health')
             removed_services = (('edge',) if existing and saved_edge_mode == 'builtin'
-                                and plan['edge_mode'] == 'external' else ())
+                                and plan['edge_mode'] in ('nginx', 'external') else ())
             activate_compose(directory, stage, settings, settings_snapshot, args.no_start, args.wait_timeout,
                              restored_files=mutated, force_recreate=ports_changed,
                              removed_services=removed_services)
-            if ports_changed and edge_enabled and args.tls_mode == 'auto':
+            if ports_changed and (edge_enabled or nginx_enabled) and args.tls_mode == 'auto':
                 try:
                     hooks = install_renewal_hooks(directory, args.tls_domain, settings['P2WLAN_UID'],
                                                   settings['P2WLAN_GID'], settings['RELAY_PUBLISH_HOST'],
-                                                  settings['RELAY_PORT'])
+                                                  settings['RELAY_PORT'],
+                                                  nginx_site=nginx_site_path(directory) if nginx_enabled else None)
                     bind_renewal_hooks(directory, args.tls_domain, hooks)
                 except InstallError:
                     fail('the deployment is active but the certificate renewal hooks could not be updated; rerun this installer')
+            if nginx_enabled:
+                write_nginx_site(directory, panel, plan['control_port'],
+                                 config / 'tls.crt', config / 'tls.key')
+                if not args.no_start and plan['tls_mode'] in ('auto', 'selfsigned'):
+                    check_panel(panel, config, plan['tls_mode'], 443)
+            elif existing and saved_edge_mode == 'nginx':
+                remove_nginx_site(directory)
             if not args.no_start:
                 print('P2WLAN Docker deployment is healthy locally.')
             else:
@@ -1980,6 +2212,9 @@ def install(resources):
             if account:
                 print('管理员账号：' + account[0])
             print('管理令牌保存在 ' + str(config / 'control.env') + ' 的 CONTROL_ADMIN_TOKEN 字段。')
+            if not plan['dev']:
+                print('提示：域名如使用 Cloudflare 等 CDN 代理，代理只转发 Web 80/443；'
+                      'Relay 的 TCP/UDP 端口必须使用 DNS only 主机名。')
             print('配置已就绪，本次未启动服务。计划访问地址' if args.no_start else '健康检查通过，访问地址')
             print(addresses())
     if terminal:

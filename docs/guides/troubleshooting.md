@@ -22,7 +22,7 @@
 
 处理方式：
 
-- 面板：把 Cloudflare DNS 记录改为 **DNS only（灰云）**，直接解析到服务器 IP，并放行 TCP 6667；或者把 HTTPS 端口改成 Cloudflare 支持的端口并配置源站证书模式。
+- 面板：优先使用 `--edge-mode nginx`，让安装器在宿主机 nginx 的 80/443 上建立默认 `/` 反向代理；也可以把 Cloudflare DNS 记录改为 **DNS only（灰云）** 直连服务器，并放行实际 HTTPS 端口。
 - Relay：必须使用 **DNS only** 的主机名（或 Cloudflare Spectrum 等显式 TCP 代理），放行对应 TCP 端口；启用 UDP Relay 时同时放行 UDP。
 - 修改 DNS 后用 `dig +short <域名>` 确认返回服务器公网 IP，再从外部验证：
 

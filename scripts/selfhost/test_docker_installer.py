@@ -33,11 +33,16 @@ class DockerInstallerTests(unittest.TestCase):
         self.target = self.path / 'deployment'
         self.bin = self.path / 'bin'
         self.bin.mkdir()
+        self.nginx_dir = self.path / 'nginx-conf.d'
+        self.nginx_dir.mkdir()
+        self.acme_webroot = self.path / 'acme-webroot'
         self.log = self.path / 'docker-calls.jsonl'
         self.script = self.path / 'install-server-docker.sh'
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DOCKER_FIXTURE_LOG=str(self.log), DOCKER_FIXTURE_IMAGE=IMAGE,
-                        DOCKER_FIXTURE_ID=IMAGE_ID, DOCKER_FIXTURE_COMMIT=COMMIT)
+                        DOCKER_FIXTURE_ID=IMAGE_ID, DOCKER_FIXTURE_COMMIT=COMMIT,
+                        P2WLAN_NGINX_SITE_DIR=str(self.nginx_dir),
+                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot))
         self.executable(self.bin / 'docker', '#!' + sys.executable + '\n' + r'''
 import json, os, pathlib, sys, urllib.parse
 args = sys.argv[1:]
@@ -146,6 +151,7 @@ else:
     print('unsupported fake Docker command', file=sys.stderr)
     sys.exit(92)
 ''')
+        self.executable(self.bin / 'nginx', '#!/bin/sh\ncase "$1" in\n  -t) exit 0 ;;\n  -s) exit 0 ;;\n  *) echo unexpected-nginx-command >&2; exit 92 ;;\nesac\n')
         # A deployment must not unexpectedly install Docker or build source.
         self.executable(self.bin / 'curl', '#!/bin/sh\ncase "$*" in *--connect-to*https://*/health) echo "${FIXTURE_PANEL_CODE:-200}";; *) exit 94;; esac\n')
         for command in ('apt-get', 'dnf', 'sudo'):
@@ -444,6 +450,86 @@ else:
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('网页端口只适用于启用内置 edge', result.stderr)
         self.assertFalse(self.target.exists())
+
+    def nginx_site(self):
+        sites = list(self.nginx_dir.glob('p2wlan-*.conf'))
+        self.assertEqual(len(sites), 1, sites)
+        return sites[0]
+
+    def test_new_host_nginx_mode_writes_standard_80_443_reverse_proxy(self):
+        certificate, key = self.certificate_files()
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-cert', str(certificate), '--tls-key', str(key),
+                                    '--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=nginx', settings)
+        self.assertIn('P2WLAN_NGINX_SITE=' + str(self.nginx_site()), settings)
+        self.assertNotIn('COMPOSE_PROFILES=', settings)
+        self.assertFalse((self.target / 'config/edge').exists())
+        site = self.nginx_site().read_text()
+        self.assertIn('listen 80;', site)
+        self.assertIn('listen 443 ssl http2;', site)
+        self.assertIn('server_name relay.example.test;', site)
+        self.assertIn('proxy_pass http://127.0.0.1:18080;', site)
+        self.assertIn('ssl_certificate ' + str((self.target / 'config/tls.crt').resolve()) + ';', site)
+        self.assertIn('proxy_set_header Connection $p2wlan_', site)
+        self.assertFalse(any(call['args'][:1] == ['compose'] and '--profile' in call['args'] for call in self.calls()))
+
+    def test_new_host_nginx_mode_can_issue_a_webroot_certificate(self):
+        certbot_log = self.path / 'certbot.log'
+        self.env.update(CERTBOT_LOG=str(certbot_log), P2WLAN_ACME_LIVE_DIR=str(self.path / 'acme-live'),
+                        P2WLAN_RENEWAL_HOOKS_DIR=str(self.path / 'acme-hooks'))
+        self.certbot_stub('relay.example.test')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'auto', '--tls-domain', 'relay.example.test',
+                                    '--tls-email', 'ops@example.test', '--edge-mode', 'nginx',
+                                    '--publish-host', '127.0.0.1', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        arguments = certbot_log.read_text()
+        self.assertIn('--webroot', arguments)
+        self.assertIn('-w ' + str(self.acme_webroot), arguments)
+        self.assertNotIn('--standalone', arguments)
+        site = self.nginx_site().read_text()
+        self.assertIn('ssl_certificate ' + str((self.target / 'config/tls.crt').resolve()) + ';', site)
+        self.assertIn('fixture-chain', (self.target / 'config/tls.crt').read_text())
+        hooks = next((self.path / 'acme-hooks').glob('p2wlan-*'))
+        self.assertIn(str(self.nginx_site()), (hooks / 'deploy').read_text())
+
+    def test_existing_deployment_can_switch_to_host_nginx_without_losing_certificates(self):
+        self.existing_public_deployment()
+        config = self.target / 'config'
+        before_tls = (config / 'tls.crt').read_bytes()
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=nginx', settings)
+        self.assertIn('P2WLAN_NGINX_SITE=' + str(self.nginx_site()), settings)
+        self.assertEqual(before_tls, (config / 'tls.crt').read_bytes())
+        site = self.nginx_site().read_text()
+        self.assertIn('proxy_pass http://127.0.0.1:18080;', site)
+        self.assertTrue(any(call['args'][:1] == ['compose'] and 'rm' in call['args'] for call in self.calls()))
+
+    def test_switching_from_host_nginx_to_external_removes_only_the_managed_site(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        site = self.nginx_site()
+        second = self.run_installer('--edge-mode', 'external', '--no-start')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertFalse(site.exists())
+        self.assertIn('P2WLAN_EDGE_MODE=external', (self.target / '.env').read_text())
+
+    def test_switching_from_host_nginx_back_to_builtin_edge_is_rejected(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before = (self.target / '.env').read_bytes()
+        result = self.run_installer('--edge-mode', 'builtin', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('host nginx still owns 80/443', result.stderr)
+        self.assertEqual(before, (self.target / '.env').read_bytes())
 
     def test_existing_deployment_can_reuse_an_external_nginx_without_losing_certificates(self):
         self.existing_public_deployment()
@@ -985,7 +1071,7 @@ esac
         certificate, key = self.certificate_files()
         code, output = self.run_interactive([
             ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', '28081'),
-            ('HTTPS入口', '2'), ('Relay 证书来源', '3'), ('证书链路径', str(certificate)),
+            ('HTTPS入口', '3'), ('Relay 证书来源', '3'), ('证书链路径', str(certificate)),
             ('私钥路径', str(key)), ('Control端口', '28080'), ('metrics端口', '28082'),
             ('Relay绑定IP', '127.0.0.1'), ('确认部署', '1'), *ACCOUNT_INPUT,
         ], '--no-start')
@@ -996,6 +1082,31 @@ esac
         self.assertFalse((self.target / 'config/edge').exists())
         self.assertIn('复用现有 nginx/反向代理', output)
         self.assertIn('fixture-certificate', (self.target / 'config/tls.crt').read_text())
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_public_wizard_can_configure_host_nginx_on_80_443(self):
+        certificate, key = self.certificate_files()
+        code, output = self.run_interactive([
+            ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', '28081'),
+            ('HTTPS入口', '2'), ('证书来源', '3'), ('证书链路径', str(certificate)),
+            ('私钥路径', str(key)), ('Control端口', '28080'), ('metrics端口', '28082'),
+            ('Relay绑定IP', '127.0.0.1'), ('确认部署', '1'), *ACCOUNT_INPUT,
+        ], '--no-start')
+        self.assertEqual(code, 0, output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=nginx', settings)
+        site = self.nginx_site().read_text()
+        self.assertIn('listen 443 ssl http2;', site)
+        self.assertIn('proxy_pass http://127.0.0.1:28080;', site)
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_existing_summary_can_switch_to_host_nginx(self):
+        self.existing_public_deployment()
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('确认部署', '1')])
+        self.assertEqual(code, 0, output)
+        self.assertIn('P2WLAN_EDGE_MODE=nginx', (self.target / '.env').read_text())
+        self.assertTrue(self.nginx_site().is_file())
 
     @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
     def test_q_at_the_certificate_prompt_cancels_before_configuration(self):

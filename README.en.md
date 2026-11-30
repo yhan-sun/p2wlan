@@ -321,7 +321,7 @@ The wizard takes you through the complete flow:
 2. Check and approve missing dependencies for the chosen method. Direct installation uses systemd; Docker deployment prepares Engine, Compose, and Buildx.
 3. The script automatically chooses the newest complete `server-vX.Y.Z` release for that method (no version menu), then downloads and verifies its package. Pass `--version server-vX.Y.Z` to pin or roll back.
 4. Confirm installation, configuration, and data paths, then choose public or localhost mode. Existing deployments enter an upgrade flow that preserves their configuration.
-5. For public deployment, enter the Relay domain or IP, port, certificate chain, and private-key paths; Docker can use its built-in edge or an existing nginx/reverse proxy, then confirm internal ports and the Relay bind address.
+5. For public deployment, enter the Relay domain or IP, port, certificate chain, and private-key paths; Docker can use its built-in edge, configure host nginx on 80/443, or use an existing reverse proxy, then confirm internal ports and the Relay bind address.
 6. Choose immediate startup or preparation only, review the complete summary, then confirm, edit, change web ports (existing deployments can also change Relay/Control ports or switch the HTTPS entry), or cancel. A conflicting Relay/Control host port prompts for a new port directly.
 7. After confirmation, native installation uses the verified binaries. Docker uses Compose to build the admin UI and server from the selected release source, then starts the verified local image ID. New deployments receive matching configuration. Startup waits for health checks, then shows endpoints, credential-file locations, and management commands.
 

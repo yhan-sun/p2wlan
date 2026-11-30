@@ -322,7 +322,7 @@ curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootst
 2. 检查并确认安装所选方式的缺失依赖；直接安装使用 systemd，Docker 方式准备 Engine、Compose 和 Buildx。
 3. 脚本自动选择该方式可用的最新正式 `server-vX.Y.Z`（不显示版本菜单），再下载校验发布包；需要固定或回退版本时传 `--version server-vX.Y.Z`。
 4. 确认安装、配置和数据目录，再选择公网部署或本机测试；已有部署进入保留配置的升级分支。
-5. 公网部署填写 Relay 域名或 IP、端口、证书链和私钥路径；Docker 可选择内置 edge 或复用现有 nginx/反向代理，再确认内部端口和 Relay 绑定地址。
+5. 公网部署填写 Relay 域名或 IP、端口、证书链和私钥路径；Docker 可选择内置 edge、自动配置宿主机 nginx（80/443），或复用现有 nginx/反向代理，再确认内部端口和 Relay 绑定地址。
 6. 选择立即启动或只准备，检查完整摘要；可确认、重新填写、修改网页端口（已有部署还可修改 Relay/Control 端口或切换 HTTPS 入口）或取消。Relay/Control 主机端口冲突时会直接提示输入新端口。
 7. 确认后，直接安装使用已校验的二进制；Docker 使用 Compose 构建同版本源码中的管理台和服务端，以核验后的本地镜像 ID 启动。新部署自动生成配套配置，选择启动时等待健康检查，最后显示入口、凭据文件位置和管理命令。
 

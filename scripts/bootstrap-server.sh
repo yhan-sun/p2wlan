@@ -45,8 +45,9 @@ Options:
   --tls-domain DOMAIN         Docker: certificate domain (must equal the Relay host)
   --tls-email EMAIL           Docker: ACME account email
   --publish-host IP          Docker Relay host bind address (Docker only)
-  --edge-mode builtin|external
-                             Docker: built-in HTTPS edge (default) or existing nginx
+  --edge-mode builtin|nginx|external
+                             Docker: built-in edge (default), host nginx on 80/443,
+                             or an existing reverse proxy
   --http-port PORT           Docker public HTTP redirect port (default: 80)
   --https-port PORT          Docker public HTTPS panel port (default: 443)
   --control-port PORT        internal Control port (default: 18080)
@@ -63,7 +64,7 @@ native prerequisites and never installs or invokes Docker. Existing prepared
 Linux environments can be reused. Public use requires a trusted Relay
 certificate and a Control HTTPS/WSS reverse proxy. Docker public installs can
 request and renew a trusted certificate in the wizard and serve the panel over
-HTTPS; --edge-mode external reuses an existing nginx/reverse proxy instead.
+HTTPS; --edge-mode nginx configures host nginx on 80/443, while external reuses an existing proxy.
 Native installs still need their own certificate and proxy. Unattended deployments
 should specify --method; its compatibility default is docker. Without --version,
 the bootstrap installs the newest stable release with a complete package for

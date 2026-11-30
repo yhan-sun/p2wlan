@@ -74,7 +74,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 | 方式 | 专用参数 | 默认路径 |
 | --- | --- | --- |
 | 直接安装 `native` | `--root`、`--config-dir`、`--data-dir`、`--start` | 程序 `/opt/p2wlan-server`；配置 `/etc/p2wlan`；数据 `/var/lib/p2wlan` |
-| Docker `docker` | `--docker-mode build\|image`、`--dir`、`--publish-host`、`--wait-timeout`、`--edge-mode builtin\|external` | 持久目录 `/opt/p2wlan-docker`；默认 `build`；默认使用内置 edge |
+| Docker `docker` | `--docker-mode build\|image`、`--dir`、`--publish-host`、`--wait-timeout`、`--edge-mode builtin\|nginx\|external` | 持久目录 `/opt/p2wlan-docker`；默认 `build`；默认使用内置 edge |
 
 引导入口的无人值守部署默认安装并启动；`--no-start` 只准备原生安装或 Docker 部署文件。`--dry-run` 查询发布、下载并校验所选方式的包，但不安装依赖、不执行包内安装器或启动服务；主机仍须已有 Python 3 和 curl。它不能替代服务与公网连通性验收。
 
@@ -85,15 +85,34 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 3. **获取最新发布版本。** 脚本自动选择符合该方式资产要求的发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
-6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 复用已有 nginx/反向代理（不启动 edge，也不占用 80/443）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
+6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
 7. **确认内部端口。** Control 内部 HTTP 默认 `18080`、Relay 健康检查默认 `18082`，Relay 端口默认 `18081`。Docker 还确认 Relay 发布绑定 IP，公网默认 `0.0.0.0`。Docker 的网页入口默认使用 TCP 80 和 443，可以在公网部署摘要选 `3` 更改；已有部署还可在摘要选 `4` 更改 Relay/Control 主机端口，公网部署可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换。原生部署的 Control 监听 loopback。
 8. **选择执行方式并确认摘要。** 启动方式选 `1` 安装并启动、`2` 只准备，默认 `1`。摘要列出固定版本、目录、Relay、端口、TLS 文件和执行方式，Docker 还列出源码身份或显式选择的镜像身份，不显示秘密；最后选 `1` 确认、`2` 重填、`0`／`q` 取消。已有部署保留凭据、证书和数据库；重填只调整允许的端口、HTTPS 入口与执行选项。
 9. **设置管理员账号。** 支持账号登录的服务端版本在首次交互部署确认后询问管理员账号（默认 `admin`）并要求两次隐藏输入密码。密码为 12–72 个 UTF-8 字节，配置文件保存加盐哈希。升级沿用已有凭据。无人值守安装默认使用独立管理令牌。
 10. **自动执行并交付入口。** 原生分支安装已校验的二进制和 systemd unit；默认 Docker 分支运行独立 Compose builder，先构建管理台再构建 Go 服务，核验本地镜像 ID、标签和二进制版本；显式镜像模式才拉取固定摘要。新部署生成匹配的 Control/Relay 配置。立即启动会等待健康检查，失败时报告排查入口；只准备不会声称服务已经健康。完成后显示本机 Control、Relay、管理台、凭据文件位置和对应方式的管理命令。
 
-Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，并识别本部署正在运行的 Control、Relay 和网页入口。Relay 或 Control 主机端口被其他服务占用时，安装器直接提示输入新的 Relay/Control 端口，并在写入配置前重新检测；不会等到 `docker compose up` 才以绑定失败退出。网页端口冲突沿用菜单处理：选 `1` 可以保留原网站并给 P2WLAN 换端口。例如选 HTTP `8080` 和 HTTPS `8443` 后，后台地址为 `https://你的域名:8443/admin/`。公网访问需要在防火墙和云安全组放行选定的端口。无人值守部署遇到 Relay/Control 冲突时会在构建前退出并提示可用的 `--relay-endpoint`／`--control-port` 参数；网页端口可传 `--http-port 8080 --https-port 8443`。如果 80/443 已由现有 nginx 使用，使用 `--edge-mode external` 复用该入口，而不是给内置 edge 换端口。
+Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，并识别本部署正在运行的 Control、Relay 和网页入口。Relay 或 Control 主机端口被其他服务占用时，安装器直接提示输入新的 Relay/Control 端口，并在写入配置前重新检测；不会等到 `docker compose up` 才以绑定失败退出。网页端口冲突沿用菜单处理：选 `1` 可以保留原网站并给 P2WLAN 换端口。例如选 HTTP `8080` 和 HTTPS `8443` 后，后台地址为 `https://你的域名:8443/admin/`。公网访问需要在防火墙和云安全组放行选定的端口。无人值守部署遇到 Relay/Control 冲突时会在构建前退出并提示可用的 `--relay-endpoint`／`--control-port` 参数；网页端口可传 `--http-port 8080 --https-port 8443`。如果 80/443 已由现有 nginx 使用，可使用 `--edge-mode nginx` 让脚本接管一个专用站点，或用 `--edge-mode external` 只停止 edge、由你维护代理。
 
 也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书的客户端需要信任生成的 CA。
+
+### 自动配置宿主机 nginx（80/443）
+
+选择 `--edge-mode nginx`（向导里的 `2`）后，安装器会：
+
+- 如果宿主机没有 nginx，用 apt 安装；已有 nginx 则复用。
+- 写入专用站点 `/etc/nginx/conf.d/p2wlan-<hash>.conf`，把 `/`、`/admin/`、API 和 WebSocket 全部反代到 `127.0.0.1:<Control端口>`。
+- 检查 `nginx -t` 后 reload；不覆盖其他站点。若已有站点已经声明同一域名，会中止并提示先合并配置。
+- `--tls-mode auto` 时通过 nginx 的 ACME webroot 申请证书，并在续期后 reload nginx；`files`/`selfsigned` 使用 `config/tls.crt` 和 `config/tls.key`，不会重新签发。
+- 切回 `external` 会删除这个专用站点文件；切回 `builtin` 前需先停止宿主机 nginx，避免与内置 edge 抢占 80/443。
+
+示例：
+
+    curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootstrap-server.sh | sudo bash -s -- \
+      --method docker --edge-mode nginx --non-interactive --install-deps \
+      --dir /opt/p2wlan-docker --relay-endpoint tls://relay.example.com:18081 \
+      --tls-mode auto --tls-domain relay.example.com --tls-email ops@example.com
+
+已有部署可在摘要选 `5`，再选 `2`，由安装器移除内置 edge 并写入宿主机 nginx 站点。
 
 ### 复用现有 nginx/反向代理
 
@@ -152,7 +171,7 @@ server {
 
 如果域名仍由 Cloudflare 代理，面板可以继续走 443，但 Relay 的 TCP/UDP 端口必须使用 DNS only 的主机名；否则 6669 等端口不会经过 Cloudflare。
 
-已有部署不会重新询问并生成一套新 JWT、管理台或 Relay 凭据；向导展示已保存的配置，让部署者确认升级和启动方式。升级时可显式修改 Relay/Control 端口（摘要选 `4`，或传 `--relay-endpoint tls://原主机:新端口`、`--control-port 新端口`）；安装器只改写端口字段和匹配的 Relay catalog、撤权 feed 与现有 HTTPS 入口，不轮换凭据、证书或数据库，并重建 Control/Relay/edge 容器以加载新配置。Relay 主机名仍须与证书 SAN 一致，因此只改端口，不改证书覆盖的主机名。已有公网部署也可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换；切到外部入口会移除 edge 容器但保留 `config/edge/nginx-*.conf` 和证书，便于之后恢复。更换 TLS 或调整其他既有参数仍按下文的配置与证书维护步骤显式进行。
+已有部署不会重新询问并生成一套新 JWT、管理台或 Relay 凭据；向导展示已保存的配置，让部署者确认升级和启动方式。升级时可显式修改 Relay/Control 端口（摘要选 `4`，或传 `--relay-endpoint tls://原主机:新端口`、`--control-port 新端口`）；安装器只改写端口字段和匹配的 Relay catalog、撤权 feed 与现有 HTTPS 入口，不轮换凭据、证书或数据库，并重建 Control/Relay/edge 容器以加载新配置。Relay 主机名仍须与证书 SAN 一致，因此只改端口，不改证书覆盖的主机名。已有公网部署也可在摘要选 `5` 在内置 edge、宿主机 nginx 与现有 nginx 之间切换；切到外部入口会移除 edge 容器但保留 `config/edge/nginx-*.conf` 和证书，便于之后恢复。更换 TLS 或调整其他既有参数仍按下文的配置与证书维护步骤显式进行。
 
 下面是选择 Docker 的新公网部署输入示例，省略环境准备、下载过程和实际版本号；域名与证书路径应替换为自己的值。带默认值的项目可直接按回车接受：
 
