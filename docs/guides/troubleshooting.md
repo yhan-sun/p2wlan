@@ -14,6 +14,22 @@
 | 虚拟 IP 可见但业务不通 | 本机路由、房间租约、数据面收发计数、目标应用监听和防火墙 | 加密 ACK 或在线人数不等于业务往返 |
 | IPv6 直连端点下无法访问 IPv4 虚拟 IP 的服务 | 实际业务路径、selected MTU、目标应用监听和 TUN 入站防火墙规则 | 外层 IPv6 可承载 IPv4 虚拟网流量；其他设备 ping 成功不能证明本端 TCP 端口可达 |
 | 重启后状态错误 | daemon process/revision、网络 generation、peer session、房间授权 | 旧快照不能当作实时状态 |
+| 本机健康检查通过但公网面板或 Relay 连不上 | 域名解析是否指向代理/CDN、代理支持的端口、云安全组、TLS 信任链 | 本机 `127.0.0.1` 健康检查不能证明公网入口可达 |
+
+### 公网入口与 CDN/代理端口
+
+如果 `dig +short ptype.top` 返回的是 Cloudflare 等代理地址（常见为 `104.x`、`172.67.x`），而不是你的服务器公网 IP，那么客户端连接的是代理，不是 P2WLAN 主机。Cloudflare 默认只代理 80/443 和有限的 HTTPS 端口（如 8443、2053、2083、2087、2096），**不会转发 6667、6669、18081 这类自定义端口**。这会造成“本机健康检查通过，但浏览器和 Relay 都连不上”。
+
+处理方式：
+
+- 面板：把 Cloudflare DNS 记录改为 **DNS only（灰云）**，直接解析到服务器 IP，并放行 TCP 6667；或者把 HTTPS 端口改成 Cloudflare 支持的端口并配置源站证书模式。
+- Relay：必须使用 **DNS only** 的主机名（或 Cloudflare Spectrum 等显式 TCP 代理），放行对应 TCP 端口；启用 UDP Relay 时同时放行 UDP。
+- 修改 DNS 后用 `dig +short <域名>` 确认返回服务器公网 IP，再从外部验证：
+
+      curl -vk --max-time 10 https://ptype.top:6667/health
+      nc -vz ptype.top 6669
+
+- 自签名证书需要客户端信任 `config/relay-ca.crt`；浏览器访问面板会提示证书不受信任，这是证书信任问题，不是端口不通。
 
 建议命令：
 

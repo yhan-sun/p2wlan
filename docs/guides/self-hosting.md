@@ -97,6 +97,8 @@ Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，�
 
 ### 复用现有 nginx/反向代理
 
+> 域名解析到 Cloudflare 等 CDN 时，代理默认只接受 80/443 和有限的 HTTPS 端口，不会转发 6667、6669、18081 等自定义端口。面板可改用代理支持的 HTTPS 端口，Relay 的 TCP/UDP 端口必须使用 **DNS only** 的主机名；详见[排障指南](troubleshooting.md#公网入口与-cdn代理端口)。
+
 如果主机已有 nginx、Caddy 或云负载均衡终止 HTTPS，Docker 部署可以选择外部入口，不再创建内置 edge，也不占用 80/443：
 
     sudo bash scripts/install-server-docker.sh --source "$PWD" --interactive --edge-mode external
