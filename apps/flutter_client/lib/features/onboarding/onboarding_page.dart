@@ -30,6 +30,7 @@ class OnboardingPage extends StatefulWidget {
     required this.statusStore,
     this.capabilities,
     this.onCompleted,
+    this.onSignOut,
     this.permissionCheck,
   });
 
@@ -37,6 +38,7 @@ class OnboardingPage extends StatefulWidget {
   final StatusStore statusStore;
   final PlatformCapabilities? capabilities;
   final VoidCallback? onCompleted;
+  final VoidCallback? onSignOut;
 
   /// Test seam: replaces the live permission preflight. When null the real
   /// preflight runs.
@@ -265,6 +267,21 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                 }
                               },
                             ),
+                            if (widget.onSignOut != null) ...[
+                              const SizedBox(height: AppTokens.space12),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  key: const Key('onboarding-sign-out'),
+                                  onPressed: _busy ? null : widget.onSignOut,
+                                  icon: const Icon(
+                                    Icons.logout_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(strings.signOut),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -318,13 +335,12 @@ class _OnboardingStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = step;
     final strings = AppStringsScope.of(context);
+    final colors = P2WlanColors.of(context);
     return Row(
       children: [
         for (var i = 0; i < visible.length; i++) ...[
           if (i > 0)
-            Expanded(
-              child: Container(height: 2, color: AppTokens.colorBorderSubtle),
-            ),
+            Expanded(child: Container(height: 2, color: colors.border)),
           Flexible(
             fit: FlexFit.loose,
             child: _StepDot(
@@ -502,9 +518,9 @@ class _PermissionSummary extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(AppTokens.space12),
       decoration: BoxDecoration(
-        color: AppTokens.colorSurfaceSubtle,
+        color: c.surfaceMuted,
         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        border: Border.all(color: AppTokens.colorBorderSubtle),
+        border: Border.all(color: c.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

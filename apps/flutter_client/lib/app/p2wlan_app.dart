@@ -360,6 +360,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                           onCompleted: () {
                             if (mounted) setState(() {});
                           },
+                          onSignOut: _logout,
                         )
                       : P2WlanShell(
                           roomInvitation: _shellRoomLink,

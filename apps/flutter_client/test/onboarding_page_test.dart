@@ -3,8 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
+import 'package:p2wlan_flutter_client/app/app_theme.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -482,4 +483,40 @@ void main() {
       status.dispose();
     },
   );
+
+  testWidgets('OnboardingPage supports dark theme and triggers onSignOut', (
+    tester,
+  ) async {
+    final settings = await _makeSettings(tester, false);
+    final status = _makeStatus(settings);
+    var signedOut = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        themeMode: ThemeMode.dark,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        home: AppStringsScope(
+          strings: AppStrings.fromCode('zh-Hans'),
+          child: OnboardingPage(
+            settingsStore: settings,
+            statusStore: status,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onSignOut: () => signedOut++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final signOutButton = find.byKey(const Key('onboarding-sign-out'));
+    expect(signOutButton, findsOneWidget);
+    await tester.ensureVisible(signOutButton);
+    await tester.tap(signOutButton);
+    await tester.pump();
+    expect(signedOut, 1);
+    expect(tester.takeException(), isNull);
+
+    status.dispose();
+  });
 }

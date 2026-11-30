@@ -16,6 +16,8 @@ import '../../core/rooms/room_connectivity.dart';
 import '../../core/rooms/parallel_rooms.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
+import '../../app/app_tokens.dart';
+import '../../app/p2wlan_colors.dart';
 
 class RoomsPage extends StatefulWidget {
   const RoomsPage({
@@ -53,6 +55,7 @@ class _RoomsPageState extends State<RoomsPage> {
   final Map<String, RoomRoster> _rosters = {};
   final _localIdentities = <String, Map<String, String>>{};
   final _autoConnect = <String, bool>{};
+  final _lastRecoveredAt = <String, DateTime>{};
   List<Map<String, dynamic>> _invites = [];
   String? _selectedId;
   String? _error;
@@ -235,8 +238,20 @@ class _RoomsPageState extends State<RoomsPage> {
       final rooms = await _api.list();
       if (!_sameSession) return;
       if (_parallel.supported) {
+        final now = DateTime.now();
         for (final room in rooms) {
-          unawaited(_parallel.recover(room));
+          final existingSession = _parallel.session(room.id);
+          final lastRecovered = _lastRecoveredAt[room.id];
+          final recoverDue =
+              !silent ||
+              (existingSession == null &&
+                  (lastRecovered == null ||
+                      now.difference(lastRecovered) >=
+                          const Duration(seconds: 5)));
+          if (recoverDue) {
+            _lastRecoveredAt[room.id] = now;
+            unawaited(_parallel.recover(room));
+          }
         }
       }
       final id = rooms.any((room) => room.id == selected) ? selected : null;
@@ -873,6 +888,8 @@ class _RoomsPageState extends State<RoomsPage> {
   }
 
   Widget _roomCard(FriendRoom room) {
+    final strings = AppStringsScope.of(context);
+    final colors = P2WlanColors.of(context);
     final roster = _rosters[room.id];
     final onlineIds = roster?.devices
         .where((d) => d['online'] == true)
@@ -890,7 +907,11 @@ class _RoomsPageState extends State<RoomsPage> {
         }
       }
     }
-    if (room.isOwner) owner = owner.isEmpty ? '我' : '$owner（我）';
+    if (room.isOwner) {
+      owner = owner.isEmpty
+          ? (strings.isZh ? '我' : 'Me')
+          : (strings.isZh ? '$owner（我）' : '$owner (You)');
+    }
     final session = _parallel.session(room.id);
     return Material(
       color: Colors.transparent,
@@ -900,21 +921,19 @@ class _RoomsPageState extends State<RoomsPage> {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: Theme.of(context).brightness == Brightness.dark
-                ? const Color(0xff315448)
-                : const Color(0xffdcebe2),
+            color: session != null || _roomSnapshot(room) != null
+                ? colors.successBorder
+                : colors.border,
           ),
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            stops: const [0, 0.48, 1],
-            colors: Theme.of(context).brightness == Brightness.dark
-                ? const [
-                    Color(0xff202926),
-                    Color(0xff22362b),
-                    Color(0xff28513a),
-                  ]
-                : const [Colors.white, Color(0xfff5fbf7), Color(0xffccefd8)],
+            stops: const [0, 0.55, 1],
+            colors: [
+              colors.surface,
+              colors.surfaceMuted,
+              colors.successSurface,
+            ],
           ),
         ),
         child: InkWell(
@@ -943,7 +962,7 @@ class _RoomsPageState extends State<RoomsPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '房主 · ${owner.isEmpty ? '未设置用户名' : owner}',
+                  strings.roomsOwnerPrefix(owner),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall,
@@ -954,12 +973,15 @@ class _RoomsPageState extends State<RoomsPage> {
                   runSpacing: 12,
                   children: [
                     _deviceMetric(
-                      '在线 / 总人数',
+                      strings.roomsOnlineTotalLabel,
                       '${online ?? '—'} / ${total ?? '—'}',
                     ),
                     Tooltip(
-                      message: '本机到房主在线设备的实测延迟；多台设备取最低值。',
-                      child: _deviceMetric('房主延迟', _ownerLatency(room, roster)),
+                      message: strings.roomsOwnerLatencyTooltip,
+                      child: _deviceMetric(
+                        strings.roomsOwnerLatencyLabel,
+                        _ownerLatency(room, roster),
+                      ),
                     ),
                   ],
                 ),
@@ -968,15 +990,17 @@ class _RoomsPageState extends State<RoomsPage> {
                   children: [
                     Expanded(
                       child: Text(
-                        '房间号 ${room.code}',
+                        strings.roomsCodeLabel(room.code),
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ),
-                    if (room.locked)
-                      const Tooltip(
-                        message: '已锁定新成员加入',
-                        child: Icon(Icons.lock_outline, size: 16),
+                    if (room.locked) ...[
+                      Tooltip(
+                        message: strings.roomsLockedTooltip,
+                        child: const Icon(Icons.lock_outline, size: 16),
                       ),
+                      const SizedBox(width: AppTokens.space6),
+                    ],
                     Text(
                       _connectionLabel(session, _roomSnapshot(room)),
                       style: Theme.of(context).textTheme.labelMedium,
@@ -987,7 +1011,7 @@ class _RoomsPageState extends State<RoomsPage> {
                   const SizedBox(height: 8),
                   Text(
                     snapshot.peerSnapshotStale
-                        ? '链路信息待更新'
+                        ? strings.roomsLinkInfoStale
                         : RoomConnectivitySummary.fromSnapshot(snapshot)
                               .details,
                     style: Theme.of(context).textTheme.bodySmall,
@@ -999,7 +1023,8 @@ class _RoomsPageState extends State<RoomsPage> {
                     message,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.dangerText),
                   ),
                 ],
               ],
@@ -1510,6 +1535,8 @@ class _RoomsPageState extends State<RoomsPage> {
   );
 
   Widget _roomDetails(RoomRoster roster) {
+    final strings = AppStringsScope.of(context);
+    final colors = P2WlanColors.of(context);
     final room = roster.room;
     final connection = _parallel.session(room.id);
     final primaryConnected = connection == null && _roomSnapshot(room) != null;
@@ -1551,24 +1578,29 @@ class _RoomsPageState extends State<RoomsPage> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                SelectableText('房间号 ${room.code}  ·  ${room.cidr}'),
+                SelectableText(
+                  '${strings.roomsCodeLabel(room.code)}  ·  ${room.cidr}',
+                ),
                 if (_roomSnapshot(room) case final snapshot?) ...[
                   const SizedBox(height: 8),
-                  Text('本机 IP：${snapshot.virtualIp}'),
+                  Text(
+                    strings.isZh
+                        ? '本机 IP：${snapshot.virtualIp}'
+                        : 'Local IP: ${snapshot.virtualIp}',
+                  ),
                   if (!snapshot.peerSnapshotStale)
                     Text(
                       RoomConnectivitySummary.fromSnapshot(snapshot).details,
                     ),
                 ],
-                if (connection?.message case final message?) ...[
-                  const SizedBox(height: 8),
-                  Semantics(liveRegion: true, child: Text(message)),
-                ],
                 const SizedBox(height: 8),
                 Text(
                   _parallel.supported
-                      ? '本机已连接 ${_parallel.activeConnections}/${_parallel.maxConnections} 个房间；各房间独立运行。'
-                      : '此平台使用单活动网络，连接本房间将断开当前网络。',
+                      ? strings.roomsActiveSummary(
+                          _parallel.activeConnections,
+                          _parallel.maxConnections,
+                        )
+                      : strings.roomsSingleActiveWarning,
                 ),
                 const SizedBox(height: 16),
                 Wrap(
@@ -1589,10 +1621,10 @@ class _RoomsPageState extends State<RoomsPage> {
                         ),
                         label: Text(
                           connection != null || primaryConnected
-                              ? '断开本机'
+                              ? strings.roomsDisconnect
                               : active
-                              ? '重新连接本机'
-                              : '连接本机',
+                              ? strings.roomsReconnect
+                              : strings.roomsConnect,
                         ),
                       ),
                     OutlinedButton.icon(
@@ -1602,16 +1634,16 @@ class _RoomsPageState extends State<RoomsPage> {
                               await Clipboard.setData(
                                 ClipboardData(text: room.code),
                               );
-                              if (mounted) _notify('房间号已复制');
+                              if (mounted) _notify(strings.roomsCodeCopied);
                             },
                       icon: const Icon(Icons.copy_rounded),
-                      label: const Text('复制房间号'),
+                      label: Text(strings.roomsCopyCode),
                     ),
                     if (!room.isOwner)
                       TextButton.icon(
                         onPressed: _busy ? null : () => _leave(room),
                         icon: const Icon(Icons.exit_to_app_rounded),
-                        label: const Text('退出房间'),
+                        label: Text(strings.roomsLeave),
                       ),
                     if (room.isOwner)
                       OutlinedButton.icon(
@@ -1619,7 +1651,7 @@ class _RoomsPageState extends State<RoomsPage> {
                             ? null
                             : () => _issueInvite(room),
                         icon: const Icon(Icons.link_rounded),
-                        label: const Text('生成邀请'),
+                        label: Text(strings.roomsGenerateInvite),
                       ),
                   ],
                 ),
@@ -1627,29 +1659,60 @@ class _RoomsPageState extends State<RoomsPage> {
                   const SizedBox(height: 12),
                   Text(
                     active
-                        ? (_parallel.supported ? '重新连接以启用多房间互联。' : '当前房间网络')
-                        : '已加入，连接后即可访问房间内的设备。',
+                        ? (_parallel.supported
+                              ? strings.roomsHintReconnectParallel
+                              : strings.roomsHintCurrentNetwork)
+                        : strings.roomsHintJoinedConnect,
                   ),
                 ],
-                if (connection?.message != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      connection!.message!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                if (connection?.message case final message?) ...[
+                  const SizedBox(height: 12),
+                  Semantics(
+                    liveRegion: true,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.space12,
+                        vertical: AppTokens.space10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.dangerSurface,
+                        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                        border: Border.all(color: colors.dangerBorder),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.info_outline_rounded,
+                            size: 16,
+                            color: colors.dangerText,
+                          ),
+                          const SizedBox(width: AppTokens.space8),
+                          Expanded(
+                            child: Text(
+                              message,
+                              style: TextStyle(color: colors.dangerText),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                if (!_canConnect) const Text('此平台仅支持房间管理，不能创建本地虚拟网卡。'),
+                ],
+                if (!_canConnect) ...[
+                  const SizedBox(height: 8),
+                  Text(strings.roomsPlatformCannotConnect),
+                ],
               ],
             ),
           ),
         ),
         if (_parallel.supported && _canConnect)
           SwitchListTile.adaptive(
-            title: const Text('启动时自动连接此房间'),
-            subtitle: const Text('仅对本机生效；手动或远程断开后，需重新手动连接'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(strings.roomsAutoConnect),
+            subtitle: Text(strings.roomsAutoConnectSubtitle),
             value: _autoConnect[room.id] ?? false,
             onChanged: _busy
                 ? null
@@ -1704,16 +1767,15 @@ class _RoomsPageState extends State<RoomsPage> {
         ),
         if (room.isOwner)
           ExpansionTile(
-            title: const Text('房间设置'),
+            title: Text(strings.roomsSettingsTitle),
             children: [
               ...[
                 const Divider(height: 28),
                 if (room.deviceControls)
                   SwitchListTile.adaptive(
-                    title: const Text('新设备需要房主审批'),
-                    subtitle: const Text(
-                      '已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。',
-                    ),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.roomsApprovalTitle),
+                    subtitle: Text(strings.roomsApprovalSubtitle),
                     value: roster.deviceApprovalRequired,
                     onChanged: _busy
                         ? null
@@ -1727,8 +1789,8 @@ class _RoomsPageState extends State<RoomsPage> {
                   ),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('锁定新成员加入'),
-                  subtitle: const Text('锁定后密码和邀请都无法添加新成员'),
+                  title: Text(strings.roomsLockJoiningTitle),
+                  subtitle: Text(strings.roomsLockJoiningSubtitle),
                   value: room.locked,
                   onChanged: _busy
                       ? null
@@ -1745,16 +1807,16 @@ class _RoomsPageState extends State<RoomsPage> {
                   children: [
                     TextButton(
                       onPressed: _busy ? null : () => _edit(room, false),
-                      child: const Text('重命名'),
+                      child: Text(strings.roomsRename),
                     ),
                     TextButton(
                       onPressed: _busy ? null : () => _edit(room, true),
-                      child: const Text('更改密码'),
+                      child: Text(strings.roomsChangePassword),
                     ),
                     TextButton.icon(
                       onPressed: _busy ? null : () => _leave(room),
                       icon: const Icon(Icons.delete_outline),
-                      label: const Text('解散房间'),
+                      label: Text(strings.roomsDisband),
                     ),
                   ],
                 ),
@@ -1840,31 +1902,38 @@ class _RoomsPageState extends State<RoomsPage> {
 
   Widget _overviewHeader() => LayoutBuilder(
     builder: (context, constraints) {
+      final strings = AppStringsScope.of(context);
+      final ownsRoom = _rooms.any((room) => room.isOwner);
+      final createButton = FilledButton.icon(
+        onPressed: _busy || ownsRoom ? null : _create,
+        icon: const Icon(Icons.add_rounded),
+        label: Text(strings.roomsCreate),
+      );
       final actions = Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          FilledButton.icon(
-            onPressed: _busy || _rooms.any((room) => room.isOwner)
-                ? null
-                : _create,
-            icon: const Icon(Icons.add_rounded),
-            label: const Text('创建房间'),
-          ),
+          if (ownsRoom)
+            Tooltip(message: strings.roomsLimitReachedHint, child: createButton)
+          else
+            createButton,
           OutlinedButton.icon(
             onPressed: _busy ? null : _join,
             icon: const Icon(Icons.meeting_room_outlined),
-            label: const Text('加入房间'),
+            label: Text(strings.roomsJoin),
           ),
           OutlinedButton.icon(
             onPressed: _busy ? null : () => _joinWithLink(),
             icon: const Icon(Icons.link_rounded),
-            label: const Text('粘贴邀请'),
+            label: Text(strings.roomsPasteInvite),
           ),
         ],
       );
       if (!widget.showHeader) return actions;
-      final title = Text('互联', style: Theme.of(context).textTheme.titleLarge);
+      final title = Text(
+        strings.roomsTitle,
+        style: Theme.of(context).textTheme.titleLarge,
+      );
       if (constraints.maxWidth >= 520) {
         return Row(children: [title, const Spacer(), actions]);
       }
@@ -1876,115 +1945,119 @@ class _RoomsPageState extends State<RoomsPage> {
   );
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.settingsStore,
-    builder: (context, _) => Scaffold(
-      appBar: widget.embedded
-          ? null
-          : AppBar(
-              title: const Text('互联'),
-              actions: [
-                IconButton(
-                  tooltip: '刷新房间',
-                  onPressed: _busy ? null : () => _refresh(),
-                  icon: const Icon(Icons.refresh_rounded),
-                ),
-              ],
-            ),
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _refresh,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1800),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_selectedId == null) _overviewHeader(),
-                      if (_rooms.isEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _parallel.supported
-                              ? '和好友加入同一房间，连接后即可互访。可同时连接多个房间。'
-                              : '和好友加入同一房间。此平台目前仍为单活动网络。',
-                        ),
-                      ],
-                      const SizedBox(height: 12),
-                      if (_selectedId != null)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: _busy
-                                ? null
-                                : () {
-                                    setState(() {
-                                      _selectedId = null;
-                                      _roster = null;
-                                    });
-                                    _generation++;
-                                    widget.onRoomSelected?.call(null);
-                                  },
-                            icon: const Icon(Icons.arrow_back_rounded),
-                            label: const Text('返回房间'),
+  Widget build(BuildContext context) {
+    final strings = AppStringsScope.of(context);
+    return AnimatedBuilder(
+      animation: widget.settingsStore,
+      builder: (context, _) => Scaffold(
+        appBar: widget.embedded
+            ? null
+            : AppBar(
+                title: Text(strings.roomsTitle),
+                actions: [
+                  IconButton(
+                    tooltip: strings.roomsRefreshTooltip,
+                    onPressed: _busy ? null : () => _refresh(),
+                    icon: const Icon(Icons.refresh_rounded),
+                  ),
+                ],
+              ),
+        body: SafeArea(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1800),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_selectedId == null) _overviewHeader(),
+                        if (_rooms.isEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _parallel.supported
+                                ? strings.roomsEmptyParallelHint
+                                : strings.roomsEmptySingleHint,
                           ),
-                        ),
-                      if (_busy || _loading)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: LinearProgressIndicator(),
-                        ),
-                      if (_operationError != null || _error != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          child: Semantics(
-                            liveRegion: true,
-                            child: Card(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .errorContainer,
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(Icons.error_outline),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Text(_operationError ?? _error!),
-                                    ),
-                                    IconButton(
-                                      tooltip: '关闭提示',
-                                      onPressed: () => setState(() {
-                                        _operationError = null;
-                                        _error = null;
-                                      }),
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ],
+                        ],
+                        const SizedBox(height: 12),
+                        if (_selectedId != null)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        _selectedId = null;
+                                        _roster = null;
+                                      });
+                                      _generation++;
+                                      widget.onRoomSelected?.call(null);
+                                    },
+                              icon: const Icon(Icons.arrow_back_rounded),
+                              label: Text(strings.roomsBackToList),
+                            ),
+                          ),
+                        if (_busy || _loading)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 16),
+                            child: LinearProgressIndicator(),
+                          ),
+                        if (_operationError != null || _error != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Card(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .errorContainer,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(Icons.error_outline),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Text(_operationError ?? _error!),
+                                      ),
+                                      IconButton(
+                                        tooltip: strings.roomsDismissNotice,
+                                        onPressed: () => setState(() {
+                                          _operationError = null;
+                                          _error = null;
+                                        }),
+                                        icon: const Icon(Icons.close),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      const SizedBox(height: 4),
-                      if (_selectedId == null) ...[
-                        _roomList(),
-                        const SizedBox(height: 16),
+                        const SizedBox(height: 4),
+                        if (_selectedId == null) ...[
+                          _roomList(),
+                          const SizedBox(height: 16),
+                        ],
+                        if (_roster != null) _roomDetails(_roster!),
                       ],
-                      if (_roster != null) _roomDetails(_roster!),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _RoomField {
