@@ -461,6 +461,46 @@ async fn retiring_old_relay_transport_does_not_clear_replacement_confirmation() 
 }
 
 #[tokio::test]
+async fn seamless_relay_replacement_preserves_health_and_updates_ready_transport() {
+    let manager = PeerManager::new(test_config());
+    let endpoint: SocketAddr = "198.51.100.54:51831".parse().unwrap();
+    let relay_endpoint = "tls://relay.test:443";
+
+    manager.add_peer(&test_peer("peer1", endpoint)).await;
+    let generation = manager.current_network_generation().await;
+    manager
+        .mark_relay_transport_ready_with_transport("peer1", relay_endpoint, generation, Some(401))
+        .await;
+    assert!(
+        manager
+            .confirm_relay_peer_with_transport("peer1", relay_endpoint, generation, Some(401))
+            .await
+    );
+    let before = manager.get_connection("peer1").await.unwrap();
+    assert_eq!(before.relay_health.consecutive_failures, 0);
+
+    manager
+        .replace_relay_transport_for_connection(relay_endpoint, 401, relay_endpoint, 402)
+        .await;
+
+    let replaced = manager.get_connection("peer1").await.unwrap();
+    assert_eq!(replaced.relay_ready_connection_id, Some(402));
+    assert_eq!(replaced.relay_confirmed_connection_id, None);
+    assert_eq!(replaced.relay_health.consecutive_failures, 0);
+    assert!(replaced.relay_health.last_error_code.is_none());
+    assert!(
+        !manager
+            .confirm_relay_peer_with_transport("peer1", relay_endpoint, generation, Some(401))
+            .await
+    );
+    assert!(
+        manager
+            .confirm_relay_peer_with_transport("peer1", relay_endpoint, generation, Some(402))
+            .await
+    );
+}
+
+#[tokio::test]
 async fn direct_business_cannot_be_first_usable_before_relay_receive() {
     let manager = PeerManager::new(test_config());
     let endpoint: SocketAddr = "198.51.100.44:51831".parse().unwrap();

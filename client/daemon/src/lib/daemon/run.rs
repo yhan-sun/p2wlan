@@ -4,6 +4,8 @@ impl Daemon {
         info!("P2WLAN daemon v{} starting...", env!("CARGO_PKG_VERSION"));
         #[cfg(target_os = "android")]
         self.spawn_android_network_change_control_watcher().await;
+        #[cfg(not(target_os = "android"))]
+        self.spawn_desktop_network_route_control_watcher().await;
         let build = crate::build_info::current();
         info!(
             event = "daemon_build_identity",
@@ -276,6 +278,7 @@ impl Daemon {
                 relay_transport: self.relay_transport.clone(),
                 relay_selection: self.relay_selection.clone(),
                 relay_available_tx: self.relay_available_tx.clone(),
+                relay_probe_kick_tx: Some(self.path_setup_kick_tx.clone()),
                 timeline: self.timeline.clone(),
                 inbound_tx: network_inbound_tx.clone(),
                 control: self.control.clone(),

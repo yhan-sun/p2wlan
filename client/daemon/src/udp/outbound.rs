@@ -2101,16 +2101,18 @@ impl UdpTransport {
             return;
         }
 
-        let mut ticker = interval(keepalive_interval);
+        let mut next_wait = Duration::ZERO;
         loop {
-            ticker.tick().await;
-
-            self.run_keepalive_round(DIRECT_KEEPALIVE_ACK_TIMEOUT).await;
+            keepalive_recovery::sleep_until_next_round(next_wait, keepalive_interval).await;
+            let any_timeout = self.run_keepalive_round(DIRECT_KEEPALIVE_ACK_TIMEOUT).await;
+            next_wait =
+                keepalive_recovery::next_keepalive_delay(any_timeout, keepalive_interval);
         }
     }
 
-    async fn run_keepalive_round(&self, ack_timeout: Duration) {
+    async fn run_keepalive_round(&self, ack_timeout: Duration) -> bool {
         let mut sent = Vec::new();
+        let mut any_timeout = false;
 
         for (peer_id, endpoint) in self.peers.direct_endpoints().await {
             let socket_index = self.socket_index_for_peer(Some(&peer_id)).await;
@@ -2163,7 +2165,7 @@ impl UdpTransport {
         }
 
         if sent.is_empty() {
-            return;
+            return false;
         }
 
         sleep(ack_timeout).await;
@@ -2202,9 +2204,11 @@ impl UdpTransport {
                 )
                 .await
             {
+                any_timeout = true;
                 debug!("Direct UDP keepalive ACK timed out for peer {peer_id} at {endpoint}");
             }
         }
+        any_timeout
     }
 }
 

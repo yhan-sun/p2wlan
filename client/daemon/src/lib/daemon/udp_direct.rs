@@ -904,17 +904,27 @@ async fn wait_for_network_route_change(
     baseline: Vec<String>,
     excluded_interfaces: Vec<String>,
 ) -> Vec<String> {
-    wait_for_network_route_change_with_sampler(baseline, move || {
+    let mut watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
+        Duration::from_secs(2),
+        Duration::from_secs(15),
+    );
+    let mut confirmation = RouteChangeConfirmation::new(baseline);
+    loop {
+        watcher
+            .wait_for_trigger(confirmation.pending_change.is_some())
+            .await;
         let excluded = excluded_interfaces.clone();
-        async move {
+        let current =
             tokio::task::spawn_blocking(move || crate::netenv::network_route_signature(&excluded))
                 .await
-                .unwrap_or_default()
+                .unwrap_or_default();
+        if let Some(changed) = confirmation.observe(current) {
+            return changed;
         }
-    })
-    .await
+    }
 }
 
+#[cfg(test)]
 async fn wait_for_network_route_change_with_sampler<F, Fut>(
     baseline: Vec<String>,
     mut sample: F,
