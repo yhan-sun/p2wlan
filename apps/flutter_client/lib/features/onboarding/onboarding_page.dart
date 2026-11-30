@@ -31,6 +31,7 @@ class OnboardingPage extends StatefulWidget {
     required this.statusStore,
     this.capabilities,
     this.onCompleted,
+    this.onSignOut,
     this.permissionCheck,
     this.onOpenConnectionSettings,
     this.onReauthenticate,
@@ -40,6 +41,7 @@ class OnboardingPage extends StatefulWidget {
   final StatusStore statusStore;
   final PlatformCapabilities? capabilities;
   final VoidCallback? onCompleted;
+  final VoidCallback? onSignOut;
   final VoidCallback? onOpenConnectionSettings;
   final VoidCallback? onReauthenticate;
 
@@ -469,6 +471,21 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                 ],
                               ),
                             ),
+                            if (widget.onSignOut != null) ...[
+                              const SizedBox(height: AppTokens.space12),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  key: const Key('onboarding-sign-out'),
+                                  onPressed: _busy ? null : widget.onSignOut,
+                                  icon: const Icon(
+                                    Icons.logout_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(strings.signOut),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

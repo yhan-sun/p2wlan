@@ -82,6 +82,7 @@ class RoomsPageState extends State<RoomsPage> {
   String? _invitesError;
   final _localIdentities = <String, Map<String, String>>{};
   final _autoConnect = <String, bool>{};
+  final _lastRecoveredAt = <String, DateTime>{};
   List<Map<String, dynamic>> _invites = [];
   String? _invitesRoomId;
   String? _selectedId;
@@ -334,8 +335,20 @@ class RoomsPageState extends State<RoomsPage> {
       final rooms = await _api.list();
       if (!refreshIsCurrent()) return;
       if (_parallel.supported) {
+        final now = DateTime.now();
         for (final room in rooms) {
-          unawaited(_parallel.recover(room));
+          final existingSession = _parallel.session(room.id);
+          final lastRecovered = _lastRecoveredAt[room.id];
+          final recoverDue =
+              !silent ||
+              (existingSession == null &&
+                  (lastRecovered == null ||
+                      now.difference(lastRecovered) >=
+                          const Duration(seconds: 5)));
+          if (recoverDue) {
+            _lastRecoveredAt[room.id] = now;
+            unawaited(_parallel.recover(room));
+          }
         }
       }
       final id = rooms.any((room) => room.id == selected) ? selected : null;
@@ -393,6 +406,7 @@ class RoomsPageState extends State<RoomsPage> {
         _rosters.removeWhere((roomId, _) => removed(roomId));
         _rosterErrors.removeWhere((roomId, _) => removed(roomId));
         _rosterUpdatedAt.removeWhere((roomId, _) => removed(roomId));
+        _lastRecoveredAt.removeWhere((roomId, _) => removed(roomId));
         _rosters.addAll(summaries);
         for (final roomId in summaries.keys) {
           _rosterErrors.remove(roomId);
