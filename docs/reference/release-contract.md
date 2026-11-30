@@ -30,7 +30,7 @@ Android 生产签名只在受保护的 release-signing 环境和版本 tag 中�
 
 客户端远程安装器在未指定版本时，从 GitHub Releases 解析最新的客户端标签（`vX.Y.Z` 形态；`server-v*` 和服务端发布不参与解析），打印解析出的标签，并用该标签下载包和 checksum；`--version vX.Y.Z` 可固定版本。服务端实际部署也必须绑定一个固定 `server-vX.Y.Z`、相邻发布元数据或明确的镜像摘要；`latest` 或可变 `main` 不是可复现的服务端程序或镜像输入。
 
-`bootstrap-server.sh` 的公开 `main` URL 是可更新的方式选择、环境准备与发布发现入口。交互时先选择原生 systemd 或 Docker，再只准备对应依赖并发现正式 `server-vX.Y.Z`：原生方式要求当前主机架构的服务端归档和 checksum，Docker 默认要求源码部署包和 checksum；显式 `--docker-mode image` 才要求四个可选镜像资产。Docker 的 `--docker-mode build` 是默认行为，不增加交互菜单。一经选择，本次下载与验证全部使用该准确 tag 的包、checksum 和包内身份，不从 `main` 补取 manager、Compose 或服务端源码。无人值守必须显式提供 `--version`，并应以 `--method native|docker` 明确部署方式。
+`bootstrap-server.sh` 的公开 `main` URL 是可更新的方式选择、环境准备与发布发现入口。交互时先选择原生 systemd 或 Docker，再只准备对应依赖并发现正式 `server-vX.Y.Z`：原生方式要求当前主机架构的服务端归档和 checksum，Docker 默认要求源码部署包和 checksum；显式 `--docker-mode image` 才要求四个可选镜像资产。Docker 的 `--docker-mode build` 是默认行为，不增加交互菜单。脚本按发布时间自动选择符合所选方式与主机架构的最新完整正式版本，不显示版本菜单；`--version server-vX.Y.Z` 可固定或回退版本。一经选定，本次下载与验证全部使用该准确 tag 的包、checksum 和包内身份，不从 `main` 补取 manager、Compose 或服务端源码。无人值守默认安装最新完整发布，并应以 `--method native|docker` 明确部署方式；需要复现时显式提供 `--version`。
 
 Docker 部署目录 `.env` 保存解析后的版本、提交、安装模式和实际运行镜像；源码模式还记录持久源码目录与构建镜像名，源码保存在 `sources/<source_sha>/`。原生安装的 `current/BUILD-METADATA.txt` 保存版本、源码提交与架构。重新执行引导入口本身不代表重新部署了同一版本，需要复现时必须使用对应的固定身份。依赖源和构建基础镜像属于构建链，源码身份一致不等于二进制逐字节可复现。
 

@@ -392,7 +392,8 @@ class PublishedServerSmoke:
         self.evidence['checks']['confirmation_precedes_runtime_or_persistent_paths'] = True
 
     def wizard(self, source):
-        steps = [('安装方式', '1' if self.args.method == 'native' else '2'), ('请选择版本编号', '1')]
+        steps = [('安装方式', '1' if self.args.method == 'native' else '2'),
+                 ('已选择最新正式版本：', '')]
         steps += ([('程序目录', ''), ('配置目录', ''), ('数据目录', '')] if self.args.method == 'native'
                   else [('部署目录', '')])
         steps += [('部署模式', '2'), ('Relay主机', ''), ('Relay端口', ''),
@@ -460,12 +461,17 @@ class PublishedServerSmoke:
                             found = text.find(needle, cursor)
                             if found < 0:
                                 break
-                            if needle == '请选择版本编号':
-                                version = re.search(r'(?m)^\s*1\)\s+(server-v[A-Za-z0-9._-]+)\s+发布于', text)
-                                require(version is not None, 'public_default_release_not_displayed')
+                            if needle == '已选择最新正式版本：':
+                                version = re.search(r'已选择最新正式版本：(server-v[A-Za-z0-9._-]+)', text[found:])
+                                if version is None:
+                                    break
                                 self.evidence['observed_default_version'] = version[1]
                                 require(version[1] == self.args.version, 'public_default_release_is_not_the_expected_tag')
                                 self.evidence['checks']['default_release_matches_requested'] = True
+                                cursor = found + len(needle)
+                                steps.pop(0)
+                                prompt_deadline = time.monotonic() + 90
+                                continue
                             if needle == '确认部署':
                                 self.before_confirmation()
                             if self.wizard_password is not None and reply == self.wizard_password:

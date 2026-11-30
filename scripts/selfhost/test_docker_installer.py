@@ -108,9 +108,10 @@ elif args[:1] == ['run']:
     metrics_port = int(args[args.index('--metrics-port') + 1]) if '--metrics-port' in args else 18082
     endpoint = args[args.index('--relay-endpoint') + 1]
     relay_port = urllib.parse.urlparse(endpoint).port or 18081
+    catalog = json.dumps([{'region': 'selfhost', 'audience': 'selfhost-relay-1', 'endpoint': endpoint}], separators=(',', ':'))
     values = {
-        'control.env': f'PORT={control_port}\nCONTROL_BIND=:{control_port}\nDB_PATH=/data/p2pnet.db\nLOG_UPLOAD_DIR=/data/log-uploads\nCONTROL_ADMIN_TOKEN=fixture-private-token\n',
-        'relay.env': f'RELAY_BIND=:{relay_port}\nRELAY_METRICS_BIND=127.0.0.1:{metrics_port}\nRELAY_TLS_CERT=/etc/p2wlan/tls.crt\n',
+        'control.env': f'PORT={control_port}\nCONTROL_BIND=:{control_port}\nDB_PATH=/data/p2pnet.db\nLOG_UPLOAD_DIR=/data/log-uploads\nJWT_SECRET=fixture-jwt\nCONTROL_ADMIN_TOKEN=fixture-private-token\nRELAY_CATALOG_JSON={catalog}\n',
+        'relay.env': f'RELAY_BIND=:{relay_port}\nRELAY_METRICS_BIND=127.0.0.1:{metrics_port}\nRELAY_TLS_CERT=/etc/p2wlan/tls.crt\nRELAY_REVOCATION_FEED_URL=http://control:{control_port}/api/v1/relay/revocations\n',
         'compose.env': f'P2WLAN_UID={uid}\nP2WLAN_GID={gid}\nCONTROL_PORT={control_port}\nRELAY_PORT={relay_port}\nMETRICS_PORT={metrics_port}\nRELAY_PUBLISH_HOST=127.0.0.1\n',
         'tls.crt': 'fixture-certificate', 'tls.key': 'fixture-private-key',
     }
@@ -394,7 +395,7 @@ else:
         self.env['FIXTURE_WEB_CONTAINER'] = str(owner)
         self.executable(self.bin / 'certbot', '#!/bin/sh\nexit 94\n')
         code, output = self.run_interactive([
-            ('部署模式', '1'), ('证书域名', ''), ('ACME 邮箱', ''), ('Control端口', ''),
+            ('部署模式', '1'), ('HTTPS入口', '1'), ('证书域名', ''), ('ACME 邮箱', ''), ('Control端口', ''),
             ('metrics端口', ''), ('Relay绑定IP', ''), ('确认部署', '1'), ('处理端口冲突', '1'),
             ('更换证书方式', '2'), ('网页 HTTP 端口', '38000'), ('网页 HTTPS 端口', '38443'),
             ('确认使用这些网页端口', '1'), *ACCOUNT_INPUT],
@@ -403,6 +404,206 @@ else:
         self.assertIn('P2WLAN_TLS_MODE=selfsigned', (self.target / '.env').read_text())
         self.assertTrue((self.target / 'config/relay-ca.crt').is_file())
         self.assertTrue(owner.exists())
+
+    def certificate_files(self):
+        certificate, key = self.path / 'certificate.pem', self.path / 'key.pem'
+        certificate.write_text('fixture-certificate')
+        key.write_text('fixture-private-key')
+        return certificate, key
+
+    def test_new_external_edge_deployment_does_not_start_or_generate_nginx(self):
+        certificate, key = self.certificate_files()
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-cert', str(certificate), '--tls-key', str(key),
+                                    '--edge-mode', 'external', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=external', settings)
+        self.assertNotIn('COMPOSE_PROFILES=', settings)
+        self.assertFalse((self.target / 'config/edge').exists())
+        self.assertIn('fixture-certificate', (self.target / 'config/tls.crt').read_text())
+        calls = self.calls()
+        self.assertFalse(any(call['args'][:1] == ['compose'] and '--profile' in call['args'] for call in calls))
+        self.assertFalse(any(call['args'][:1] == ['pull'] and 'nginx' in ' '.join(call['args']) for call in calls))
+        self.assertIn('复用现有 nginx', result.stdout)
+
+    def test_external_edge_rejects_automatic_http01_certificates_before_docker(self):
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'auto', '--tls-domain', 'relay.example.test',
+                                    '--tls-email', 'ops@example.test', '--edge-mode', 'external', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('复用现有 nginx/反向代理', result.stderr)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.calls(), [])
+
+    def test_external_edge_rejects_web_port_flags(self):
+        certificate, key = self.certificate_files()
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-cert', str(certificate), '--tls-key', str(key),
+                                    '--edge-mode', 'external', '--http-port', '8080', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('网页端口只适用于启用内置 edge', result.stderr)
+        self.assertFalse(self.target.exists())
+
+    def test_existing_deployment_can_reuse_an_external_nginx_without_losing_certificates(self):
+        self.existing_public_deployment()
+        config = self.target / 'config'
+        before_tls = (config / 'tls.crt').read_bytes()
+        before_key = (config / 'tls.key').read_bytes()
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'external', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=external', settings)
+        self.assertNotIn('COMPOSE_PROFILES=', settings)
+        self.assertEqual(before_tls, (config / 'tls.crt').read_bytes())
+        self.assertEqual(before_key, (config / 'tls.key').read_bytes())
+        self.assertTrue((config / 'edge/nginx.conf').is_file())
+        removal = next(call['args'] for call in self.calls() if call['args'][:1] == ['compose']
+                       and 'rm' in call['args'] and 'edge' in call['args'])
+        self.assertIn('--profile', removal)
+        self.assertIn('--stop', removal)
+        self.assertIn('--force', removal)
+
+    def test_switching_to_external_edge_removes_it_before_starting_services(self):
+        self.existing_public_deployment()
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'external')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls()
+        remove = next(index for index, call in enumerate(calls)
+                      if call['args'][:1] == ['compose'] and 'rm' in call['args'])
+        start = next(index for index, call in enumerate(calls)
+                     if call['args'][:1] == ['compose'] and 'up' in call['args'] and '--help' not in call['args'])
+        self.assertLess(remove, start)
+        self.assertNotIn('--profile', calls[start]['args'])
+        self.assertIn('P2WLAN_EDGE_MODE=external', (self.target / '.env').read_text())
+
+    def test_existing_external_edge_can_return_to_the_built_in_edge(self):
+        self.existing_public_deployment()
+        switcher = self.run_installer('--edge-mode', 'external', '--no-start')
+        self.assertEqual(switcher.returncode, 0, switcher.stderr)
+        result = self.run_installer('--edge-mode', 'builtin', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=builtin', settings)
+        self.assertIn('COMPOSE_PROFILES=edge', settings)
+        self.assertIn('P2WLAN_HTTPS_PORT=443', settings)
+        self.assertTrue((self.target / 'config/edge/nginx.conf').is_file())
+
+    def existing_public_deployment(self):
+        cert, key = self.path / 'cert.pem', self.path / 'key.pem'
+        cert.write_text('fixture-certificate')
+        key.write_text('fixture-private-key')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-cert', str(cert), '--tls-key', str(key), '--no-start')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return cert, key
+
+    def published_container(self, ports):
+        container = self.path / 'published-ports.json'
+        container.write_text(json.dumps({'name': 'existing-site', 'ports': ports}))
+        self.env['FIXTURE_WEB_CONTAINER'] = str(container)
+        self.log.unlink(missing_ok=True)
+        return container
+
+    def test_unattended_relay_port_conflict_fails_before_building_with_a_new_port_hint(self):
+        self.existing_public_deployment()
+        self.published_container({'18081/tcp': [{'HostPort': '18081', 'HostIp': '0.0.0.0'}]})
+        before = (self.target / '.env').read_bytes()
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('主机 TCP 18081 已被占用（Relay）', result.stderr)
+        self.assertIn('--relay-endpoint', result.stderr)
+        self.assertEqual((self.target / '.env').read_bytes(), before)
+        self.assertFalse(any(call['args'][:1] in (['pull'], ['run'])
+                             or call['args'][:1] == ['compose'] and 'build' in call['args']
+                             or 'up' in call['args'] and '--help' not in call['args'] for call in self.calls()))
+
+    def test_existing_relay_port_can_be_changed_without_rotating_credentials(self):
+        self.existing_public_deployment()
+        config = self.target / 'config'
+        before_control = (config / 'control.env').read_text()
+        before_relay = (config / 'relay.env').read_text()
+        before_tls = (config / 'tls.crt').read_bytes()
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('RELAY_PORT=38081', settings)
+        control = (config / 'control.env').read_text()
+        relay = (config / 'relay.env').read_text()
+        self.assertIn('tls://relay.example.test:38081', control)
+        self.assertIn('RELAY_BIND=:38081', relay)
+        self.assertIn('CONTROL_ADMIN_TOKEN=fixture-private-token', control)
+        self.assertEqual(before_tls, (config / 'tls.crt').read_bytes())
+        self.assertEqual(before_control.split('RELAY_CATALOG_JSON=')[0], control.split('RELAY_CATALOG_JSON=')[0])
+        self.assertEqual(before_relay.split('RELAY_BIND=')[0], relay.split('RELAY_BIND=')[0])
+        self.assertIn('proxy_pass http://control:18080;', (config / 'edge/nginx.conf').read_text())
+
+    def test_relay_port_change_recreates_services_and_reloads_rewritten_configuration(self):
+        self.existing_public_deployment()
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081',
+                                    '--http-port', '38000', '--https-port', '38443')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        starts = [call['args'] for call in self.calls()
+                  if call['args'][:1] == ['compose'] and 'up' in call['args'] and '--help' not in call['args']]
+        self.assertTrue(starts)
+        self.assertTrue(all('--force-recreate' in arguments for arguments in starts))
+        self.assertIn('tls://relay.example.test:38081', (self.target / 'config/control.env').read_text())
+        self.assertIn('RELAY_BIND=:38081', (self.target / 'config/relay.env').read_text())
+
+    def test_existing_control_port_change_updates_edge_and_revocation_feed(self):
+        self.existing_public_deployment()
+        config = self.target / 'config'
+        result = self.run_installer('--control-port', '38080', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('CONTROL_PORT=38080', settings)
+        control = (config / 'control.env').read_text()
+        relay = (config / 'relay.env').read_text()
+        self.assertIn('PORT=38080', control)
+        self.assertIn('CONTROL_BIND=:38080', control)
+        self.assertIn('RELAY_REVOCATION_FEED_URL=http://control:38080/api/v1/relay/revocations', relay)
+        self.assertIn('proxy_pass http://control:38080;', (config / 'edge/nginx.conf').read_text())
+        self.assertIn('CONTROL_ADMIN_TOKEN=fixture-private-token', control)
+
+    def test_existing_relay_host_change_is_rejected_without_touching_configuration(self):
+        self.existing_public_deployment()
+        config = self.target / 'config'
+        before = {path.name: path.read_bytes() for path in config.iterdir() if path.is_file()}
+        result = self.run_installer('--relay-endpoint', 'tls://other.example.test:18081', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('keep the Relay host', result.stderr)
+        after = {path.name: path.read_bytes() for path in config.iterdir() if path.is_file()}
+        self.assertEqual(before, after)
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_existing_summary_can_change_relay_and_control_ports(self):
+        self.existing_public_deployment()
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '4'), ('Control端口', '38080'), ('Relay端口', '38081'),
+            ('确认部署', '1')])
+        self.assertEqual(code, 0, output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('CONTROL_PORT=38080', settings)
+        self.assertIn('RELAY_PORT=38081', settings)
+        self.assertIn('tls://relay.example.test:38081', (self.target / 'config/control.env').read_text())
+        self.assertIn('RELAY_BIND=:38081', (self.target / 'config/relay.env').read_text())
+        self.assertIn('proxy_pass http://control:38080;', (self.target / 'config/edge/nginx.conf').read_text())
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_conflicting_existing_relay_port_prompts_for_a_new_port(self):
+        self.existing_public_deployment()
+        self.published_container({'18081/tcp': [{'HostPort': '18081', 'HostIp': '0.0.0.0'}]})
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '1'), ('新的 Relay 端口', '38081')])
+        self.assertEqual(code, 0, output)
+        self.assertIn('主机 TCP 18081 已被占用', output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('RELAY_PORT=38081', settings)
+        self.assertIn('tls://relay.example.test:38081', (self.target / 'config/control.env').read_text())
+        self.assertIn('RELAY_BIND=:38081', (self.target / 'config/relay.env').read_text())
 
     def test_own_active_edge_bindings_are_reused_during_upgrade(self):
         owner = self.existing_web_conflict()
@@ -591,7 +792,7 @@ urllib.request.urlopen = fixture_urlopen
         key.write_text('fixture-private-key')
         code, output = self.run_interactive([
             ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', '28081'),
-            ('证书来源', '3'), ('证书链路径', str(certificate)), ('私钥路径', str(key)),
+            ('HTTPS入口', '1'), ('证书来源', '3'), ('证书链路径', str(certificate)), ('私钥路径', str(key)),
             ('Control端口', '28080'), ('metrics端口', '28082'),
             ('Relay绑定IP', '0.0.0.0'), ('启动方式', '1'), ('确认部署', '1'), *ACCOUNT_INPUT,
         ], before_reply=lambda *_: self.assert_not_deployed())
@@ -780,10 +981,27 @@ esac
         self.assert_not_deployed()
 
     @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_public_wizard_can_reuse_an_external_nginx_with_existing_certificates(self):
+        certificate, key = self.certificate_files()
+        code, output = self.run_interactive([
+            ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', '28081'),
+            ('HTTPS入口', '2'), ('Relay 证书来源', '3'), ('证书链路径', str(certificate)),
+            ('私钥路径', str(key)), ('Control端口', '28080'), ('metrics端口', '28082'),
+            ('Relay绑定IP', '127.0.0.1'), ('确认部署', '1'), *ACCOUNT_INPUT,
+        ], '--no-start')
+        self.assertEqual(code, 0, output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=external', settings)
+        self.assertNotIn('COMPOSE_PROFILES=', settings)
+        self.assertFalse((self.target / 'config/edge').exists())
+        self.assertIn('复用现有 nginx/反向代理', output)
+        self.assertIn('fixture-certificate', (self.target / 'config/tls.crt').read_text())
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
     def test_q_at_the_certificate_prompt_cancels_before_configuration(self):
         code, output = self.run_interactive([
             ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', ''),
-            ('证书来源', '3'), ('证书链路径', 'q'),
+            ('HTTPS入口', '1'), ('证书来源', '3'), ('证书链路径', 'q'),
         ], before_reply=lambda *_: self.assert_not_deployed())
         self.assertNotEqual(code, 0, output)
         self.assertIn('installation cancelled', output)
@@ -822,7 +1040,7 @@ esac
         certificate.write_text('fixture-certificate')
         key.write_text('fixture-private-key')
         code, output = self.run_interactive([
-            ('确认部署', '2'), ('部署目录', str(self.target)), ('部署模式', '2'),
+            ('HTTPS入口', '1'), ('确认部署', '2'), ('部署目录', str(self.target)), ('部署模式', '2'),
             ('Relay主机', 'localhost'), ('Relay端口', '38081'),
             ('Control端口', '38080'), ('metrics端口', '38082'),
             ('Relay绑定IP', ''), ('启动方式', '2'), ('确认部署', '1'), *ACCOUNT_INPUT,

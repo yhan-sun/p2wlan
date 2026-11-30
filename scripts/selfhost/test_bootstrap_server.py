@@ -329,7 +329,7 @@ FIXTURE
             os.execve('/bin/bash', ['bash', '-s', '--'] + list(args), self.env)
         os.close(source_read)
         transcript, status, cursor = bytearray(), None, 0
-        pending = list(steps) if steps is not None else [('请选择版本编号', '1')]
+        pending = list(steps) if steps is not None else []
         if '--method' not in args and method is not None:
             pending.insert(0, ('安装方式', '1' if method == 'native' else '2'))
         try:
@@ -495,11 +495,15 @@ FIXTURE
         mutations = [call for call in self.json_lines(self.system_log) if call[0] in ('apt-get', 'dnf', 'install', 'systemctl')]
         self.assertEqual(mutations, [])
 
-    def test_noninteractive_mode_requires_an_explicit_fixed_server_version(self):
+    def test_noninteractive_mode_defaults_to_the_latest_complete_server_release(self):
         result = self.run_bootstrap(version=None)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(self.json_lines(self.curl_log), [])
-        self.assert_installer_not_run()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        urls = self.json_lines(self.curl_log)
+        downloads = [url for url in urls if '/releases/download/' in url]
+        self.assertTrue(downloads)
+        self.assertTrue(all(f'/releases/download/{VERSION}/' in url for url in downloads))
+        arguments = json.loads(self.installer_log.read_text())
+        self.assertNotIn('--version', arguments)
 
     def test_client_latest_or_unsafe_versions_are_rejected_before_network(self):
         for version in ('latest', 'v99.0.0', 'server-v', 'server-v1/other', 'server-v1?other=1'):
@@ -558,14 +562,15 @@ FIXTURE
         result = self.run_bootstrap('--relay-endpoint', 'tls://relay.example.test:18081',
                                     '--tls-cert', str(certificate), '--tls-key', str(key),
                                     '--control-port', '28080', '--metrics-port', '28082',
-                                    '--wait-timeout', '120', '--http-port', '8080', '--https-port', '8443', '--no-start')
+                                    '--wait-timeout', '120', '--http-port', '8080', '--https-port', '8443',
+                                    '--edge-mode', 'builtin', '--no-start')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         arguments = json.loads(self.installer_log.read_text())
         for option, value in (('--dir', str(self.target)), ('--relay-endpoint', 'tls://relay.example.test:18081'),
                               ('--tls-cert', str(certificate)), ('--tls-key', str(key)), ('--wait-timeout', '120')):
             self.assertEqual(arguments[arguments.index(option) + 1], value)
         for option, value in (('--control-port', '28080'), ('--metrics-port', '28082'),
-                              ('--http-port', '8080'), ('--https-port', '8443')):
+                              ('--http-port', '8080'), ('--https-port', '8443'), ('--edge-mode', 'builtin')):
             self.assertEqual(arguments[arguments.index(option) + 1], value)
         self.assertNotIn('fixture-private-key', result.stdout + result.stderr)
 
@@ -628,7 +633,7 @@ FIXTURE
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
     def test_interactive_fresh_host_can_confirm_missing_dependencies_and_then_select_release(self):
         self.simulate_fresh_docker_host()
-        code, output = self.run_piped_pty(steps=[('请选择 [', '1'), ('请选择版本编号', '1')])
+        code, output = self.run_piped_pty(steps=[('请选择 [', '1')])
         self.assertEqual(code, 0, output)
         self.assertTrue(self.installer_log.exists())
         calls = self.json_lines(self.system_log)
@@ -694,7 +699,7 @@ FIXTURE
             self.assertFalse(self.target.exists())
             self.assertFalse(any(call['args'][:1] in (['pull'], ['run']) for call in docker.calls()))
         code, output = self.run_piped_pty(steps=[
-            ('请选择版本编号', '1'), ('部署目录', str(self.target)), ('部署模式', '2'),
+            ('部署目录', str(self.target)), ('部署模式', '2'),
             ('Relay主机', ''), ('Relay端口', ''),
             ('Control端口', ''), ('metrics端口', ''), ('Relay绑定IP', ''),
             ('启动方式', '1'), ('确认部署', '1'), *ACCOUNT_INPUT,
@@ -738,7 +743,7 @@ FIXTURE
         self.assertEqual(sum(call['args'][:1] == ['run'] and '--output' in call['args'] for call in calls), 1)
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_no_argument_curl_pipe_bootstrap_selects_a_complete_server_release(self):
+    def test_no_argument_curl_pipe_bootstrap_selects_the_latest_complete_server_release(self):
         code, output = self.run_piped_pty()
         self.assertEqual(code, 0, output)
         arguments = json.loads(self.installer_log.read_text())
@@ -749,42 +754,28 @@ FIXTURE
         self.assertTrue(downloads)
         self.assertTrue(all(f'/releases/download/{VERSION}/' in url for url in downloads))
         self.assertFalse(any('/releases/latest' in url for url in urls))
-        self.assertIn(f'1) {VERSION}', output)
+        self.assertIn('已选择最新正式版本：' + VERSION, output)
+        self.assertNotIn('请选择版本编号', output)
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_version_menu_can_choose_an_older_numbered_release(self):
-        selected = 'server-v9.9.8'
+    def test_latest_selection_skips_an_older_release_without_asking(self):
+        selected = 'server-v9.9.10'
         self.env['BOOTSTRAP_EXPECTED_VERSION'] = selected
         self.manifest['version'] = selected
         self.pack()
-        code, output = self.run_piped_pty(steps=[('请选择版本编号', '2')])
+        self.releases([
+            self.release(selected, published='2026-11-05T00:00:00Z'),
+            self.release(VERSION, published='2026-11-04T00:00:00Z'),
+        ])
+        code, output = self.run_piped_pty()
         self.assertEqual(code, 0, output)
-        self.assertIn(f'1) {VERSION}', output)
-        self.assertIn(f'2) {selected}', output)
         downloads = [url for url in self.json_lines(self.curl_log) if '/releases/download/' in url]
         self.assertTrue(downloads)
         self.assertTrue(all(f'/releases/download/{selected}/' in url for url in downloads))
-
-    @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_version_menu_retries_bad_numbers_without_repeating_release_discovery(self):
-        code, output = self.run_piped_pty(steps=[
-            ('请选择版本编号', '99'), ('请选择版本编号', 'invalid'), ('请选择版本编号', '1'),
-        ])
-        self.assertEqual(code, 0, output)
+        self.assertNotIn('1) server-v9.9.10', output)
+        self.assertNotIn('请选择版本编号', output)
         api = [url for url in self.json_lines(self.curl_log) if 'api.github.com' in url]
         self.assertEqual(len(api), 1)
-        self.assertTrue(self.installer_log.exists())
-
-    @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_version_menu_manual_entry_retries_a_client_or_latest_tag(self):
-        code, output = self.run_piped_pty(steps=[
-            ('请选择版本编号', 'm'), ('请输入固定版本', 'latest'),
-            ('请选择版本编号', 'm'), ('请输入固定版本', VERSION),
-        ])
-        self.assertEqual(code, 0, output)
-        downloads = [url for url in self.json_lines(self.curl_log) if '/releases/download/' in url]
-        self.assertTrue(downloads)
-        self.assertTrue(all(f'/releases/download/{VERSION}/' in url for url in downloads))
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
     def test_q_at_the_method_menu_cancels_without_downloading_or_executing(self):
@@ -795,14 +786,7 @@ FIXTURE
         self.assertFalse(any('/releases/download/' in url for url in self.json_lines(self.curl_log)))
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_version_menu_cancel_does_not_download_or_execute_a_release_bundle(self):
-        code, output = self.run_piped_pty(steps=[('请选择版本编号', '0')])
-        self.assertEqual(code, 0, output)
-        self.assert_installer_not_run()
-        self.assertFalse(any('/releases/download/' in url for url in self.json_lines(self.curl_log)))
-
-    @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_explicit_version_in_interactive_mode_skips_the_version_menu(self):
+    def test_explicit_version_in_interactive_mode_skips_release_discovery(self):
         code, output = self.run_piped_pty('--interactive', '--version', VERSION, steps=[])
         self.assertEqual(code, 0, output)
         self.assertIn(VERSION, output)
@@ -829,7 +813,7 @@ FIXTURE
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
     def test_installation_method_menu_retries_and_can_continue_with_docker(self):
         code, output = self.run_piped_pty(method=None, steps=[
-            ('安装方式', '99'), ('安装方式', '2'), ('请选择版本编号', '1'),
+            ('安装方式', '99'), ('安装方式', '2'),
         ])
         self.assertEqual(code, 0, output)
         self.assertTrue(self.installer_log.exists())
@@ -919,7 +903,7 @@ FIXTURE
         self.assertFalse(any(call[0] == 'docker' for call in self.json_lines(self.system_log)))
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
-    def test_native_release_menu_filters_by_selected_method_and_host_architecture(self):
+    def test_native_latest_selection_filters_by_method_and_host_architecture(self):
         (self.bin / 'docker').unlink()
         self.releases([
             self.release('server-v9.9.11', published='2026-11-06T00:00:00Z',
@@ -930,10 +914,10 @@ FIXTURE
         ])
         code, output = self.run_piped_pty('--interactive', '--root', str(self.path / 'native-root'),
             '--config-dir', str(self.path / 'native-config'), '--data-dir', str(self.path / 'native-data'),
-            '--no-start', method='native', steps=[('请选择版本编号', '1')])
+            '--no-start', method='native', steps=[])
         self.assertEqual(code, 0, output)
-        self.assertIn(f'1) {VERSION}', output)
-        self.assertNotIn('1) server-v9.9.10', output)
+        self.assertIn('已选择最新正式版本：' + VERSION, output)
+        self.assertNotIn('server-v9.9.10', output)
         arguments = json.loads(self.installer_log.read_text())
         self.assertEqual(arguments[arguments.index('--version') + 1], VERSION)
         self.assertFalse(any(call[0] == 'docker' for call in self.json_lines(self.system_log)))
@@ -960,7 +944,7 @@ FIXTURE
             self.assertFalse(native.calls.exists())
             self.assertFalse(any(call[0] == 'docker' for call in self.json_lines(self.system_log)))
         code, output = self.run_piped_pty(method='native', steps=[
-            ('请选择版本编号', '1'), ('程序目录', str(program)), ('配置目录', str(config)), ('数据目录', str(data)),
+            ('程序目录', str(program)), ('配置目录', str(config)), ('数据目录', str(data)),
             ('部署模式', '2'), ('Relay主机', 'localhost'), ('Relay端口', ''),
             ('Control端口', '28080'), ('metrics端口', '28082'),
             ('启动方式', '1'), ('确认部署', '1'), *ACCOUNT_INPUT,
@@ -1008,7 +992,9 @@ FIXTURE
         self.assert_installer_not_run()
 
     def test_pipe_without_a_terminal_fails_with_automation_guidance(self):
-        result = self.run_bootstrap(version=None, headless=False)
+        result = subprocess.run(['/bin/bash', '-s', '--'], cwd=self.path, env=self.env,
+                                input=(ROOT / 'scripts/bootstrap-server.sh').read_text(),
+                                capture_output=True, text=True, start_new_session=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('--non-interactive', result.stdout + result.stderr)
         self.assert_installer_not_run()

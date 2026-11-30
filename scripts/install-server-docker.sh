@@ -50,10 +50,12 @@ parser.add_argument('--tls-mode', choices=('auto', 'selfsigned', 'files'),
 parser.add_argument('--tls-domain', help='certificate domain for --tls-mode auto; must equal the Relay host')
 parser.add_argument('--tls-email', help='ACME account email for --tls-mode auto')
 parser.add_argument('--control-port', type=int, help='internal Control port (default: 18080)')
-parser.add_argument('--http-port', type=int, help='public HTTP redirect port (default: 80)')
-parser.add_argument('--https-port', type=int, help='public HTTPS panel port (default: 443)')
+parser.add_argument('--http-port', type=int, help='public HTTP redirect port for the built-in edge (default: 80)')
+parser.add_argument('--https-port', type=int, help='public HTTPS panel port for the built-in edge (default: 443)')
 parser.add_argument('--metrics-port', type=int, help='internal Relay readiness port (default: 18082)')
 parser.add_argument('--publish-host', help='Relay host bind IP; public 0.0.0.0, test 127.0.0.1')
+parser.add_argument('--edge-mode', choices=('builtin', 'external'),
+                    help='public Docker HTTPS entry: built-in edge (default) or an existing nginx/reverse proxy')
 parser.add_argument('--dev-localhost', action='store_true')
 parser.add_argument('--no-start', action='store_true', help='prepare deployment without starting/recreating services')
 parser.add_argument('--dry-run', action='store_true', help='show a plan without Docker, downloads or filesystem changes')
@@ -96,7 +98,7 @@ def read_env(path, content=None):
                'P2WLAN_INSTALL_MODE', 'P2WLAN_SOURCE_DIR', 'P2WLAN_BUILD_IMAGE',
                'P2WLAN_BUILD_MANIFEST', 'P2WLAN_BUILD_PLATFORM',
                'P2WLAN_TLS_MODE', 'P2WLAN_TLS_DOMAIN', 'COMPOSE_PROFILES',
-               'P2WLAN_HTTP_PORT', 'P2WLAN_HTTPS_PORT', 'P2WLAN_EDGE_CONF'}
+               'P2WLAN_HTTP_PORT', 'P2WLAN_HTTPS_PORT', 'P2WLAN_EDGE_CONF', 'P2WLAN_EDGE_MODE'}
     for line in (path.read_text() if content is None else content.decode()).splitlines():
         if not line or line.startswith('#'):
             continue
@@ -380,7 +382,7 @@ def docker_port_bindings(ports, project):
         rows = inspect_running()
     for row in rows.splitlines():
         identity, name, removable, owner, service, mapping = row.split('\t', 5)
-        own = json.loads(owner) == project and json.loads(service) == 'edge'
+        own = json.loads(owner) == project and json.loads(service) in ('control', 'relay', 'edge')
         for target, entries in (json.loads(mapping) or {}).items():
             if not target.endswith('/tcp'):
                 continue
@@ -396,6 +398,21 @@ def web_port_conflicts(ports, project):
         foreign = {(identity, name, removable) for identity, name, own, _, removable in bindings if not own}
         own_wildcard = any(own and address in ('', '0.0.0.0', '::') for _, _, own, address, _ in bindings)
         if foreign or (not own_wildcard and not port_available(port)):
+            conflicts[port] = foreign
+    return conflicts
+
+def service_port_conflicts(targets, project):
+    """Return occupied published ports for (port, host bind IP) targets."""
+    ports = {port for port, _ in targets}
+    bindings = docker_port_bindings(ports, project)
+    conflicts = {}
+    for port, host in targets:
+        entries = bindings[port]
+        foreign = {(identity, name, removable) for identity, name, own, _, removable in entries if not own}
+        covered = any(own and (address in ('', '0.0.0.0', '::') or host in ('0.0.0.0', '::')
+                               or address == host)
+                      for _, _, own, address, _ in entries)
+        if foreign or (not covered and not port_available(port)):
             conflicts[port] = foreign
     return conflicts
 
@@ -495,6 +512,90 @@ def resolve_web_ports(terminal, plan, project, *, issue_certificate=False):
             restart = 'docker start ' + target[2][:12] if target[0] == 'docker' else 'systemctl start ' + target[1]
             terminal.write(f'已停止 {target[1]}。如需恢复该服务，可执行 sudo {restart}。\n')
 
+def endpoint_with_port(endpoint, port):
+    host, _ = endpoint_parts(endpoint)
+    return 'tls://' + ('[' + host + ']' if ':' in host else host) + ':' + str(port)
+
+def edit_service_ports(terminal, plan):
+    terminal.write('Relay 主机名由现有证书决定；此处修改 Control/Relay 的公网端口。\n')
+    used = {plan['http_port'], plan['https_port'], plan['metrics_port']}
+    control = ask(terminal, 'Control端口', plan['control_port'], lambda value: port_number(value, used))
+    used.add(control)
+    relay = ask(terminal, 'Relay端口', plan['relay_port'], lambda value: port_number(value, used))
+    plan['control_port'] = control
+    plan['relay_port'] = relay
+    plan['endpoint'] = endpoint_with_port(plan['endpoint'], relay)
+
+def edit_edge_mode(terminal, plan):
+    terminal.write('  HTTPS 入口\n'
+                   '    1) 内置 edge（自动生成 nginx 配置，使用 80/443 或摘要中的网页端口）\n'
+                   '    2) 复用已有 nginx/反向代理（不启动 edge，不占用 80/443）\n')
+    default = '1' if plan['edge_mode'] == 'builtin' else '2'
+    plan['edge_mode'] = {'1': 'builtin', '2': 'external'}[
+        choice(terminal, 'HTTPS入口', default, ('1', '2'))]
+    if plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto':
+        terminal.write('当前证书使用自动 HTTP-01 签发，无法同时复用外部入口；请先改用已有证书。保留内置 edge。\n')
+        plan['edge_mode'] = 'builtin'
+
+def suggest_free_port(start, used, host, project):
+    candidates, candidate = [], start
+    while len(candidates) < 512:
+        if candidate > 65535:
+            candidate = 1024
+        if candidate not in used:
+            candidates.append(candidate)
+        candidate += 1
+    bindings = docker_port_bindings(set(candidates), project)
+    for candidate in candidates:
+        entries = bindings[candidate]
+        foreign = any(not own for _, _, own, _, _ in entries)
+        covered = any(own and (address in ('', '0.0.0.0', '::') or host in ('0.0.0.0', '::')
+                               or address == host)
+                      for _, _, own, address, _ in entries)
+        if not foreign and (covered or port_available(candidate)):
+            return candidate
+    fail('找不到可用的主机端口；请先释放端口再重试')
+
+def resolve_service_ports(terminal, plan, project):
+    # Relay and Control are published on the host. Check them before building
+    # or pulling an image so a bind conflict is resolved by choosing a new port
+    # instead of failing inside `docker compose up`.
+    if plan['no_start']:
+        return
+    while True:
+        targets = [('relay', plan['relay_port'], plan['publish_host']),
+                   ('control', plan['control_port'], '127.0.0.1')]
+        conflicts = service_port_conflicts([(port, host) for _, port, host in targets], project)
+        if not conflicts:
+            return
+        port, bindings = next(iter(conflicts.items()))
+        role, _, host = next(item for item in targets if item[1] == port)
+        label = 'Relay' if role == 'relay' else 'Control'
+        message = f'主机 TCP {port} 已被占用（{label}）。'
+        if not terminal:
+            hint = ('请用 --relay-endpoint tls://<主机>:<新端口> 指定其他 Relay 端口。'
+                    if role == 'relay' else '请用 --control-port <新端口> 指定其他 Control 端口。')
+            fail(message + hint)
+        description, _ = listener_owner(port, bindings)
+        terminal.write(message + '\n占用者：' + description + '\n')
+        used = {plan['http_port'], plan['https_port'], plan['relay_port'], plan['control_port'],
+                plan['metrics_port']} - {port}
+        default = suggest_free_port(port + 1, used, host, project)
+
+        def validate(value, host=host, used=used):
+            number = port_number(value, used)
+            if service_port_conflicts([(number, host)], project):
+                fail(f'主机 TCP {number} 已被占用，请换一个端口')
+            return number
+
+        chosen = ask(terminal, '新的 Relay 端口' if role == 'relay' else '新的 Control 端口',
+                     str(default), validate)
+        if role == 'relay':
+            plan['relay_port'] = chosen
+            plan['endpoint'] = endpoint_with_port(plan['endpoint'], chosen)
+        else:
+            plan['control_port'] = chosen
+
 def check_panel(host, config, mode, port=443):
     authority = '[' + host.strip('[]') + ']' if ':' in host else host
     command = ['curl', '--silent', '--show-error', '--fail', '--noproxy', '*',
@@ -522,6 +623,129 @@ def atomic_write(path, content, mode=0o600):
             name.replace(path)
         finally:
             name.unlink(missing_ok=True)
+
+def atomic_write_owned(path, content, mode, uid, gid):
+    atomic_write(path, content, mode)
+    info = path.lstat()
+    if (info.st_uid, info.st_gid) != (uid, gid):
+        try:
+            os.chown(path, uid, gid)
+        except OSError:
+            fail('cannot preserve the owner of ' + str(path))
+
+def env_values(text, label):
+    values = {}
+    for line in text.splitlines():
+        if not line or line.startswith('#') or '=' not in line:
+            continue
+        key, _, value = line.partition('=')
+        if key in values:
+            fail(label + ' contains duplicate ' + key)
+        values[key] = value
+    return values
+
+def replace_env_values(text, updates, label):
+    seen = set()
+    lines = []
+    for line in text.splitlines(keepends=True):
+        if '=' in line and not line.startswith('#'):
+            key = line.partition('=')[0]
+            if key in updates:
+                lines.append(key + '=' + str(updates[key]) + ('\n' if line.endswith('\n') else ''))
+                seen.add(key)
+                continue
+        lines.append(line)
+    missing = set(updates) - seen
+    if missing:
+        fail('cannot update port fields in ' + label + ': ' + ', '.join(sorted(missing)))
+    return ''.join(lines)
+
+def bind_with_port(value, port):
+    host, separator, _ = value.rpartition(':')
+    if not separator:
+        fail('saved bind address is invalid')
+    return host + ':' + str(port)
+
+def url_with_port(value, port):
+    parsed = urllib.parse.urlsplit(value)
+    if not parsed.hostname:
+        fail('saved relay revocation feed is invalid')
+    host = parsed.hostname.strip('[]')
+    netloc = ('[' + host + ']' if ':' in host else host) + ':' + str(port)
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+
+def restore_mutated(mutated):
+    for path, data, mode, uid, gid in reversed(mutated):
+        atomic_write_owned(path, data, mode, uid, gid)
+
+def rewrite_existing_ports(config, settings, *, advertised_host, old_control, old_relay,
+                           new_control, new_relay):
+    """Update app-managed port fields without regenerating credentials or data."""
+    control_path, relay_path = config / 'control.env', config / 'relay.env'
+    for path in (control_path, relay_path):
+        protected(path)
+    control_text = control_path.read_text()
+    relay_text = relay_path.read_text()
+    control_values = env_values(control_text, 'control.env')
+    relay_values = env_values(relay_text, 'relay.env')
+    try:
+        catalog = json.loads(control_values['RELAY_CATALOG_JSON'])
+    except (KeyError, ValueError):
+        fail('saved Relay catalog is invalid')
+    if not isinstance(catalog, list) or not catalog:
+        fail('saved Relay catalog is empty')
+    updated = 0
+    for entry in catalog:
+        if not isinstance(entry, dict) or not isinstance(entry.get('endpoint'), str):
+            fail('saved Relay catalog is invalid')
+        host, port = endpoint_parts(entry['endpoint'])
+        if port == old_relay and host == advertised_host:
+            entry['endpoint'] = endpoint_with_port(entry['endpoint'], new_relay)
+            updated += 1
+    if not updated:
+        fail('saved Relay catalog does not advertise port ' + str(old_relay))
+    if 'CONTROL_BIND' not in control_values or 'RELAY_BIND' not in relay_values:
+        fail('saved Control/Relay bind fields are missing')
+    control_updates = {
+        'PORT': new_control,
+        'CONTROL_BIND': bind_with_port(control_values['CONTROL_BIND'], new_control),
+        'RELAY_CATALOG_JSON': json.dumps(catalog, separators=(',', ':')),
+    }
+    relay_updates = {
+        'RELAY_BIND': bind_with_port(relay_values['RELAY_BIND'], new_relay),
+    }
+    if 'RELAY_REVOCATION_FEED_URL' in relay_values:
+        relay_updates['RELAY_REVOCATION_FEED_URL'] = url_with_port(
+            relay_values['RELAY_REVOCATION_FEED_URL'], new_control)
+    changes = [
+        (control_path, replace_env_values(control_text, control_updates, 'control.env').encode()),
+        (relay_path, replace_env_values(relay_text, relay_updates, 'relay.env').encode()),
+    ]
+    if new_control != old_control:
+        name = settings.get('P2WLAN_EDGE_CONF') or 'nginx.conf'
+        if '/' in name or name in ('.', '..'):
+            fail('saved HTTPS configuration name is invalid')
+        edge_path = config / 'edge' / name
+        if edge_path.exists():
+            info = edge_path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
+                fail('unsafe managed HTTPS configuration file')
+            text = edge_path.read_text()
+            previous = f'proxy_pass http://control:{old_control};'
+            replacement = f'proxy_pass http://control:{new_control};'
+            if text.count(previous) != 1:
+                fail('saved HTTPS configuration does not use Control port ' + str(old_control))
+            changes.append((edge_path, text.replace(previous, replacement).encode()))
+    originals = []
+    try:
+        for path, data in changes:
+            info = path.lstat()
+            originals.append((path, path.read_bytes(), stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid))
+            atomic_write_owned(path, data, stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid)
+    except (InstallError, OSError):
+        restore_mutated(originals)
+        raise
+    return originals
 
 def database_path(config):
     raw = next((line[8:] for line in (config / 'control.env').read_text().splitlines()
@@ -568,7 +792,8 @@ def same_schema(database, previous):
     except sqlite3.Error:
         return False
 
-def activate_compose(directory, stage, settings, previous_env, no_start, wait):
+def activate_compose(directory, stage, settings, previous_env, no_start, wait, *,
+                     restored_files=(), force_recreate=False, removed_services=()):
     config = directory / 'config'
     env_file, compose_file = directory / '.env', directory / 'compose.yml'
     receipt = directory / '.last-healthy.json'
@@ -584,6 +809,11 @@ def activate_compose(directory, stage, settings, previous_env, no_start, wait):
                '--env-file', str(env_file), '-f', str(compose_file)]
     candidate = [(stage / '.env').read_text(), (stage / 'compose.yml').read_text()]
     starting = ['up', '-d', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', str(wait)]
+    if force_recreate:
+        # A port-only change can leave the image and Compose service definition
+        # unchanged, so recreate every service to reload the rewritten env files
+        # and the HTTPS edge configuration.
+        starting.append('--force-recreate')
     environment = dict(os.environ, **settings)
     snapshot = database = schema = None
     running, stopped = [], []
@@ -604,9 +834,15 @@ def activate_compose(directory, stage, settings, previous_env, no_start, wait):
                 atomic_write(blocked, f'Activation in progress. Snapshot: {snapshot or "no prior database"}\n'.encode())
     (stage / 'compose.yml').replace(compose_file)
     (stage / '.env').replace(env_file)
+    removal = (command + ['--profile', 'edge', 'rm', '--stop', '--force']
+               + list(removed_services)) if removed_services else None
     if no_start:
+        if removal:
+            run(removal, timeout=120, env=environment)
         return
     try:
+        if removal:
+            run(removal, timeout=120, env=environment)
         run(command + starting, timeout=wait + 60, capture=False, env=environment)
         if settings.get('COMPOSE_PROFILES') == 'edge':
             check_panel(settings['P2WLAN_TLS_DOMAIN'], config, settings['P2WLAN_TLS_MODE'], int(settings.get('P2WLAN_HTTPS_PORT', 443)))
@@ -622,6 +858,8 @@ def activate_compose(directory, stage, settings, previous_env, no_start, wait):
             run(command + ['rm', '--force'], env=environment)
             atomic_write(compose_file, previous[1].encode())
             atomic_write(env_file, previous[0].encode())
+            if restored_files:
+                restore_mutated(restored_files)
             if stopped:
                 run(command + ['up', '--no-start', '--no-deps', '--no-build', '--pull', 'never'] + stopped,
                     timeout=wait + 60, env=old_environment)
@@ -830,6 +1068,12 @@ def bind_address(value, dev=False):
         fail('本机测试的 Relay 绑定 IP 必须是 loopback 地址')
     return address.compressed
 
+def stored_edge_mode(settings):
+    mode = settings.get('P2WLAN_EDGE_MODE')
+    if mode in ('builtin', 'external'):
+        return mode
+    return 'builtin' if settings.get('COMPOSE_PROFILES') == 'edge' else 'external'
+
 def saved_deployment(directory):
     config, environment = directory / 'config', directory / '.env'
     if not (config.exists() or environment.exists()):
@@ -850,7 +1094,7 @@ def saved_deployment(directory):
 def configure_new(terminal, plan, edit=False):
     previous_dev = plan['dev']
     supplied_tls = bool(args.relay_endpoint and args.tls_cert and args.tls_key)
-    terminal.write('\n[2/7] 部署模式\n  1) 公网部署（内置 HTTPS/WSS，网页端口默认 80 和 443）\n  2) 本机测试（24 小时测试证书，仅 loopback）\n')
+    terminal.write('\n[2/7] 部署模式\n  1) 公网部署（Control 仅 loopback，HTTPS 入口可内置或复用现有代理）\n  2) 本机测试（24 小时测试证书，仅 loopback）\n')
     if edit or not (args.dev_localhost or supplied_tls):
         mode = choice(terminal, '部署模式', '2' if plan['dev'] else '1', ('2',) if args.local_image else ('1', '2'))
         plan['dev'] = mode == '2'
@@ -873,19 +1117,37 @@ def configure_new(terminal, plan, edit=False):
     else:
         relay_port = parts[1]
     terminal.write('Relay 地址：' + plan['endpoint'] + '\n')
-    terminal.write('\n[4/7] TLS 证书\n')
+    terminal.write('\n[4/7] HTTPS 入口与 TLS 证书\n')
     if plan['dev']:
+        plan['edge_mode'] = 'external'
         plan['tls_cert'] = plan['tls_key'] = None
         terminal.write('使用仅本机测试证书；不会配置公网 HTTPS 或签发可信证书。\n')
     else:
+        terminal.write('  HTTPS 入口\n'
+                       '    1) 内置 edge（自动生成 nginx 配置，默认使用 80/443）\n'
+                       '    2) 复用已有 nginx/反向代理（不启动 edge，不占用 80/443）\n')
+        if edit or args.edge_mode is None:
+            default = '1' if plan['edge_mode'] == 'builtin' else '2'
+            plan['edge_mode'] = {'1': 'builtin', '2': 'external'}[
+                choice(terminal, 'HTTPS入口', default, ('1', '2'))]
+        if plan['edge_mode'] == 'external':
+            terminal.write('P2WLAN 不启动 edge；请让现有 nginx 转发到稍后确认的 127.0.0.1:Control 端口并配置 TLS。\n')
         relay_name = endpoint_parts(plan['endpoint'], False)[0]
-        if edit or not plan['tls_mode']:
-            terminal.write("  1) 自动申请 Let's Encrypt 证书（需要域名，自动续期；邮箱可留空）\n"
-                           '  2) 自签名证书（IP 或主机名，无需域名和邮箱；客户端需信任生成的 CA）\n'
-                           '  3) 使用已有证书文件\n')
-            default = {'auto': '1', 'selfsigned': '2', 'files': '3'}[plan['tls_mode'] or 'auto']
-            plan['tls_mode'] = {'1': 'auto', '2': 'selfsigned', '3': 'files'}[
-                choice(terminal, '证书来源', default, ('1', '2', '3'))]
+        external = plan['edge_mode'] == 'external'
+        if edit or not plan['tls_mode'] or (external and plan['tls_mode'] == 'auto'):
+            if external:
+                terminal.write('  2) 自签名证书（IP 或主机名，无需域名和邮箱；客户端需信任生成的 CA）\n'
+                               '  3) 使用已有证书文件\n')
+                default = {'selfsigned': '2', 'files': '3'}.get(plan['tls_mode'], '3')
+                plan['tls_mode'] = {'2': 'selfsigned', '3': 'files'}[
+                    choice(terminal, 'Relay 证书来源', default, ('2', '3'))]
+            else:
+                terminal.write("  1) 自动申请 Let's Encrypt 证书（需要域名，自动续期；邮箱可留空）\n"
+                               '  2) 自签名证书（IP 或主机名，无需域名和邮箱；客户端需信任生成的 CA）\n'
+                               '  3) 使用已有证书文件\n')
+                default = {'auto': '1', 'selfsigned': '2', 'files': '3'}[plan['tls_mode'] or 'auto']
+                plan['tls_mode'] = {'1': 'auto', '2': 'selfsigned', '3': 'files'}[
+                    choice(terminal, '证书来源', default, ('1', '2', '3'))]
         if plan['tls_mode'] == 'auto':
             try:
                 ipaddress.ip_address(relay_name.strip('[]'))
@@ -1139,14 +1401,15 @@ def install(resources):
     saved = saved_deployment(directory)
     existing = saved is not None
     settings, settings_snapshot = saved if existing else ({}, None)
+    if args.dev_localhost and args.edge_mode:
+        fail('--edge-mode applies only to public Docker deployments')
     if existing:
         if args.dev_localhost and settings['P2WLAN_DEV_LOCALHOST'] != 'true':
             fail('existing production TLS is preserved; use a separate directory for local tests')
-        if args.relay_endpoint or args.tls_cert or args.tls_key:
+        if args.tls_cert or args.tls_key:
             fail('existing TLS and configuration are preserved; rotate them explicitly')
-        for option, key in ((args.control_port, 'CONTROL_PORT'), (args.metrics_port, 'METRICS_PORT')):
-            if option is not None and str(option) != settings.get(key):
-                fail('existing ports are preserved; change deployment configuration explicitly')
+        if args.metrics_port is not None and str(args.metrics_port) != settings.get('METRICS_PORT'):
+            fail('existing metrics port is preserved; change deployment configuration explicitly')
         if args.publish_host and args.publish_host != settings.get('RELAY_PUBLISH_HOST'):
             fail('existing publication is preserved; edit .env explicitly to change it')
     else:
@@ -1156,9 +1419,11 @@ def install(resources):
         https = port_number(args.https_port if args.https_port is not None else saved.get('P2WLAN_HTTPS_PORT', 443), (http,))
         return {'http_port': http, 'https_port': https}
     web = initial_web_ports(settings)
+    target_edge_mode = (args.edge_mode or (stored_edge_mode(settings) if existing
+                                           else ('external' if args.dev_localhost else 'builtin')))
     if (args.http_port is not None or args.https_port is not None) and (
-            args.dev_localhost or (existing and settings.get('COMPOSE_PROFILES') != 'edge')):
-        fail('网页端口只适用于启用公网 HTTPS 入口的 Docker 部署')
+            args.dev_localhost or target_edge_mode != 'builtin'):
+        fail('网页端口只适用于启用内置 edge 的公网 Docker 部署')
     selection = bool(args.source or args.version or args.image or args.local_image or args.manifest)
     source_bundle = None
     expected = None
@@ -1193,16 +1458,18 @@ def install(resources):
             relay_port = endpoint_parts(endpoint, args.dev_localhost)[1] if endpoint else 18081
             port_number(control_port, (relay_port,))
             port_number(metrics_port, (relay_port, control_port))
-            if not args.dev_localhost:
+            if target_edge_mode == 'builtin':
                 check_edge_ports(control_port, relay_port, web['http_port'], web['https_port'])
-        elif settings.get('COMPOSE_PROFILES') == 'edge':
+        elif target_edge_mode == 'builtin':
             check_edge_ports(int(settings['CONTROL_PORT']), int(settings['RELAY_PORT']), web['http_port'], web['https_port'])
         if source_bundle is not None:
             print('Would build source ' + expected['version'] + ' commit=' + expected['source_sha'] + ' with Docker Compose')
         else:
             print('Would deploy ' + (args.image or args.local_image or args.version or settings.get('P2WLAN_IMAGE', 'a fixed server release')))
-        if not args.dev_localhost and (not existing or settings.get('COMPOSE_PROFILES') == 'edge'):
+        if target_edge_mode == 'builtin':
             print(f"网页端口：HTTP {web['http_port']} / HTTPS {web['https_port']}")
+        else:
+            print('HTTPS 入口：复用现有 nginx/反向代理（不启动 edge）')
         print(f'Directory: {directory}; start={not args.no_start}; health timeout={args.wait_timeout}s')
         return
     adjacent = script_dir / 'SERVER-IMAGE.json'
@@ -1258,6 +1525,7 @@ def install(resources):
                         pass
                     break
             return dict(**initial_web_ports(saved), dev=saved['P2WLAN_DEV_LOCALHOST'] == 'true', endpoint=endpoint,
+                        edge_mode=stored_edge_mode(saved),
                         tls_cert=str(directory / 'config/tls.crt'), tls_key=str(directory / 'config/tls.key'),
                         tls_mode=saved.get('P2WLAN_TLS_MODE', 'files'),
                         tls_domain=saved.get('P2WLAN_TLS_DOMAIN') or '',
@@ -1267,6 +1535,7 @@ def install(resources):
                         relay_port=port_number(saved.get('RELAY_PORT', '')),
                         publish_host=saved.get('RELAY_PUBLISH_HOST', ''), no_start=args.no_start)
         return dict(**initial_web_ports(saved), dev=args.dev_localhost, endpoint=args.relay_endpoint or '',
+                    edge_mode=('external' if args.dev_localhost else args.edge_mode or 'builtin'),
                     tls_cert=args.tls_cert, tls_key=args.tls_key,
                     tls_mode=args.tls_mode or ('files' if args.tls_cert and args.tls_key else None),
                     tls_domain=args.tls_domain, tls_email=args.tls_email,
@@ -1275,6 +1544,25 @@ def install(resources):
                     publish_host=args.publish_host, no_start=args.no_start)
 
     plan = plan_for(settings)
+    if existing and args.relay_endpoint:
+        old_host, _ = endpoint_parts(plan['endpoint'], plan['dev'])
+        new_host, new_relay = endpoint_parts(args.relay_endpoint, plan['dev'])
+        if new_host != old_host:
+            fail('existing certificate is bound to ' + old_host +
+                 '; keep the Relay host and change only its port')
+        plan['relay_port'] = new_relay
+        plan['endpoint'] = endpoint_with_port(plan['endpoint'], new_relay)
+    if existing and args.control_port is not None:
+        plan['control_port'] = port_number(args.control_port, (plan['relay_port'], plan['metrics_port']))
+    saved_edge_mode = plan['edge_mode']
+    if existing and args.edge_mode:
+        plan['edge_mode'] = args.edge_mode
+    if plan['dev']:
+        plan['edge_mode'] = 'external'
+    edge_mode_changed = existing and plan['edge_mode'] != saved_edge_mode
+    if (plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto'
+            and (not existing or edge_mode_changed) and (not terminal or args.edge_mode is not None)):
+        fail('复用现有 nginx/反向代理时不能使用自动 HTTP-01 证书；请用 --tls-mode files 复用已有证书')
     edit = False
     if terminal:
         while True:
@@ -1294,7 +1582,10 @@ def install(resources):
                 terminal.write('安装来源：已校验源码，本机 Docker Compose 构建\n源码提交：' + expected['source_sha'] + '\n')
             for label, value in (
                 ('目标版本', target_version), ('本机构建镜像' if source_bundle else '固定镜像', image), ('部署目录', str(directory)),
-                ('部署模式', '本机测试' if plan['dev'] else '公网部署'), ('Relay地址', plan['endpoint']),
+                ('部署模式', '本机测试' if plan['dev'] else '公网部署'),
+                ('HTTPS入口', '本机测试' if plan['dev'] else
+                 ('内置 edge' if plan['edge_mode'] == 'builtin' else '复用现有 nginx/反向代理')),
+                ('Relay地址', plan['endpoint']),
                 ('Control端口', plan['control_port']), ('Relay端口', plan['relay_port']),
                 ('metrics端口', plan['metrics_port']), ('Relay绑定IP', plan['publish_host']),
                 ('证书来源', '本机测试证书' if plan['dev'] else
@@ -1305,21 +1596,45 @@ def install(resources):
                 terminal.write(f'  {label}：{value}\n')
             if plan['tls_cert'] and plan['tls_key']:
                 terminal.write(f'  证书链路径：{plan["tls_cert"]}\n  私钥路径：{plan["tls_key"]}\n')
+            summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
             if plan['dev']:
                 terminal.write('Control 仅监听 loopback；本机测试不配置公网 HTTPS。\n')
-            elif not existing or settings.get('COMPOSE_PROFILES') == 'edge':
+            elif summary_edge:
                 panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                 terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n")
                 terminal.write('计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+            else:
+                terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
+                               f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')
             terminal.write('  1) 确认部署  2) 重新填写' + ('启动方式' if existing else '配置') + '  0/q) 取消\n')
-            public_edge = not plan['dev'] and (not existing or settings.get('COMPOSE_PROFILES') == 'edge')
-            if public_edge:
+            if summary_edge:
                 terminal.write('  3) 更改网页 HTTP/HTTPS 端口\n')
-            action = choice(terminal, '确认部署', '1', ('1', '2', '3', '0') if public_edge else ('1', '2', '0'))
-            while action == '3':
-                edit_web_ports(terminal, plan, {})
-                terminal.write('计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
-                action = choice(terminal, '确认部署', '1', ('1', '2', '3', '0'))
+            if existing:
+                terminal.write('  4) 更改 Relay/Control 端口\n')
+            if existing and not plan['dev']:
+                terminal.write('  5) 更改 HTTPS 入口（内置 edge / 现有 nginx）\n')
+
+            def summary_actions():
+                return (('1', '2') + (('3',) if summary_edge else ()) + (('4',) if existing else ())
+                        + (('5',) if existing and not plan['dev'] else ()) + ('0',))
+
+            action = choice(terminal, '确认部署', '1', summary_actions())
+            while action in ('3', '4', '5'):
+                if action == '3':
+                    edit_web_ports(terminal, plan, {})
+                elif action == '4':
+                    edit_service_ports(terminal, plan)
+                else:
+                    edit_edge_mode(terminal, plan)
+                summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
+                if summary_edge:
+                    panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
+                    terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n"
+                                   '计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+                else:
+                    terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
+                                   f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')
+                action = choice(terminal, '确认部署', '1', summary_actions())
             if action == '0':
                 fail('installation cancelled')
             if action == '1':
@@ -1347,6 +1662,8 @@ def install(resources):
         plan['publish_host'] = bind_address(plan['publish_host'] or ('127.0.0.1' if plan['dev'] else '0.0.0.0'), plan['dev'])
         if not plan['dev'] and plan['tls_mode'] not in ('auto', 'selfsigned'):
             plan['tls_cert'], plan['tls_key'] = tls_path(plan['tls_cert'] or ''), tls_path(plan['tls_key'] or '')
+    if plan['control_port'] == plan['relay_port']:
+        fail('Control 和 Relay 端口必须不同')
     if not plan['dev']:
         if plan['tls_mode'] is None:
             plan['tls_mode'] = 'auto' if (args.tls_domain or args.tls_email) else 'files'
@@ -1368,9 +1685,13 @@ def install(resources):
         elif plan['tls_mode'] == 'selfsigned':
             plan['tls_cert'] = plan['tls_key'] = None
     args.dev_localhost, args.relay_endpoint = plan['dev'], plan['endpoint']
-    edge_enabled = (not args.dev_localhost) and (not existing or settings.get('COMPOSE_PROFILES') == 'edge')
+    edge_enabled = (not plan['dev']) and plan['edge_mode'] == 'builtin'
     panel = (plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]) if edge_enabled else None
     def addresses():
+        if not edge_enabled:
+            return ('服务端本机地址（Control）：http://127.0.0.1:' + str(plan['control_port'])
+                    + '\nRelay 地址：' + plan['endpoint']
+                    + '\nHTTPS 入口：复用现有 nginx/反向代理；请转发到上述 Control 地址并配置 TLS。')
         return access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port'])
     resources.enter_context(show_failed_addresses(addresses))
     if edge_enabled:
@@ -1398,6 +1719,11 @@ def install(resources):
     if '--wait' not in help_text or '--wait-timeout' not in help_text:
         fail('upgrade Docker Compose: up --wait and --wait-timeout are required')
     project = 'p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
+    # Resolve host-port conflicts before building or pulling anything so a
+    # conflicting Relay or Control port can be replaced in the same run.
+    resolve_service_ports(terminal, plan, project)
+    args.relay_endpoint, args.control_port = plan['endpoint'], plan['control_port']
+    args.metrics_port, args.publish_host = plan['metrics_port'], plan['publish_host']
     if edge_enabled:
         previous_ports = plan['http_port'], plan['https_port']
         resolve_web_ports(terminal, plan, project, issue_certificate=not existing)
@@ -1554,6 +1880,14 @@ def install(resources):
                 protected(candidate / 'data', directory=True)
                 settings = read_env(candidate / 'compose.env')
                 settings['RELAY_PUBLISH_HOST'] = args.publish_host or ('127.0.0.1' if args.dev_localhost else '0.0.0.0')
+            saved_control = saved_relay = None
+            ports_changed = False
+            if existing:
+                saved_control = port_number(settings.get('CONTROL_PORT', ''))
+                saved_relay = port_number(settings.get('RELAY_PORT', ''))
+                ports_changed = (saved_control, saved_relay) != (plan['control_port'], plan['relay_port'])
+                settings['CONTROL_PORT'] = str(plan['control_port'])
+                settings['RELAY_PORT'] = str(plan['relay_port'])
             for key in ('P2WLAN_UID', 'P2WLAN_GID'):
                 if not settings.get(key, '').isdigit() or int(settings[key]) <= 0:
                     fail('Compose requires a non-root UID/GID')
@@ -1568,11 +1902,16 @@ def install(resources):
                             P2WLAN_DEV_LOCALHOST='true' if args.dev_localhost else 'false',
                             P2WLAN_INSTALL_MODE='source' if source_bundle else 'image')
             if not args.dev_localhost and not existing:
-                settings.update(COMPOSE_PROFILES='edge', P2WLAN_TLS_MODE=args.tls_mode or 'files',
+                settings.update(P2WLAN_TLS_MODE=args.tls_mode or 'files',
                                 P2WLAN_TLS_DOMAIN=args.tls_domain or endpoint_parts(args.relay_endpoint, False)[0])
+            settings['P2WLAN_EDGE_MODE'] = plan['edge_mode']
             if edge_enabled:
-                settings.update(P2WLAN_HTTP_PORT=str(plan['http_port']), P2WLAN_HTTPS_PORT=str(plan['https_port']),
+                settings.update(COMPOSE_PROFILES='edge',
+                                P2WLAN_HTTP_PORT=str(plan['http_port']), P2WLAN_HTTPS_PORT=str(plan['https_port']),
                                 P2WLAN_EDGE_CONF=write_edge_config(candidate, panel, args.control_port, plan['https_port']))
+            else:
+                settings.pop('COMPOSE_PROFILES', None)
+                settings.pop('P2WLAN_EDGE_CONF', None)
             if source_bundle:
                 settings.update(P2WLAN_SOURCE_DIR=str(saved_source), P2WLAN_BUILD_IMAGE=build_image,
                                 P2WLAN_BUILD_MANIFEST=source_bundle['metadata_hash'], P2WLAN_BUILD_PLATFORM=platform)
@@ -1595,19 +1934,39 @@ def install(resources):
                 run(['docker', 'pull', os.environ.get('P2WLAN_EDGE_IMAGE', EDGE_IMAGE_DEFAULT)],
                     timeout=600, capture=False)
             if edge_enabled and args.tls_mode == 'auto':
-                if existing:
+                if existing and not ports_changed:
                     hooks = install_renewal_hooks(directory, args.tls_domain, settings['P2WLAN_UID'],
                                                   settings['P2WLAN_GID'], settings['RELAY_PUBLISH_HOST'],
                                                   settings['RELAY_PORT'])
-                bind_renewal_hooks(directory, args.tls_domain, hooks)
+                    bind_renewal_hooks(directory, args.tls_domain, hooks)
+                elif not existing:
+                    bind_renewal_hooks(directory, args.tls_domain, hooks)
             if edge_enabled and not args.no_start:
                 resolve_web_ports(None, plan, project)
+            mutated = ()
+            if ports_changed:
+                advertised_host, _ = endpoint_parts(plan['endpoint'], plan['dev'])
+                mutated = rewrite_existing_ports(config, settings, advertised_host=advertised_host,
+                                                 old_control=saved_control, old_relay=saved_relay,
+                                                 new_control=plan['control_port'], new_relay=plan['relay_port'])
             if not existing:
                 (candidate / 'compose.env').unlink()
                 candidate.rename(config)
             if not args.no_start:
                 print('[3/3] Starting Control/Relay and waiting for health')
-            activate_compose(directory, stage, settings, settings_snapshot, args.no_start, args.wait_timeout)
+            removed_services = (('edge',) if existing and saved_edge_mode == 'builtin'
+                                and plan['edge_mode'] == 'external' else ())
+            activate_compose(directory, stage, settings, settings_snapshot, args.no_start, args.wait_timeout,
+                             restored_files=mutated, force_recreate=ports_changed,
+                             removed_services=removed_services)
+            if ports_changed and edge_enabled and args.tls_mode == 'auto':
+                try:
+                    hooks = install_renewal_hooks(directory, args.tls_domain, settings['P2WLAN_UID'],
+                                                  settings['P2WLAN_GID'], settings['RELAY_PUBLISH_HOST'],
+                                                  settings['RELAY_PORT'])
+                    bind_renewal_hooks(directory, args.tls_domain, hooks)
+                except InstallError:
+                    fail('the deployment is active but the certificate renewal hooks could not be updated; rerun this installer')
             if not args.no_start:
                 print('P2WLAN Docker deployment is healthy locally.')
             else:

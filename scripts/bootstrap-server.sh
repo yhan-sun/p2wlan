@@ -30,12 +30,12 @@ One-line interactive deployment (no checkout required):
 Options:
   --method native|docker     installation method; interactive menu if omitted
   --docker-mode build|image  Docker source build (default) or released GHCR image
-  --version server-vX.Y.Z     exact server release; required for unattended use
-  --interactive              select/confirm a release using /dev/tty
-  --non-interactive          never prompt; requires --version
+  --version server-vX.Y.Z    exact server release (default: latest complete release)
+  --interactive              use /dev/tty for the deployment wizard
+  --non-interactive          never prompt; deploys the latest release unless pinned
   --install-deps             allow missing prerequisites for the selected method
   --repo OWNER/REPO           release repository (default: yhan-sun/p2wlan)
-  --dry-run                   download/verify the fixed bundle; no dependency install/deploy
+  --dry-run                  download/verify the bundle; no dependency install/deploy
   --dir DIR                  Docker persistent directory (default: /opt/p2wlan-docker)
   --root DIR --config-dir DIR --data-dir DIR
                              native program/configuration/database directories
@@ -45,6 +45,8 @@ Options:
   --tls-domain DOMAIN         Docker: certificate domain (must equal the Relay host)
   --tls-email EMAIL           Docker: ACME account email
   --publish-host IP          Docker Relay host bind address (Docker only)
+  --edge-mode builtin|external
+                             Docker: built-in HTTPS edge (default) or existing nginx
   --http-port PORT           Docker public HTTP redirect port (default: 80)
   --https-port PORT          Docker public HTTPS panel port (default: 443)
   --control-port PORT        internal Control port (default: 18080)
@@ -61,9 +63,12 @@ native prerequisites and never installs or invokes Docker. Existing prepared
 Linux environments can be reused. Public use requires a trusted Relay
 certificate and a Control HTTPS/WSS reverse proxy. Docker public installs can
 request and renew a trusted certificate in the wizard and serve the panel over
-HTTPS; native installs still need their own certificate and proxy. Unattended deployments
-should specify --method; its compatibility default is docker. Docker builds
-the selected source release with Compose by default, without a registry login.
+HTTPS; --edge-mode external reuses an existing nginx/reverse proxy instead.
+Native installs still need their own certificate and proxy. Unattended deployments
+should specify --method; its compatibility default is docker. Without --version,
+the bootstrap installs the newest stable release with a complete package for
+the selected method. Docker builds that source release with Compose by default,
+without a registry login.
 Go and Node run inside the build containers, not on the deployment host.
 HELP
   }
@@ -86,7 +91,7 @@ HELP
       --non-interactive) BOOT_INTERACTIVE=0; shift ;;
       --install-deps) BOOT_INSTALL_DEPS=1; shift ;;
       --dry-run) BOOT_DRY_RUN=1; shift ;;
-      --dir|--publish-host|--wait-timeout|--tls-mode|--tls-domain|--tls-email|--http-port|--https-port)
+      --dir|--publish-host|--wait-timeout|--tls-mode|--tls-domain|--tls-email|--http-port|--https-port|--edge-mode)
         value "$@"; BOOT_FORWARD+=("$1" "$2"); BOOT_DOCKER_OPTIONS=1; shift 2 ;;
       --root|--config-dir|--data-dir)
         value "$@"; BOOT_FORWARD+=("$1" "$2"); BOOT_NATIVE_OPTIONS=1; shift 2 ;;
@@ -104,12 +109,11 @@ HELP
   [ -z "$BOOT_VERSION" ] || valid_version "$BOOT_VERSION"
   case "$BOOT_METHOD" in ''|native|docker) ;; *) die 'method must be native or docker' ;; esac
   case "$BOOT_DOCKER_MODE" in build|image) ;; *) die 'docker mode must be build or image' ;; esac
-  [ "$BOOT_INTERACTIVE" -eq 1 ] || [ -n "$BOOT_VERSION" ] || die '--non-interactive requires --version; use --interactive to discover a server release'
   [ "$(uname -s)" = Linux ] || die 'server bootstrap requires Linux'
   case "$(uname -m)" in x86_64|amd64) BOOT_ARCH=amd64 ;; aarch64|arm64) BOOT_ARCH=arm64 ;; *) die 'supported architectures: amd64 and arm64' ;; esac
   [ "$BOOT_DRY_RUN" -eq 1 ] || [ "$(id -u)" -eq 0 ] || die 'run as root, or pipe this script to sudo bash'
   if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-    { exec 3<>/dev/tty; } 2>/dev/null || die 'interactive deployment requires a terminal; use --non-interactive --version TAG'
+    { exec 3<>/dev/tty; } 2>/dev/null || die 'interactive deployment requires a terminal; use --non-interactive (optionally with --version TAG)'
     printf '\nP2WLAN 一键安装向导\n阶段一：选择安装方式\n' >&3
     if [ -z "$BOOT_METHOD" ]; then
       docker_description='Compose 本机源码构建'
@@ -511,17 +515,6 @@ try:
         print(len(data))
     elif sys.argv[1] == 'select':
         print(select(sys.argv[4:], sys.argv[2], sys.argv[3])[0]['version'])
-    elif sys.argv[1] == 'catalog':
-        print(json.dumps(select(sys.argv[4:], sys.argv[2], sys.argv[3])))
-    elif sys.argv[1] == 'show':
-        for index, release in enumerate(json.loads(Path(sys.argv[2]).read_text()), 1):
-            print(f"  {index}) {release['version']}  发布于 {release['published_at'][:10]}")
-    elif sys.argv[1] == 'choose':
-        catalog = json.loads(Path(sys.argv[2]).read_text())
-        index = int(sys.argv[3])
-        if not 1 <= index <= len(catalog):
-            raise ValueError('release choice is outside the displayed list')
-        print(catalog[index - 1]['version'])
     elif sys.argv[1] == 'verify':
         verify(*sys.argv[2:])
     else:
@@ -535,7 +528,11 @@ PY
     bundle_method=docker-source
   fi
   if [ -z "$BOOT_VERSION" ]; then
-    printf '\n阶段三：选择服务端版本\n正在查找带完整 %s 部署包的正式版本…\n' "$bundle_method" >&3
+    if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
+      printf '\n阶段三：获取最新正式版本\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method" >&3
+    else
+      printf '\n阶段三：获取最新正式版本\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method"
+    fi
     pages=()
     for page in 1 2 3 4 5; do
       result="$BOOT_TMP_DIR/releases-$page.json"
@@ -546,32 +543,12 @@ PY
       count=$(python3 "$BOOT_TMP_DIR/verify.py" count "$result")
       [ "$count" -ge 100 ] || break
     done
-    catalog="$BOOT_TMP_DIR/catalog.json"
-    python3 "$BOOT_TMP_DIR/verify.py" catalog "$bundle_method" "$BOOT_ARCH" "${pages[@]}" > "$catalog"
-    python3 "$BOOT_TMP_DIR/verify.py" show "$catalog" >&3
-    printf '  m) 手动输入其他 server-v 版本\n  0/q) 取消并退出\n' >&3
-    while [ -z "$BOOT_VERSION" ]; do
-      prompt choice '请选择版本编号' 1
-      case "$choice" in
-        0|q|Q|quit|QUIT|exit|EXIT) printf '安装已取消。\n' >&3; return 0 ;;
-        m|M)
-          prompt manual_version '请输入固定版本（server-vX.Y.Z）'
-          if [[ "$manual_version" =~ ^server-v[A-Za-z0-9._-]+$ ]]; then
-            BOOT_VERSION=$manual_version
-          else
-            printf '版本格式不正确，请重新选择或输入。\n' >&3
-          fi
-          ;;
-        *)
-          if [[ "$choice" =~ ^[0-9]{1,2}$ ]] && selected=$(python3 "$BOOT_TMP_DIR/verify.py" choose "$catalog" "$choice" 2>/dev/null); then
-            BOOT_VERSION=$selected
-          else
-            printf '请选择列表中的编号、m 或 0。\n' >&3
-          fi
-          ;;
-      esac
-    done
-    printf '已选择固定版本：%s\n' "$BOOT_VERSION" >&3
+    BOOT_VERSION=$(python3 "$BOOT_TMP_DIR/verify.py" select "$bundle_method" "$BOOT_ARCH" "${pages[@]}")
+    if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
+      printf '已选择最新正式版本：%s\n' "$BOOT_VERSION" >&3
+    else
+      printf '已选择最新正式版本：%s\n' "$BOOT_VERSION"
+    fi
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     printf '\n阶段三：使用指定服务端版本 %s\n' "$BOOT_VERSION" >&3
   fi
