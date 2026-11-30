@@ -53,7 +53,7 @@ class _ProtocolMtuPanel extends StatelessWidget {
               value: _value(mtu['profile']),
             ),
             MetricTile(
-              label: strings.isZh ? 'Relay-safe' : 'Relay-safe',
+              label: strings.isZh ? '中继安全 MTU' : 'Relay-safe',
               value: _value(mtu['relay_safe_mtu']),
             ),
             MetricTile(

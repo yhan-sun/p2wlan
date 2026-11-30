@@ -158,7 +158,13 @@ extension _SettingsPageActions on _SettingsPageState {
           tunInterface = _tunInterfaceController.text;
           // _validateCategory already rejected invalid text; never replace an
           // invalid draft with the default and report a successful save.
-          mtu = int.parse(_mtuController.text.trim());
+          final parsedMtu = int.tryParse(_mtuController.text.trim());
+          if (parsedMtu == null) {
+            throw const FormatException(
+              'MTU must be an integer between 576 and 65535',
+            );
+          }
+          mtu = parsedMtu;
           udpBind = _udpBindController.text;
           udpAdvertise = _udpAdvertiseController.text;
           socketPool = _socketPool;
@@ -173,9 +179,7 @@ extension _SettingsPageActions on _SettingsPageState {
           category == SettingsCategory.developer &&
           normalizeDiagnosticsUrl(diagnosticsUrl) !=
               normalizeDiagnosticsUrl(current.diagnosticsUrl)) {
-        throw const FormatException(
-          'Stop P2WLAN before changing the Diagnostics URL.',
-        );
+        throw FormatException(strings.stopDaemonBeforeDiagnosticsUrl);
       }
 
       await widget.settingsStore.updateConnectionSettings(
@@ -219,7 +223,7 @@ extension _SettingsPageActions on _SettingsPageState {
         if (message.startsWith('Diagnostics URL')) {
           _diagnosticsError = strings.diagnosticsUrlError(message);
         } else {
-          _formError = message;
+          _formError = strings.localizeSettingsValidationError(message);
           _formErrorCategory = category;
         }
       });
@@ -451,10 +455,9 @@ extension _SettingsPageActions on _SettingsPageState {
         omittedRoomProfileIds: bundle.omittedRoomProfileIds,
       );
       if (mounted) {
-        final message = result.instances > 1
-            ? '${strings.logsUploaded(result.uploadId)} (${result.instances} 个实例)'
-            : strings.logsUploaded(result.uploadId);
-        _showSnackBar(message);
+        _showSnackBar(
+          strings.logsUploadedWithInstances(result.uploadId, result.instances),
+        );
       }
     } catch (error) {
       if (mounted) {
