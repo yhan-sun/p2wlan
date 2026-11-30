@@ -475,7 +475,7 @@ else:
         conflict = self.nginx_dir / 'x-ui.conf'
         conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
         code, output = self.run_interactive([
-            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('确认部署', '1'),
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''), ('确认部署', '1'),
             ('处理 nginx 站点冲突', '1'), ('确认停用请完整输入', str(conflict))])
         self.assertEqual(code, 0, output)
         self.assertFalse(conflict.exists())
@@ -502,6 +502,31 @@ else:
         self.assertIn('proxy_set_header Connection $p2wlan_', site)
         self.assertFalse(any(call['args'][:1] == ['compose'] and '--profile' in call['args'] for call in self.calls()))
 
+    def test_host_nginx_panel_can_use_a_dedicated_subdomain(self):
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'selfsigned', '--edge-mode', 'nginx',
+                                    '--panel-domain', 'p2wlan.example.test',
+                                    '--publish-host', '127.0.0.1', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_PANEL_DOMAIN=p2wlan.example.test', settings)
+        site = self.nginx_site().read_text()
+        self.assertIn('server_name p2wlan.example.test;', site)
+        san = subprocess.run(['openssl', 'x509', '-noout', '-ext', 'subjectAltName',
+                              '-in', str(self.target / 'config/tls.crt')],
+                             capture_output=True, text=True, timeout=20)
+        self.assertIn('DNS:p2wlan.example.test', san.stdout)
+        self.assertIn('DNS:relay.example.test', san.stdout)
+        self.assertIn('管理后台地址：https://p2wlan.example.test/admin/', result.stdout)
+
+    def test_panel_domain_without_host_nginx_mode_is_rejected(self):
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'selfsigned', '--panel-domain', 'p2wlan.example.test',
+                                    '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('--panel-domain requires --edge-mode nginx', result.stderr)
+        self.assertFalse(self.target.exists())
+
     def test_new_host_nginx_mode_can_issue_a_webroot_certificate(self):
         certbot_log = self.path / 'certbot.log'
         self.env.update(CERTBOT_LOG=str(certbot_log), P2WLAN_ACME_LIVE_DIR=str(self.path / 'acme-live'),
@@ -510,13 +535,16 @@ else:
         result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
                                     '--tls-mode', 'auto', '--tls-domain', 'relay.example.test',
                                     '--tls-email', 'ops@example.test', '--edge-mode', 'nginx',
+                                    '--panel-domain', 'p2wlan.example.test',
                                     '--publish-host', '127.0.0.1', '--no-start')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         arguments = certbot_log.read_text()
         self.assertIn('--webroot', arguments)
         self.assertIn('-w ' + str(self.acme_webroot), arguments)
         self.assertNotIn('--standalone', arguments)
+        self.assertIn('-d p2wlan.example.test', arguments)
         site = self.nginx_site().read_text()
+        self.assertIn('server_name p2wlan.example.test;', site)
         self.assertIn('ssl_certificate ' + str((self.target / 'config/tls.crt').resolve()) + ';', site)
         self.assertIn('fixture-chain', (self.target / 'config/tls.crt').read_text())
         hooks = next((self.path / 'acme-hooks').glob('p2wlan-*'))
@@ -536,6 +564,16 @@ else:
         site = self.nginx_site().read_text()
         self.assertIn('proxy_pass http://127.0.0.1:18080;', site)
         self.assertTrue(any(call['args'][:1] == ['compose'] and 'rm' in call['args'] for call in self.calls()))
+
+    def test_existing_deployment_can_use_a_panel_subdomain_and_keep_its_certificate(self):
+        self.existing_public_deployment()
+        before = (self.target / 'config/tls.crt').read_bytes()
+        result = self.run_installer('--edge-mode', 'nginx',
+                                    '--panel-domain', 'p2wlan.example.test', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('P2WLAN_PANEL_DOMAIN=p2wlan.example.test', (self.target / '.env').read_text())
+        self.assertIn('server_name p2wlan.example.test;', self.nginx_site().read_text())
+        self.assertEqual(before, (self.target / 'config/tls.crt').read_bytes())
 
     def test_switching_from_host_nginx_to_external_removes_only_the_managed_site(self):
         self.existing_public_deployment()
@@ -1114,7 +1152,7 @@ esac
         certificate, key = self.certificate_files()
         code, output = self.run_interactive([
             ('部署模式', '1'), ('Relay主机', 'relay.example.test'), ('Relay端口', '28081'),
-            ('HTTPS入口', '2'), ('证书来源', '3'), ('证书链路径', str(certificate)),
+            ('HTTPS入口', '2'), ('面板域名', ''), ('证书来源', '3'), ('证书链路径', str(certificate)),
             ('私钥路径', str(key)), ('Control端口', '28080'), ('metrics端口', '28082'),
             ('Relay绑定IP', '127.0.0.1'), ('确认部署', '1'), *ACCOUNT_INPUT,
         ], '--no-start')
@@ -1129,7 +1167,7 @@ esac
     def test_existing_summary_can_switch_to_host_nginx(self):
         self.existing_public_deployment()
         code, output = self.run_interactive([
-            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('确认部署', '1')])
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''), ('确认部署', '1')])
         self.assertEqual(code, 0, output)
         self.assertIn('P2WLAN_EDGE_MODE=nginx', (self.target / '.env').read_text())
         self.assertTrue(self.nginx_site().is_file())

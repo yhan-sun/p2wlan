@@ -74,7 +74,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 | 方式 | 专用参数 | 默认路径 |
 | --- | --- | --- |
 | 直接安装 `native` | `--root`、`--config-dir`、`--data-dir`、`--start` | 程序 `/opt/p2wlan-server`；配置 `/etc/p2wlan`；数据 `/var/lib/p2wlan` |
-| Docker `docker` | `--docker-mode build\|image`、`--dir`、`--publish-host`、`--wait-timeout`、`--edge-mode builtin\|nginx\|external` | 持久目录 `/opt/p2wlan-docker`；默认 `build`；默认使用内置 edge |
+| Docker `docker` | `--docker-mode build\|image`、`--dir`、`--publish-host`、`--wait-timeout`、`--edge-mode builtin\|nginx\|external`、`--panel-domain` | 持久目录 `/opt/p2wlan-docker`；默认 `build`；默认使用内置 edge |
 
 引导入口的无人值守部署默认安装并启动；`--no-start` 只准备原生安装或 Docker 部署文件。`--dry-run` 查询发布、下载并校验所选方式的包，但不安装依赖、不执行包内安装器或启动服务；主机仍须已有 Python 3 和 curl。它不能替代服务与公网连通性验收。
 
@@ -85,7 +85,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 3. **获取最新发布版本。** 脚本自动选择符合该方式资产要求的发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
-6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
+6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
 7. **确认内部端口。** Control 内部 HTTP 默认 `18080`、Relay 健康检查默认 `18082`，Relay 端口默认 `18081`。Docker 还确认 Relay 发布绑定 IP，公网默认 `0.0.0.0`。Docker 的网页入口默认使用 TCP 80 和 443，可以在公网部署摘要选 `3` 更改；已有部署还可在摘要选 `4` 更改 Relay/Control 主机端口，公网部署可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换。原生部署的 Control 监听 loopback。
 8. **选择执行方式并确认摘要。** 启动方式选 `1` 安装并启动、`2` 只准备，默认 `1`。摘要列出固定版本、目录、Relay、端口、TLS 文件和执行方式，Docker 还列出源码身份或显式选择的镜像身份，不显示秘密；最后选 `1` 确认、`2` 重填、`0`／`q` 取消。已有部署保留凭据、证书和数据库；重填只调整允许的端口、HTTPS 入口与执行选项。
 9. **设置管理员账号。** 支持账号登录的服务端版本在首次交互部署确认后询问管理员账号（默认 `admin`）并要求两次隐藏输入密码。密码为 12–72 个 UTF-8 字节，配置文件保存加盐哈希。升级沿用已有凭据。无人值守安装默认使用独立管理令牌。
@@ -103,6 +103,7 @@ Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，�
 - 写入专用站点 `/etc/nginx/conf.d/p2wlan-<hash>.conf`，把 `/`、`/admin/`、API 和 WebSocket 全部反代到 `127.0.0.1:<Control端口>`。
 - 检查 `nginx -t` 后 reload；不覆盖其他站点。若已有站点已经声明同一域名，交互模式会显示站点路径，要求完整输入路径确认后才停用该站点（可从输出的恢复命令还原），非交互模式会在构建前中止。
 - `--tls-mode auto` 时通过 nginx 的 ACME webroot 申请证书，并在续期后 reload nginx；`files`/`selfsigned` 使用 `config/tls.crt` 和 `config/tls.key`，不会重新签发。
+- `--panel-domain p2wlan.example.com` 可以让面板和 Control 使用独立子域名，而 Relay 继续使用 `--relay-endpoint` 的主机名；新部署的自动证书会同时包含两个域名，自签名证书也会写入两个 SAN。已有证书若未覆盖子域名，需要改用 Cloudflare Full 模式或自行换证书。
 - 切回 `external` 会删除这个专用站点文件；切回 `builtin` 前需先停止宿主机 nginx，避免与内置 edge 抢占 80/443。
 
 示例：

@@ -56,6 +56,7 @@ parser.add_argument('--metrics-port', type=int, help='internal Relay readiness p
 parser.add_argument('--publish-host', help='Relay host bind IP; public 0.0.0.0, test 127.0.0.1')
 parser.add_argument('--edge-mode', choices=('builtin', 'nginx', 'external'),
                     help='public Docker HTTPS entry: built-in edge (default), host nginx on 80/443, or an existing reverse proxy')
+parser.add_argument('--panel-domain', help='host nginx mode: panel/Control hostname (defaults to the Relay host)')
 parser.add_argument('--dev-localhost', action='store_true')
 parser.add_argument('--no-start', action='store_true', help='prepare deployment without starting/recreating services')
 parser.add_argument('--dry-run', action='store_true', help='show a plan without Docker, downloads or filesystem changes')
@@ -101,7 +102,7 @@ def read_env(path, content=None):
                'P2WLAN_BUILD_MANIFEST', 'P2WLAN_BUILD_PLATFORM',
                'P2WLAN_TLS_MODE', 'P2WLAN_TLS_DOMAIN', 'COMPOSE_PROFILES',
                'P2WLAN_HTTP_PORT', 'P2WLAN_HTTPS_PORT', 'P2WLAN_EDGE_CONF', 'P2WLAN_EDGE_MODE',
-               'P2WLAN_NGINX_SITE'}
+               'P2WLAN_NGINX_SITE', 'P2WLAN_PANEL_DOMAIN'}
     for line in (path.read_text() if content is None else content.decode()).splitlines():
         if not line or line.startswith('#'):
             continue
@@ -543,6 +544,10 @@ def edit_edge_mode(terminal, plan, directory):
     if plan['edge_mode'] == 'builtin' and previous == 'nginx' and nginx_site_path(directory).exists():
         terminal.write('宿主机 nginx 仍占用 80/443；请先停止 nginx，或选择外部代理。保留宿主机 nginx 模式。\n')
         plan['edge_mode'] = 'nginx'
+    if plan['edge_mode'] == 'nginx':
+        relay_name = endpoint_parts(plan['endpoint'], False)[0]
+        plan['panel_domain'] = ask(terminal, '面板域名', plan['panel_domain'] or relay_name,
+                                   lambda value: relay_host(value))
     if plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto':
         terminal.write('当前证书使用自动 HTTP-01 签发，无法同时复用外部入口；请先改用已有证书。\n')
         plan['edge_mode'] = previous if previous != 'external' else 'builtin'
@@ -901,7 +906,7 @@ def ensure_certbot():
     except InstallError:
         fail('installing certbot failed; install it with apt-get, or use --tls-mode files')
 
-def request_certificate(domain, contact, hooks, *, webroot=False):
+def request_certificate(domain, contact, hooks, *, webroot=False, extra_domains=()):
     if not webroot:
         require_edge_port(80)
     ensure_certbot()
@@ -909,10 +914,14 @@ def request_certificate(domain, contact, hooks, *, webroot=False):
     contact_arguments = (['-m', contact, '--no-eff-email'] if contact
                          else ['--register-unsafely-without-email'])
     method = (['--webroot', '-w', str(NGINX_ACME_WEBROOT)] if webroot else ['--standalone'])
+    domains = [domain] + [value for value in extra_domains if value and value != domain]
+    domain_arguments = []
+    for value in domains:
+        domain_arguments += ['-d', value]
     try:
         run(['certbot', 'certonly'] + method + ['--non-interactive', '--agree-tos',
              '--keep-until-expiring', '--cert-name', domain, '--pre-hook', str(hooks / 'pre'),
-             '--post-hook', str(hooks / 'post'), '--deploy-hook', str(hooks / 'deploy')] + contact_arguments + ['-d', domain], timeout=900, capture=False)
+             '--post-hook', str(hooks / 'post'), '--deploy-hook', str(hooks / 'deploy')] + contact_arguments + domain_arguments, timeout=900, capture=False)
     except InstallError:
         fail('certificate request failed; verify DNS, inbound TCP 80 and ACME rate limits')
     live = ACME_LIVE_DIR / domain
@@ -921,18 +930,22 @@ def request_certificate(domain, contact, hooks, *, webroot=False):
         fail('certbot did not create the expected certificate files')
     return str(chain), str(key)
 
-def self_signed_certificate(work, host):
+def self_signed_certificate(work, host, extra_hosts=()):
     work = work / 'selfsigned'
     work.mkdir(mode=0o700, exist_ok=True)
     openssl = shutil.which('openssl')
     if not openssl:
         fail('openssl is required for a self-signed certificate')
-    try:
-        address = ipaddress.ip_address(host.strip('[]'))
-    except ValueError:
-        san = 'DNS:' + host
-    else:
-        san = 'IP:' + str(address)
+    hosts = [host] + [value for value in extra_hosts if value and value != host]
+    san_parts = []
+    for value in hosts:
+        try:
+            address = ipaddress.ip_address(value.strip('[]'))
+        except ValueError:
+            san_parts.append('DNS:' + value)
+        else:
+            san_parts.append('IP:' + str(address))
+    san = ','.join(san_parts)
     ca_config = work / 'ca.cnf'
     ca_config.write_text('[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n'
                          '[dn]\nCN=P2WLAN Relay CA\n'
@@ -1306,14 +1319,14 @@ def saved_deployment(directory):
 def configure_new(terminal, plan, edit=False):
     previous_dev = plan['dev']
     supplied_tls = bool(args.relay_endpoint and args.tls_cert and args.tls_key)
-    terminal.write('\n[2/7] 部署模式\n  1) 公网部署（Control 仅 loopback，HTTPS 入口可内置或复用现有代理）\n  2) 本机测试（24 小时测试证书，仅 loopback）\n')
+    terminal.write('\n──────── [2/7] 部署模式 ────────\n  1) 公网部署（Control 仅 loopback，HTTPS 入口可内置或复用现有代理）\n  2) 本机测试（24 小时测试证书，仅 loopback）\n')
     if edit or not (args.dev_localhost or supplied_tls):
         mode = choice(terminal, '部署模式', '2' if plan['dev'] else '1', ('2',) if args.local_image else ('1', '2'))
         plan['dev'] = mode == '2'
     if previous_dev != plan['dev'] and plan['publish_host'] == ('127.0.0.1' if previous_dev else '0.0.0.0'):
         plan['publish_host'] = None
     terminal.write('已选择：' + ('本机测试\n' if plan['dev'] else '公网部署\n'))
-    terminal.write('\n[3/7] Relay 公告地址\n')
+    terminal.write('\n──────── [3/7] Relay 公告地址 ────────\n')
     parts = None
     if plan['endpoint']:
         try:
@@ -1329,7 +1342,7 @@ def configure_new(terminal, plan, edit=False):
     else:
         relay_port = parts[1]
     terminal.write('Relay 地址：' + plan['endpoint'] + '\n')
-    terminal.write('\n[4/7] HTTPS 入口与 TLS 证书\n')
+    terminal.write('\n──────── [4/7] HTTPS 入口与 TLS 证书 ────────\n')
     if plan['dev']:
         plan['edge_mode'] = 'external'
         plan['tls_cert'] = plan['tls_key'] = None
@@ -1344,6 +1357,10 @@ def configure_new(terminal, plan, edit=False):
             plan['edge_mode'] = {'1': 'builtin', '2': 'nginx', '3': 'external'}[
                 choice(terminal, 'HTTPS入口', default, ('1', '2', '3'))]
         if plan['edge_mode'] == 'nginx':
+            relay_name = endpoint_parts(plan['endpoint'], False)[0]
+            if edit or args.panel_domain is None:
+                plan['panel_domain'] = ask(terminal, '面板域名', plan['panel_domain'] or relay_name,
+                                           lambda value: relay_host(value))
             terminal.write('将安装/使用宿主机 nginx，在 80/443 上反向代理到 Control；需要可写 /etc/nginx 和 root 权限。\n')
         elif plan['edge_mode'] == 'external':
             terminal.write('P2WLAN 不启动 edge；请让现有 nginx 转发到稍后确认的 127.0.0.1:Control 端口并配置 TLS。\n')
@@ -1389,7 +1406,7 @@ def configure_new(terminal, plan, edit=False):
                         plan[field] = tls_path(supplied)
                     except (InstallError, OSError, ValueError):
                         plan[field] = ask(terminal, label, supplied, tls_path)
-    terminal.write('\n[5/7] 监听端口与 Relay 绑定\n')
+    terminal.write('\n──────── [5/7] 监听端口与 Relay 绑定 ────────\n')
     for field, label, supplied in (
         ('control_port', 'Control端口', args.control_port),
         ('metrics_port', 'metrics端口', args.metrics_port),
@@ -1590,7 +1607,7 @@ def install(resources):
                                         encoding='utf-8', write_through=True)
         except OSError:
             fail('interactive setup requires a terminal; use --non-interactive with --version or --image')
-        terminal.write('P2WLAN Docker 服务端安装向导；所有步骤可输入 q 取消。\n\n[1/7] 部署目录\n')
+        terminal.write('════════ P2WLAN Docker 服务端安装向导 ════════\n所有步骤可输入 q 取消；方括号内为默认值。\n\n──────── [1/7] 部署目录 ────────\n')
     if terminal and args.dir is None:
         directory = ask(terminal, '部署目录', '/opt/p2wlan-docker', deployment_directory)
     else:
@@ -1753,6 +1770,7 @@ def install(resources):
                     break
             return dict(**initial_web_ports(saved), dev=saved['P2WLAN_DEV_LOCALHOST'] == 'true', endpoint=endpoint,
                         edge_mode=stored_edge_mode(saved),
+                        panel_domain=saved.get('P2WLAN_PANEL_DOMAIN', ''),
                         tls_cert=str(directory / 'config/tls.crt'), tls_key=str(directory / 'config/tls.key'),
                         tls_mode=saved.get('P2WLAN_TLS_MODE', 'files'),
                         tls_domain=saved.get('P2WLAN_TLS_DOMAIN') or '',
@@ -1763,6 +1781,7 @@ def install(resources):
                         publish_host=saved.get('RELAY_PUBLISH_HOST', ''), no_start=args.no_start)
         return dict(**initial_web_ports(saved), dev=args.dev_localhost, endpoint=args.relay_endpoint or '',
                     edge_mode=('external' if args.dev_localhost else args.edge_mode or 'builtin'),
+                    panel_domain=args.panel_domain or '',
                     tls_cert=args.tls_cert, tls_key=args.tls_key,
                     tls_mode=args.tls_mode or ('files' if args.tls_cert and args.tls_key else None),
                     tls_domain=args.tls_domain, tls_email=args.tls_email,
@@ -1788,6 +1807,14 @@ def install(resources):
         plan['edge_mode'] = 'external'
     if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
         fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
+    if args.panel_domain:
+        if plan['edge_mode'] != 'nginx':
+            fail('--panel-domain requires --edge-mode nginx')
+        plan['panel_domain'] = relay_host(args.panel_domain, False)
+    elif plan['panel_domain'] and plan['edge_mode'] == 'nginx':
+        plan['panel_domain'] = relay_host(plan['panel_domain'], False)
+    if plan['dev'] or plan['edge_mode'] != 'nginx':
+        plan['panel_domain'] = ''
     edge_mode_changed = existing and plan['edge_mode'] != saved_edge_mode
     if (plan['edge_mode'] == 'external' and plan['tls_mode'] == 'auto'
             and (not existing or edge_mode_changed) and (not terminal or args.edge_mode is not None)):
@@ -1796,15 +1823,15 @@ def install(resources):
     if terminal:
         while True:
             if existing:
-                terminal.write('\n[2-5/7] 检测到已有部署，将升级/重装选定版本并沿用凭据、证书和数据库。\n')
+                terminal.write('\n──────── [2-5/7] 检测到已有部署 ────────\n将升级/重装选定版本，并沿用凭据、证书和数据库。\n')
                 terminal.write('当前版本：' + settings.get('P2WLAN_VERSION', '未知') + '\n')
             else:
                 plan = configure_new(terminal, plan, edit)
                 plan['relay_port'] = endpoint_parts(plan['endpoint'], plan['dev'])[1]
-            terminal.write('\n[6/7] 启动方式\n  1) 安装并启动（等待本机健康检查）\n  2) 只准备，不启动或重新创建容器\n')
+            terminal.write('\n──────── [6/7] 启动方式 ────────\n  1) 安装并启动（等待本机健康检查）\n  2) 只准备，不启动或重新创建容器\n')
             if edit or not args.no_start:
                 plan['no_start'] = choice(terminal, '启动方式', '2' if plan['no_start'] else '1', ('1', '2')) == '2'
-            terminal.write('\n[7/7] 部署摘要\n')
+            terminal.write('\n──────── [7/7] 部署摘要 ────────\n')
             target_version = expected['version'] if expected else args.version or '镜像版本将在拉取后核验'
             if source_bundle:
                 image = source_image(directory, expected['source_sha'])
@@ -1823,9 +1850,11 @@ def install(resources):
                   'files': '已有证书文件'}[plan['tls_mode']]),
                 ('启动方式', '只准备' if plan['no_start'] else '安装并启动'),
             ):
-                terminal.write(f'  {label}：{value}\n')
+                terminal.write(f'  {label:<12}：{value}\n')
             if plan['tls_cert'] and plan['tls_key']:
                 terminal.write(f'  证书链路径：{plan["tls_cert"]}\n  私钥路径：{plan["tls_key"]}\n')
+            if plan['edge_mode'] == 'nginx':
+                terminal.write('  面板域名：' + (plan['panel_domain'] or panel) + '\n')
             summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
             summary_nginx = not plan['dev'] and plan['edge_mode'] == 'nginx'
             if plan['dev']:
@@ -1885,7 +1914,7 @@ def install(resources):
                 break
             edit = True
             if not existing:
-                terminal.write('\n[1/7] 重新填写部署目录\n')
+                terminal.write('\n──────── [1/7] 重新填写部署目录 ────────\n')
                 selected = ask(terminal, '部署目录', str(directory), deployment_directory)
                 if selected != directory:
                     directory = selected
@@ -1931,7 +1960,8 @@ def install(resources):
     args.dev_localhost, args.relay_endpoint = plan['dev'], plan['endpoint']
     edge_enabled = (not plan['dev']) and plan['edge_mode'] == 'builtin'
     nginx_enabled = (not plan['dev']) and plan['edge_mode'] == 'nginx'
-    panel = (plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]) if (edge_enabled or nginx_enabled) else None
+    panel = ((plan['panel_domain'] or plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0])
+             if (edge_enabled or nginx_enabled) else None)
     def addresses():
         if nginx_enabled:
             return ('服务端地址（Control）：https://' + panel + '/'
@@ -2036,7 +2066,7 @@ def install(resources):
                             ('/'.join(actual.split('/')[:2]) == platform and platform.count('/') == 1)):
                         metadata = cached
                 if metadata is None:
-                    print('[1/3] Building the verified source with Docker Compose')
+                    print('▶ 构建服务端镜像（Docker Compose）')
                     try:
                         run(['docker', 'compose', '--project-name', project + '-build', '--env-file', '/dev/null',
                              '-f', str(saved_source / 'deploy/selfhost/compose.build.yml'), 'build', 'builder'],
@@ -2044,10 +2074,10 @@ def install(resources):
                     except InstallError:
                         fail('source build failed; existing runtime configuration and data were preserved')
                 else:
-                    print('[1/3] Verifying the previously built image by immutable ID')
+                    print('▶ 复核已构建的镜像身份')
                 image = build_image
             elif not args.local_image:
-                print('[1/3] Pulling the fixed image digest')
+                print('▶ 拉取固定镜像')
                 try:
                     run(['docker', 'pull', image], timeout=600, capture=False)
                 except InstallError:
@@ -2099,14 +2129,16 @@ def install(resources):
                         write_nginx_site(directory, args.tls_domain, plan['control_port'], http_only=True)
                     try:
                         args.tls_cert, args.tls_key = request_certificate(
-                            args.tls_domain, args.tls_email, hooks, webroot=nginx_enabled)
+                            args.tls_domain, args.tls_email, hooks, webroot=nginx_enabled,
+                            extra_domains=[plan['panel_domain']] if nginx_enabled else [])
                     except InstallError:
                         if nginx_enabled:
                             remove_nginx_site(directory)
                         raise
                 elif args.tls_mode == 'selfsigned':
                     args.tls_cert, args.tls_key, self_signed_ca = self_signed_certificate(
-                        stage, endpoint_parts(endpoint, False)[0])
+                        stage, endpoint_parts(endpoint, False)[0],
+                        [plan['panel_domain']] if nginx_enabled else [])
                 uid = os.geteuid() or 10001
                 gid = os.getegid() if os.geteuid() else 10001
                 if uid <= 0 or gid <= 0:
@@ -2126,7 +2158,7 @@ def install(resources):
                         if os.geteuid() == 0:
                             os.chown(stage / destination, uid, gid)
                     generator += ['--tls-cert', '/output/input.crt', '--tls-key', '/output/input.key']
-                print('[2/3] Generating private matching configuration')
+                print('▶ 生成 Control/Relay 配置')
                 if account:
                     generator += ['--admin-user', account[0]]
                 try:
@@ -2182,8 +2214,10 @@ def install(resources):
                 settings.pop('P2WLAN_HTTPS_PORT', None)
                 if nginx_enabled:
                     settings['P2WLAN_NGINX_SITE'] = str(nginx_site_path(directory))
+                    settings['P2WLAN_PANEL_DOMAIN'] = plan['panel_domain'] or panel
                 else:
                     settings.pop('P2WLAN_NGINX_SITE', None)
+                    settings.pop('P2WLAN_PANEL_DOMAIN', None)
             if source_bundle:
                 settings.update(P2WLAN_SOURCE_DIR=str(saved_source), P2WLAN_BUILD_IMAGE=build_image,
                                 P2WLAN_BUILD_MANIFEST=source_bundle['metadata_hash'], P2WLAN_BUILD_PLATFORM=platform)
@@ -2202,7 +2236,7 @@ def install(resources):
                 base += ['--profile', 'edge']
             run(base + ['--env-file', str(staged_env), '-f', str(staged_compose), 'config', '--quiet'], env=validation_env)
             if edge_enabled and not args.no_start:
-                print('[3/3] Pulling the HTTPS edge image')
+                print('▶ 准备 HTTPS edge 镜像')
                 run(['docker', 'pull', os.environ.get('P2WLAN_EDGE_IMAGE', EDGE_IMAGE_DEFAULT)],
                     timeout=600, capture=False)
             if (edge_enabled or nginx_enabled) and args.tls_mode == 'auto':
@@ -2226,7 +2260,7 @@ def install(resources):
                 (candidate / 'compose.env').unlink()
                 candidate.rename(config)
             if not args.no_start:
-                print('[3/3] Starting Control/Relay and waiting for health')
+                print('▶ 启动服务并等待健康检查')
             removed_services = (('edge',) if existing and saved_edge_mode == 'builtin'
                                 and plan['edge_mode'] in ('nginx', 'external') else ())
             activate_compose(directory, stage, settings, settings_snapshot, args.no_start, args.wait_timeout,
@@ -2245,17 +2279,23 @@ def install(resources):
                 write_nginx_site(directory, panel, plan['control_port'],
                                  config / 'tls.crt', config / 'tls.key')
                 if not args.no_start and plan['tls_mode'] in ('auto', 'selfsigned'):
-                    check_panel(panel, config, plan['tls_mode'], 443)
+                    if not existing or not plan['panel_domain'] or plan['panel_domain'] == plan['tls_domain']:
+                        check_panel(panel, config, plan['tls_mode'], 443)
+                    else:
+                        print('现有证书可能不包含面板域名 ' + panel
+                              + '；已保留该证书，请用 Cloudflare Full 模式或在 nginx 上换用覆盖该域名的证书。')
             elif existing and saved_edge_mode == 'nginx':
                 remove_nginx_site(directory)
             if not args.no_start:
-                print('P2WLAN Docker deployment is healthy locally.')
+                print('✔ 本机健康检查通过')
             else:
-                print('P2WLAN Docker deployment prepared; services were not started or recreated.')
-            print(f'Deployment: {directory}; persistent database and private configuration: {config}')
-            print(f'Manage: cd {directory} && docker compose ps')
-            print(f'Logs: cd {directory} && docker compose logs --tail 100 control relay')
-            print(f'Restart: cd {directory} && docker compose restart')
+                print('✔ 部署文件已准备；本次未启动或重建容器')
+            print('\n──────── 部署结果 ────────')
+            print(f'部署目录：{directory}')
+            print(f'私有配置：{config}')
+            print(f'管理：cd {directory} && docker compose ps')
+            print(f'日志：cd {directory} && docker compose logs --tail 100 control relay')
+            print(f'重启：cd {directory} && docker compose restart')
             if args.dev_localhost:
                 print('Local test only: the generated certificate expires in 24 hours and is not publicly trusted.')
             if account:
@@ -2264,6 +2304,7 @@ def install(resources):
             if not plan['dev']:
                 print('提示：域名如使用 Cloudflare 等 CDN 代理，代理只转发 Web 80/443；'
                       'Relay 的 TCP/UDP 端口必须使用 DNS only 主机名。')
+            print('\n──────── 访问地址 ────────')
             print('配置已就绪，本次未启动服务。计划访问地址' if args.no_start else '健康检查通过，访问地址')
             print(addresses())
     if terminal:

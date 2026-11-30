@@ -48,6 +48,8 @@ Options:
   --edge-mode builtin|nginx|external
                              Docker: built-in edge (default), host nginx on 80/443,
                              or an existing reverse proxy
+  --panel-domain DOMAIN      Docker host nginx: panel/Control hostname
+                             (defaults to the Relay host)
   --http-port PORT           Docker public HTTP redirect port (default: 80)
   --https-port PORT          Docker public HTTPS panel port (default: 443)
   --control-port PORT        internal Control port (default: 18080)
@@ -92,7 +94,7 @@ HELP
       --non-interactive) BOOT_INTERACTIVE=0; shift ;;
       --install-deps) BOOT_INSTALL_DEPS=1; shift ;;
       --dry-run) BOOT_DRY_RUN=1; shift ;;
-      --dir|--publish-host|--wait-timeout|--tls-mode|--tls-domain|--tls-email|--http-port|--https-port|--edge-mode)
+      --dir|--publish-host|--wait-timeout|--tls-mode|--tls-domain|--tls-email|--http-port|--https-port|--edge-mode|--panel-domain)
         value "$@"; BOOT_FORWARD+=("$1" "$2"); BOOT_DOCKER_OPTIONS=1; shift 2 ;;
       --root|--config-dir|--data-dir)
         value "$@"; BOOT_FORWARD+=("$1" "$2"); BOOT_NATIVE_OPTIONS=1; shift 2 ;;
@@ -115,7 +117,7 @@ HELP
   [ "$BOOT_DRY_RUN" -eq 1 ] || [ "$(id -u)" -eq 0 ] || die 'run as root, or pipe this script to sudo bash'
   if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     { exec 3<>/dev/tty; } 2>/dev/null || die 'interactive deployment requires a terminal; use --non-interactive (optionally with --version TAG)'
-    printf '\nP2WLAN 一键安装向导\n阶段一：选择安装方式\n' >&3
+    printf '\n════════ P2WLAN 一键安装向导 ════════\n阶段一：选择安装方式\n' >&3
     if [ -z "$BOOT_METHOD" ]; then
       docker_description='Compose 本机源码构建'
       [ "$BOOT_DOCKER_MODE" != image ] || docker_description='预构建镜像'
@@ -530,9 +532,9 @@ PY
   fi
   if [ -z "$BOOT_VERSION" ]; then
     if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-      printf '\n阶段三：获取最新正式版本\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method" >&3
+      printf '\n──────── 阶段三：获取最新正式版本 ────────\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method" >&3
     else
-      printf '\n阶段三：获取最新正式版本\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method"
+      printf '\n──────── 阶段三：获取最新正式版本 ────────\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method"
     fi
     pages=()
     for page in 1 2 3 4 5; do
@@ -551,7 +553,7 @@ PY
       printf '已选择最新正式版本：%s\n' "$BOOT_VERSION"
     fi
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-    printf '\n阶段三：使用指定服务端版本 %s\n' "$BOOT_VERSION" >&3
+    printf '\n──────── 阶段三：使用指定服务端版本 %s ────────\n' "$BOOT_VERSION" >&3
   fi
   echo "阶段四：下载并校验固定发布包 $BOOT_VERSION ($BOOT_METHOD)"
   asset=p2wlan-server-docker.tar.gz
