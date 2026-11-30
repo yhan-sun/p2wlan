@@ -24,6 +24,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
 import urllib.request
 import urllib.parse
 import warnings
@@ -76,6 +78,23 @@ class InstallError(Exception):
 def fail(message):
     raise InstallError(message)
 
+def color(stream, text, code):
+    if os.environ.get('NO_COLOR') is not None or not getattr(stream, 'isatty', lambda: False)():
+        return text
+    return '\033[' + code + 'm' + text + '\033[0m'
+
+def step(terminal, label):
+    terminal.write('\n' + color(terminal, '▌', '36') + ' ' + color(terminal, label, '1') + '\n')
+
+def display_width(text):
+    return sum(2 if unicodedata.east_asian_width(character) in ('W', 'F') else 1 for character in text)
+
+def summary_rows(terminal, rows):
+    width = max(display_width(label) for label, _ in rows)
+    for label, value in rows:
+        terminal.write('  ' + color(terminal, label, '2') + ' ' * (width - display_width(label) + 2)
+                       + str(value) + '\n')
+
 def run(arguments, *, timeout=30, capture=True, env=None, input_text=None):
     try:
         result = subprocess.run(arguments, stdin=subprocess.DEVNULL if input_text is None else None, input=input_text,
@@ -92,6 +111,60 @@ def run(arguments, *, timeout=30, capture=True, env=None, input_text=None):
         # out of installer output; status/logs remain an explicit operator step.
         fail('command failed: ' + ' '.join(arguments[:3]))
     return result.stdout.strip() if capture else ''
+
+def run_logged(arguments, label, *, timeout, env=None):
+    """Run a long command with a compact status line; keep its log for failures."""
+    log = tempfile.NamedTemporaryFile(prefix='p2wlan-command-', delete=False)
+    log.close()
+    started = time.monotonic()
+    interactive = getattr(sys.stdout, 'isatty', lambda: False)()
+    if interactive:
+        sys.stdout.write('  ⏳ ' + label + ' …')
+        sys.stdout.flush()
+    else:
+        print('  ⏳ ' + label + ' …', flush=True)
+    code = None
+    try:
+        with open(log.name, 'wb') as stream:
+            try:
+                process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=stream,
+                                           stderr=subprocess.STDOUT, env=env)
+            except OSError:
+                fail('cannot execute ' + arguments[0])
+            ticks = 0
+            while True:
+                code = process.poll()
+                if code is not None:
+                    break
+                if time.monotonic() - started > timeout:
+                    process.kill()
+                    process.wait()
+                    code = -1
+                    break
+                time.sleep(0.1)
+                ticks += 1
+                if interactive and ticks % 10 == 0:
+                    sys.stdout.write('.')
+                    sys.stdout.flush()
+        duration = time.monotonic() - started
+        if interactive:
+            sys.stdout.write('\n')
+        if code == 0:
+            print(f'  ✔ {label}（{duration:.0f}s）', flush=True)
+        else:
+            print(f'  ✗ {label} 失败（{duration:.0f}s）', file=sys.stderr, flush=True)
+            try:
+                lines = Path(log.name).read_text(errors='replace').splitlines()[-20:]
+            except OSError:
+                lines = []
+            for line in lines:
+                print('    ' + line, file=sys.stderr)
+            fail('command failed: ' + ' '.join(arguments[:3]))
+    finally:
+        try:
+            Path(log.name).unlink()
+        except OSError:
+            pass
 
 def read_env(path, content=None):
     values = {}
@@ -145,7 +218,7 @@ def decode_reply(data):
     return data.decode('utf-8', 'replace')
 
 def prompt(terminal, label, default=''):
-    terminal.write(label + (f' [{default}]' if default else '') + ': ')
+    terminal.write(color(terminal, '?', '36') + ' ' + label + (f' [{default}]' if default else '') + ': ')
     terminal.flush()
     try:
         raw = terminal.buffer.readline()
@@ -164,9 +237,9 @@ def ask(terminal, label, default, validate):
         try:
             return validate(value)
         except InstallError as error:
-            terminal.write('输入无效：' + str(error) + '。请重试，或输入 q 取消。\n')
+            terminal.write(color(terminal, '✗', '31') + ' 输入无效：' + str(error) + '。请重试，或输入 q 取消。\n')
         except (OSError, ValueError):
-            terminal.write('输入格式不正确或路径不可读取。请重试，或输入 q 取消。\n')
+            terminal.write(color(terminal, '✗', '31') + ' 输入格式不正确或路径不可读取。请重试，或输入 q 取消。\n')
 
 def choice(terminal, label, default, choices):
     def validate(value):
@@ -1319,14 +1392,16 @@ def saved_deployment(directory):
 def configure_new(terminal, plan, edit=False):
     previous_dev = plan['dev']
     supplied_tls = bool(args.relay_endpoint and args.tls_cert and args.tls_key)
-    terminal.write('\n──────── [2/7] 部署模式 ────────\n  1) 公网部署（Control 仅 loopback，HTTPS 入口可内置或复用现有代理）\n  2) 本机测试（24 小时测试证书，仅 loopback）\n')
+    step(terminal, '[2/7] 部署模式')
+    terminal.write('  1) 公网部署（Control 仅 loopback，HTTPS 入口可内置或复用现有代理）\n'
+                   '  2) 本机测试（24 小时测试证书，仅 loopback）\n')
     if edit or not (args.dev_localhost or supplied_tls):
         mode = choice(terminal, '部署模式', '2' if plan['dev'] else '1', ('2',) if args.local_image else ('1', '2'))
         plan['dev'] = mode == '2'
     if previous_dev != plan['dev'] and plan['publish_host'] == ('127.0.0.1' if previous_dev else '0.0.0.0'):
         plan['publish_host'] = None
     terminal.write('已选择：' + ('本机测试\n' if plan['dev'] else '公网部署\n'))
-    terminal.write('\n──────── [3/7] Relay 公告地址 ────────\n')
+    step(terminal, '[3/7] Relay 公告地址')
     parts = None
     if plan['endpoint']:
         try:
@@ -1342,7 +1417,7 @@ def configure_new(terminal, plan, edit=False):
     else:
         relay_port = parts[1]
     terminal.write('Relay 地址：' + plan['endpoint'] + '\n')
-    terminal.write('\n──────── [4/7] HTTPS 入口与 TLS 证书 ────────\n')
+    step(terminal, '[4/7] HTTPS 入口与 TLS 证书')
     if plan['dev']:
         plan['edge_mode'] = 'external'
         plan['tls_cert'] = plan['tls_key'] = None
@@ -1406,7 +1481,7 @@ def configure_new(terminal, plan, edit=False):
                         plan[field] = tls_path(supplied)
                     except (InstallError, OSError, ValueError):
                         plan[field] = ask(terminal, label, supplied, tls_path)
-    terminal.write('\n──────── [5/7] 监听端口与 Relay 绑定 ────────\n')
+    step(terminal, '[5/7] 监听端口与 Relay 绑定')
     for field, label, supplied in (
         ('control_port', 'Control端口', args.control_port),
         ('metrics_port', 'metrics端口', args.metrics_port),
@@ -1607,7 +1682,11 @@ def install(resources):
                                         encoding='utf-8', write_through=True)
         except OSError:
             fail('interactive setup requires a terminal; use --non-interactive with --version or --image')
-        terminal.write('════════ P2WLAN Docker 服务端安装向导 ════════\n所有步骤可输入 q 取消；方括号内为默认值。\n\n──────── [1/7] 部署目录 ────────\n')
+        terminal.write('\n' + color(terminal, '══════════════════════════════════════════════════', '36') + '\n')
+        terminal.write('  ' + color(terminal, 'P2WLAN Docker 服务端安装向导', '1;36') + '\n')
+        terminal.write('  所有步骤可输入 q 取消；方括号内为默认值。\n')
+        terminal.write(color(terminal, '══════════════════════════════════════════════════', '36') + '\n')
+        step(terminal, '[1/7] 部署目录')
     if terminal and args.dir is None:
         directory = ask(terminal, '部署目录', '/opt/p2wlan-docker', deployment_directory)
     else:
@@ -1823,34 +1902,39 @@ def install(resources):
     if terminal:
         while True:
             if existing:
-                terminal.write('\n──────── [2-5/7] 检测到已有部署 ────────\n将升级/重装选定版本，并沿用凭据、证书和数据库。\n')
+                step(terminal, '[2-5/7] 检测到已有部署')
+                terminal.write('  将升级/重装选定版本，并沿用凭据、证书和数据库。\n')
                 terminal.write('当前版本：' + settings.get('P2WLAN_VERSION', '未知') + '\n')
             else:
                 plan = configure_new(terminal, plan, edit)
                 plan['relay_port'] = endpoint_parts(plan['endpoint'], plan['dev'])[1]
-            terminal.write('\n──────── [6/7] 启动方式 ────────\n  1) 安装并启动（等待本机健康检查）\n  2) 只准备，不启动或重新创建容器\n')
+            step(terminal, '[6/7] 启动方式')
+            terminal.write('  1) 安装并启动（等待本机健康检查）\n  2) 只准备，不启动或重新创建容器\n')
             if edit or not args.no_start:
                 plan['no_start'] = choice(terminal, '启动方式', '2' if plan['no_start'] else '1', ('1', '2')) == '2'
-            terminal.write('\n──────── [7/7] 部署摘要 ────────\n')
+            step(terminal, '[7/7] 部署摘要')
             target_version = expected['version'] if expected else args.version or '镜像版本将在拉取后核验'
             if source_bundle:
                 image = source_image(directory, expected['source_sha'])
                 terminal.write('安装来源：已校验源码，本机 Docker Compose 构建\n源码提交：' + expected['source_sha'] + '\n')
-            for label, value in (
-                ('目标版本', target_version), ('本机构建镜像' if source_bundle else '固定镜像', image), ('部署目录', str(directory)),
+            summary_rows(terminal, [
+                ('目标版本', target_version),
+                ('本机构建镜像' if source_bundle else '固定镜像', image),
+                ('部署目录', str(directory)),
                 ('部署模式', '本机测试' if plan['dev'] else '公网部署'),
                 ('HTTPS入口', '本机测试' if plan['dev'] else
                  {'builtin': '内置 edge', 'nginx': '宿主机 nginx（80/443）',
                   'external': '复用现有 nginx/反向代理'}[plan['edge_mode']]),
                 ('Relay地址', plan['endpoint']),
-                ('Control端口', plan['control_port']), ('Relay端口', plan['relay_port']),
-                ('metrics端口', plan['metrics_port']), ('Relay绑定IP', plan['publish_host']),
+                ('Control端口', plan['control_port']),
+                ('Relay端口', plan['relay_port']),
+                ('metrics端口', plan['metrics_port']),
+                ('Relay绑定IP', plan['publish_host']),
                 ('证书来源', '本机测试证书' if plan['dev'] else
                  {'auto': '自动申请（自动续期）', 'selfsigned': '自签名（本地 CA）',
                   'files': '已有证书文件'}[plan['tls_mode']]),
                 ('启动方式', '只准备' if plan['no_start'] else '安装并启动'),
-            ):
-                terminal.write(f'  {label:<12}：{value}\n')
+            ])
             if plan['tls_cert'] and plan['tls_key']:
                 terminal.write(f'  证书链路径：{plan["tls_cert"]}\n  私钥路径：{plan["tls_key"]}\n')
             if plan['edge_mode'] == 'nginx':
@@ -1914,7 +1998,7 @@ def install(resources):
                 break
             edit = True
             if not existing:
-                terminal.write('\n──────── [1/7] 重新填写部署目录 ────────\n')
+                step(terminal, '[1/7] 重新填写部署目录')
                 selected = ask(terminal, '部署目录', str(directory), deployment_directory)
                 if selected != directory:
                     directory = selected
@@ -2066,20 +2150,18 @@ def install(resources):
                             ('/'.join(actual.split('/')[:2]) == platform and platform.count('/') == 1)):
                         metadata = cached
                 if metadata is None:
-                    print('▶ 构建服务端镜像（Docker Compose）')
                     try:
-                        run(['docker', 'compose', '--project-name', project + '-build', '--env-file', '/dev/null',
-                             '-f', str(saved_source / 'deploy/selfhost/compose.build.yml'), 'build', 'builder'],
-                            timeout=1800, capture=False, env=build_env)
+                        run_logged(['docker', 'compose', '--project-name', project + '-build', '--env-file', '/dev/null',
+                                    '-f', str(saved_source / 'deploy/selfhost/compose.build.yml'), 'build', 'builder'],
+                                   '构建服务端镜像', timeout=1800, env=build_env)
                     except InstallError:
                         fail('source build failed; existing runtime configuration and data were preserved')
                 else:
-                    print('▶ 复核已构建的镜像身份')
+                    print('  ✔ 复核已构建的镜像身份')
                 image = build_image
             elif not args.local_image:
-                print('▶ 拉取固定镜像')
                 try:
-                    run(['docker', 'pull', image], timeout=600, capture=False)
+                    run_logged(['docker', 'pull', image], '拉取服务端镜像', timeout=600)
                 except InstallError:
                     fail('image pull failed; check registry access/network and docker login if the image is private')
             if metadata is None:
@@ -2236,9 +2318,8 @@ def install(resources):
                 base += ['--profile', 'edge']
             run(base + ['--env-file', str(staged_env), '-f', str(staged_compose), 'config', '--quiet'], env=validation_env)
             if edge_enabled and not args.no_start:
-                print('▶ 准备 HTTPS edge 镜像')
-                run(['docker', 'pull', os.environ.get('P2WLAN_EDGE_IMAGE', EDGE_IMAGE_DEFAULT)],
-                    timeout=600, capture=False)
+                run_logged(['docker', 'pull', os.environ.get('P2WLAN_EDGE_IMAGE', EDGE_IMAGE_DEFAULT)],
+                           '拉取 HTTPS edge 镜像', timeout=600)
             if (edge_enabled or nginx_enabled) and args.tls_mode == 'auto':
                 if existing and not ports_changed:
                     hooks = install_renewal_hooks(directory, args.tls_domain, settings['P2WLAN_UID'],
@@ -2290,7 +2371,7 @@ def install(resources):
                 print('✔ 本机健康检查通过')
             else:
                 print('✔ 部署文件已准备；本次未启动或重建容器')
-            print('\n──────── 部署结果 ────────')
+            print('\n' + color(sys.stdout, '──────── 部署结果 ────────', '36'))
             print(f'部署目录：{directory}')
             print(f'私有配置：{config}')
             print(f'管理：cd {directory} && docker compose ps')
@@ -2302,9 +2383,9 @@ def install(resources):
                 print('管理员账号：' + account[0])
             print('管理令牌保存在 ' + str(config / 'control.env') + ' 的 CONTROL_ADMIN_TOKEN 字段。')
             if not plan['dev']:
-                print('提示：域名如使用 Cloudflare 等 CDN 代理，代理只转发 Web 80/443；'
+                print(color(sys.stdout, '!', '33') + ' 域名如使用 Cloudflare 等 CDN 代理，代理只转发 Web 80/443；'
                       'Relay 的 TCP/UDP 端口必须使用 DNS only 主机名。')
-            print('\n──────── 访问地址 ────────')
+            print('\n' + color(sys.stdout, '──────── 访问地址 ────────', '36'))
             print('配置已就绪，本次未启动服务。计划访问地址' if args.no_start else '健康检查通过，访问地址')
             print(addresses())
     if terminal:
@@ -2314,5 +2395,9 @@ try:
     with contextlib.ExitStack() as resources:
         install(resources)
 except (InstallError, OSError, ValueError, KeyError, sqlite3.Error) as error:
-    sys.exit('install-server-docker: ' + str(error))
+    print('', file=sys.stderr)
+    print(color(sys.stderr, '✗ 安装未完成', '1;31'), file=sys.stderr)
+    print('  ' + str(error), file=sys.stderr)
+    print('  修复后重新运行同一条命令；现有配置和数据不会被自动删除。', file=sys.stderr)
+    sys.exit(1)
 PY

@@ -223,7 +223,7 @@ HELP
       # Preserve an existing repository configuration. Fresh hosts receive the
       # documented Docker apt repository, scoped to its dedicated signing key.
       if [ ! -f /etc/apt/sources.list.d/docker.sources ] && [ ! -f /etc/apt/sources.list.d/docker.list ]; then
-        curl -fSL --retry 3 --connect-timeout 15 --max-time 60 \
+        curl -fsSL --progress-bar --retry 3 --connect-timeout 15 --max-time 60 \
           "https://download.docker.com/linux/$distro/gpg" -o "$BOOT_TMP_DIR/docker.asc"
         install -d -m 0755 /etc/apt/keyrings /etc/apt/sources.list.d
         install -m 0644 "$BOOT_TMP_DIR/docker.asc" /etc/apt/keyrings/docker.asc
@@ -539,7 +539,7 @@ PY
     pages=()
     for page in 1 2 3 4 5; do
       result="$BOOT_TMP_DIR/releases-$page.json"
-      curl -fSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 8388608 \
+      curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 8388608 \
         -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
         "https://api.github.com/repos/$BOOT_REPO/releases?per_page=100&page=$page" -o "$result"
       pages+=("$result")
@@ -548,14 +548,14 @@ PY
     done
     BOOT_VERSION=$(python3 "$BOOT_TMP_DIR/verify.py" select "$bundle_method" "$BOOT_ARCH" "${pages[@]}")
     if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-      printf '已选择最新正式版本：%s\n' "$BOOT_VERSION" >&3
+      printf '  ✔ 已选择最新正式版本：%s\n' "$BOOT_VERSION" >&3
     else
-      printf '已选择最新正式版本：%s\n' "$BOOT_VERSION"
+      printf '  ✔ 已选择最新正式版本：%s\n' "$BOOT_VERSION"
     fi
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     printf '\n──────── 阶段三：使用指定服务端版本 %s ────────\n' "$BOOT_VERSION" >&3
   fi
-  echo "阶段四：下载并校验固定发布包 $BOOT_VERSION ($BOOT_METHOD)"
+  printf '\n──────── 阶段四：下载并校验发布包 %s（%s）────────\n' "$BOOT_VERSION" "$BOOT_METHOD"
   asset=p2wlan-server-docker.tar.gz
   max_size=16777216
   download_timeout=120
@@ -570,7 +570,7 @@ PY
   fi
   base="https://github.com/$BOOT_REPO/releases/download/$BOOT_VERSION"
   for name in "$asset" "$asset.sha256"; do
-    curl -fSL --retry 3 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
+    curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
       "$base/$name" -o "$BOOT_TMP_DIR/$name"
   done
   python3 "$BOOT_TMP_DIR/verify.py" verify "$BOOT_TMP_DIR/$asset" "$BOOT_TMP_DIR/deployment" "$BOOT_VERSION" "$bundle_method" "$BOOT_ARCH"
