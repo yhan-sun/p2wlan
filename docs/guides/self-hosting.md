@@ -101,7 +101,7 @@ Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，�
 
 - 如果宿主机没有 nginx，用 apt 安装；已有 nginx 则复用。
 - 写入专用站点 `/etc/nginx/conf.d/p2wlan-<hash>.conf`，把 `/`、`/admin/`、API 和 WebSocket 全部反代到 `127.0.0.1:<Control端口>`。
-- 检查 `nginx -t` 后 reload；不覆盖其他站点。若已有站点已经声明同一域名，会中止并提示先合并配置。
+- 检查 `nginx -t` 后 reload；不覆盖其他站点。若已有站点已经声明同一域名，交互模式会显示站点路径，要求完整输入路径确认后才停用该站点（可从输出的恢复命令还原），非交互模式会在构建前中止。
 - `--tls-mode auto` 时通过 nginx 的 ACME webroot 申请证书，并在续期后 reload nginx；`files`/`selfsigned` 使用 `config/tls.crt` 和 `config/tls.key`，不会重新签发。
 - 切回 `external` 会删除这个专用站点文件；切回 `builtin` 前需先停止宿主机 nginx，避免与内置 edge 抢占 80/443。
 

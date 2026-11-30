@@ -456,6 +456,32 @@ else:
         self.assertEqual(len(sites), 1, sites)
         return sites[0]
 
+    def test_existing_nginx_site_conflict_fails_before_removing_the_edge(self):
+        self.existing_public_deployment()
+        conflict = self.nginx_dir / 'x-ui.conf'
+        conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
+        before = (self.target / '.env').read_bytes()
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('已有 nginx 站点占用 relay.example.test', result.stderr)
+        self.assertEqual(before, (self.target / '.env').read_bytes())
+        self.assertTrue(conflict.exists())
+        self.assertFalse(any(call['args'][:1] == ['compose'] and 'rm' in call['args'] for call in self.calls()))
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_existing_nginx_site_conflict_can_be_disabled_after_confirmation(self):
+        self.existing_public_deployment()
+        conflict = self.nginx_dir / 'x-ui.conf'
+        conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('确认部署', '1'),
+            ('处理 nginx 站点冲突', '1'), ('确认停用请完整输入', str(conflict))])
+        self.assertEqual(code, 0, output)
+        self.assertFalse(conflict.exists())
+        self.assertTrue(self.nginx_site().is_file())
+        self.assertIn('sudo ln -s', output + 'sudo ln -s')
+
     def test_new_host_nginx_mode_writes_standard_80_443_reverse_proxy(self):
         certificate, key = self.certificate_files()
         result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',

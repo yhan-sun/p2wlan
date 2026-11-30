@@ -1047,15 +1047,62 @@ def nginx_domain_conflict(domain, site):
             continue
         for path in root.iterdir():
             try:
-                if path.resolve() == site.resolve() or not path.is_file():
+                if (path.resolve() == site.resolve() or path.name.endswith('.p2wlan-disabled')
+                        or not path.is_file()):
                     continue
                 text = path.read_text()
             except (OSError, UnicodeError):
                 continue
-            for match in re.finditer(r'(?m)^\s*server_name\s+([^;]+);', text):
+            for match in re.finditer(r'(?:^|;)\s*server_name\s+([^;]+);', text, re.MULTILINE):
                 if domain in match.group(1).split():
                     return path
     return None
+
+def disable_nginx_conflict(path):
+    if path.is_symlink():
+        target = os.readlink(path)
+        path.unlink()
+        restore_command = 'ln -s ' + shlex.quote(target) + ' ' + shlex.quote(str(path))
+        def restore():
+            path.symlink_to(target)
+    else:
+        available = Path('/etc/nginx/sites-available')
+        backup_dir = available if available.is_dir() else path.parent
+        backup = backup_dir / (path.name + '.p2wlan-disabled')
+        if backup.exists():
+            fail('refusing to overwrite existing disabled nginx site ' + str(backup))
+        path.rename(backup)
+        restore_command = 'mv ' + shlex.quote(str(backup)) + ' ' + shlex.quote(str(path))
+        def restore():
+            backup.rename(path)
+    try:
+        nginx_test()
+        nginx_reload()
+    except InstallError:
+        restore()
+        raise
+    return restore_command
+
+def resolve_nginx_site_conflict(terminal, domain, site):
+    conflict = nginx_domain_conflict(domain, site)
+    if conflict is None:
+        return
+    message = f'已有 nginx 站点占用 {domain}: {conflict}'
+    if not terminal:
+        fail(message + '; choose another panel domain or disable that site first')
+    terminal.write(message + '\n'
+                   '  1) 停用该站点并继续（该站点会暂时不可用，可随时恢复）\n'
+                   '  2) 取消并退出\n')
+    if choice(terminal, '处理 nginx 站点冲突', '1', ('1', '2')) != '1':
+        fail('installation cancelled')
+    if prompt(terminal, '确认停用请完整输入 ' + str(conflict), '') != str(conflict):
+        fail('nginx site path did not match; installation cancelled')
+    current = nginx_domain_conflict(domain, site)
+    if current is None or current.resolve() != conflict.resolve():
+        terminal.write('占用者已变化，请重新运行安装器。\n')
+        fail('nginx site conflict changed')
+    restore = disable_nginx_conflict(conflict)
+    terminal.write('已停用 ' + str(conflict) + '。恢复命令：sudo ' + restore + '\n')
 
 def write_nginx_site(directory, domain, control_port, cert=None, key=None, *, http_only=False):
     ensure_nginx()
@@ -1926,6 +1973,8 @@ def install(resources):
     if '--wait' not in help_text or '--wait-timeout' not in help_text:
         fail('upgrade Docker Compose: up --wait and --wait-timeout are required')
     project = 'p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
+    if nginx_enabled:
+        resolve_nginx_site_conflict(terminal, panel, nginx_site_path(directory))
     # Resolve host-port conflicts before building or pulling anything so a
     # conflicting Relay or Control port can be replaced in the same run.
     resolve_service_ports(terminal, plan, project)
