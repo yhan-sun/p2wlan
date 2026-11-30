@@ -575,6 +575,36 @@ void _registerSettingsPhase6Tests() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'validation: non-integer MTU is rejected rather than silently defaulted',
+    (tester) async {
+      final stores = await storesWith(
+        tester,
+        _FakeDiagnosticsApi(health: false),
+      );
+      await tester.runAsync(
+        () => stores.settingsStore.updateSettings(
+          stores.settingsStore.settings.copyWith(mtu: 1380),
+        ),
+      );
+      await pump(tester, stores, size: const Size(800, 2400));
+
+      await tester.tap(find.text('Advanced Network'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_settingsTextField('MTU'), 'not-a-number');
+      await tester.pump();
+      await _tapSave(tester);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('MTU must be an integer between 576 and 65535'),
+        findsOneWidget,
+      );
+      expect(stores.settingsStore.settings.mtu, 1380);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 /// Pumps the full shell (rail/sidebar/bottom-nav) with healthy diagnostics so

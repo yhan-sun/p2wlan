@@ -5,6 +5,7 @@ import '../../app/app_tokens.dart';
 import '../../app/navigation_model.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/state/status_store.dart';
+import 'shell_status_summary.dart';
 import 'status_badge.dart';
 
 /// Compact desktop and medium non-desktop navigation.
@@ -285,7 +286,7 @@ class _CompactRailStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return AnimatedBuilder(
-      animation: statusStore,
+      animation: Listenable.merge([statusStore, statusStore.parallelRooms]),
       builder: (context, _) {
         final (tone, label, detail) = _status(strings, statusStore);
         final colors = P2WlanColors.of(context);
@@ -326,32 +327,8 @@ class _CompactRailStatus extends StatelessWidget {
     );
   }
 
-  (StatusTone, String, String) _status(AppStrings strings, StatusStore store) {
-    if (!store.daemonReachable || store.snapshot == null) {
-      return (
-        StatusTone.neutral,
-        strings.shellStatusOffline,
-        strings.shellStatusOfflineDetail,
-      );
-    }
-    if (store.snapshotStale) {
-      return (StatusTone.warn, strings.stale, strings.shellStatusStaleDetail);
-    }
-    final health = store.snapshot!.health.status.toLowerCase();
-    if (health == 'healthy') {
-      final online = store.snapshot!.peers.where((p) => p.online).length;
-      return (
-        StatusTone.good,
-        strings.shellStatusHealthy,
-        strings.shellPeersOnline(online),
-      );
-    }
-    return (
-      StatusTone.warn,
-      strings.shellStatusAttention,
-      strings.needsAttention,
-    );
-  }
+  (StatusTone, String, String) _status(AppStrings strings, StatusStore store) =>
+      shellFooterStatus(strings, store);
 }
 
 class _StatusDot extends StatelessWidget {

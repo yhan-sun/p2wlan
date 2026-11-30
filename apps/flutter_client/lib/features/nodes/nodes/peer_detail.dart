@@ -802,6 +802,11 @@ class _DetailActions extends StatelessWidget {
               ),
           ];
           final narrow = constraints.maxWidth < 360;
+          final speedTestUnavailable =
+              !_canRunSpeedTest(peer) && onSpeedTest != null;
+          if (buttons.isEmpty && !speedTestUnavailable) {
+            return const SizedBox.shrink();
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -814,19 +819,31 @@ class _DetailActions extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppTokens.space10),
-              if (narrow)
-                ...buttons.map(
-                  (button) => Padding(
-                    padding: const EdgeInsets.only(bottom: AppTokens.space8),
-                    child: SizedBox(width: double.infinity, child: button),
+              if (buttons.isNotEmpty) ...[
+                if (narrow)
+                  ...buttons.map(
+                    (button) => Padding(
+                      padding: const EdgeInsets.only(bottom: AppTokens.space8),
+                      child: SizedBox(width: double.infinity, child: button),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: AppTokens.space8,
+                    runSpacing: AppTokens.space8,
+                    children: buttons,
                   ),
-                )
-              else
-                Wrap(
-                  spacing: AppTokens.space8,
-                  runSpacing: AppTokens.space8,
-                  children: buttons,
+              ],
+              if (speedTestUnavailable) ...[
+                if (buttons.isNotEmpty)
+                  const SizedBox(height: AppTokens.space8),
+                Text(
+                  _speedTestUnavailableMessage(strings),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.textMuted,
+                  ),
                 ),
+              ],
             ],
           );
         },

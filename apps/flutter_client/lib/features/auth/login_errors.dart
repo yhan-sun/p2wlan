@@ -51,6 +51,24 @@ class LoginValidationException implements Exception {
 LoginErrorKind loginErrorKindOf(Object error) {
   if (error is LoginValidationException) return LoginErrorKind.validation;
   if (error is ControlApiException) {
+    if (error.code != null) {
+      return switch (error.code!) {
+        ControlApiErrorCode.validation => LoginErrorKind.validation,
+        ControlApiErrorCode.authentication => LoginErrorKind.authentication,
+        ControlApiErrorCode.accountExists => LoginErrorKind.accountExists,
+        ControlApiErrorCode.networkUnreachable ||
+        ControlApiErrorCode.networkDns ||
+        ControlApiErrorCode.networkTls => LoginErrorKind.network,
+        ControlApiErrorCode.networkTimeout => LoginErrorKind.timeout,
+        ControlApiErrorCode.serverUnsupported ||
+        ControlApiErrorCode.invalidResponse => LoginErrorKind.server,
+        ControlApiErrorCode.rateLimited => LoginErrorKind.rateLimited,
+        ControlApiErrorCode.registrationFailed =>
+          LoginErrorKind.registrationFailed,
+        ControlApiErrorCode.payloadTooLarge ||
+        ControlApiErrorCode.requestFailed => LoginErrorKind.unknown,
+      };
+    }
     return _kindForControlMessage(error.message);
   }
   if (error is SocketException ||

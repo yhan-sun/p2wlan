@@ -134,8 +134,8 @@ class AppStrings {
   String get mobileModeBadge => isZh ? '移动端' : 'Mobile';
   String get mobileModeTitle => isZh ? '移动端管理模式' : 'Mobile management mode';
   String get mobileModeDetail => isZh
-      ? 'Android 当前用于查看和管理网络、设备。本机不启动桌面 daemon；需要本地 VPN 节点时，请使用已支持的桌面端。'
-      : 'Android is used to view and manage the network and devices. It does not start the desktop daemon locally; use a supported desktop node when this device needs a local VPN tunnel.';
+      ? '此设备当前用于查看和管理网络与设备，不在本地启动桌面 daemon；需要本地 VPN 节点时，请使用已支持的桌面端或 Android 客户端。'
+      : 'This device is used to view and manage networks and devices. It does not start the desktop daemon locally; use a supported desktop or Android client when this device needs a local VPN tunnel.';
   String get mobileModeOpenDevices => isZh ? '查看设备' : 'View devices';
   String get statusNormal => isZh ? '正常' : 'Normal';
   String get notRunning => isZh ? '未运行' : 'Not running';
@@ -1241,6 +1241,152 @@ class AppStrings {
       _ => message,
     };
   }
+
+  String get shellStatusRoomsConnected => isZh ? '房间已连接' : 'Rooms connected';
+  String shellStatusActiveRooms(int count) =>
+      isZh ? '$count 个房间运行中' : '$count active rooms';
+
+  String get stopDaemonBeforeDiagnosticsUrl => isZh
+      ? '修改诊断 URL 前，请先停止 P2WLAN。'
+      : 'Stop P2WLAN before changing the Diagnostics URL.';
+
+  String get mtuInvalidInteger => isZh
+      ? 'MTU 必须是 576 到 65535 之间的整数'
+      : 'MTU must be an integer between 576 and 65535';
+
+  String logsUploadedWithInstances(String uploadId, int instances) {
+    if (instances <= 1) return logsUploaded(uploadId);
+    return isZh
+        ? '${logsUploaded(uploadId)}（$instances 个实例）'
+        : '${logsUploaded(uploadId)} ($instances instances)';
+  }
+
+  String localizeSettingsValidationError(String raw) {
+    if (!isZh) return raw;
+    return switch (raw) {
+      'Stop P2WLAN before changing the Diagnostics URL.' =>
+        stopDaemonBeforeDiagnosticsUrl,
+      'Network ID is required' => '网络 ID 不能为空',
+      'Virtual IP must look like 10.20.0.42' => '虚拟 IP 格式不正确，例如 10.20.0.42',
+      'Device name is required' => '设备名称不能为空',
+      'Overlay CIDR must look like 10.20.0.0/16' =>
+        'Overlay 网段格式不正确，例如 10.20.0.0/16',
+      'MTU must be between 576 and 65535' => 'MTU 必须在 576 到 65535 之间',
+      'MTU must be an integer between 576 and 65535' => mtuInvalidInteger,
+      'UDP bind must look like 0.0.0.0:60207' =>
+        'UDP 绑定地址格式不正确，例如 0.0.0.0:60207',
+      'UDP advertise must look like 203.0.113.10:60207' =>
+        'UDP 公网声明地址格式不正确，例如 203.0.113.10:60207',
+      'UDP advertise cannot use 0.0.0.0 or ::' => 'UDP 公网声明地址不能使用 0.0.0.0 或 ::',
+      'Socket pool must be off or 2-4' => 'Socket 并发池必须为关闭（off）或 2–4',
+      'Close behavior is invalid' => '关闭窗口行为配置无效',
+      _ when raw.startsWith('Diagnostics URL') => diagnosticsUrlError(raw),
+      _ when raw.startsWith('Control server') =>
+        raw
+            .replaceFirst(
+              'Control server URL must use http or https',
+              '控制服务器地址必须使用 http 或 https',
+            )
+            .replaceFirst(
+              'Control server URL must include a host',
+              '控制服务器地址必须包含主机名',
+            ),
+      _ => raw,
+    };
+  }
+
+  // --- Rooms / Interconnect ---
+  String get roomsTitle => isZh ? '互联' : 'Interconnect';
+  String get roomsRefreshTooltip => isZh ? '刷新房间' : 'Refresh rooms';
+  String get roomsCreate => isZh ? '创建房间' : 'Create room';
+  String get roomsJoin => isZh ? '加入房间' : 'Join room';
+  String get roomsPasteInvite => isZh ? '粘贴邀请' : 'Paste invite';
+  String get roomsLimitReachedHint =>
+      isZh ? '每个账号最多可创建 1 个房间' : 'Each account can own at most 1 room';
+  String get roomsBackToList => isZh ? '返回房间' : 'Back to rooms';
+  String get roomsDismissNotice => isZh ? '关闭提示' : 'Dismiss';
+  String get roomsEmptyList => isZh
+      ? '还没有房间，创建一个或向好友索取房间号与密码。'
+      : 'No rooms yet. Create one or ask a friend for a room code and password.';
+  String get roomsEmptyParallelHint => isZh
+      ? '和好友加入同一房间，连接后即可互访。可同时连接多个房间。'
+      : 'Join a room with friends and connect to reach each other. Multiple rooms can run concurrently.';
+  String get roomsEmptySingleHint => isZh
+      ? '和好友加入同一房间。此平台目前仍为单活动网络。'
+      : 'Join a room with friends. Only one network can be active at a time on this platform.';
+  String roomsOwnerPrefix(String owner) => isZh
+      ? '房主 · ${owner.isEmpty ? '未设置用户名' : owner}'
+      : 'Owner · ${owner.isEmpty ? 'Unnamed' : owner}';
+  String get roomsOnlineTotalLabel => isZh ? '在线 / 总人数' : 'Online / Total';
+  String get roomsOwnerLatencyLabel => isZh ? '房主延迟' : 'Owner latency';
+  String get roomsOwnerLatencyTooltip => isZh
+      ? '本机到房主在线设备的实测延迟；多台设备取最低值。'
+      : 'Measured RTT from this device to the owner’s online devices (lowest if multiple).';
+  String roomsCodeLabel(String code) => isZh ? '房间号 $code' : 'Room $code';
+  String get roomsLockedTooltip => isZh ? '已锁定新成员加入' : 'New joins locked';
+  String get roomsLinkInfoStale =>
+      isZh ? '链路信息待更新' : 'Link details pending refresh';
+  String get roomsIamOwner => isZh ? '我是房主' : 'You are owner';
+  String get roomsConnectToMeasure => isZh ? '连接后测量' : 'Connect to measure';
+  String get roomsPendingRefresh => isZh ? '待更新' : 'Updating';
+  String get roomsOwnerOffline => isZh ? '房主离线' : 'Owner offline';
+  String get roomsNotMeasured => isZh ? '未测得' : 'Unmeasured';
+  String roomsActiveSummary(int activeCount, int maxCount) => isZh
+      ? '本机已连接 $activeCount/$maxCount 个房间；各房间独立运行。'
+      : 'Connected to $activeCount/$maxCount rooms on this device; each runs independently.';
+  String get roomsSingleActiveWarning => isZh
+      ? '此平台使用单活动网络，连接本房间将断开当前网络。'
+      : 'Only one active network is allowed on this platform; connecting replaces the current one.';
+  String get roomsDisconnect => isZh ? '断开本机' : 'Disconnect';
+  String get roomsReconnect => isZh ? '重新连接本机' : 'Reconnect';
+  String get roomsConnect => isZh ? '连接本机' : 'Connect';
+  String get roomsCopyCode => isZh ? '复制房间号' : 'Copy room code';
+  String get roomsCodeCopied => isZh ? '房间号已复制' : 'Room code copied';
+  String get roomsLeave => isZh ? '退出房间' : 'Leave room';
+  String get roomsGenerateInvite => isZh ? '生成邀请' : 'Create invite';
+  String get roomsHintReconnectParallel =>
+      isZh ? '重新连接以启用多房间互联。' : 'Reconnect to enable multi-room access.';
+  String get roomsHintCurrentNetwork =>
+      isZh ? '当前房间网络' : 'Current room network';
+  String get roomsHintJoinedConnect => isZh
+      ? '已加入，连接后即可访问房间内的设备。'
+      : 'Joined. Connect to access devices in this room.';
+  String get roomsPlatformCannotConnect => isZh
+      ? '此平台仅支持房间管理，不能创建本地虚拟网卡。'
+      : 'This platform only supports room management and cannot create a local virtual adapter.';
+  String get roomsAutoConnect => isZh ? '启动时自动连接此房间' : 'Auto-connect on launch';
+  String get roomsAutoConnectSubtitle => isZh
+      ? '仅对本机生效；手动或远程断开后，需重新手动连接'
+      : 'Applies to this device only; reconnect manually if disconnected.';
+  String get roomsApprovalTitle =>
+      isZh ? '新设备需要房主审批' : 'Owner approval required for new devices';
+  String get roomsApprovalSubtitle => isZh
+      ? '已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。'
+      : 'Existing devices keep access; newly approved devices still connect locally. Ownership belongs to the account.';
+  String get roomsLockJoiningTitle =>
+      isZh ? '锁定新成员加入' : 'Lock room against new joins';
+  String get roomsLockJoiningSubtitle => isZh
+      ? '锁定后密码和邀请都无法添加新成员'
+      : 'When locked, neither password nor invites can add members.';
+  String get roomsSettingsTitle => isZh ? '房间设置' : 'Room settings';
+  String get roomsRename => isZh ? '重命名' : 'Rename';
+  String get roomsChangePassword => isZh ? '更改密码' : 'Change password';
+  String get roomsDisband => isZh ? '解散房间' : 'Disband room';
+  String get roomsInvitesTitle => isZh ? '邀请管理' : 'Invites';
+  String get roomsInvitesEmpty => isZh
+      ? '尚未生成邀请；已生成链接的凭证不会再次返回。'
+      : 'No invites yet; generated invite tokens are not shown again.';
+  String get roomsRevokeInvite => isZh ? '撤销邀请' : 'Revoke invite';
+  String get roomsRevokeInviteConfirm => isZh
+      ? '链接将不能再用于加入，已加入成员不受影响。'
+      : 'The link will no longer work for joining; current members stay unaffected.';
+  String get roomsBannedTitle => isZh ? '封禁账号' : 'Banned accounts';
+  String get roomsBannedMember => isZh ? '已封禁成员' : 'Banned member';
+  String get roomsUnban => isZh ? '解除封禁' : 'Unban';
+  String get roomsUnbanConfirm => isZh
+      ? '该账号仍需使用有效密码或邀请重新加入。'
+      : 'The account will still need a valid password or invite to rejoin.';
+  String get roomsConfirmAction => isZh ? '确认' : 'Confirm';
 
   String get daemonOperationFailed => isZh
       ? '本地网络服务操作失败，请查看诊断日志后重试。'
