@@ -1917,6 +1917,7 @@ def install(resources):
             if source_bundle:
                 image = source_image(directory, expected['source_sha'])
                 terminal.write('安装来源：已校验源码，本机 Docker Compose 构建\n源码提交：' + expected['source_sha'] + '\n')
+            summary_panel = plan['panel_domain'] or plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
             summary_rows(terminal, [
                 ('目标版本', target_version),
                 ('本机构建镜像' if source_bundle else '固定镜像', image),
@@ -1938,21 +1939,19 @@ def install(resources):
             if plan['tls_cert'] and plan['tls_key']:
                 terminal.write(f'  证书链路径：{plan["tls_cert"]}\n  私钥路径：{plan["tls_key"]}\n')
             if plan['edge_mode'] == 'nginx':
-                terminal.write('  面板域名：' + (plan['panel_domain'] or panel) + '\n')
+                terminal.write('  面板域名：' + summary_panel + '\n')
             summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
             summary_nginx = not plan['dev'] and plan['edge_mode'] == 'nginx'
             if plan['dev']:
                 terminal.write('Control 仅监听 loopback；本机测试不配置公网 HTTPS。\n')
             elif summary_edge:
-                panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                 terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n")
-                terminal.write('计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+                terminal.write('计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], summary_panel, plan['https_port']) + '\n')
             elif summary_nginx:
-                panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                 terminal.write('HTTPS入口：宿主机 nginx，HTTP 80 / HTTPS 443 反向代理到 '
                                f'127.0.0.1:{plan["control_port"]}\n')
-                terminal.write('计划访问地址\n服务端地址（Control）：https://' + panel + '/'
-                               '\n管理后台地址：https://' + panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
+                terminal.write('计划访问地址\n服务端地址（Control）：https://' + summary_panel + '/'
+                               '\n管理后台地址：https://' + summary_panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
             else:
                 terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
                                f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')
@@ -1978,16 +1977,15 @@ def install(resources):
                     edit_edge_mode(terminal, plan, directory)
                 summary_edge = not plan['dev'] and plan['edge_mode'] == 'builtin'
                 summary_nginx = not plan['dev'] and plan['edge_mode'] == 'nginx'
+                summary_panel = plan['panel_domain'] or plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                 if summary_edge:
-                    panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                     terminal.write(f"网页端口：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n"
-                                   '计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], panel, plan['https_port']) + '\n')
+                                   '计划访问地址\n' + access_addresses(plan['control_port'], plan['endpoint'], summary_panel, plan['https_port']) + '\n')
                 elif summary_nginx:
-                    panel = plan['tls_domain'] or endpoint_parts(plan['endpoint'], False)[0]
                     terminal.write('HTTPS入口：宿主机 nginx，HTTP 80 / HTTPS 443 反向代理到 '
                                    f'127.0.0.1:{plan["control_port"]}\n'
-                                   '计划访问地址\n服务端地址（Control）：https://' + panel + '/'
-                                   '\n管理后台地址：https://' + panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
+                                   '计划访问地址\n服务端地址（Control）：https://' + summary_panel + '/'
+                                   '\n管理后台地址：https://' + summary_panel + '/admin/\nRelay 地址：' + plan['endpoint'] + '\n')
                 else:
                     terminal.write('HTTPS入口：复用现有 nginx/反向代理（不启动 edge）。\n'
                                    f'请将现有 nginx 转发到 http://127.0.0.1:{plan["control_port"]} 并配置 TLS。\n')

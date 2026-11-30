@@ -575,6 +575,18 @@ else:
         self.assertIn('server_name p2wlan.example.test;', self.nginx_site().read_text())
         self.assertEqual(before, (self.target / 'config/tls.crt').read_bytes())
 
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_host_nginx_summary_without_a_saved_panel_domain_does_not_crash(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        settings = self.target / '.env'
+        settings.write_text(''.join(line for line in settings.read_text().splitlines(keepends=True)
+                                    if not line.startswith('P2WLAN_PANEL_DOMAIN=')))
+        code, output = self.run_interactive([('确认部署', '1')], '--no-start')
+        self.assertEqual(code, 0, output)
+        self.assertIn('面板域名：relay.example.test', output)
+
     def test_switching_from_host_nginx_to_external_removes_only_the_managed_site(self):
         self.existing_public_deployment()
         first = self.run_installer('--edge-mode', 'nginx', '--no-start')
