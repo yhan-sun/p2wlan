@@ -133,15 +133,55 @@ func (s *RelayServer) handleConn(conn net.Conn) {
 
 	go func() {
 		defer writerWg.Done()
+		const maxWriteBatch = 32
+		batch := make([][]byte, 0, maxWriteBatch)
+		bufs := make(net.Buffers, 0, maxWriteBatch)
+		releaseBatch := func(frames [][]byte) {
+			for i, frame := range frames {
+				p.releaseFrame(frame)
+				frames[i] = nil
+			}
+		}
 		for {
 			select {
 			case frame, ok := <-p.send:
 				if !ok || p.revoked.Load() {
 					return
 				}
+				batch = batch[:0]
+				batch = append(batch, frame)
+			drainLoop:
+				for len(batch) < maxWriteBatch {
+					select {
+					case nextFrame, ok := <-p.send:
+						if !ok || p.revoked.Load() {
+							break drainLoop
+						}
+						batch = append(batch, nextFrame)
+					default:
+						break drainLoop
+					}
+				}
+				bufs = bufs[:0]
+				bufs = append(bufs, batch...)
 				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				err := writeFull(conn, frame)
-				p.releaseFrame(frame)
+				var err error
+				if len(batch) == 1 {
+					err = writeFull(conn, batch[0])
+				} else {
+					for len(bufs) > 0 {
+						var n int64
+						n, err = bufs.WriteTo(conn)
+						if err != nil {
+							break
+						}
+						if n == 0 && len(bufs) > 0 {
+							err = io.ErrShortWrite
+							break
+						}
+					}
+				}
+				releaseBatch(batch)
 				if err != nil {
 					p.writeFailed.Store(true)
 					setCloseCause("write_failed")

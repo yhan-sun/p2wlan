@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn test_replay_window_accepts_edge_and_rejects_old_counter() {
         let (mut sender, mut receiver) = establish_session();
-        let messages: Vec<_> = (0..=64)
+        let messages: Vec<_> = (0..=REPLAY_WINDOW_SIZE)
             .map(|counter| {
                 sender
                     .encrypt(format!("packet-{counter}").as_bytes())
@@ -131,11 +131,19 @@ mod tests {
             })
             .collect();
 
-        let newest = receiver.decrypt(&messages[64]).unwrap();
-        assert_eq!(&newest, b"packet-64");
+        let newest = receiver.decrypt(&messages[REPLAY_WINDOW_SIZE as usize]).unwrap();
+        assert_eq!(&newest, format!("packet-{REPLAY_WINDOW_SIZE}").as_bytes());
 
-        let edge = receiver.decrypt(&messages[1]).unwrap();
-        assert_eq!(&edge, b"packet-1");
+        // Every counter strictly inside the 2048-packet window (including bit/word
+        // boundaries and the trailing edge at counter=1) must decrypt once.
+        for edge_idx in [1usize, 63, 64, 65, 1024, 2047] {
+            let edge = receiver.decrypt(&messages[edge_idx]).unwrap();
+            assert_eq!(&edge, format!("packet-{edge_idx}").as_bytes());
+            assert!(matches!(
+                receiver.decrypt(&messages[edge_idx]),
+                Err(WireGuardError::ReplayDetected(_))
+            ));
+        }
 
         let too_old = receiver.decrypt(&messages[0]);
         assert!(matches!(too_old, Err(WireGuardError::ReplayDetected(0))));

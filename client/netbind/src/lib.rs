@@ -185,12 +185,30 @@ pub async fn bind_udp(addr: SocketAddr, interface: Option<&str>) -> io::Result<U
     }
     socket.bind(&addr.into())?;
     socket.set_nonblocking(true)?;
+    configure_udp_socket_buffers(&socket);
     // Configure the profile once, while the socket constructor still owns
     // the socket.  The returned Tokio socket is never temporarily toggled
     // between business sends and probes.
     configure_udp_no_fragment_socket(&socket, addr.is_ipv4());
     let socket: std::net::UdpSocket = socket.into();
     UdpSocket::from_std(socket)
+}
+
+const UDP_SOCKET_TARGET_BUFFER_BYTES: usize = 2 * 1024 * 1024;
+
+fn configure_udp_socket_buffers(socket: &Socket) {
+    if socket
+        .recv_buffer_size()
+        .is_ok_and(|current| current < UDP_SOCKET_TARGET_BUFFER_BYTES)
+    {
+        let _ = socket.set_recv_buffer_size(UDP_SOCKET_TARGET_BUFFER_BYTES);
+    }
+    if socket
+        .send_buffer_size()
+        .is_ok_and(|current| current < UDP_SOCKET_TARGET_BUFFER_BYTES)
+    {
+        let _ = socket.set_send_buffer_size(UDP_SOCKET_TARGET_BUFFER_BYTES);
+    }
 }
 
 /// Read the no-fragment profile from a live Tokio UDP socket.

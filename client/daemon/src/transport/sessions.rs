@@ -307,6 +307,8 @@ impl WireGuardTransport {
             rx_business_capture: None,
             wg_evidence_owner: crate::business_evidence::WgEvidenceOwnerId::allocate(),
             sessions: Arc::new(Mutex::new(HashMap::new())),
+            receiver_index_hints: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            last_global_prune: Arc::new(std::sync::Mutex::new(Instant::now())),
             next_session_instance: Arc::new(AtomicU64::new(1)),
             pending_outbound: Arc::new(Mutex::new(HashMap::new())),
             outbound_ingress_locks: Arc::new(Mutex::new(HashMap::new())),

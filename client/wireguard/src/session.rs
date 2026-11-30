@@ -14,8 +14,10 @@ use crate::error::{Result, WireGuardError};
 use crate::handshake::TransportKeyPair;
 use crate::types::MessageTransport;
 
-/// Sliding window size for replay protection (64 packets).
-const REPLAY_WINDOW_SIZE: u64 = 64;
+/// Sliding window size for replay protection (RFC 6479 / standard WireGuard 2048-packet window).
+const REPLAY_WINDOW_SIZE: u64 = 2048;
+/// Ring buffer words: `REPLAY_WINDOW_SIZE / 64 + 1` guard word prevents modulo aliasing at the edge.
+const REPLAY_WINDOW_WORDS: usize = (REPLAY_WINDOW_SIZE as usize / 64) + 1;
 
 /// An established transport session for a single peer.
 ///
@@ -35,7 +37,7 @@ pub struct TransportSession {
     /// Highest received counter (for replay protection).
     recv_highest: u64,
     /// Bitmap for the replay window (tracks which counters have been seen).
-    replay_bitmap: u64,
+    replay_bitmap: [u64; REPLAY_WINDOW_WORDS],
     /// Whether we've received at least one packet.
     replay_initialized: bool,
     /// When this session was created (for time-based rekey / reject).
@@ -57,7 +59,7 @@ impl TransportSession {
             peer_index: keys.peer_index,
             send_counter: 0,
             recv_highest: 0,
-            replay_bitmap: 0,
+            replay_bitmap: [0u64; REPLAY_WINDOW_WORDS],
             replay_initialized: false,
             created_at: Instant::now(),
             rekey_after_messages: REKEY_AFTER_MESSAGES,
@@ -202,23 +204,20 @@ impl TransportSession {
             return true;
         }
 
-        // Counter is above the highest seen → valid (new)
+        // Counter is above the highest seen -> valid (new)
         if counter > self.recv_highest {
             return true;
         }
 
-        // Counter is below the window → replay
+        // Counter is below the window -> replay
         if counter + REPLAY_WINDOW_SIZE <= self.recv_highest {
             return false;
         }
 
-        // Counter is within the window → check bitmap
-        let offset = self.recv_highest - counter;
-        if offset >= 64 {
-            return false;
-        }
-        let bit = 1u64 << offset;
-        (self.replay_bitmap & bit) == 0
+        // Counter is within the window -> check word bit in RFC 6479 ring buffer
+        let word_idx = ((counter >> 6) as usize) % REPLAY_WINDOW_WORDS;
+        let bit = 1u64 << (counter & 63);
+        (self.replay_bitmap[word_idx] & bit) == 0
     }
 
     /// Update the replay window after receiving a valid packet.
@@ -226,28 +225,30 @@ impl TransportSession {
         if !self.replay_initialized {
             self.replay_initialized = true;
             self.recv_highest = counter;
-            self.replay_bitmap = 1; // Set bit 0 for the current highest
+            self.replay_bitmap.fill(0);
+            let word_idx = ((counter >> 6) as usize) % REPLAY_WINDOW_WORDS;
+            self.replay_bitmap[word_idx] = 1u64 << (counter & 63);
             return;
         }
 
         if counter > self.recv_highest {
-            // Shift bitmap: old bits move up, new bit 0 for new highest
-            let shift = counter - self.recv_highest;
-            if shift >= 64 {
-                self.replay_bitmap = 1; // All old counters are out of window
+            let old_index = self.recv_highest >> 6;
+            let new_index = counter >> 6;
+            let word_diff = new_index - old_index;
+            if word_diff >= REPLAY_WINDOW_WORDS as u64 {
+                self.replay_bitmap.fill(0);
             } else {
-                self.replay_bitmap = (self.replay_bitmap << shift) | 1;
+                for step in 1..=word_diff {
+                    let word_idx = ((old_index + step) as usize) % REPLAY_WINDOW_WORDS;
+                    self.replay_bitmap[word_idx] = 0;
+                }
             }
+            let new_word_idx = (new_index as usize) % REPLAY_WINDOW_WORDS;
+            self.replay_bitmap[new_word_idx] |= 1u64 << (counter & 63);
             self.recv_highest = counter;
-        } else if counter < self.recv_highest {
-            // Mark this counter as seen within the window
-            let offset = self.recv_highest - counter;
-            if offset < 64 {
-                self.replay_bitmap |= 1u64 << offset;
-            }
         } else {
-            // counter == recv_highest: mark bit 0
-            self.replay_bitmap |= 1;
+            let word_idx = ((counter >> 6) as usize) % REPLAY_WINDOW_WORDS;
+            self.replay_bitmap[word_idx] |= 1u64 << (counter & 63);
         }
     }
 

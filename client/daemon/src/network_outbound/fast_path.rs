@@ -68,21 +68,6 @@ pub(super) fn try_lan_direct_fast_path(
     }
     let peer_id = packet.peer_id.as_str();
     let profiler = global_dataplane_profiler();
-    // The legacy LAN specialization predates business-budget tokens. A
-    // capability-managed peer must use the tokenized slow path until the fast
-    // cache itself carries the complete DPLPMTUD identity and revision.
-    let Ok(udp_guard) = udp_transport.try_read() else {
-        return FastPathAttempt::Fallback(packet);
-    };
-    if udp_guard
-        .as_ref()
-        .is_some_and(|udp| udp.peer_requires_direct_business_budget(peer_id))
-    {
-        fast_paths.remove(peer_id);
-        ineligible.remove(peer_id);
-        return FastPathAttempt::Fallback(packet);
-    }
-    drop(udp_guard);
     let fast_path_lookup_started = Instant::now();
     let mut udp_socket_lookup_us = 0u64;
     let mut entry = fast_paths.get(peer_id).cloned();
@@ -235,6 +220,7 @@ pub(super) fn try_lan_direct_fast_path(
     let (
         udp,
         socket,
+        prepared_budget,
         encrypted,
         plaintext,
         session_lock_wait_us,
@@ -300,11 +286,38 @@ pub(super) fn try_lan_direct_fast_path(
             fast_paths.remove(peer_id);
             return FastPathAttempt::Fallback(packet);
         }
+        let prepared_budget = match udp
+            .try_prepare_direct_business_send_sync(peer_id, entry.path.endpoint)
+        {
+            Ok(crate::udp::DirectBusinessBudgetGate::Unmanaged) => None,
+            Ok(crate::udp::DirectBusinessBudgetGate::Ready(prepared)) => {
+                let Some(inner_len) = complete_inner_ip_packet_len(&packet.packet) else {
+                    physical_attempt.finish(false);
+                    return FastPathAttempt::Fallback(packet);
+                };
+                let overlay_budget = prepared.token.max_overlay_payload_size.0 as usize;
+                let is_ipv6 = packet.packet.first().copied().unwrap_or(0) >> 4 == 6;
+                if (is_ipv6 && overlay_budget < crate::business_mtu::IPV6_MINIMUM_MTU as usize)
+                    || inner_len > overlay_budget
+                {
+                    physical_attempt.finish(false);
+                    return FastPathAttempt::Fallback(packet);
+                }
+                Some(prepared)
+            }
+            Ok(crate::udp::DirectBusinessBudgetGate::ManagedPending { .. }) | Err(()) => {
+                physical_attempt.finish(false);
+                return FastPathAttempt::Fallback(packet);
+            }
+        };
         let socket_lookup_started = Instant::now();
-        let socket = udp
-            .socket_for_inbound_peer_index(peer_id, entry.socket_index)
-            .now_or_never()
-            .flatten();
+        let socket = match prepared_budget.as_ref() {
+            Some(prepared) => Some(prepared.socket.clone()),
+            None => udp
+                .socket_for_inbound_peer_index(peer_id, entry.socket_index)
+                .now_or_never()
+                .flatten(),
+        };
         let socket_lookup_completed = Instant::now();
         let socket_lookup_us = socket_lookup_completed
             .duration_since(socket_lookup_started)
@@ -368,6 +381,7 @@ pub(super) fn try_lan_direct_fast_path(
         (
             udp,
             socket,
+            prepared_budget,
             encrypted,
             plaintext,
             session_lock_wait_us,
@@ -426,22 +440,35 @@ pub(super) fn try_lan_direct_fast_path(
         &encrypted,
         crate::request_carriage::test_probe::HandoffArgumentPoint::FastUdpCall,
     );
-    let send_result = match physical_attempt.capture() {
-        Some(origin) => udp.try_send_lan_business_packet_on_socket_with_origin(
-            &socket,
-            entry.socket_index,
-            &encrypted,
-            entry.path.endpoint,
-            entry.publication_owner,
-            Some(origin),
-        ),
-        None => udp.try_send_lan_business_packet_on_socket(
-            &socket,
-            entry.socket_index,
-            &encrypted,
-            entry.path.endpoint,
-            entry.publication_owner,
-        ),
+    let send_result = match prepared_budget.as_ref() {
+        Some(prepared) => {
+            if !peers.dplpmtud_path_is_current_sync(&prepared.token.path_identity) {
+                Err(DirectBusinessUdpSendError::StaleToken)
+            } else {
+                udp.try_send_direct_business_packet_with_origin(
+                    prepared,
+                    &encrypted,
+                    physical_attempt.capture(),
+                )
+            }
+        }
+        None => match physical_attempt.capture() {
+            Some(origin) => udp.try_send_lan_business_packet_on_socket_with_origin(
+                &socket,
+                entry.socket_index,
+                &encrypted,
+                entry.path.endpoint,
+                entry.publication_owner,
+                Some(origin),
+            ),
+            None => udp.try_send_lan_business_packet_on_socket(
+                &socket,
+                entry.socket_index,
+                &encrypted,
+                entry.path.endpoint,
+                entry.publication_owner,
+            ),
+        },
     };
     drop(udp_guard);
     let epoch_gate_hold_us = epoch_gate_acquired.elapsed().as_micros() as u64;
@@ -551,18 +578,30 @@ pub(super) fn try_lan_direct_fast_path(
             FastPathAttempt::Fallback(plaintext)
         }
         Err(DirectBusinessUdpSendError::LocalPacketTooLarge) => {
-            // LAN legacy peers have no confirmed token to invalidate. Match
-            // the unmanaged Direct path's conservative local PMTU feedback;
-            // this known not-sent error never changes Direct path health.
-            let inner_len =
-                complete_inner_ip_packet_len(&plaintext.packet).unwrap_or(plaintext.packet.len());
-            let inner_ip_mtu = inner_len
-                .saturating_sub(1)
-                .min(
-                    crate::dplpmtud::DPLPMTUD_BASE_UDP_DATAGRAM_SIZE as usize
-                        - crate::dplpmtud::WIREGUARD_UDP_DATAGRAM_OVERHEAD as usize,
+            let (inner_ip_mtu, reason) = if let Some(prepared) = prepared_budget.as_ref() {
+                let invalidated = udp.invalidate_direct_business_budget(&prepared.token);
+                let mtu = prepared.token.max_overlay_payload_size.0;
+                (
+                    mtu,
+                    format!(
+                        "LAN managed Direct UDP returned EMSGSIZE; budget invalidated={invalidated}"
+                    ),
                 )
-                .max(68) as u32;
+            } else {
+                let inner_len = complete_inner_ip_packet_len(&plaintext.packet)
+                    .unwrap_or(plaintext.packet.len());
+                let mtu = inner_len
+                    .saturating_sub(1)
+                    .min(
+                        crate::dplpmtud::DPLPMTUD_BASE_UDP_DATAGRAM_SIZE as usize
+                            - crate::dplpmtud::WIREGUARD_UDP_DATAGRAM_OVERHEAD as usize,
+                    )
+                    .max(68) as u32;
+                (
+                    mtu,
+                    "LAN unmanaged Direct UDP returned EMSGSIZE before handoff; no budget token to invalidate".to_string(),
+                )
+            };
             let feedback = peers.emit_local_mtu_feedback(
                 &plaintext.peer_id,
                 &plaintext.packet,
@@ -572,7 +611,7 @@ pub(super) fn try_lan_direct_fast_path(
                 packet: plaintext,
                 generation: entry.path.generation,
                 reason_code: REASON_DIRECT_BUSINESS_EMSGSIZE,
-                reason: format!("LAN unmanaged Direct UDP returned EMSGSIZE before handoff; no budget token to invalidate; feedback={feedback:?}"),
+                reason: format!("{reason}; feedback={feedback:?}"),
             }
         }
         Err(error) => {

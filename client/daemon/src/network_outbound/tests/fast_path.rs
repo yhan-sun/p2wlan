@@ -1297,3 +1297,215 @@ async fn original_delivery_deadline_bounds_emit_admission_and_never_renews_plain
         1
     );
 }
+
+#[tokio::test]
+async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_limits() {
+    let fixture = LanWorkerFixture::new().await;
+    let udp = fixture.udp_transport.read().await.clone().unwrap();
+    udp.set_inbound_publication_owner(707);
+    let receiver_c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let remote_endpoint = receiver_c.local_addr().unwrap();
+    let local_endpoint = udp.local_addr().unwrap();
+    let peer_id = "peer-dpl";
+
+    fixture.peers.add_peer(&test_peer(peer_id, remote_endpoint)).await;
+    fixture
+        .peers
+        .set_local_interface_networks(vec![p2pnet_nat::LocalNetwork::new(
+            "127.0.0.1".parse().unwrap(),
+            8,
+        )])
+        .await;
+    fixture
+        .peers
+        .add_candidates_with_sources(
+            peer_id,
+            &[remote_endpoint.to_string()],
+            &HashMap::from([(remote_endpoint.to_string(), "host".to_string())]),
+        )
+        .await;
+    let (local_c, mut remote_c) = establish_sessions();
+    fixture.transport.add_session(peer_id, local_c).await;
+
+    let generation = fixture.peers.current_network_generation_sync();
+    let peer_session_generation = fixture
+        .peers
+        .peer_session_generation_sync(peer_id)
+        .unwrap();
+    let remote_candidate_epoch = fixture
+        .peers
+        .current_remote_candidate_epoch(peer_id)
+        .await
+        .unwrap();
+    let epoch = crate::peer::PathEpoch::new(
+        generation,
+        peer_session_generation,
+        remote_candidate_epoch,
+    );
+    let validation = crate::peer::DirectValidationIdentity::authenticated_ack(
+        epoch,
+        91,
+        17,
+        Some(remote_endpoint),
+        remote_endpoint,
+    );
+    assert!(
+        fixture
+            .peers
+            .mark_direct_validation_started(
+                peer_id,
+                crate::peer::DirectValidationIdentity::owned(
+                    epoch,
+                    91,
+                    Some(17),
+                    Some(remote_endpoint),
+                ),
+            )
+            .await
+    );
+    fixture
+        .peers
+        .record_direct_probe_success_with_latency_and_local_endpoint(
+            peer_id,
+            remote_endpoint,
+            Some(Duration::from_millis(1)),
+            Some(local_endpoint),
+        )
+        .await;
+    {
+        let epoch_gate = fixture.peers.network_epoch_gate();
+        let epoch_guard = epoch_gate.lock().await;
+        assert!(
+            fixture
+                .peers
+                .record_direct_success_for_generation_with_local_endpoint_and_latency_in_epoch_for_remote_epoch(
+                    &epoch_guard,
+                    peer_id,
+                    Some(remote_endpoint),
+                    generation,
+                    Some(local_endpoint),
+                    Some(Duration::from_millis(1)),
+                    Some(remote_candidate_epoch),
+                    Some(validation),
+                )
+                .await
+        );
+    }
+
+    assert!(udp.mark_peer_dplpmtud_supported(peer_id, peer_session_generation));
+    assert!(udp.peer_requires_direct_business_budget(peer_id));
+    let identity = crate::dplpmtud::DplpmtudPathIdentity::from_committed_validation(
+        peer_id,
+        validation,
+        remote_endpoint,
+        local_endpoint,
+        udp.transport_instance_id(),
+        0,
+    )
+    .unwrap();
+    let runtime = udp.dplpmtud_runtime();
+    let now = tokio::time::Instant::now();
+    let lease = runtime
+        .install_path(identity.clone(), true, now)
+        .worker
+        .unwrap();
+    let plan = runtime
+        .schedule_probe(peer_id, &identity, lease.worker_owner_token, now)
+        .unwrap();
+    assert!(runtime.begin_probe_send(&plan, now));
+    runtime.finish_probe_send(&plan, Ok(()), now + Duration::from_millis(1));
+    assert_eq!(
+        runtime.try_accept_ack(
+            peer_id,
+            &identity,
+            plan.wire_token,
+            crate::dplpmtud::DplpmtudAckIngress {
+                remote_endpoint,
+                local_endpoint,
+                socket: identity.socket,
+            },
+            now + Duration::from_millis(2),
+        ),
+        crate::dplpmtud::DplpmtudTransitionDecision::Applied
+    );
+    let (_, socket) = udp
+        .socket_for_peer_endpoint(Some(peer_id), Some(remote_endpoint))
+        .await
+        .unwrap();
+    socket.writable().await.unwrap();
+    assert!(matches!(
+        udp.try_prepare_direct_business_send_sync(peer_id, remote_endpoint),
+        Ok(crate::udp::DirectBusinessBudgetGate::Ready(_))
+    ));
+    let confirmed_budget = runtime
+        .direct_business_budget_entry(peer_id)
+        .and_then(|entry| entry.update.budget)
+        .unwrap()
+        .overlay_payload_budget
+        .0 as usize;
+
+    let mut fast_paths = HashMap::new();
+    let mut ineligible = HashMap::new();
+    let hits_before = global_dataplane_profiler().fast_path_counters().hits;
+    let valid_payload = Ipv4Packet::build_icmp_echo_request(
+        "10.20.0.1".parse().unwrap(),
+        "10.20.0.2".parse().unwrap(),
+        7,
+        1,
+        &[0x33; 32],
+    );
+    let mut valid_packet = isolated_packet(peer_id, 1);
+    valid_packet.packet = valid_payload.clone();
+    let attempt = try_lan_direct_fast_path(
+        valid_packet,
+        &fixture.transport,
+        &fixture.peers,
+        true,
+        &fixture.udp_transport,
+        &mut fast_paths,
+        &mut ineligible,
+    );
+    assert!(matches!(attempt, FastPathAttempt::Sent));
+    assert!(global_dataplane_profiler().fast_path_counters().hits > hits_before);
+    let wire = receive_wire(&receiver_c).await.unwrap();
+    assert_eq!(remote_c.decrypt_from_bytes(&wire).unwrap(), valid_payload);
+
+    // Oversize packets exceeding confirmed overlay budget must NOT take the fast path.
+    let mut oversized_packet = isolated_packet(peer_id, 2);
+    oversized_packet.packet = Ipv4Packet::build_icmp_echo_request(
+        "10.20.0.1".parse().unwrap(),
+        "10.20.0.2".parse().unwrap(),
+        7,
+        2,
+        &vec![0x44; confirmed_budget + 10],
+    );
+    assert!(matches!(
+        try_lan_direct_fast_path(
+            oversized_packet,
+            &fixture.transport,
+            &fixture.peers,
+            true,
+            &fixture.udp_transport,
+            &mut fast_paths,
+            &mut ineligible,
+        ),
+        FastPathAttempt::Fallback(_)
+    ));
+    assert!(receiver_c.try_recv(&mut [0u8; 2048]).is_err());
+
+    // Revoking the DPLPMTUD budget stops fast-path transmission without bypassing gate.
+    runtime.cancel_peer(peer_id, "fast_path_budget_revoked", now + Duration::from_secs(1));
+    assert!(matches!(
+        try_lan_direct_fast_path(
+            isolated_packet(peer_id, 3),
+            &fixture.transport,
+            &fixture.peers,
+            true,
+            &fixture.udp_transport,
+            &mut fast_paths,
+            &mut ineligible,
+        ),
+        FastPathAttempt::Fallback(_)
+    ));
+    assert!(receiver_c.try_recv(&mut [0u8; 2048]).is_err());
+}

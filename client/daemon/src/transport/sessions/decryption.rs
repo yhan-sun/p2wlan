@@ -32,12 +32,15 @@ impl WireGuardTransport {
             );
         }
         let receiver_index = msg.receiver_index;
+        let hint_peer = self
+            .receiver_index_hints
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(&receiver_index)
+            .cloned();
 
         let mut sessions = self.sessions.lock().await;
         let now = Instant::now();
-        for peer_sessions in sessions.values_mut() {
-            peer_sessions.prune_expired(now);
-        }
 
         let mut first_decrypt_error = None;
         // Peers whose session produced a replay-classified decrypt failure.
@@ -52,52 +55,49 @@ impl WireGuardTransport {
         // collision occurs. Successfully receiving the new key confirms the
         // peer has completed the rekey, so the prior key can be retired early.
         let mut confirmed_active = None;
-        for (peer_id, peer_sessions) in sessions.iter_mut() {
-            let Some(active) = peer_sessions.active.as_mut() else {
-                continue;
-            };
-            if active.session.our_index() != receiver_index {
-                continue;
+        if let Some(ref peer_id) = hint_peer {
+            if let Some(peer_sessions) = sessions.get_mut(peer_id) {
+                peer_sessions.prune_expired(now);
+                confirmed_active = self.try_decrypt_active_slot(
+                    peer_id,
+                    peer_sessions,
+                    receiver_index,
+                    &msg,
+                    false,
+                    &mut replay_attributed_sessions,
+                    &mut first_decrypt_error,
+                );
             }
-            match active.session.decrypt(&msg) {
-                Ok(packet) => {
-                    if let Some(capture) = self.resource_capture() {
-                        capture.observe_vec(
-                            VecSite::RxAuthenticatedPlaintext,
-                            VecOperation::CryptoOutput,
-                            None,
-                            &packet,
-                        );
+        }
+
+        if confirmed_active.is_some() {
+            if self.take_global_prune_turn(now) {
+                for (peer_id, peer_sessions) in sessions.iter_mut() {
+                    if hint_peer.as_deref() != Some(peer_id.as_str()) {
+                        peer_sessions.prune_expired(now);
                     }
-                    let token = active
-                        .awaiting_confirmation
-                        .then(|| active.token.clone())
-                        .flatten();
-                    active.awaiting_confirmation = false;
-                    let source = self.original_session_source(
-                        peer_id,
-                        active.session_instance,
-                        OriginalSessionRole::Active,
-                        active.authorized_peer_lifecycle,
-                    );
-                    confirmed_active = Some((
-                        peer_id.clone(),
-                        packet,
-                        token,
-                        active.session_instance,
-                        source,
-                    ));
+                }
+            }
+        } else {
+            for peer_sessions in sessions.values_mut() {
+                peer_sessions.prune_expired(now);
+            }
+            for (peer_id, peer_sessions) in sessions.iter_mut() {
+                if let Some(hit) = self.try_decrypt_active_slot(
+                    peer_id,
+                    peer_sessions,
+                    receiver_index,
+                    &msg,
+                    true,
+                    &mut replay_attributed_sessions,
+                    &mut first_decrypt_error,
+                ) {
+                    confirmed_active = Some(hit);
                     break;
                 }
-                Err(error) => {
-                    if is_replay_decrypt_error(&error)
-                        && !replay_attributed_sessions
-                            .contains(&(peer_id.clone(), active.session_instance))
-                    {
-                        replay_attributed_sessions.push((peer_id.clone(), active.session_instance));
-                    }
-                    first_decrypt_error.get_or_insert(error);
-                }
+            }
+            if let Some((ref peer_id, ..)) = confirmed_active {
+                self.record_receiver_index_hint(receiver_index, peer_id);
             }
         }
         if let Some((peer_id, packet, token, session_instance, source)) = confirmed_active {
@@ -360,6 +360,97 @@ impl WireGuardTransport {
                     "duplicate ciphertext copy dropped; no path state changes"
                 );
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_decrypt_active_slot(
+        &self,
+        peer_id: &str,
+        peer_sessions: &mut PeerTransportSessions,
+        receiver_index: u32,
+        msg: &MessageTransport,
+        record_failure: bool,
+        replay_attributed_sessions: &mut Vec<(String, u64)>,
+        first_decrypt_error: &mut Option<p2pnet_wireguard::WireGuardError>,
+    ) -> Option<(
+        String,
+        Vec<u8>,
+        Option<String>,
+        u64,
+        OriginalSessionSource,
+    )> {
+        let active = peer_sessions.active.as_mut()?;
+        if active.session.our_index() != receiver_index {
+            return None;
+        }
+        match active.session.decrypt(msg) {
+            Ok(packet) => {
+                if let Some(capture) = self.resource_capture() {
+                    capture.observe_vec(
+                        VecSite::RxAuthenticatedPlaintext,
+                        VecOperation::CryptoOutput,
+                        None,
+                        &packet,
+                    );
+                }
+                let token = active
+                    .awaiting_confirmation
+                    .then(|| active.token.clone())
+                    .flatten();
+                active.awaiting_confirmation = false;
+                let source = self.original_session_source(
+                    peer_id,
+                    active.session_instance,
+                    OriginalSessionRole::Active,
+                    active.authorized_peer_lifecycle,
+                );
+                Some((
+                    peer_id.to_string(),
+                    packet,
+                    token,
+                    active.session_instance,
+                    source,
+                ))
+            }
+            Err(error) => {
+                if record_failure {
+                    if is_replay_decrypt_error(&error)
+                        && !replay_attributed_sessions
+                            .contains(&(peer_id.to_string(), active.session_instance))
+                    {
+                        replay_attributed_sessions
+                            .push((peer_id.to_string(), active.session_instance));
+                    }
+                    first_decrypt_error.get_or_insert(error);
+                }
+                None
+            }
+        }
+    }
+
+    fn record_receiver_index_hint(&self, receiver_index: u32, peer_id: &str) {
+        const MAX_RECEIVER_INDEX_HINTS: usize = 4096;
+        let mut hints = self
+            .receiver_index_hints
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if hints.len() >= MAX_RECEIVER_INDEX_HINTS && !hints.contains_key(&receiver_index) {
+            hints.clear();
+        }
+        hints.insert(receiver_index, peer_id.to_string());
+    }
+
+    fn take_global_prune_turn(&self, now: Instant) -> bool {
+        const GLOBAL_PRUNE_INTERVAL: Duration = Duration::from_millis(250);
+        let Ok(mut last) = self.last_global_prune.try_lock() else {
+            return false;
+        };
+        if now.saturating_duration_since(*last) >= GLOBAL_PRUNE_INTERVAL {
+            *last = now;
+            true
+        } else {
+            false
         }
     }
 }

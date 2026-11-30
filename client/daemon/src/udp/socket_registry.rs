@@ -545,6 +545,31 @@ impl UdpTransport {
         generation: u64,
     ) -> Option<(usize, Arc<UdpSocket>, DynamicSocketSendLease)> {
         let state = self.socket_state.lock().await;
+        self.find_committed_direct_socket_in_state(&state, peer_id, local_endpoint, generation)
+    }
+
+    pub(crate) fn try_resolve_committed_direct_socket_with_lease(
+        &self,
+        peer_id: &str,
+        local_endpoint: SocketAddr,
+        generation: u64,
+    ) -> std::result::Result<Option<(usize, Arc<UdpSocket>, DynamicSocketSendLease)>, ()> {
+        let state = self.socket_state.try_lock().map_err(|_| ())?;
+        Ok(self.find_committed_direct_socket_in_state(
+            &state,
+            peer_id,
+            local_endpoint,
+            generation,
+        ))
+    }
+
+    fn find_committed_direct_socket_in_state(
+        &self,
+        state: &SocketState,
+        peer_id: &str,
+        local_endpoint: SocketAddr,
+        generation: u64,
+    ) -> Option<(usize, Arc<UdpSocket>, DynamicSocketSendLease)> {
         if generation != self.peers.current_network_generation_sync() {
             return None;
         }

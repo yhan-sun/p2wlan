@@ -560,6 +560,11 @@ pub struct WireGuardTransport {
     #[allow(dead_code)]
     wg_evidence_owner: crate::business_evidence::WgEvidenceOwnerId,
     sessions: Arc<Mutex<HashMap<String, PeerTransportSessions>>>,
+    /// Fast-path hint mapping WireGuard `receiver_index -> peer_id` so inbound
+    /// decryption checks the matching peer in O(1) before scanning all peers.
+    receiver_index_hints: Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    /// Last full-table `prune_expired` sweep timestamp to avoid O(N) scans per packet.
+    last_global_prune: Arc<std::sync::Mutex<Instant>>,
     /// Monotonic local identity for every installed transport session. This
     /// is not exposed on the wire and is never used as a WireGuard counter.
     next_session_instance: Arc<AtomicU64>,

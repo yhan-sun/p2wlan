@@ -20,6 +20,7 @@ use crate::peer::PeerManager;
 use crate::request_carriage::{RawOutboundSink, RawRequestDelivery, RequestBinding};
 
 include!("dataplane/core.rs");
+include!("dataplane/mss.rs");
 include!("dataplane/normalization.rs");
 include!("dataplane/logging.rs");
 include!("dataplane/profiling.rs");

@@ -553,7 +553,7 @@ where
             return Ok(());
         };
 
-        let routed_packet = if src_ip == self.tun.address() {
+        let mut routed_packet = if src_ip == self.tun.address() {
             let routed = packet[..total_len].to_vec();
             if let Some(capture) = self.resource_capture() {
                 let _ = capture.observe_vec(
@@ -570,6 +570,7 @@ where
                 None => return Ok(()),
             }
         };
+        clamp_ipv4_tcp_mss(&mut routed_packet, self.effective_tcp_mss_ip_mtu(&peer_id));
 
         let parsed = match IpPacket::new(&routed_packet) {
             Ok(parsed) => parsed,
@@ -727,6 +728,24 @@ where
         Ok(())
     }
 
+    fn effective_tcp_mss_ip_mtu(&self, peer_id: &str) -> u16 {
+        let tun_mtu = self.tun.mtu().min(u16::MAX as u32) as u16;
+        let on_direct = self
+            .peers
+            .committed_business_path_snapshot_sync(peer_id)
+            .is_some_and(|snapshot| {
+                matches!(
+                    snapshot.active,
+                    crate::peer::ActiveBusinessPath::Direct(_)
+                )
+            });
+        if on_direct {
+            tun_mtu
+        } else {
+            tun_mtu.min(RELAY_SAFE_IP_MTU)
+        }
+    }
+
     async fn write_inbound(&mut self, packet: InboundPacket) -> Result<()> {
         use crate::dataplane_resources::{VecOperation, VecSite};
 
@@ -798,6 +817,10 @@ where
                 None => return Ok(()),
             }
         }
+        clamp_ipv4_tcp_mss(
+            &mut inbound_packet,
+            self.effective_tcp_mss_ip_mtu(&packet.peer_id),
+        );
 
         let parsed = match IpPacket::new(&inbound_packet) {
             Ok(parsed) => parsed,
