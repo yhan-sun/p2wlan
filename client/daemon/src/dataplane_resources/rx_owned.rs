@@ -80,6 +80,14 @@ impl<T: RxPayload> RxOwned<T> {
             .map_or(self.value.payload().as_slice(), |buffer| buffer.bytes())
     }
 
+    pub(crate) fn bytes_mut(&mut self) -> &mut [u8] {
+        if let Some(buffer) = self.pooled.as_mut() {
+            buffer.bytes_mut()
+        } else {
+            self.value.payload_mut().as_mut_slice()
+        }
+    }
+
     pub(crate) fn with_pool(mut self, buffer: Option<PacketBuf>) -> Self {
         debug_assert!(
             buffer.is_none() || (self.lease.is_none() && self.value.payload().is_empty())

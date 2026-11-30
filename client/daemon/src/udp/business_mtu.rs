@@ -1,5 +1,12 @@
 use super::*;
 
+struct PreparedDirectIdentityPrecheck {
+    validation: DirectValidationIdentity,
+    epoch: crate::peer::PathEpoch,
+    remote_endpoint: SocketAddr,
+    local_endpoint: SocketAddr,
+}
+
 impl UdpTransport {
     pub(crate) fn with_dplpmtud_local_virtual_ip(mut self, local_virtual_ip: Ipv4Addr) -> Self {
         self.dplpmtud_local_virtual_ip = Some(local_virtual_ip);
@@ -191,22 +198,69 @@ impl UdpTransport {
         expected_endpoint: SocketAddr,
         resource: &mut Option<PreparedCommittedSocket>,
     ) -> DirectBusinessBudgetGate {
+        let precheck = match self.prepare_direct_business_precheck(peer_id, expected_endpoint) {
+            Ok(precheck) => precheck,
+            Err(gate) => return gate,
+        };
+        let resolved = if let Some(prepared) = self.try_take_prepared_committed_socket(
+            peer_id,
+            precheck.local_endpoint,
+            precheck.epoch.network_generation,
+            resource,
+        ) {
+            Some(prepared)
+        } else {
+            self.resolve_committed_direct_socket_with_lease(
+                peer_id,
+                precheck.local_endpoint,
+                precheck.epoch.network_generation,
+            )
+            .await
+        };
+        self.finish_prepare_direct_business_send(peer_id, precheck, resolved)
+    }
+
+    /// Non-blocking DPLPMTUD business-budget preparation for synchronous LAN fast path.
+    /// Returns `Err(())` only if `socket_state` lock is contended so callers fall back
+    /// cleanly without allocating a WireGuard counter.
+    pub(crate) fn try_prepare_direct_business_send_sync(
+        &self,
+        peer_id: &str,
+        expected_endpoint: SocketAddr,
+    ) -> std::result::Result<DirectBusinessBudgetGate, ()> {
+        let precheck = match self.prepare_direct_business_precheck(peer_id, expected_endpoint) {
+            Ok(precheck) => precheck,
+            Err(gate) => return Ok(gate),
+        };
+        let resolved = self.try_resolve_committed_direct_socket_with_lease(
+            peer_id,
+            precheck.local_endpoint,
+            precheck.epoch.network_generation,
+        )?;
+        Ok(self.finish_prepare_direct_business_send(peer_id, precheck, resolved))
+    }
+
+    fn prepare_direct_business_precheck(
+        &self,
+        peer_id: &str,
+        expected_endpoint: SocketAddr,
+    ) -> std::result::Result<PreparedDirectIdentityPrecheck, DirectBusinessBudgetGate> {
         let Some(session_generation) = self.peers.peer_session_generation_sync(peer_id) else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "peer_session_missing",
-            };
+            });
         };
         if !self
             .peers
             .peer_supports_dplpmtud_sync(peer_id, session_generation)
         {
-            return DirectBusinessBudgetGate::Unmanaged;
+            return Err(DirectBusinessBudgetGate::Unmanaged);
         }
 
         let Some(committed) = self.peers.committed_business_path_snapshot_sync(peer_id) else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "committed_path_missing",
-            };
+            });
         };
         let validation = match committed.active {
             ActiveBusinessPath::Direct(validation)
@@ -215,59 +269,58 @@ impl UdpTransport {
                 validation
             }
             _ => {
-                return DirectBusinessBudgetGate::ManagedPending {
+                return Err(DirectBusinessBudgetGate::ManagedPending {
                     reason: "active_path_not_direct",
-                }
+                })
             }
         };
         let Some(epoch) = committed.epoch.filter(|epoch| *epoch == validation.epoch) else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "path_epoch_mismatch",
-            };
+            });
         };
         let Some(remote_endpoint) = validation.commit_endpoint() else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "direct_identity_unconfirmed",
-            };
+            });
         };
         if remote_endpoint != expected_endpoint {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "selector_endpoint_changed",
-            };
+            });
         }
         let Some(pair) = self.peers.direct_commit_pair_snapshot_sync(peer_id) else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "direct_pair_missing",
-            };
+            });
         };
         let Some(local_endpoint) = pair.local_endpoint else {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "local_endpoint_missing",
-            };
+            });
         };
         if pair.generation != epoch.network_generation
             || pair.peer_session_generation != epoch.peer_session_generation
             || pair.remote_candidate_epoch != epoch.remote_candidate_epoch
         {
-            return DirectBusinessBudgetGate::ManagedPending {
+            return Err(DirectBusinessBudgetGate::ManagedPending {
                 reason: "exact_socket_identity_changed",
-            };
+            });
         }
-        let resolved = if let Some(prepared) = self.try_take_prepared_committed_socket(
-            peer_id,
+        Ok(PreparedDirectIdentityPrecheck {
+            validation,
+            epoch,
+            remote_endpoint,
             local_endpoint,
-            epoch.network_generation,
-            resource,
-        ) {
-            Some(prepared)
-        } else {
-            self.resolve_committed_direct_socket_with_lease(
-                peer_id,
-                local_endpoint,
-                epoch.network_generation,
-            )
-            .await
-        };
+        })
+    }
+
+    fn finish_prepare_direct_business_send(
+        &self,
+        peer_id: &str,
+        precheck: PreparedDirectIdentityPrecheck,
+        resolved: Option<(usize, Arc<UdpSocket>, DynamicSocketSendLease)>,
+    ) -> DirectBusinessBudgetGate {
         let Some((socket_index, socket, lease)) = resolved else {
             return DirectBusinessBudgetGate::ManagedPending {
                 reason: "exact_socket_missing",
@@ -275,9 +328,9 @@ impl UdpTransport {
         };
         let Some(path_identity) = crate::dplpmtud::DplpmtudPathIdentity::from_committed_validation(
             peer_id,
-            validation,
-            remote_endpoint,
-            local_endpoint,
+            precheck.validation,
+            precheck.remote_endpoint,
+            precheck.local_endpoint,
             self.transport_instance_id,
             socket_index,
         ) else {
@@ -319,7 +372,7 @@ impl UdpTransport {
         DirectBusinessBudgetGate::Ready(Box::new(PreparedDirectBusinessSend {
             token,
             socket,
-            endpoint: remote_endpoint,
+            endpoint: precheck.remote_endpoint,
             socket_index,
             _lease: lease,
         }))
