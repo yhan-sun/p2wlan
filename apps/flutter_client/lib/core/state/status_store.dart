@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 
 import '../api/diagnostics_api.dart';
+import '../capabilities/platform_capabilities.dart';
 import '../daemon/daemon_controller.dart';
 import '../lifecycle/mobile_lifecycle_coordinator.dart';
 import '../models/diagnostics_models.dart';
@@ -53,6 +54,9 @@ class StatusStore extends ChangeNotifier {
            ) {
     _lastDiagnosticsUrl = settingsStore.settings.diagnosticsUrl;
     _lastAccountSession = accountSessionKey(settingsStore.settings);
+    _lastAccountHasAuthToken = settingsStore.settings.authToken
+        .trim()
+        .isNotEmpty;
     settingsStore.applySessionChange = _applyAccountChange;
     settingsStore.addListener(_handleSettingsChanged);
   }
@@ -110,6 +114,7 @@ class StatusStore extends ChangeNotifier {
   var _startupCatalogSettleDepth = 0;
   var _refreshPending = false;
   var _refreshGeneration = 0;
+  int? _explicitRefreshGeneration;
   var _consecutiveHealthFailures = 0;
   Future<void>? _refreshFuture;
   Future<void>? _automaticRefreshFuture;
@@ -142,8 +147,12 @@ class StatusStore extends ChangeNotifier {
   var _nextPeerOnlineOrder = 0;
   late String _lastDiagnosticsUrl;
   late String _lastAccountSession;
+  var _lastAccountHasAuthToken = false;
   bool _sessionChanging = false;
   bool _accountRequiresRestart = false;
+  String? _retiredSessionNodeId;
+  int? _retiredSessionProcessId;
+  int? _retiredSessionRuntimeIncarnation;
 
   int get sessionRevision => _refreshGeneration;
   DiagnosticsSnapshot? get snapshot => _snapshot;
@@ -495,20 +504,53 @@ class StatusStore extends ChangeNotifier {
     await refresh(silent: true);
   }
 
+  bool get _canControlLocalDaemon =>
+      PlatformCapabilities.current().canControlLocalDaemon;
+
+  bool _matchesRetiredSession(DiagnosticsSnapshot snapshot) {
+    final retiredNodeId = _retiredSessionNodeId;
+    final retiredProcessId = _retiredSessionProcessId;
+    if (retiredNodeId == null && retiredProcessId == null) return false;
+    return snapshot.nodeId == retiredNodeId &&
+        snapshot.processId == retiredProcessId &&
+        snapshot.runtimeIncarnation == _retiredSessionRuntimeIncarnation;
+  }
+
+  void _captureRetiredSessionIdentity() {
+    final active = _snapshot;
+    if (active == null) return;
+    _retiredSessionNodeId = active.nodeId;
+    _retiredSessionProcessId = active.processId;
+    _retiredSessionRuntimeIncarnation = active.runtimeIncarnation;
+  }
+
+  void _clearRetiredSessionIdentity() {
+    _retiredSessionNodeId = null;
+    _retiredSessionProcessId = null;
+    _retiredSessionRuntimeIncarnation = null;
+  }
+
   Future<void> refresh({bool silent = false}) {
-    if (_disposed || _sessionChanging || _accountRequiresRestart) {
+    if (_disposed || _sessionChanging) {
+      return Future<void>.value();
+    }
+    if (_accountRequiresRestart && silent && _canControlLocalDaemon) {
       return Future<void>.value();
     }
     _refreshPending = true;
     final activeRefresh = _refreshFuture;
     if (activeRefresh != null) {
-      if (!silent && !_showRefreshActivity) {
-        _showRefreshActivity = true;
-        notifyListeners();
+      if (!silent) {
+        _explicitRefreshGeneration = _refreshGeneration;
+        if (!_showRefreshActivity) {
+          _showRefreshActivity = true;
+          notifyListeners();
+        }
       }
       return activeRefresh;
     }
     _showRefreshActivity = !silent;
+    _explicitRefreshGeneration = silent ? null : _refreshGeneration;
     final completer = Completer<void>();
     _refreshFuture = completer.future;
     unawaited(_runRefreshLoop(completer));
@@ -523,15 +565,22 @@ class StatusStore extends ChangeNotifier {
         _refreshPending = false;
         final generation = _refreshGeneration;
         final url = settingsStore.settings.diagnosticsUrl;
+        final allowDuringRestart =
+            !_canControlLocalDaemon ||
+            (_showRefreshActivity && _explicitRefreshGeneration == generation);
         await _refreshOnce(
           url,
           generation,
           throttleMetrics: !_showRefreshActivity,
+          allowDuringRestart: allowDuringRestart,
         );
       } while (_refreshPending &&
           !_disposed &&
           !_sessionChanging &&
-          !_accountRequiresRestart);
+          (!_accountRequiresRestart ||
+              !_canControlLocalDaemon ||
+              (_showRefreshActivity &&
+                  _explicitRefreshGeneration == _refreshGeneration)));
       completer.complete();
     } catch (error, stackTrace) {
       completer.completeError(error, stackTrace);
@@ -539,6 +588,7 @@ class StatusStore extends ChangeNotifier {
       if (identical(_refreshFuture, completer.future)) _refreshFuture = null;
       _refreshing = false;
       _showRefreshActivity = false;
+      _explicitRefreshGeneration = null;
       if (!_disposed) notifyListeners();
     }
   }
@@ -605,6 +655,7 @@ class StatusStore extends ChangeNotifier {
     String url,
     int generation, {
     required bool throttleMetrics,
+    bool allowDuringRestart = false,
   }) async {
     unawaited(_checkPrimaryRoomPolicy(generation));
     final stopwatch = Stopwatch()..start();
@@ -612,7 +663,7 @@ class StatusStore extends ChangeNotifier {
     bool acceptsLifecycle() =>
         !_disposed &&
         !_sessionChanging &&
-        !_accountRequiresRestart &&
+        (!_accountRequiresRestart || allowDuringRestart) &&
         lifecycleCoordinator.acceptsAppEpoch(appEpoch);
     try {
       final health = await diagnosticsApi.fetchHealth(url);
@@ -655,6 +706,16 @@ class StatusStore extends ChangeNotifier {
         if (!acceptsLifecycle()) return;
         final fetchedAt = DateTime.now();
         _statusSnapshotTimedOut = false;
+        if (_accountRequiresRestart &&
+            _canControlLocalDaemon &&
+            _matchesRetiredSession(snapshot)) {
+          _clearSnapshot();
+          _healthReachable = false;
+          _routeHealthy = false;
+          _lastError = null;
+          _lastFetchedAt = fetchedAt;
+          return;
+        }
         if (!_snapshotCanReplace(snapshot, _snapshot)) {
           _lastError = null;
           _lastFetchedAt = fetchedAt;
@@ -697,6 +758,8 @@ class StatusStore extends ChangeNotifier {
         }
         _updatePeerTrafficRates(snapshot, fetchedAt, throttle: throttleMetrics);
         recordPeerPresence(snapshot.peers);
+        _accountRequiresRestart = false;
+        _clearRetiredSessionIdentity();
         _snapshot = snapshot;
         _routeHealthy = routeHealthy;
         if (routeVerifiedAt != null) _lastRouteVerificationAt = routeVerifiedAt;
@@ -944,7 +1007,10 @@ class StatusStore extends ChangeNotifier {
     }
     return _runDaemonCommand(() async {
       final result = await daemonController.start(settingsStore.settings);
-      if (result.ok) _accountRequiresRestart = false;
+      if (result.ok) {
+        _accountRequiresRestart = false;
+        _clearRetiredSessionIdentity();
+      }
       return result;
     }, settlePeerCatalog: true);
   }
@@ -1155,13 +1221,24 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _handleSettingsChanged() {
-    final nextSession = accountSessionKey(settingsStore.settings);
+    final nextSettings = settingsStore.settings;
+    final nextSession = accountSessionKey(nextSettings);
     final accountChanged = nextSession != _lastAccountSession;
     if (accountChanged) {
+      final hadAuthToken = _lastAccountHasAuthToken;
+      final hadRunningDaemon = _snapshot != null || _healthReachable;
+      _captureRetiredSessionIdentity();
       _lastAccountSession = nextSession;
-      _accountRequiresRestart = settingsStore.settings.authToken
-          .trim()
-          .isNotEmpty;
+      _lastAccountHasAuthToken = nextSettings.authToken.trim().isNotEmpty;
+      final requiresLocalRestart =
+          _canControlLocalDaemon &&
+          nextSettings.authToken.trim().isNotEmpty &&
+          (hadAuthToken || hadRunningDaemon);
+      _accountRequiresRestart = _accountRequiresRestart || requiresLocalRestart;
+      if (nextSettings.authToken.trim().isEmpty) {
+        _accountRequiresRestart = false;
+        _clearRetiredSessionIdentity();
+      }
       unawaited(parallelRooms.credentialsChanged());
       _clearAccountHistory();
     }

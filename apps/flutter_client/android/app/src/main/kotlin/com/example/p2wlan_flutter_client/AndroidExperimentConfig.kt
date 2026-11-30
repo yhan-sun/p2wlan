@@ -24,7 +24,7 @@ internal data class AndroidExperimentConfig(
         fun from(request: JSONObject): AndroidExperimentConfig {
             return AndroidExperimentConfig(
                 tunMode = AndroidTunMode.parse(request.optString("android_tun_mode", "")),
-                wifiLowLatencyRequested = request.optBoolean("android_wifi_low_latency", false),
+                wifiLowLatencyRequested = request.optBoolean("android_wifi_low_latency", true),
             )
         }
     }

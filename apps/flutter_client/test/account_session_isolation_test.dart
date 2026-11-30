@@ -423,6 +423,27 @@ void main() {
       expect(status.daemonReachable, isTrue);
     },
   );
+
+  test(
+    'explicit refresh accepts newly started manual daemon after account switch',
+    () async {
+      await status.refresh();
+      expect(status.snapshot!.nodeId, 'local-a');
+      await settings.updateSettings(
+        settings.settings.copyWith(authToken: _token('b')),
+      );
+      expect(status.snapshot, isNull);
+      // Old daemon response stays rejected.
+      await status.refresh();
+      expect(status.snapshot, isNull);
+      // Once user starts the new daemon manually (different process / nodeId),
+      // explicit refresh discovers it without requiring GUI startDaemon.
+      api.current = _snapshot('b');
+      await status.refresh();
+      expect(status.snapshot?.nodeId, 'local-b');
+      expect(status.snapshot?.peers.single.nodeId, 'peer-b');
+    },
+  );
 }
 
 class _PendingDeviceEdit extends ControlApi {

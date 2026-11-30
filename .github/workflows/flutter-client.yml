@@ -72,7 +72,7 @@ on:
         description: "Request Android Wi-Fi full-low-latency lock"
         required: true
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -170,7 +170,7 @@ jobs:
         env:
           P2WLAN_ANDROID_ABIS: arm64-v8a
           P2WLAN_ANDROID_TUN_MODE: ${{ inputs.android_tun_mode || 'async_fd' }}
-          P2WLAN_ANDROID_WIFI_LOW_LATENCY: ${{ inputs.android_wifi_low_latency || 'false' }}
+          P2WLAN_ANDROID_WIFI_LOW_LATENCY: ${{ inputs.android_wifi_low_latency || 'true' }}
           # Ordinary CI never receives the production Android signing key.
           # This is a release-mode, debug-signed test package and is never
           # eligible for GitHub Release publication.

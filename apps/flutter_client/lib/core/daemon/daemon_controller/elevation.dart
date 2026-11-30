@@ -14,6 +14,18 @@ String buildPosixDaemonLaunchShell(String binaryPath, List<String> args) {
       'printf \'$_posixChildPidMarker%s\\n\' "\$!")';
 }
 
+int? parsePosixChildPidMarker(String output) {
+  for (final line in output.split(RegExp(r'[\r\n]+'))) {
+    final value = line.trim();
+    if (!value.startsWith(_posixChildPidMarker)) continue;
+    final pid = int.tryParse(
+      value.substring(_posixChildPidMarker.length).trim(),
+    );
+    if (pid != null && pid > 0) return pid;
+  }
+  return null;
+}
+
 /// Parse the marker emitted by the single elevated `Start-Process -PassThru`
 /// launch. Keeping this pure makes PID supervision testable without running
 /// UAC or PowerShell on the Dart test host.
@@ -144,7 +156,7 @@ extension DaemonControllerElevation on DaemonController {
     }
   }
 
-  Future<void> _startLinuxElevated({
+  Future<int?> _startLinuxElevated({
     required File binary,
     required List<String> args,
   }) async {
@@ -152,12 +164,41 @@ extension DaemonControllerElevation on DaemonController {
     if (pkexec == null) {
       throw '当前 Linux 桌面未找到 pkexec。请复制 sudo 命令手动启动，或使用 setcap 给 p2wlan-daemon 添加 CAP_NET_ADMIN。';
     }
-    await Process.start(pkexec.path, [
-      'env',
-      '${DaemonController.envDaemonBin}=${binary.path}',
-      binary.path,
-      ...args,
-    ], mode: ProcessStartMode.detached);
+    final shell = _buildElevatedShell(binary: binary, args: args);
+    final process = await Process.start(pkexec.path, [
+      'sh',
+      '-c',
+      shell,
+    ], mode: ProcessStartMode.normal);
+    final stdoutFuture = process.stdout.transform(utf8.decoder).join();
+    final stderrFuture = process.stderr.transform(utf8.decoder).join();
+    final exitCode = await process.exitCode.timeout(
+      const Duration(seconds: 60),
+      onTimeout: () {
+        process.kill();
+        throw StateError('pkexec 授权等待超时，请在系统弹窗中确认管理员授权后重试。');
+      },
+    );
+    final stdoutText = await stdoutFuture;
+    final stderrText = await stderrFuture;
+    if (exitCode == 126 || exitCode == 127) {
+      final normalizedErr = stderrText.trim().toLowerCase();
+      if (exitCode == 126 ||
+          normalizedErr.contains('dismiss') ||
+          normalizedErr.contains('cancel') ||
+          normalizedErr.contains('not authorized')) {
+        throw const _ElevationCancelledException(
+          '已取消 Linux 管理员授权，p2wlan-daemon 未启动。',
+        );
+      }
+    }
+    if (exitCode != 0) {
+      final detail = stderrText.trim();
+      throw StateError(
+        detail.isEmpty ? 'pkexec 启动失败（exitCode=$exitCode）。' : detail,
+      );
+    }
+    return parsePosixChildPidMarker(stdoutText);
   }
 
   Future<int> _startWindowsElevated({
@@ -347,6 +388,15 @@ class _MacosElevationException implements Exception {
 
   final String message;
   final int? childPid;
+
+  @override
+  String toString() => message;
+}
+
+class _ElevationCancelledException implements Exception {
+  const _ElevationCancelledException(this.message);
+
+  final String message;
 
   @override
   String toString() => message;
