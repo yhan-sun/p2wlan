@@ -31,6 +31,8 @@ pub mod error;
 pub mod interface;
 pub mod mock;
 pub mod packet;
+#[cfg(any(target_os = "android", target_env = "ohos", all(test, unix)))]
+mod buffer_pool;
 mod platform;
 #[cfg(any(target_os = "windows", test))]
 mod windows_command;

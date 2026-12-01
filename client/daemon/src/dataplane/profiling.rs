@@ -1556,6 +1556,7 @@ mod profiling_tests {
             }
         }
 
+        let _tracing_guard = crate::tracing_subscriber_test_rwlock().blocking_write();
         let records = Arc::new(Mutex::new(Vec::new()));
         let subscriber = tracing_subscriber::registry().with(Capture(records.clone()));
         let profiler = DataplaneProfiler::new();
