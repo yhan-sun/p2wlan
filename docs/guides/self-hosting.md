@@ -165,7 +165,7 @@ server {
 
     sudo apt-get install -y nginx certbot
     sudo systemctl stop nginx
-    sudo certbot certonly --standalone -d ptype.top
+    sudo certbot certonly --standalone -d relay.example.com
     sudo rm -f /etc/nginx/sites-enabled/default
     # 写入监听 80/443 的反向代理配置，proxy_pass 指向摘要中的 Control 端口
     sudo nginx -t && sudo systemctl enable --now nginx

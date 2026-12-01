@@ -999,6 +999,15 @@ FIXTURE
         self.assertIn('--non-interactive', result.stdout + result.stderr)
         self.assert_installer_not_run()
 
+    @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
+    def test_no_color_disables_ansi_sequences_in_bootstrap_wizard(self):
+        self.env['NO_COLOR'] = '1'
+        self.releases([self.release(VERSION, published='2026-11-03T00:00:00Z')])
+        code, output = self.run_piped_pty('--interactive', '--dry-run', steps=[])
+        self.assertEqual(code, 0, output)
+        self.assertIn('已选择：Docker 部署（预构建镜像）', output)
+        self.assertNotIn('\x1b[', output)
+
 
 if __name__ == '__main__':
     unittest.main()

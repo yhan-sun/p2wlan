@@ -18,7 +18,7 @@
 
 ### 公网入口与 CDN/代理端口
 
-如果 `dig +short ptype.top` 返回的是 Cloudflare 等代理地址（常见为 `104.x`、`172.67.x`），而不是你的服务器公网 IP，那么客户端连接的是代理，不是 P2WLAN 主机。Cloudflare 默认只代理 80/443 和有限的 HTTPS 端口（如 8443、2053、2083、2087、2096），**不会转发 6667、6669、18081 这类自定义端口**。这会造成“本机健康检查通过，但浏览器和 Relay 都连不上”。
+如果 `dig +short example.com` 返回的是 Cloudflare 等代理地址（常见为 `104.x`、`172.67.x`），而不是你的服务器公网 IP，那么客户端连接的是代理，不是 P2WLAN 主机。Cloudflare 默认只代理 80/443 和有限的 HTTPS 端口（如 8443、2053、2083、2087、2096），**不会转发 6667、6669、18081 这类自定义端口**。这会造成“本机健康检查通过，但浏览器和 Relay 都连不上”。
 
 处理方式：
 
@@ -26,12 +26,12 @@
 - Relay：必须使用 **DNS only** 的主机名（或 Cloudflare Spectrum 等显式 TCP 代理），放行对应 TCP 端口；启用 UDP Relay 时同时放行 UDP。
 - 修改 DNS 后用 `dig +short <域名>` 确认返回服务器公网 IP，再从外部验证：
 
-      curl -vk --max-time 10 https://ptype.top:6667/health
-      nc -vz ptype.top 6669
+      curl -vk --max-time 10 https://example.com:6667/health
+      nc -vz example.com 6669
 
 - 自签名证书需要客户端信任 `config/relay-ca.crt`；浏览器访问面板会提示证书不受信任，这是证书信任问题，不是端口不通。
 
-如果宿主机 nginx 已有站点占用了 `ptype.top`（例如 `x-ui.conf`），安装器不会直接覆盖。交互模式会要求完整输入站点路径后停用该站点并继续，同时打印恢复命令；非交互模式会在构建前中止。要继续保留该站点，请给 P2WLAN 使用独立子域名（`--edge-mode nginx --panel-domain p2wlan.ptype.top`），或选择 `--edge-mode external` 自行合并配置。
+如果宿主机 nginx 已有站点占用了 `example.com`（例如 `existing-site.conf`），安装器不会直接覆盖。交互模式会要求完整输入站点路径后停用该站点并继续，同时打印恢复命令；非交互模式会在构建前中止。要继续保留该站点，请给 P2WLAN 使用独立子域名（`--edge-mode nginx --panel-domain p2wlan.example.com`），或选择 `--edge-mode external` 自行合并配置。
 
 建议命令：
 
