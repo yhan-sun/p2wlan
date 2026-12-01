@@ -90,6 +90,7 @@ include!("udp/admission.rs");
 include!("udp/gather.rs");
 include!("udp/fast_gather.rs");
 
+include!("udp/relay_heartbeat.rs");
 include!("udp/outbound.rs");
 include!("udp/inbound.rs");
 include!("udp/utils.rs");

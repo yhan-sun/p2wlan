@@ -483,5 +483,11 @@ include!("lib/direct_runtime.rs");
 include!("lib/stun.rs");
 include!("lib/lifecycle.rs");
 #[cfg(test)]
+pub(crate) fn tracing_subscriber_test_rwlock() -> &'static tokio::sync::RwLock<()> {
+    static GUARD: std::sync::OnceLock<tokio::sync::RwLock<()>> = std::sync::OnceLock::new();
+    GUARD.get_or_init(|| tokio::sync::RwLock::new(()))
+}
+
+#[cfg(test)]
 #[path = "lib/tests.rs"]
 mod tests;

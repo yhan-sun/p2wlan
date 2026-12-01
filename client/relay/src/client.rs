@@ -286,6 +286,7 @@ pub use write_origin::OriginalRelayWriteFact;
 mod commands;
 mod connect;
 mod legacy_tcp;
+mod write_batch;
 
 #[cfg(test)]
 pub(crate) mod original_workers_for_test;

@@ -570,7 +570,7 @@ where
                 None => return Ok(()),
             }
         };
-        clamp_ipv4_tcp_mss(&mut routed_packet, self.effective_tcp_mss_ip_mtu(&peer_id));
+        clamp_ip_tcp_mss(&mut routed_packet, self.effective_tcp_mss_ip_mtu(&peer_id));
 
         let parsed = match IpPacket::new(&routed_packet) {
             Ok(parsed) => parsed,
@@ -817,7 +817,7 @@ where
                 None => return Ok(()),
             }
         }
-        clamp_ipv4_tcp_mss(
+        clamp_ip_tcp_mss(
             &mut inbound_packet,
             self.effective_tcp_mss_ip_mtu(&packet.peer_id),
         );

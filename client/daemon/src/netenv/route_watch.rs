@@ -18,6 +18,7 @@ use tokio::io::unix::AsyncFd;
 pub(crate) const ROUTE_EVENT_COALESCE: Duration = Duration::from_millis(100);
 /// Fast second-sample delay once an initial route signature delta is observed.
 pub(crate) const ROUTE_CONFIRM_DEBOUNCE: Duration = Duration::from_millis(150);
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
 const MAX_DRAIN_MESSAGES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +31,13 @@ pub(crate) enum RouteTrigger {
 
 /// Per-owner OS routing event watcher.
 ///
-/// Dropping this watcher closes the underlying kernel socket cleanly without
-/// leaving orphaned background tasks or threads behind.
+/// Dropping this watcher closes the underlying kernel socket / handle cleanly
+/// without leaving orphaned background tasks or threads behind.
 pub(crate) struct RouteEdgeWatcher {
     #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
     native: Option<AsyncFd<OwnedFd>>,
+    #[cfg(target_os = "windows")]
+    native: Option<WindowsRouteNotify>,
     fallback_interval: Duration,
     backstop_interval: Duration,
 }
@@ -47,8 +50,19 @@ impl RouteEdgeWatcher {
         } else {
             None
         };
+        #[cfg(target_os = "windows")]
+        let native = if tokio::runtime::Handle::try_current().is_ok() {
+            WindowsRouteNotify::open()
+        } else {
+            None
+        };
         Self {
-            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "windows"
+            ))]
             native,
             fallback_interval,
             backstop_interval,
@@ -58,7 +72,12 @@ impl RouteEdgeWatcher {
     #[cfg(test)]
     pub(crate) fn fallback_only(fallback_interval: Duration) -> Self {
         Self {
-            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+            #[cfg(any(
+                target_os = "macos",
+                target_os = "linux",
+                target_os = "android",
+                target_os = "windows"
+            ))]
             native: None,
             fallback_interval,
             backstop_interval: fallback_interval,
@@ -67,11 +86,21 @@ impl RouteEdgeWatcher {
 
     #[cfg(test)]
     pub(crate) fn is_native(&self) -> bool {
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "windows"
+        ))]
         {
             self.native.is_some()
         }
-        #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "android")))]
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "android",
+            target_os = "windows"
+        )))]
         {
             false
         }
@@ -124,6 +153,35 @@ impl RouteEdgeWatcher {
             }
         }
 
+        #[cfg(target_os = "windows")]
+        if let Some(notify) = self.native.as_mut() {
+            enum WaitOutcome {
+                Changed,
+                Error,
+                Backstop,
+            }
+
+            let outcome = tokio::select! {
+                changed = notify.rx.changed() => match changed {
+                    Ok(()) => WaitOutcome::Changed,
+                    Err(_) => WaitOutcome::Error,
+                },
+                _ = sleep(self.backstop_interval) => WaitOutcome::Backstop,
+            };
+
+            match outcome {
+                WaitOutcome::Changed => {
+                    sleep(ROUTE_EVENT_COALESCE).await;
+                    self.drain_pending_native();
+                    return RouteTrigger::KernelEvent;
+                }
+                WaitOutcome::Backstop => return RouteTrigger::Backstop,
+                WaitOutcome::Error => {
+                    self.native = None;
+                }
+            }
+        }
+
         sleep(self.fallback_interval).await;
         RouteTrigger::Fallback
     }
@@ -136,7 +194,85 @@ impl RouteEdgeWatcher {
                 self.native = None;
             }
         }
+        #[cfg(target_os = "windows")]
+        if let Some(notify) = self.native.as_mut() {
+            notify.rx.borrow_and_update();
+        }
     }
+}
+
+#[cfg(target_os = "windows")]
+struct WindowsRouteNotify {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+    rx: tokio::sync::watch::Receiver<u64>,
+    tx_ptr: *const tokio::sync::watch::Sender<u64>,
+}
+
+// SAFETY: `handle` is canceled via `CancelMibChangeNotify2` in `Drop` before
+// reclaiming `tx_ptr`, and the watch sender/receiver pair is thread-safe.
+#[cfg(target_os = "windows")]
+unsafe impl Send for WindowsRouteNotify {}
+
+#[cfg(target_os = "windows")]
+impl WindowsRouteNotify {
+    fn open() -> Option<Self> {
+        use std::sync::Arc;
+        use windows_sys::Win32::Foundation::NO_ERROR;
+        use windows_sys::Win32::NetworkManagement::IpHelper::NotifyRouteChange2;
+        use windows_sys::Win32::Networking::WinSock::AF_UNSPEC;
+
+        let (tx, rx) = tokio::sync::watch::channel(0u64);
+        let tx_arc = Arc::new(tx);
+        let tx_ptr = Arc::into_raw(tx_arc);
+        let mut handle = std::ptr::null_mut();
+        // SAFETY: `tx_ptr` remains valid until `CancelMibChangeNotify2(handle)`
+        // completes synchronously in `Drop` (or immediately on failure below).
+        let rc = unsafe {
+            NotifyRouteChange2(
+                AF_UNSPEC,
+                Some(windows_route_change_callback),
+                tx_ptr.cast(),
+                0,
+                &mut handle,
+            )
+        };
+        if rc != NO_ERROR || handle.is_null() {
+            // SAFETY: registration failed so no callback was registered; reclaim Arc.
+            unsafe { drop(Arc::from_raw(tx_ptr)) };
+            debug!("Unable to register Win32 NotifyRouteChange2 handle (code={rc}); using polling fallback");
+            return None;
+        }
+        Some(Self { handle, rx, tx_ptr })
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for WindowsRouteNotify {
+    fn drop(&mut self) {
+        use std::sync::Arc;
+        use windows_sys::Win32::NetworkManagement::IpHelper::CancelMibChangeNotify2;
+        // SAFETY: `CancelMibChangeNotify2` deregisters the notification and
+        // waits for any in-flight callback to finish before returning.
+        unsafe {
+            let _ = CancelMibChangeNotify2(self.handle);
+            drop(Arc::from_raw(self.tx_ptr));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+unsafe extern "system" fn windows_route_change_callback(
+    caller_context: *const core::ffi::c_void,
+    _row: *const windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARD_ROW2,
+    _notification_type: windows_sys::Win32::NetworkManagement::IpHelper::MIB_NOTIFICATION_TYPE,
+) {
+    if caller_context.is_null() {
+        return;
+    }
+    // SAFETY: `caller_context` is an `Arc<watch::Sender<u64>>` kept alive until
+    // `CancelMibChangeNotify2` returns in `WindowsRouteNotify::drop`.
+    let tx = unsafe { &*caller_context.cast::<tokio::sync::watch::Sender<u64>>() };
+    tx.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]

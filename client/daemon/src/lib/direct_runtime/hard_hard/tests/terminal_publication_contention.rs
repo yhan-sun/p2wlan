@@ -55,6 +55,7 @@ async fn exercise_terminal_publication_contention(case: TerminalPublicationCase)
             .await
             .expect("the original exact ledger must own this observation");
         let expected = report_for_observation_fixture(&record);
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let mut profile = if matches!(
             case,

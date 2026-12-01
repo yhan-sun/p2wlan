@@ -463,6 +463,7 @@ mod diagnostics_tests {
         ];
         // Poll real recorder futures under a local subscriber. No timeline is
         // installed, no DEBUG target is enabled, and the ring writer stays held.
+        let _tracing_guard = crate::tracing_subscriber_test_rwlock().write().await;
         tracing::subscriber::with_default(subscriber, || {
             let mut context = std::task::Context::from_waker(futures_util::task::noop_waker_ref());
             for stage in stages {

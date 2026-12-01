@@ -51,6 +51,8 @@ impl FromStr for AndroidTunMode {
     }
 }
 
+use crate::buffer_pool::PacketBufferPool;
+
 struct BlockingWriteRequest {
     packet: Vec<u8>,
     response: oneshot::Sender<io::Result<usize>>,
@@ -59,6 +61,8 @@ struct BlockingWriteRequest {
 struct DedicatedBlockingTun {
     read_rx: Option<mpsc::Receiver<io::Result<Vec<u8>>>>,
     write_tx: Option<mpsc::Sender<BlockingWriteRequest>>,
+    read_pool: PacketBufferPool,
+    write_pool: PacketBufferPool,
     stop: Arc<AtomicBool>,
     reader_thread: Option<thread::JoinHandle<()>>,
     writer_thread: Option<thread::JoinHandle<()>>,
@@ -67,6 +71,7 @@ struct DedicatedBlockingTun {
 impl DedicatedBlockingTun {
     const QUEUE_CAPACITY: usize = 128;
     const POLL_TIMEOUT_MS: i32 = 250;
+    const POOL_MAX_BUFFERS: usize = 32;
 
     fn new(writer_fd: OwnedFd) -> Result<Self> {
         let reader_raw_fd = unsafe { libc::dup(writer_fd.as_raw_fd()) };
@@ -78,20 +83,24 @@ impl DedicatedBlockingTun {
         let stop = Arc::new(AtomicBool::new(false));
         let (read_tx, read_rx) = mpsc::channel(Self::QUEUE_CAPACITY);
         let (write_tx, write_rx) = mpsc::channel(Self::QUEUE_CAPACITY);
+        let read_pool = PacketBufferPool::new(Self::POOL_MAX_BUFFERS, 2048);
+        let write_pool = PacketBufferPool::new(Self::POOL_MAX_BUFFERS, 2048);
 
         let reader_stop = Arc::clone(&stop);
+        let reader_pool = read_pool.clone();
         let reader_thread = match thread::Builder::new()
             .name("p2wlan-android-tun-reader".to_string())
-            .spawn(move || Self::reader_loop(reader_fd, read_tx, reader_stop))
+            .spawn(move || Self::reader_loop(reader_fd, read_tx, reader_pool, reader_stop))
         {
             Ok(thread) => thread,
             Err(error) => return Err(Error::Io(error)),
         };
 
         let writer_stop = Arc::clone(&stop);
+        let writer_pool = write_pool.clone();
         let writer_thread = match thread::Builder::new()
             .name("p2wlan-android-tun-writer".to_string())
-            .spawn(move || Self::writer_loop(writer_fd, write_rx, writer_stop))
+            .spawn(move || Self::writer_loop(writer_fd, write_rx, writer_pool, writer_stop))
         {
             Ok(thread) => thread,
             Err(error) => {
@@ -105,6 +114,8 @@ impl DedicatedBlockingTun {
         Ok(Self {
             read_rx: Some(read_rx),
             write_tx: Some(write_tx),
+            read_pool,
+            write_pool,
             stop,
             reader_thread: Some(reader_thread),
             writer_thread: Some(writer_thread),
@@ -142,7 +153,12 @@ impl DedicatedBlockingTun {
         }
     }
 
-    fn reader_loop(fd: OwnedFd, read_tx: mpsc::Sender<io::Result<Vec<u8>>>, stop: Arc<AtomicBool>) {
+    fn reader_loop(
+        fd: OwnedFd,
+        read_tx: mpsc::Sender<io::Result<Vec<u8>>>,
+        read_pool: PacketBufferPool,
+        stop: Arc<AtomicBool>,
+    ) {
         let mut buffer = vec![0u8; 65_535];
         while !stop.load(Ordering::Acquire) {
             let ready = match Self::poll_fd(&fd, libc::POLLIN, &stop) {
@@ -163,7 +179,7 @@ impl DedicatedBlockingTun {
                 )
             };
             if result > 0 {
-                let packet = buffer[..result as usize].to_vec();
+                let packet = read_pool.take_with_slice(&buffer[..result as usize]);
                 if read_tx.blocking_send(Ok(packet)).is_err() {
                     break;
                 }
@@ -188,6 +204,7 @@ impl DedicatedBlockingTun {
     fn writer_loop(
         fd: OwnedFd,
         mut write_rx: mpsc::Receiver<BlockingWriteRequest>,
+        write_pool: PacketBufferPool,
         stop: Arc<AtomicBool>,
     ) {
         while !stop.load(Ordering::Acquire) {
@@ -195,6 +212,7 @@ impl DedicatedBlockingTun {
                 break;
             };
             if stop.load(Ordering::Acquire) {
+                write_pool.recycle(request.packet);
                 let _ = request.response.send(Err(io::Error::new(
                     io::ErrorKind::Interrupted,
                     "Android VPN TUN writer stopped",
@@ -220,6 +238,7 @@ impl DedicatedBlockingTun {
                 )),
                 Err(error) => Err(error),
             };
+            write_pool.recycle(request.packet);
             let _ = request.response.send(result);
         }
     }
@@ -230,14 +249,17 @@ impl DedicatedBlockingTun {
         };
         match read_rx.recv().await {
             Some(Ok(packet)) => {
-                if packet.len() > buf.len() {
+                let packet_len = packet.len();
+                if packet_len > buf.len() {
+                    self.read_pool.recycle(packet);
                     return Err(Error::Io(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "Android VPN TUN packet exceeds read buffer",
                     )));
                 }
-                buf[..packet.len()].copy_from_slice(&packet);
-                Ok(packet.len())
+                buf[..packet_len].copy_from_slice(&packet);
+                self.read_pool.recycle(packet);
+                Ok(packet_len)
             }
             Some(Err(error)) => Err(Error::Io(error)),
             None => Err(Error::DeviceClosed),
@@ -249,9 +271,10 @@ impl DedicatedBlockingTun {
             return Err(Error::DeviceClosed);
         };
         let (response_tx, response_rx) = oneshot::channel();
+        let packet = self.write_pool.take_with_slice(buf);
         write_tx
             .send(BlockingWriteRequest {
-                packet: buf.to_vec(),
+                packet,
                 response: response_tx,
             })
             .await
