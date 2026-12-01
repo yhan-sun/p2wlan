@@ -1,6 +1,15 @@
 impl UdpTransport {
     /// Periodically refresh direct UDP NAT mappings.
     pub async fn run_keepalives(self, keepalive_interval: Duration) {
+        self.run_keepalives_with_ack_timeout(keepalive_interval, DIRECT_KEEPALIVE_ACK_TIMEOUT)
+            .await;
+    }
+
+    async fn run_keepalives_with_ack_timeout(
+        self,
+        keepalive_interval: Duration,
+        ack_timeout: Duration,
+    ) {
         if keepalive_interval.is_zero() {
             return;
         }
@@ -8,8 +17,13 @@ impl UdpTransport {
         let mut next_wait = Duration::ZERO;
         loop {
             keepalive_recovery::sleep_until_next_round(next_wait, keepalive_interval).await;
-            let any_timeout = self.run_keepalive_round(DIRECT_KEEPALIVE_ACK_TIMEOUT).await;
-            next_wait = keepalive_recovery::next_keepalive_delay(any_timeout, keepalive_interval);
+            let round_started = tokio::time::Instant::now();
+            let any_timeout = self.run_keepalive_round(ack_timeout).await;
+            next_wait = keepalive_recovery::next_keepalive_delay(
+                any_timeout,
+                round_started.elapsed(),
+                keepalive_interval,
+            );
         }
     }
 

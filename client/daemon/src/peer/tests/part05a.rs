@@ -974,6 +974,34 @@ async fn relay_catalog_gate_does_not_override_authoritative_direct_ack() {
 }
 
 #[tokio::test]
+async fn configure_relay_first_releases_epoch_before_waiting_for_writer_turn() {
+    let manager = PeerManager::new(test_config());
+    let endpoint: SocketAddr = "198.51.100.65:51865".parse().unwrap();
+    manager.add_peer(&test_peer("peer1", endpoint)).await;
+    let generation = manager.current_network_generation().await;
+
+    let reader = manager.hold_connections_reader_for_test().await;
+    let mut configure = Box::pin(manager.configure_relay_first(true));
+    let waker = futures_util::task::noop_waker_ref();
+    let mut cx = std::task::Context::from_waker(waker);
+    assert!(
+        std::future::Future::poll(configure.as_mut(), &mut cx).is_pending(),
+        "configure_relay_first must wait while a connection reader is held"
+    );
+    assert!(
+        manager.network_epoch_gate().try_lock().is_ok(),
+        "configure_relay_first must release network_epoch_gate while queued on connections write"
+    );
+
+    drop(reader);
+    tokio::time::timeout(Duration::from_secs(1), configure)
+        .await
+        .expect("configure_relay_first must finish once the connection reader drops");
+    let connection = manager.get_connection("peer1").await.unwrap();
+    assert_eq!(connection.relay_first.gate_generation, Some(generation));
+}
+
+#[tokio::test]
 async fn encrypted_validation_rtt_replaces_delayed_candidate_probe_rtt() {
     let config = test_config();
     let manager = PeerManager::new(config);

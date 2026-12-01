@@ -1,7 +1,9 @@
 use super::*;
 
 pub(super) const MAX_COALESCED_WRITE_COMMANDS: usize = 16;
-pub(super) const MAX_COALESCED_WRITE_BYTES: usize = 64 * 1024;
+// Keep coalesced batches below a single 16 KiB TLS plaintext record so earlier
+// frames are not transmitted on the socket ahead of later partial writes.
+pub(super) const MAX_COALESCED_WRITE_BYTES: usize = 14 * 1024;
 
 /// Write one buffer unless the connection has been invalidated. A shutdown
 /// signal racing `write_all` is classified as delivery-uncertain: the frame(s)
@@ -32,7 +34,7 @@ struct PreparedDataWrite {
     encoded_len: usize,
     write_started: Instant,
     write_observer: Option<WriteObserver>,
-    completion: oneshot::Sender<Result<()>>,
+    completion: Option<oneshot::Sender<Result<()>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,37 @@ fn command_approx_len(cmd: &ClientCommand) -> usize {
     }
 }
 
+fn log_data_completion(
+    dst: &str,
+    data_len: usize,
+    diagnostic: &super::data_completion::Diagnostic,
+) {
+    if !diagnostic.failed {
+        debug!(
+            event = "relay_write_completed",
+            peer_id = %dst,
+            bytes = data_len,
+            "relay writer completed write_all; this is not a peer-delivery acknowledgement"
+        );
+    } else if diagnostic.boundary_rejected {
+        debug!(
+            event = "relay_write_boundary_rejected",
+            peer_id = %dst,
+            bytes = data_len,
+            "relay frame rejected at the writer boundary before write_all"
+        );
+    } else {
+        warn!(
+            event = "relay_write_failed",
+            peer_id = %dst,
+            bytes = data_len,
+            reason_code = "relay_write_uncertain_or_failed",
+            error = %diagnostic.error.as_deref().unwrap_or("None"),
+            "relay writer failed after command acceptance; ciphertext delivery is uncertain"
+        );
+    }
+}
+
 fn finish_data_completion(
     completion: oneshot::Sender<Result<()>>,
     dst: &str,
@@ -56,30 +89,7 @@ fn finish_data_completion(
     result: Result<()>,
 ) {
     let _ = super::data_completion::finish(completion, result, |diagnostic| {
-        if !diagnostic.failed {
-            debug!(
-                event = "relay_write_completed",
-                peer_id = %dst,
-                bytes = data_len,
-                "relay writer completed write_all; this is not a peer-delivery acknowledgement"
-            );
-        } else if diagnostic.boundary_rejected {
-            debug!(
-                event = "relay_write_boundary_rejected",
-                peer_id = %dst,
-                bytes = data_len,
-                "relay frame rejected at the writer boundary before write_all"
-            );
-        } else {
-            warn!(
-                event = "relay_write_failed",
-                peer_id = %dst,
-                bytes = data_len,
-                reason_code = "relay_write_uncertain_or_failed",
-                error = %diagnostic.error.as_deref().unwrap_or("None"),
-                "relay writer failed after command acceptance; ciphertext delivery is uncertain"
-            );
-        }
+        log_data_completion(dst, data_len, &diagnostic);
     });
 }
 
@@ -99,12 +109,14 @@ fn abort_pending_batch(
         cancel_ping(ping_expectations, ping_token);
     }
     for entry in pending_data {
-        finish_data_completion(
-            entry.completion,
-            &entry.dst,
-            entry.data_len,
-            Err(RelayError::WriterStoppedBeforeWrite),
-        );
+        if let Some(completion) = entry.completion {
+            finish_data_completion(
+                completion,
+                &entry.dst,
+                entry.data_len,
+                Err(RelayError::WriterStoppedBeforeWrite),
+            );
+        }
     }
 }
 
@@ -202,7 +214,7 @@ where
                     encoded_len,
                     write_started,
                     write_observer,
-                    completion,
+                    completion: Some(completion),
                 });
             }
             ClientCommand::Ping => {
@@ -220,8 +232,11 @@ where
     match write_all_or_shutdown(writer, &coalesced, close_rx).await {
         Ok(()) => {
             let completed_at = Instant::now();
-            for entry in pending_data {
-                if let Some(observer) = entry.write_observer {
+            // Dispatch every original write fact and caller completion before
+            // emitting per-entry debug logs so formatting does not delay
+            // publication of earlier frames behind an echoed ACK.
+            for entry in &mut pending_data {
+                if let Some(observer) = entry.write_observer.take() {
                     let fact = OriginalRelayWriteFact::completed(
                         ctx.write_origin,
                         entry.dst.clone(),
@@ -232,7 +247,17 @@ where
                     );
                     observer(fact);
                 }
-                finish_data_completion(entry.completion, &entry.dst, entry.data_len, Ok(()));
+                if let Some(completion) = entry.completion.take() {
+                    let _ = completion.send(Ok(()));
+                }
+            }
+            let ok_diagnostic = super::data_completion::Diagnostic {
+                failed: false,
+                boundary_rejected: false,
+                error: None,
+            };
+            for entry in pending_data {
+                log_data_completion(&entry.dst, entry.data_len, &ok_diagnostic);
             }
             WriteBatchOutcome::Continue
         }
@@ -254,12 +279,14 @@ where
                     } else {
                         RelayError::WriteUncertain(shared_msg.clone())
                     };
-                    finish_data_completion(
-                        entry.completion,
-                        &entry.dst,
-                        entry.data_len,
-                        Err(entry_err),
-                    );
+                    if let Some(completion) = entry.completion {
+                        finish_data_completion(
+                            completion,
+                            &entry.dst,
+                            entry.data_len,
+                            Err(entry_err),
+                        );
+                    }
                 }
             }
             WriteBatchOutcome::CloseLocalWriteFailed

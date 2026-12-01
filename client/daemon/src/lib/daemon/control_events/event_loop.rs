@@ -264,15 +264,25 @@ impl Daemon {
                             };
                             let relay_candidates =
                                 relay_candidates_from_sources(&relay_catalog, &relay_servers);
-                            if relay_candidates.is_empty() {
-                                self.peers.configure_relay_first(false).await;
+                            let relay_required = !relay_candidates.is_empty();
+                            let peers = self.peers.clone();
+                            await_peer_lifecycle_commit_while_driving_work(
+                                daemon,
+                                peers.configure_relay_first(relay_required),
+                                &mut slow_work,
+                                &mut retry_work,
+                                &mut responder_work,
+                                &mut candidate_work,
+                                &mut deferred_initiators,
+                            )
+                            .await;
+                            if !relay_required {
                                 debug!("No relay servers advertised by control plane");
                                 if let Some(receipt) = signal_delivery_receipt.take() {
                                     receipt.complete(control::SignalApplyOutcome::Applied);
                                 }
                                 continue;
                             }
-                            self.peers.configure_relay_first(true).await;
                             *relay_started = true;
                             let allow_insecure_plaintext = effective_relay_allow_insecure_plaintext(
                                 &self.config.control.server_url,

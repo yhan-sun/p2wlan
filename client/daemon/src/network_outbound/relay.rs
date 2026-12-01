@@ -150,17 +150,12 @@ async fn send_via_relay_qualified(
         "encrypted packet handed to the relay client command boundary"
     );
     let relay_send_call_started = Instant::now();
-    let send_result = if let Some(echo) = echo {
-        relay.send_packet_with_original_echo(packet, echo).await
-    } else {
-        match origin {
-            Some(origin) => relay.send_packet_with_origin(packet, origin).await,
-            None => relay.send_packet(packet).await,
-        }
-    };
+    let send_result = relay
+        .send_packet_without_post_write_diagnostics(packet, origin, echo)
+        .await;
     let relay_send_call_us = relay_send_call_started.elapsed();
     // The real client await and its original duration sample have completed.
-    // Seal only the original captured result before profiling or policy awaits.
+    // Seal only the original captured result before profiling, logging, or policy awaits.
     if let Some(attempt) = attempt {
         attempt.finish(false);
     }
@@ -169,6 +164,7 @@ async fn send_via_relay_qualified(
     }
     match send_result {
         Ok(()) => {
+            relay.finish_write_diagnostics(packet).await;
             let first_business = packet.is_business
                 && peers
                     .mark_relay_first_business_sent_for_generation_with_transport(

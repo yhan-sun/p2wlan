@@ -40,6 +40,22 @@ async fn admitted(
     );
     (f, transport, fixture, remote)
 }
+fn tracing_event_name(event: &tracing::Event<'_>) -> String {
+    #[derive(Default)]
+    struct Name(String);
+    impl tracing::field::Visit for Name {
+        fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+            if field.name() == "event" {
+                self.0 = value.into();
+            }
+        }
+        fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+    }
+    let mut name = Name::default();
+    event.record(&mut name);
+    name.0
+}
+
 struct RelayPublicationProbe {
     request: std::sync::Weak<crate::overlay_requests::CanonicalOverlayRequest>,
     transport: WireGuardTransport,
@@ -49,18 +65,7 @@ struct RelayPublicationProbe {
 }
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for RelayPublicationProbe {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
-        struct Name(bool);
-        impl tracing::field::Visit for Name {
-            fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
-                if field.name() == "event" && value == "overlay_original_publication_observed" {
-                    self.0 = true;
-                }
-            }
-            fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
-        }
-        let mut name = Name(false);
-        event.record(&mut name);
-        if name.0 {
+        if tracing_event_name(event) == "overlay_original_publication_observed" {
             use std::sync::atomic::Ordering::SeqCst;
             self.recorded.store(
                 self.request
@@ -949,6 +954,92 @@ async fn b19_actual_pending_injection_release_keeps_finite_qualification() {
         record.qualify(&request, Instant::now()),
         PhysicalInputQualification::UnknownRelayPublication
     );
+    drop(relays);
+    fixture.finish(budget).await;
+}
+
+#[tokio::test]
+async fn relay_publication_precedes_post_write_diagnostics_and_attempt_record() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+
+    struct OrderProbe {
+        peers: Arc<PeerManager>,
+        events: Arc<std::sync::Mutex<Vec<String>>>,
+        relay_server_at_publication: Arc<std::sync::Mutex<Option<Option<String>>>>,
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for OrderProbe {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            let name = tracing_event_name(event);
+            if name == "overlay_original_publication_observed"
+                || name == "relay_outbound_write_completed"
+            {
+                if name == "overlay_original_publication_observed" {
+                    let relay_server = self
+                        .peers
+                        .connection_map_for_test()
+                        .try_read()
+                        .ok()
+                        .and_then(|conns| conns.get(PEER).and_then(|c| c.relay_server.clone()));
+                    *self.relay_server_at_publication.lock().unwrap() = Some(relay_server);
+                }
+                self.events.lock().unwrap().push(name);
+            }
+        }
+    }
+
+    let budget = Budget::new();
+    let (f, transport, mut fixture, _remote) = admitted(WriterPath::General, budget).await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let relay_server_at_publication = Arc::new(std::sync::Mutex::new(None));
+    let subscriber = tracing_subscriber::registry().with(OrderProbe {
+        peers: f.peers.clone(),
+        events: events.clone(),
+        relay_server_at_publication: relay_server_at_publication.clone(),
+    });
+    let udps = RwLock::new(None);
+    let relays = RwLock::new(Some(fixture.transport().clone()));
+    assert!(matches!(
+        budget
+            .step(
+                encrypt_then_send_with_deadline(
+                    f.delivery.clone(),
+                    &transport,
+                    &f.peers,
+                    f.record.generation,
+                    false,
+                    &udps,
+                    &relays,
+                    true,
+                    Some(Instant::now() + Duration::from_secs(1)),
+                    None,
+                )
+                .with_subscriber(subscriber),
+            )
+            .await,
+        EncryptSendOutcome::Sent
+    ));
+
+    assert!(
+        matches!(&*relay_server_at_publication.lock().unwrap(), Some(None)),
+        "record_relay_attempt ran before overlay_original_publication_observed"
+    );
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "overlay_original_publication_observed",
+            "relay_outbound_write_completed"
+        ]
+    );
+    assert_eq!(
+        f.peers.get_connection(PEER).await.unwrap().relay_server,
+        Some(fixture.transport().endpoint().to_string())
+    );
+    let _frame = fixture.next_frame(budget).await;
     drop(relays);
     fixture.finish(budget).await;
 }

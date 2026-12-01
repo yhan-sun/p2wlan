@@ -20,11 +20,18 @@ pub(super) fn detect_sleep_wake_jump(
                 .saturating_add(Duration::from_secs(5))
 }
 
-pub(super) fn next_keepalive_delay(any_timeout: bool, keepalive_interval: Duration) -> Duration {
+pub(super) fn next_keepalive_delay(
+    any_timeout: bool,
+    round_elapsed: Duration,
+    keepalive_interval: Duration,
+) -> Duration {
     if any_timeout {
         DIRECT_KEEPALIVE_RETRY_AFTER_TIMEOUT.min(keepalive_interval)
     } else {
-        keepalive_interval
+        // Preserve fixed-rate spacing relative to round start (matching
+        // Interval::Skip) so long ACK waits do not stretch a 1s keepalive
+        // cycle past the 3s consent stall budget.
+        keepalive_interval.saturating_sub(round_elapsed)
     }
 }
 
@@ -57,15 +64,23 @@ mod tests {
     fn fast_retry_follows_keepalive_timeout_without_exceeding_interval() {
         let interval = Duration::from_secs(8);
         assert_eq!(
-            next_keepalive_delay(false, interval),
+            next_keepalive_delay(false, Duration::ZERO, interval),
             Duration::from_secs(8)
         );
         assert_eq!(
-            next_keepalive_delay(true, interval),
+            next_keepalive_delay(false, Duration::from_secs(2), interval),
+            Duration::from_secs(6)
+        );
+        assert_eq!(
+            next_keepalive_delay(false, Duration::from_secs(2), Duration::from_secs(1)),
+            Duration::ZERO
+        );
+        assert_eq!(
+            next_keepalive_delay(true, Duration::from_secs(2), interval),
             Duration::from_millis(750)
         );
         assert_eq!(
-            next_keepalive_delay(true, Duration::from_millis(200)),
+            next_keepalive_delay(true, Duration::from_secs(2), Duration::from_millis(200)),
             Duration::from_millis(200)
         );
     }
