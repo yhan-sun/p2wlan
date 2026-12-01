@@ -1764,6 +1764,52 @@ void _registerNodesTests() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Nodes toolbar wraps filter and sort menus cleanly at 360px and 1.5x text scale',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final snapshot = _snapshotWithPeers(base, _searchPeerFixtures());
+      final stores = (await tester.runAsync(
+        () => _makeStores(
+          api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+        ),
+      ))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: Scaffold(
+                body: NodesPage(
+                  settingsStore: stores.settingsStore,
+                  statusStore: stores.statusStore,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('nodes-summary')), findsOneWidget);
+      expect(find.byKey(const Key('nodes-filter-button')), findsOneWidget);
+      expect(find.byKey(const Key('nodes-sort-button')), findsOneWidget);
+    },
+  );
 }
 
 /// Three peers for search coverage: Laptop / NAS / Office PC with distinct

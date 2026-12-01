@@ -206,12 +206,16 @@ class _NodeToolbar extends StatelessWidget {
           children: [
             search,
             const SizedBox(height: AppTokens.space8),
-            if (constraints.maxWidth >= 320 && !largeText)
-              Row(
-                children: [
-                  Expanded(child: summary),
-                  menus,
-                ],
+            if (constraints.maxWidth >= 360 && !largeText)
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppTokens.space8,
+                  runSpacing: AppTokens.space4,
+                  children: [summary, menus],
+                ),
               )
             else ...[
               summary,

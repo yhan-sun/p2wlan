@@ -23,7 +23,7 @@ class _GeneralSection extends StatelessWidget {
           (AppThemeMode.dark.code, strings.themeDark),
         ];
         final vertical =
-            constraints.maxWidth < (desktop ? 220 : 300) ||
+            constraints.maxWidth < (desktop ? 220 : 360) ||
             MediaQuery.textScalerOf(context).scale(14) > 18;
         // Recreate the render object when changing between bounded and
         // shrink-wrapped layouts. SegmentedButton keeps its initial expansion.
@@ -74,31 +74,6 @@ class _GeneralSection extends StatelessWidget {
             ),
             if (!desktop && state._immediateSaved == 'language')
               _PreferenceSaved(message: strings.languageSaved),
-            if (desktop)
-              _PreferenceRow(
-                label: strings.themeMode,
-                trailing: SizedBox(
-                  width: _settingsControlWidth,
-                  child: themeControl,
-                ),
-                showDivider: false,
-              )
-            else ...[
-              const SizedBox(height: AppTokens.space16),
-              Text(
-                strings.themeMode,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: AppTokens.space4),
-              Text(
-                strings.themeModeHelper,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: AppTokens.space12),
-              themeControl,
-            ],
             if (!desktop && state._immediateSaved == 'theme')
               _PreferenceSaved(message: strings.themeSaved),
             if (state._immediateError != null) ...[
