@@ -223,6 +223,7 @@ pub(super) fn try_lan_direct_fast_path(
     let packet_bytes = packet.packet.len();
     let sampled_trace = packet.trace.clone();
     let overlay_identity = overlay_packet_identity(&packet.packet);
+    let prepared_read_view = peers.prepare_original_kernel_read_view(peer_id, &packet.dst_ip);
     let encrypt_started = Instant::now();
     let mut epoch_gate_wait_us = 0u64;
     // These diagnostics outlive every original guard and PhysicalAttempt.
@@ -246,6 +247,7 @@ pub(super) fn try_lan_direct_fast_path(
     // per-peer emit -> network epoch -> socket state/session. Every admission
     // is nonblocking. Retain epoch/slot through the single nonblocking syscall
     // so path replacement cannot slip between encryption and physical handoff.
+    let epoch_gate = peers.network_epoch_gate();
     let (
         udp,
         socket,
@@ -259,12 +261,17 @@ pub(super) fn try_lan_direct_fast_path(
         udp_guard,
         physical_preparation,
     ) = {
-        let epoch_gate = peers.network_epoch_gate();
         let epoch_gate_wait_started = Instant::now();
-        let Ok(epoch_guard) = epoch_gate.try_lock_owned() else {
+        let Ok(epoch_guard) = epoch_gate.try_lock() else {
             return FastPathAttempt::Fallback(packet);
         };
         let epoch_gate_acquired = Instant::now();
+        let Some(epoch_guard) =
+            peers.bind_fast_path_original_identity_epoch(epoch_guard, prepared_read_view)
+        else {
+            physical_attempt.finish(false);
+            return FastPathAttempt::Fallback(packet);
+        };
         if let Some(trace) = sampled_trace.as_ref() {
             epoch_gate_wait_us = epoch_gate_acquired
                 .duration_since(epoch_gate_wait_started)

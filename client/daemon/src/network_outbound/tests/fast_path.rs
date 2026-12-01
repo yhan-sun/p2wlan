@@ -1298,15 +1298,25 @@ async fn original_delivery_deadline_bounds_emit_admission_and_never_renews_plain
     );
 }
 
-#[tokio::test]
-async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_limits() {
-    let fixture = LanWorkerFixture::new().await;
+struct ConfirmedDplpmtudLanPeer {
+    udp: UdpTransport,
+    receiver: tokio::net::UdpSocket,
+    remote_endpoint: SocketAddr,
+    remote_session: p2pnet_wireguard::TransportSession,
+    confirmed_budget: usize,
+    runtime: crate::dplpmtud::DplpmtudRuntime,
+    now: tokio::time::Instant,
+}
+
+async fn setup_confirmed_dplpmtud_lan_peer(
+    fixture: &LanWorkerFixture,
+    peer_id: &str,
+) -> ConfirmedDplpmtudLanPeer {
     let udp = fixture.udp_transport.read().await.clone().unwrap();
     udp.set_inbound_publication_owner(707);
-    let receiver_c = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let remote_endpoint = receiver_c.local_addr().unwrap();
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let remote_endpoint = receiver.local_addr().unwrap();
     let local_endpoint = udp.local_addr().unwrap();
-    let peer_id = "peer-dpl";
 
     fixture
         .peers
@@ -1327,7 +1337,7 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
             &HashMap::from([(remote_endpoint.to_string(), "host".to_string())]),
         )
         .await;
-    let (local_c, mut remote_c) = establish_sessions();
+    let (local_c, remote_session) = establish_sessions();
     fixture.transport.add_session(peer_id, local_c).await;
 
     let generation = fixture.peers.current_network_generation_sync();
@@ -1440,6 +1450,23 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
         .unwrap()
         .overlay_payload_budget
         .0 as usize;
+    ConfirmedDplpmtudLanPeer {
+        udp,
+        receiver,
+        remote_endpoint,
+        remote_session,
+        confirmed_budget,
+        runtime,
+        now,
+    }
+}
+
+#[tokio::test]
+async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_limits() {
+    let fixture = LanWorkerFixture::new().await;
+    let peer_id = "peer-dpl";
+    let mut setup = setup_confirmed_dplpmtud_lan_peer(&fixture, peer_id).await;
+    let _ = setup.udp;
 
     let mut fast_paths = HashMap::new();
     let mut ineligible = HashMap::new();
@@ -1464,8 +1491,11 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
     );
     assert!(matches!(attempt, FastPathAttempt::Sent));
     assert!(global_dataplane_profiler().fast_path_counters().hits > hits_before);
-    let wire = receive_wire(&receiver_c).await.unwrap();
-    assert_eq!(remote_c.decrypt_from_bytes(&wire).unwrap(), valid_payload);
+    let wire = receive_wire(&setup.receiver).await.unwrap();
+    assert_eq!(
+        setup.remote_session.decrypt_from_bytes(&wire).unwrap(),
+        valid_payload
+    );
 
     // Oversize packets exceeding confirmed overlay budget must NOT take the fast path.
     let mut oversized_packet = isolated_packet(peer_id, 2);
@@ -1474,7 +1504,7 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
         "10.20.0.2".parse().unwrap(),
         7,
         2,
-        &vec![0x44; confirmed_budget + 10],
+        &vec![0x44; setup.confirmed_budget + 10],
     );
     assert!(matches!(
         try_lan_direct_fast_path(
@@ -1488,13 +1518,13 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
         ),
         FastPathAttempt::Fallback(_)
     ));
-    assert!(receiver_c.try_recv(&mut [0u8; 2048]).is_err());
+    assert!(setup.receiver.try_recv(&mut [0u8; 2048]).is_err());
 
     // Revoking the DPLPMTUD budget stops fast-path transmission without bypassing gate.
-    runtime.cancel_peer(
+    setup.runtime.cancel_peer(
         peer_id,
         "fast_path_budget_revoked",
-        now + Duration::from_secs(1),
+        setup.now + Duration::from_secs(1),
     );
     assert!(matches!(
         try_lan_direct_fast_path(
@@ -1508,5 +1538,138 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
         ),
         FastPathAttempt::Fallback(_)
     ));
-    assert!(receiver_c.try_recv(&mut [0u8; 2048]).is_err());
+    assert!(setup.receiver.try_recv(&mut [0u8; 2048]).is_err());
+    let _ = setup.remote_endpoint;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn lan_direct_fast_path_publishes_and_retires_kernel_read_view_for_dplpmtud_peer() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tracing_subscriber::prelude::*;
+
+    struct CaptureDuringFastSend {
+        peers: Arc<PeerManager>,
+        peer_id: &'static str,
+        captured: Arc<std::sync::Mutex<Option<crate::peer::OriginalKernelReadPeer>>>,
+    }
+    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for CaptureDuringFastSend {
+        fn on_event(
+            &self,
+            event: &tracing::Event<'_>,
+            _: tracing_subscriber::layer::Context<'_, S>,
+        ) {
+            #[derive(Default)]
+            struct FastSendEvent(bool);
+            impl tracing::field::Visit for FastSendEvent {
+                fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+                    if field.name() == "event" && value == "lan_direct_fast_path_send_started" {
+                        self.0 = true;
+                    }
+                }
+                fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
+            }
+            let mut matched = FastSendEvent::default();
+            event.record(&mut matched);
+            if !matched.0 {
+                return;
+            }
+            assert!(self.peers.network_epoch_gate().try_lock().is_err());
+            let read_peer = self
+                .peers
+                .try_capture_original_kernel_read_peer(
+                    self.peer_id,
+                    "10.20.0.2".parse().unwrap(),
+                    None,
+                )
+                .expect("concurrent kernel read peer must observe published fast-path ReadView");
+            assert!(matches!(
+                read_peer.try_identity_at(&self.peers, Instant::now()),
+                Err(crate::overlay_requests::OverlayCreditOutcome::Contended(
+                    crate::overlay_requests::OverlayCreditLockSite::Epoch
+                ))
+            ));
+            *self.captured.lock().unwrap() = Some(read_peer);
+        }
+    }
+
+    let fixture = LanWorkerFixture::new().await;
+    let peer_id = "peer-dpl-view";
+    let mut setup = setup_confirmed_dplpmtud_lan_peer(&fixture, peer_id).await;
+    let active = Arc::new(AtomicBool::new(true));
+    fixture.peers.register_original_kernel_read_observer(
+        Arc::downgrade(&active),
+        Instant::now() + Duration::from_secs(30),
+    );
+
+    let captured = Arc::new(std::sync::Mutex::new(None));
+    let subscriber = tracing_subscriber::registry().with(CaptureDuringFastSend {
+        peers: fixture.peers.clone(),
+        peer_id,
+        captured: captured.clone(),
+    });
+    let mut fast_paths = HashMap::new();
+    let mut ineligible = HashMap::new();
+    let payload = Ipv4Packet::build_icmp_echo_request(
+        "10.20.0.1".parse().unwrap(),
+        "10.20.0.2".parse().unwrap(),
+        7,
+        9,
+        &[0x55; 32],
+    );
+    let mut packet = isolated_packet(peer_id, 9);
+    packet.packet = payload.clone();
+    let attempt = tracing::subscriber::with_default(subscriber, || {
+        try_lan_direct_fast_path(
+            packet,
+            &fixture.transport,
+            &fixture.peers,
+            true,
+            &fixture.udp_transport,
+            &mut fast_paths,
+            &mut ineligible,
+        )
+    });
+    assert!(matches!(attempt, FastPathAttempt::Sent));
+    let wire = receive_wire(&setup.receiver).await.unwrap();
+    assert_eq!(
+        setup.remote_session.decrypt_from_bytes(&wire).unwrap(),
+        payload
+    );
+
+    let read_peer = captured
+        .lock()
+        .unwrap()
+        .take()
+        .expect("fast-path send event did not fire");
+    assert!(read_peer
+        .try_identity_at(&fixture.peers, Instant::now())
+        .is_ok());
+    let epoch_gate = fixture.peers.network_epoch_gate();
+    let held_epoch = epoch_gate.lock().await;
+    assert!(fixture
+        .peers
+        .try_capture_original_kernel_read_peer(peer_id, "10.20.0.2".parse().unwrap(), None)
+        .is_err());
+    drop(held_epoch);
+
+    let fallback = fixture
+        .peers
+        .with_original_kernel_peer_connections_held_for_test(|| {
+            let fallback = try_lan_direct_fast_path(
+                isolated_packet(peer_id, 10),
+                &fixture.transport,
+                &fixture.peers,
+                true,
+                &fixture.udp_transport,
+                &mut fast_paths,
+                &mut ineligible,
+            );
+            assert!(fixture.peers.network_epoch_gate().try_lock().is_ok());
+            fallback
+        });
+    assert!(matches!(fallback, FastPathAttempt::Fallback(_)));
+    assert!(setup.receiver.try_recv(&mut [0u8; 2048]).is_err());
+    active.store(false, Ordering::Release);
+    let _ = (setup.udp, setup.remote_endpoint);
 }
