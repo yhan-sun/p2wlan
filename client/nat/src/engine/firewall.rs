@@ -19,12 +19,28 @@ pub async fn check_udp_reachability(
     interface: Option<&str>,
     budget: Duration,
 ) -> UdpReachability {
+    check_udp_reachability_by_family(targets, interface, interface, budget).await
+}
+
+/// Family-aware variant of [`check_udp_reachability`] that pins IPv4 and IPv6
+/// probe sockets to their respective physical egress interfaces.
+pub async fn check_udp_reachability_by_family(
+    targets: &[SocketAddr],
+    ipv4_interface: Option<&str>,
+    ipv6_interface: Option<&str>,
+    budget: Duration,
+) -> UdpReachability {
     if targets.is_empty() {
         return UdpReachability::Unknown;
     }
     let mut tasks = JoinSet::new();
     for target in targets.iter().copied().take(8) {
-        let interface = interface.map(str::to_owned);
+        let interface = if target.is_ipv4() {
+            ipv4_interface
+        } else {
+            ipv6_interface
+        }
+        .map(str::to_owned);
         tasks.spawn(async move {
             let bind = SocketAddr::new(
                 if target.is_ipv4() {

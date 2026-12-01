@@ -60,14 +60,26 @@ pub struct DirectRouteSnapshot {
     pub signature: Vec<String>,
     pub default_route_interface: Option<String>,
     pub physical_route_interface: Option<String>,
+    pub ipv6_physical_route_interface: Option<String>,
     pub public_route_interfaces: Vec<String>,
     pub tun_capture: bool,
+    pub ipv6_tun_capture: bool,
     pub capture_iface: Option<String>,
+}
+
+/// Interface binding policy for the secondary IPv6 UDP socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ipv6SocketBindPlan {
+    /// Bind `v6_socket` unpinned (`None`) or pinned to a physical interface.
+    Bind(Option<String>),
+    /// Do not bind a secondary `v6_socket`.
+    Disabled,
 }
 
 /// Public destinations used only for local route lookup. No packet is sent.
 /// The mix avoids treating a provider-specific exception as the global path.
 const PUBLIC_ROUTE_PROBES: &[&str] = &["1.1.1.1", "8.8.8.8", "223.5.5.5", "119.29.29.29"];
+const PUBLIC_IPV6_ROUTE_PROBES: &[&str] = &["2606:4700:4700::1111", "2400:3200::1"];
 const DIRECT_ROUTE_CACHE_TTL: Duration = Duration::from_millis(500);
 
 struct CachedDirectRouteSnapshot {
@@ -126,6 +138,55 @@ impl DirectRouteSnapshot {
             ));
         }
         Ok(self.physical_route_interface.clone())
+    }
+
+    pub fn direct_ipv6_socket_interface(&self) -> std::result::Result<Option<String>, String> {
+        if (self.ipv6_tun_capture || self.tun_capture)
+            && self.ipv6_physical_route_interface.is_none()
+        {
+            return Err(format!(
+                "foreign TUN capture detected on {:?}, but no physical IPv6 bypass interface was found",
+                self.capture_iface
+            ));
+        }
+        Ok(self.ipv6_physical_route_interface.clone())
+    }
+
+    pub fn direct_ipv6_bind_plan(&self) -> Ipv6SocketBindPlan {
+        let primary_has_v6 = self
+            .physical_route_interface
+            .as_deref()
+            .is_some_and(p2pnet_nat::ice::interface_has_candidate_ipv6);
+        let any_candidate_v6 = || {
+            p2pnet_nat::ice::gather_local_addresses()
+                .into_iter()
+                .any(|ip| ip.is_ipv6())
+        };
+        self.resolve_ipv6_bind_plan(primary_has_v6, any_candidate_v6)
+    }
+
+    fn resolve_ipv6_bind_plan(
+        &self,
+        primary_has_candidate_v6: bool,
+        host_has_any_candidate_v6: impl FnOnce() -> bool,
+    ) -> Ipv6SocketBindPlan {
+        if let Some(interface) = &self.ipv6_physical_route_interface {
+            return Ipv6SocketBindPlan::Bind(Some(interface.clone()));
+        }
+        if self.ipv6_tun_capture || self.tun_capture {
+            return Ipv6SocketBindPlan::Disabled;
+        }
+        if let Some(interface) = &self.physical_route_interface {
+            if primary_has_candidate_v6 {
+                return Ipv6SocketBindPlan::Bind(Some(interface.clone()));
+            }
+            return Ipv6SocketBindPlan::Disabled;
+        }
+        if host_has_any_candidate_v6() {
+            Ipv6SocketBindPlan::Bind(None)
+        } else {
+            Ipv6SocketBindPlan::Disabled
+        }
     }
 }
 
@@ -311,11 +372,15 @@ fn parse_route_default_path(output: &str) -> Option<(String, Option<String>)> {
                 return Some((iface.to_string(), gateway));
             }
         }
-        // BSD/macOS `route -n` table line: last whitespace token is the iface.
+        // BSD/macOS `route -n` table line: interface precedes optional Expire column.
         let tokens: Vec<&str> = trimmed.split_whitespace().collect();
         if tokens.len() >= 2 && tokens[0] == "default" {
-            let iface = tokens[tokens.len() - 1];
-            if is_candidate_route_iface_token(iface) {
+            if let Some(iface) = tokens[1..]
+                .iter()
+                .rev()
+                .copied()
+                .find(|token| is_candidate_route_iface_token(token))
+            {
                 let gateway = tokens
                     .get(1)
                     .filter(|gateway| **gateway != "default" && !gateway.eq_ignore_ascii_case("-"));
@@ -623,20 +688,291 @@ fn capture_direct_route_snapshot(excluded: &[String]) -> DirectRouteSnapshot {
                 .unwrap_or_default()
         ));
     }
+    let ipv6_route = capture_ipv6_route_snapshot(excluded);
+    let ipv6_physical_route_interface = ipv6_route
+        .physical_path
+        .as_ref()
+        .map(|(interface, _)| interface.clone());
+    signature.extend(ipv6_route.signature_entries);
+    if let Some((interface, gateway)) = &ipv6_route.physical_path {
+        if physical_route_interface.as_deref() != Some(interface.as_str()) {
+            for prefix in p2pnet_nat::ice::interface_route_prefixes(interface) {
+                signature.push(format!("address:{interface}:{prefix}"));
+            }
+        }
+        signature.push(format!(
+            "physical_v6:{interface}:{}",
+            gateway.as_deref().unwrap_or_default()
+        ));
+    }
     signature.sort();
     signature.dedup();
-    let capture_iface = capture_interface(
+    let ipv4_capture_iface = capture_interface(
         default_route_interface.as_ref(),
         &public_route_interfaces,
         excluded,
     );
+    let tun_capture = ipv4_capture_iface.is_some();
+    let capture_iface = ipv4_capture_iface.or(ipv6_route.capture_iface);
     DirectRouteSnapshot {
         signature,
         default_route_interface,
         physical_route_interface,
+        ipv6_physical_route_interface,
         public_route_interfaces,
-        tun_capture: capture_iface.is_some(),
+        tun_capture,
+        ipv6_tun_capture: ipv6_route.tun_capture,
         capture_iface,
+    }
+}
+
+struct CapturedIpv6Route {
+    physical_path: Option<(String, Option<String>)>,
+    capture_iface: Option<String>,
+    tun_capture: bool,
+    signature_entries: Vec<String>,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+fn route_path_for_ipv6_destination(destination: &str) -> Option<(String, Option<String>)> {
+    if cfg!(target_os = "macos") {
+        let output = Command::new("route")
+            .args(["-n", "get", "-inet6", destination])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return parse_route_get_interface(&text)
+            .map(|interface| (interface, parse_route_get_gateway(&text)));
+    }
+
+    if destination == "default" {
+        let output = Command::new("ip")
+            .args(["-6", "route", "show", "default"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        return parse_route_default_path(&text);
+    }
+
+    let output = Command::new("ip")
+        .args(["-6", "route", "get", destination])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let interface = parse_route_default_interface(&text)?;
+    let tokens = text.split_whitespace().collect::<Vec<_>>();
+    let gateway = tokens
+        .windows(2)
+        .find_map(|pair| (pair[0] == "via").then(|| pair[1].to_string()));
+    Some((interface, gateway))
+}
+
+#[cfg(target_os = "macos")]
+fn parse_macos_inet6_default_routes(output: &str) -> Vec<(String, Option<String>, bool)> {
+    let mut routes = Vec::new();
+    for line in output.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 4 || tokens[0] != "default" {
+            continue;
+        }
+        let gateway = (tokens[1] != "default" && !tokens[1].eq_ignore_ascii_case("-"))
+            .then(|| tokens[1].to_string());
+        let is_scoped = tokens[2].contains('I');
+        if let Some(iface) = tokens[3..]
+            .iter()
+            .rev()
+            .copied()
+            .find(|token| is_candidate_route_iface_token(token))
+        {
+            routes.push((iface.to_string(), gateway, is_scoped));
+        }
+    }
+    routes
+}
+
+#[cfg(target_os = "macos")]
+fn select_physical_macos_ipv6_route(
+    default_v6_path: Option<(String, Option<String>)>,
+    probe_v6_paths: &[(String, Option<String>)],
+    inet6_defaults: &[(String, Option<String>, bool)],
+    has_candidate_ipv6: impl Fn(&str) -> bool,
+) -> Option<(String, Option<String>)> {
+    if let Some(path) =
+        default_v6_path.filter(|(interface, _)| !is_virtual_interface_name(interface))
+    {
+        return Some(path);
+    }
+    if let Some((interface, gateway)) = probe_v6_paths
+        .iter()
+        .find(|(interface, _)| !is_virtual_interface_name(interface))
+    {
+        return Some((interface.clone(), gateway.clone()));
+    }
+    let physical_rows = inet6_defaults
+        .iter()
+        .filter(|(interface, _, _)| !is_virtual_interface_name(interface));
+    if let Some((interface, gateway, _)) = physical_rows.clone().find(|(_, _, scoped)| !scoped) {
+        return Some((interface.clone(), gateway.clone()));
+    }
+    // Scoped (`UGcIg`) IPv6 default routes on macOS can appear on interfaces
+    // without any non-link-local IPv6 address; only select one if it carries
+    // a usable candidate IPv6 address.
+    if let Some((interface, gateway, _)) = physical_rows
+        .clone()
+        .find(|(interface, _, _)| has_candidate_ipv6(interface))
+    {
+        return Some((interface.clone(), gateway.clone()));
+    }
+    None
+}
+
+fn capture_ipv6_route_snapshot(excluded: &[String]) -> CapturedIpv6Route {
+    #[allow(unused_mut)]
+    let mut signature_entries = Vec::new();
+
+    #[cfg(target_os = "macos")]
+    {
+        let default_v6_path = route_path_for_ipv6_destination("default");
+        if let Some((interface, gateway)) = &default_v6_path {
+            signature_entries.push(format!(
+                "default6:{interface}:{}",
+                gateway.as_deref().unwrap_or_default()
+            ));
+        }
+        let mut probe_v6_paths = Vec::new();
+        for destination in PUBLIC_IPV6_ROUTE_PROBES {
+            if let Some((interface, gateway)) = route_path_for_ipv6_destination(destination) {
+                signature_entries.push(format!(
+                    "{destination}:{interface}:{}",
+                    gateway.as_deref().unwrap_or_default()
+                ));
+                probe_v6_paths.push((interface, gateway));
+            }
+        }
+        let inet6_defaults = Command::new("netstat")
+            .args(["-rn", "-f", "inet6"])
+            .output()
+            .ok()
+            .map(|output| {
+                parse_macos_inet6_default_routes(&String::from_utf8_lossy(&output.stdout))
+            })
+            .unwrap_or_default();
+        let unscoped_virtual = inet6_defaults
+            .iter()
+            .filter(|(interface, _, scoped)| {
+                !scoped && is_virtual_capture_interface(interface, excluded)
+            })
+            .map(|(interface, _, _)| interface.clone());
+        let probed_virtual = default_v6_path
+            .iter()
+            .chain(probe_v6_paths.iter())
+            .filter(|(interface, _)| is_virtual_capture_interface(interface, excluded))
+            .map(|(interface, _)| interface.clone());
+        let capture_iface = probed_virtual.chain(unscoped_virtual).next();
+        let physical_path = select_physical_macos_ipv6_route(
+            default_v6_path,
+            &probe_v6_paths,
+            &inet6_defaults,
+            p2pnet_nat::ice::interface_has_candidate_ipv6,
+        );
+        CapturedIpv6Route {
+            physical_path,
+            tun_capture: capture_iface.is_some(),
+            capture_iface,
+            signature_entries,
+        }
+    }
+
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    {
+        let default_v6_path = route_path_for_ipv6_destination("default");
+        if let Some((interface, gateway)) = &default_v6_path {
+            signature_entries.push(format!(
+                "default6:{interface}:{}",
+                gateway.as_deref().unwrap_or_default()
+            ));
+        }
+        let mut public_v6_ifaces = Vec::new();
+        let mut physical_probe_path = None;
+        for destination in PUBLIC_IPV6_ROUTE_PROBES {
+            if let Some((interface, gateway)) = route_path_for_ipv6_destination(destination) {
+                signature_entries.push(format!(
+                    "{destination}:{interface}:{}",
+                    gateway.as_deref().unwrap_or_default()
+                ));
+                if physical_probe_path.is_none() && !is_virtual_interface_name(&interface) {
+                    physical_probe_path = Some((interface.clone(), gateway));
+                }
+                public_v6_ifaces.push(interface);
+            }
+        }
+        let capture_iface = capture_interface(
+            default_v6_path.as_ref().map(|(iface, _)| iface),
+            &public_v6_ifaces,
+            excluded,
+        );
+        let physical_path = default_v6_path
+            .clone()
+            .filter(|(interface, _)| !is_virtual_interface_name(interface))
+            .or_else(|| {
+                Command::new("ip")
+                    .args(["-6", "route", "show", "default"])
+                    .output()
+                    .ok()
+                    .and_then(|output| {
+                        parse_physical_default_path(&String::from_utf8_lossy(&output.stdout))
+                    })
+            })
+            .or(physical_probe_path);
+        CapturedIpv6Route {
+            physical_path,
+            tun_capture: capture_iface.is_some(),
+            capture_iface,
+            signature_entries,
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut public_v6_ifaces = Vec::new();
+        let mut physical_path = None;
+        for destination in PUBLIC_IPV6_ROUTE_PROBES {
+            if let Some((interface, gateway)) = resolve_windows_route_path(destination) {
+                signature_entries.push(format!(
+                    "{destination}:{interface}:{}",
+                    gateway.as_deref().unwrap_or_default()
+                ));
+                if physical_path.is_none() && !is_virtual_interface_name(&interface) {
+                    physical_path = Some((interface.clone(), gateway));
+                }
+                public_v6_ifaces.push(interface);
+            }
+        }
+        let capture_iface = capture_interface(None, &public_v6_ifaces, excluded);
+        CapturedIpv6Route {
+            physical_path,
+            tun_capture: capture_iface.is_some(),
+            capture_iface,
+            signature_entries,
+        }
+    }
+
+    #[cfg(not(any(
+        target_os = "macos",
+        all(target_os = "linux", not(target_env = "ohos")),
+        target_os = "windows"
+    )))]
+    {
+        let _ = excluded;
+        CapturedIpv6Route {
+            physical_path: None,
+            capture_iface: None,
+            tun_capture: false,
+            signature_entries,
+        }
     }
 }
 
@@ -899,6 +1235,88 @@ default 192.168.0.1 UGScg en5\n";
         assert_eq!(
             bypassable.direct_socket_interface().unwrap().as_deref(),
             Some("en5")
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_inet6_default_routes_prefer_physical_candidate_interface_and_ignore_scoped_utun() {
+        let table = "Routing tables
+
+Internet6:
+Destination                             Gateway                                 Flags               Netif Expire
+default                                 fe80::1%en0                             UGcIg                 en0       
+default                                 fe80::2%en5                             UGcIg                 en5       86400
+default                                 fe80::%utun0                            UGcIg               utun0       
+";
+        let rows = parse_macos_inet6_default_routes(table);
+        assert_eq!(
+            rows,
+            vec![
+                ("en0".to_string(), Some("fe80::1%en0".to_string()), true),
+                ("en5".to_string(), Some("fe80::2%en5".to_string()), true),
+                ("utun0".to_string(), Some("fe80::%utun0".to_string()), true),
+            ]
+        );
+        // Prefer the interface that actually has a non-link-local IPv6 address.
+        let picked = select_physical_macos_ipv6_route(None, &[], &rows, |iface| iface == "en0");
+        assert_eq!(
+            picked,
+            Some(("en0".to_string(), Some("fe80::1%en0".to_string())))
+        );
+        // Scoped routes without candidate IPv6 addresses must not be chosen.
+        assert_eq!(
+            select_physical_macos_ipv6_route(None, &[], &rows, |_| false),
+            None
+        );
+        // Scoped `utun0` must not trigger foreign TUN capture.
+        let unscoped_virtual = rows
+            .iter()
+            .any(|(iface, _, scoped)| !scoped && is_virtual_capture_interface(iface, &[]));
+        assert!(!unscoped_virtual);
+    }
+
+    #[test]
+    fn direct_ipv6_bind_plan_respects_split_nics_tun_capture_and_ipv4_only_hosts() {
+        let split_mac = DirectRouteSnapshot {
+            physical_route_interface: Some("en5".to_string()),
+            ipv6_physical_route_interface: Some("en0".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            split_mac.resolve_ipv6_bind_plan(false, || true),
+            Ipv6SocketBindPlan::Bind(Some("en0".to_string()))
+        );
+
+        let ipv4_only = DirectRouteSnapshot {
+            physical_route_interface: Some("en5".to_string()),
+            ipv6_physical_route_interface: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            ipv4_only.resolve_ipv6_bind_plan(false, || true),
+            Ipv6SocketBindPlan::Disabled
+        );
+
+        let ula_only_same_iface = DirectRouteSnapshot {
+            physical_route_interface: Some("eth0".to_string()),
+            ipv6_physical_route_interface: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            ula_only_same_iface.resolve_ipv6_bind_plan(true, || true),
+            Ipv6SocketBindPlan::Bind(Some("eth0".to_string()))
+        );
+
+        let captured_without_v6_bypass = DirectRouteSnapshot {
+            physical_route_interface: Some("en5".to_string()),
+            ipv6_physical_route_interface: None,
+            tun_capture: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            captured_without_v6_bypass.resolve_ipv6_bind_plan(true, || true),
+            Ipv6SocketBindPlan::Disabled
         );
     }
 }

@@ -48,12 +48,22 @@ impl UdpTransport {
             gather_srflx: true,
         };
 
-        let mut report = gather_candidate_report(&self.socket, &config)
-            .await
-            .map_err(|e| DaemonError::Network(format!("ICE candidate gathering failed: {e}")))?;
+        let mut report = p2pnet_nat::ice::gather_candidate_report_on_interface(
+            &self.socket,
+            &config,
+            self.outbound_interface(),
+        )
+        .await
+        .map_err(|e| DaemonError::Network(format!("ICE candidate gathering failed: {e}")))?;
 
         if let Some(ipv6_socket) = self.ipv6_socket.as_ref() {
-            if let Ok(ipv6_report) = gather_candidate_report(ipv6_socket, &config).await {
+            if let Ok(ipv6_report) = p2pnet_nat::ice::gather_candidate_report_on_interface(
+                ipv6_socket,
+                &config,
+                self.ipv6_outbound_interface(),
+            )
+            .await
+            {
                 self.append_ipv6_candidates(&mut report, ipv6_report.candidates)
                     .await;
             }
@@ -85,9 +95,10 @@ impl UdpTransport {
             );
         }
 
-        let mut report = candidate_report_from_observations(
+        let mut report = p2pnet_nat::ice::candidate_report_from_observations_for_interface(
             local_addr,
             self.peers.gather_host_candidates().await,
+            self.outbound_interface_for_addr(local_addr),
             observations,
         );
 
@@ -102,9 +113,10 @@ impl UdpTransport {
                         );
                     }
                 }
-                let ipv6_report = candidate_report_from_observations(
+                let ipv6_report = p2pnet_nat::ice::candidate_report_from_observations_for_interface(
                     ipv6_local_addr,
                     self.peers.gather_host_candidates().await,
+                    self.ipv6_outbound_interface(),
                     v6_observations,
                 );
                 self.append_ipv6_candidates(&mut report, ipv6_report.candidates)

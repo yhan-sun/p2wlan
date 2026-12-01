@@ -55,7 +55,7 @@ mod pacer;
 pub use pacer::{Lane, PunchMetrics, PunchPacer, PunchTarget};
 
 mod firewall;
-pub use firewall::{check_udp_reachability, UdpReachability};
+pub use firewall::{check_udp_reachability, check_udp_reachability_by_family, UdpReachability};
 
 #[cfg(test)]
 mod tests {

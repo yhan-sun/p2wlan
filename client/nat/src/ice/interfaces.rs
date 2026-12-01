@@ -140,16 +140,93 @@ fn select_local_addresses(interfaces: &[(String, IpAddr)], route_probes: &[IpAdd
 /// Addresses usable from a particular UDP bind. Explicit binds cannot originate
 /// packets from other local interfaces of the same address family.
 pub fn host_addresses_for_bind(bound: SocketAddr) -> Vec<IpAddr> {
+    host_addresses_for_bind_on_interface(bound, None)
+}
+
+/// Addresses usable from a UDP socket bound to `bound` and optionally pinned to
+/// `outbound_interface`. When pinned, addresses belonging to other interfaces
+/// are omitted so host candidates match the actual egress interface.
+pub fn host_addresses_for_bind_on_interface(
+    bound: SocketAddr,
+    outbound_interface: Option<&str>,
+) -> Vec<IpAddr> {
     if !bound.ip().is_unspecified() {
         return is_candidate_host_ip(bound.ip())
             .then_some(bound.ip())
             .into_iter()
             .collect();
     }
+    if let Some(interface) = outbound_interface
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        return select_interface_addresses(&interface_addresses(), interface, bound.is_ipv4());
+    }
     gather_local_addresses()
         .into_iter()
         .filter(|ip| ip.is_ipv4() == bound.is_ipv4())
         .collect()
+}
+
+/// True when `interface` currently holds at least one non-link-local,
+/// candidate-eligible IPv6 address.
+pub fn interface_has_candidate_ipv6(interface: &str) -> bool {
+    let interface = interface.trim();
+    if interface.is_empty() {
+        return false;
+    }
+    !select_interface_addresses(&interface_addresses(), interface, false).is_empty()
+}
+
+fn select_interface_addresses(
+    interfaces: &[(String, IpAddr)],
+    interface: &str,
+    ipv4: bool,
+) -> Vec<IpAddr> {
+    let mut addresses = interfaces
+        .iter()
+        .filter(|(name, ip)| {
+            name == interface
+                && is_candidate_interface_name(name)
+                && is_candidate_host_ip(*ip)
+                && ip.is_ipv4() == ipv4
+        })
+        .map(|(_, ip)| *ip)
+        .collect::<Vec<_>>();
+    addresses.sort();
+    addresses.dedup();
+    addresses
+}
+
+#[cfg(test)]
+mod interface_pinning_tests {
+    use super::select_interface_addresses;
+    use std::net::IpAddr;
+
+    #[test]
+    fn interface_pinned_selection_excludes_other_interfaces_and_link_local() {
+        let interfaces = vec![
+            ("en5".to_string(), "192.168.0.10".parse::<IpAddr>().unwrap()),
+            ("en5".to_string(), "fe80::1".parse::<IpAddr>().unwrap()),
+            ("en0".to_string(), "192.168.1.20".parse::<IpAddr>().unwrap()),
+            (
+                "en0".to_string(),
+                "240e:34c:115:d300::1234".parse::<IpAddr>().unwrap(),
+            ),
+            ("utun4".to_string(), "240e:9999::1".parse::<IpAddr>().unwrap()),
+        ];
+
+        assert_eq!(
+            select_interface_addresses(&interfaces, "en5", true),
+            vec!["192.168.0.10".parse::<IpAddr>().unwrap()]
+        );
+        assert!(select_interface_addresses(&interfaces, "en5", false).is_empty());
+        assert_eq!(
+            select_interface_addresses(&interfaces, "en0", false),
+            vec!["240e:34c:115:d300::1234".parse::<IpAddr>().unwrap()]
+        );
+        assert!(select_interface_addresses(&interfaces, "utun4", false).is_empty());
+    }
 }
 
 /// Network prefixes on the active physical interface, excluding rotating IPv6

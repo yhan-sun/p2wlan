@@ -27,15 +27,89 @@ fn pool_stun_servers(
 }
 
 fn is_ignorable_udp_receive_error(error: &std::io::Error) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        error.raw_os_error() == Some(10054) || error.kind() == std::io::ErrorKind::ConnectionReset
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::ConnectionAborted
+    ) {
+        return true;
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "windows")]
+    {
+        // Unconnected UDP sockets receive async ICMP/route errors as per-datagram
+        // WSA errors (10051..10065, 10040); clearing the error leaves the socket usable.
+        matches!(
+            error.raw_os_error(),
+            Some(10040 | 10051 | 10052 | 10053 | 10054 | 10061 | 10064 | 10065)
+        )
+    }
+
+    #[cfg(unix)]
+    {
+        // Async ICMP/NDP/PMTU failures on an unconnected multi-peer UDP socket
+        // (for example macOS EHOSTUNREACH errno 65) affect one peer probe/send,
+        // not the bound file descriptor itself.
+        matches!(
+            error.raw_os_error(),
+            Some(
+                libc::ECONNRESET
+                    | libc::ECONNREFUSED
+                    | libc::ECONNABORTED
+                    | libc::EHOSTUNREACH
+                    | libc::ENETUNREACH
+                    | libc::EHOSTDOWN
+                    | libc::ENETRESET
+                    | libc::EMSGSIZE
+                    | libc::EPROTO
+            )
+        )
+    }
+
+    #[cfg(all(not(unix), not(target_os = "windows")))]
     {
         let _ = error;
         false
+    }
+}
+
+#[cfg(test)]
+mod receive_error_tests {
+    use super::is_ignorable_udp_receive_error;
+
+    #[test]
+    fn transient_udp_receive_errors_are_ignored_while_fd_errors_remain_fatal() {
+        #[cfg(unix)]
+        {
+            for errno in [
+                libc::EHOSTUNREACH,
+                libc::ENETUNREACH,
+                libc::EHOSTDOWN,
+                libc::ENETRESET,
+                libc::ECONNRESET,
+                libc::ECONNREFUSED,
+                libc::EMSGSIZE,
+                libc::EPROTO,
+            ] {
+                let err = std::io::Error::from_raw_os_error(errno);
+                assert!(
+                    is_ignorable_udp_receive_error(&err),
+                    "expected errno {errno} ({err}) to be ignored"
+                );
+            }
+            for fatal in [libc::EBADF, libc::EINVAL, libc::ENOTSOCK] {
+                let err = std::io::Error::from_raw_os_error(fatal);
+                assert!(
+                    !is_ignorable_udp_receive_error(&err),
+                    "expected fatal errno {fatal} ({err}) not to be ignored"
+                );
+            }
+        }
+        let reset = std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(is_ignorable_udp_receive_error(&reset));
+        let other = std::io::Error::other("unexpected");
+        assert!(!is_ignorable_udp_receive_error(&other));
     }
 }
 

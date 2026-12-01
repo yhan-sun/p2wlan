@@ -102,9 +102,16 @@ impl PeerManager {
                 Ok(interface) => (interface, false),
                 Err(_) => (None, true),
             };
-        if let Some(interface) = outbound_interface.as_deref() {
+        let ipv6_bind_plan = proxy_environment.direct_ipv6_bind_plan();
+        if outbound_interface.is_some()
+            || matches!(
+                ipv6_bind_plan,
+                crate::netenv::Ipv6SocketBindPlan::Bind(Some(_))
+            )
+        {
             tracing::debug!(
-                interface,
+                interface = ?outbound_interface,
+                ipv6_bind_plan = ?ipv6_bind_plan,
                 "Binding UDP liveness probe to the physical interface"
             );
         };
@@ -117,15 +124,32 @@ impl PeerManager {
         let outcome = p2pnet_nat::outbound_liveness::probe(&probe_cfg, |_round, target| {
             let data = p2pnet_nat::outbound_liveness::build_dns_a_query(0xdead, "a"); // owned per call
             let outbound_interface = outbound_interface.clone();
+            let ipv6_bind_plan = ipv6_bind_plan.clone();
             async move {
-                if tun_bypass_unavailable {
+                let (bind_addr, bind_interface, blocked) = if target.is_ipv4() {
+                    (
+                        std::net::SocketAddr::new(
+                            std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                            0,
+                        ),
+                        outbound_interface,
+                        tun_bypass_unavailable,
+                    )
+                } else {
+                    let v6_addr = std::net::SocketAddr::new(
+                        std::net::IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+                        0,
+                    );
+                    match ipv6_bind_plan {
+                        crate::netenv::Ipv6SocketBindPlan::Bind(iface) => (v6_addr, iface, false),
+                        crate::netenv::Ipv6SocketBindPlan::Disabled => (v6_addr, None, true),
+                    }
+                };
+                if blocked {
                     return p2pnet_nat::outbound_liveness::TargetProbeResult::SocketError;
                 }
-                let Ok(socket) = p2pnet_netbind::bind_udp(
-                    "0.0.0.0:0".parse().expect("static UDP bind address"),
-                    outbound_interface.as_deref(),
-                )
-                .await
+                let Ok(socket) =
+                    p2pnet_netbind::bind_udp(bind_addr, bind_interface.as_deref()).await
                 else {
                     return p2pnet_nat::outbound_liveness::TargetProbeResult::SocketError;
                 };

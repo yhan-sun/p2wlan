@@ -82,7 +82,26 @@ fn direct_socket_interface_for_bind(
     if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
         return Ok(None);
     }
+    if udp_bind.is_ipv6() {
+        return environment.direct_ipv6_socket_interface();
+    }
     environment.direct_socket_interface()
+}
+
+fn direct_ipv6_bind_plan_for_bind(
+    environment: &crate::netenv::DirectRouteSnapshot,
+    udp_bind: SocketAddr,
+    fresh_mapping_harness_loopback: bool,
+) -> std::result::Result<crate::netenv::Ipv6SocketBindPlan, String> {
+    if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
+        return Ok(crate::netenv::Ipv6SocketBindPlan::Bind(None));
+    }
+    if udp_bind.is_ipv6() {
+        return environment
+            .direct_ipv6_socket_interface()
+            .map(crate::netenv::Ipv6SocketBindPlan::Bind);
+    }
+    Ok(environment.direct_ipv6_bind_plan())
 }
 
 async fn run_udp_direct_task(ctx: UdpDirectTaskContext) -> Result<()> {
@@ -109,19 +128,41 @@ async fn run_udp_direct_task(ctx: UdpDirectTaskContext) -> Result<()> {
                 fresh_mapping_harness_loopback,
             )
             .map_err(DaemonError::Network)?;
+            let ipv6_bind_plan = direct_ipv6_bind_plan_for_bind(
+                &environment,
+                udp_bind,
+                fresh_mapping_harness_loopback,
+            )
+            .map_err(DaemonError::Network)?;
+            let ipv6_interface_for_log = match &ipv6_bind_plan {
+                crate::netenv::Ipv6SocketBindPlan::Bind(iface) => iface.as_deref(),
+                crate::netenv::Ipv6SocketBindPlan::Disabled => Some("disabled"),
+            };
             if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
                 info!(
                     bind = %udp_bind,
                     "Using loopback routing for the explicit NAT simulator harness"
                 );
-            } else if let Some(interface) = outbound_interface.as_deref() {
+            } else if outbound_interface.is_some()
+                || matches!(
+                    ipv6_bind_plan,
+                    crate::netenv::Ipv6SocketBindPlan::Bind(Some(_))
+                )
+            {
                 info!(
-                    interface,
+                    interface = ?outbound_interface,
+                    ipv6_interface = ?ipv6_interface_for_log,
                     capture_interface = ?environment.capture_iface,
-                    "Binding direct UDP sockets to the physical route interface"
+                    "Binding direct UDP sockets to physical route interfaces"
                 );
             }
-            let udp = UdpTransport::bind_to_interface(udp_bind, peers, outbound_interface).await?;
+            let udp = UdpTransport::bind_with_interfaces(
+                udp_bind,
+                peers,
+                outbound_interface,
+                ipv6_bind_plan,
+            )
+            .await?;
             Ok(UdpDirectBinding {
                 udp,
                 route_signature: environment.signature,
@@ -535,9 +576,12 @@ async fn run_udp_direct_instance(
                     .flatten()
                 {
                     host_candidates.extend(
-                        p2pnet_nat::ice::host_addresses_for_bind(bound)
-                            .into_iter()
-                            .map(|ip| SocketAddr::new(ip, bound.port()).to_string()),
+                        p2pnet_nat::ice::host_addresses_for_bind_on_interface(
+                            bound,
+                            udp.outbound_interface_for_addr(bound),
+                        )
+                        .into_iter()
+                        .map(|ip| SocketAddr::new(ip, bound.port()).to_string()),
                     );
                 }
             }
@@ -1755,6 +1799,38 @@ mod udp_direct_tests {
             direct_socket_interface_for_bind(&environment, "0.0.0.0:0".parse().unwrap(), true,)
                 .unwrap(),
             Some("eth0".to_string())
+        );
+    }
+
+    #[test]
+    fn direct_ipv6_bind_plan_selects_separate_ipv6_interface_and_respects_harness_loopback() {
+        let split_mac = crate::netenv::DirectRouteSnapshot {
+            physical_route_interface: Some("en5".to_string()),
+            ipv6_physical_route_interface: Some("en0".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&split_mac, "0.0.0.0:0".parse().unwrap(), false)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Bind(Some("en0".to_string()))
+        );
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&split_mac, "127.0.0.1:0".parse().unwrap(), true)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Bind(None)
+        );
+        let captured_v6 = crate::netenv::DirectRouteSnapshot {
+            ipv6_tun_capture: true,
+            capture_iface: Some("utun4".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            direct_ipv6_bind_plan_for_bind(&captured_v6, "[::]:0".parse().unwrap(), false).is_err()
+        );
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&captured_v6, "0.0.0.0:0".parse().unwrap(), false)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Disabled
         );
     }
 
