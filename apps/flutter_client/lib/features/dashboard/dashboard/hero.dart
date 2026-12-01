@@ -429,19 +429,23 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
-                      child: Text(
-                        dash(widget.virtualIp),
-                        softWrap: true,
-                        style: TextStyle(
-                          color: theme.colorScheme.onSurface,
-                          fontSize: widget.inline
-                              ? 13
-                              : widget.compact
-                              ? 16
-                              : 24,
-                          fontWeight: FontWeight.w600,
-                          height: 1.1,
-                          fontFeatures: AppTokens.tabularFontFeatures,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          dash(widget.virtualIp),
+                          maxLines: 1,
+                          style: TextStyle(
+                            color: theme.colorScheme.onSurface,
+                            fontSize: widget.inline
+                                ? 13
+                                : widget.compact
+                                ? 16
+                                : 24,
+                            fontWeight: FontWeight.w600,
+                            height: 1.1,
+                            fontFeatures: AppTokens.tabularFontFeatures,
+                          ),
                         ),
                       ),
                     ),
@@ -698,12 +702,18 @@ class _MetricCell extends StatelessWidget {
             fontFeatures: AppTokens.tabularFontFeatures,
           ),
         ),
-        Text(
-          label,
-          style: TextStyle(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],

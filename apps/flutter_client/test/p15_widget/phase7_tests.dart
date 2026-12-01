@@ -859,6 +859,115 @@ void _registerPhase7Tests() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('360x640 scale 1.5 dark Dashboard renders without overflow', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final stores = await _smokeStores(tester);
+      addTearDown(stores.dispose);
+
+      await tester.pumpWidget(
+        _DesignSystemHost(
+          dark: true,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: DashboardPage(
+              settingsStore: stores.settingsStore,
+              statusStore: stores.statusStore,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              onOpenDevices: () {},
+              onOpenTroubleshooting: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      '360x640 scale 1.5 dark Diagnostics with Advanced expanded renders cleanly',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 640));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final stores = await _smokeStores(tester);
+        addTearDown(stores.dispose);
+
+        await tester.pumpWidget(
+          _DesignSystemHost(
+            dark: true,
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(360, 640),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: DiagnosticsPage(
+                settingsStore: stores.settingsStore,
+                statusStore: stores.statusStore,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+                permissionCheck: _noopPermissionCheck,
+                logPreviewLoader: _noopLogPreviewLoader,
+                onOpenDevices: () {},
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final advancedButton = find.byKey(const Key('diagnostics-advanced'));
+        await tester.scrollUntilVisible(
+          advancedButton,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(advancedButton);
+        await tester.pumpAndSettle();
+        expect(find.text('Runtime details'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      '360x640 scale 1.5 dark Settings General renders without overflow',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(360, 640));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final stores = await _smokeStores(tester);
+        addTearDown(stores.dispose);
+
+        await tester.pumpWidget(
+          _DesignSystemHost(
+            dark: true,
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(360, 640),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: SettingsPage(
+                settingsStore: stores.settingsStore,
+                statusStore: stores.statusStore,
+                onLogout: () {},
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('General'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('settings-theme-select')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 
