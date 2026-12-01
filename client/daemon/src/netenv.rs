@@ -402,7 +402,11 @@ fn resolve_windows_route_path(destination: &str) -> Option<(String, Option<Strin
     let interface = resolved
         .interface_name
         .filter(|name| !name.trim().is_empty())
-        .or_else(|| resolved.interface_index.map(|index| format!("ifindex-{index}")))?;
+        .or_else(|| {
+            resolved
+                .interface_index
+                .map(|index| format!("ifindex-{index}"))
+        })?;
     let source = resolved.preferred_source.map(|ip| ip.to_string());
     Some((interface, source))
 }

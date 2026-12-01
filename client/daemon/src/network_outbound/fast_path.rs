@@ -315,30 +315,29 @@ pub(super) fn try_lan_direct_fast_path(
             fast_paths.remove(peer_id);
             return FastPathAttempt::Fallback(packet);
         }
-        let prepared_budget = match udp
-            .try_prepare_direct_business_send_sync(peer_id, entry.path.endpoint)
-        {
-            Ok(crate::udp::DirectBusinessBudgetGate::Unmanaged) => None,
-            Ok(crate::udp::DirectBusinessBudgetGate::Ready(prepared)) => {
-                let Some(inner_len) = complete_inner_ip_packet_len(&packet.packet) else {
-                    physical_attempt.finish(false);
-                    return FastPathAttempt::Fallback(packet);
-                };
-                let overlay_budget = prepared.token.max_overlay_payload_size.0 as usize;
-                let is_ipv6 = packet.packet.first().copied().unwrap_or(0) >> 4 == 6;
-                if (is_ipv6 && overlay_budget < crate::business_mtu::IPV6_MINIMUM_MTU as usize)
-                    || inner_len > overlay_budget
-                {
+        let prepared_budget =
+            match udp.try_prepare_direct_business_send_sync(peer_id, entry.path.endpoint) {
+                Ok(crate::udp::DirectBusinessBudgetGate::Unmanaged) => None,
+                Ok(crate::udp::DirectBusinessBudgetGate::Ready(prepared)) => {
+                    let Some(inner_len) = complete_inner_ip_packet_len(&packet.packet) else {
+                        physical_attempt.finish(false);
+                        return FastPathAttempt::Fallback(packet);
+                    };
+                    let overlay_budget = prepared.token.max_overlay_payload_size.0 as usize;
+                    let is_ipv6 = packet.packet.first().copied().unwrap_or(0) >> 4 == 6;
+                    if (is_ipv6 && overlay_budget < crate::business_mtu::IPV6_MINIMUM_MTU as usize)
+                        || inner_len > overlay_budget
+                    {
+                        physical_attempt.finish(false);
+                        return FastPathAttempt::Fallback(packet);
+                    }
+                    Some(prepared)
+                }
+                Ok(crate::udp::DirectBusinessBudgetGate::ManagedPending { .. }) | Err(()) => {
                     physical_attempt.finish(false);
                     return FastPathAttempt::Fallback(packet);
                 }
-                Some(prepared)
-            }
-            Ok(crate::udp::DirectBusinessBudgetGate::ManagedPending { .. }) | Err(()) => {
-                physical_attempt.finish(false);
-                return FastPathAttempt::Fallback(packet);
-            }
-        };
+            };
         let socket_lookup_started = Instant::now();
         let socket = match prepared_budget.as_ref() {
             Some(prepared) => Some(prepared.socket.clone()),

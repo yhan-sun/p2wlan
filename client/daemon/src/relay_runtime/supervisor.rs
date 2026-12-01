@@ -247,11 +247,9 @@ impl RelaySupervisor {
             debug!(
                 "Relay supervisor sleeping {jittered:?} before the next selection attempt (base={retry_delay:?})"
             );
-            let interrupted = wait_backoff_or_network_change(
-                jittered,
-                self.android_network_change_rx.clone(),
-            )
-            .await;
+            let interrupted =
+                wait_backoff_or_network_change(jittered, self.android_network_change_rx.clone())
+                    .await;
             if interrupted {
                 info!(
                     "Relay supervisor observed network change during backoff; resetting retry delay and candidate cooldowns"
@@ -379,12 +377,32 @@ mod backoff_route_tests {
         let hotspot = vec!["default:en5:172.20.10.2".to_string()];
         let mut pending = None;
 
-        assert!(!route_backoff_should_wake(&offline, &mut pending, Vec::new()));
-        assert!(!route_backoff_should_wake(&offline, &mut pending, wifi.clone()));
-        assert!(route_backoff_should_wake(&offline, &mut pending, wifi.clone()));
+        assert!(!route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            Vec::new()
+        ));
+        assert!(!route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            wifi.clone()
+        ));
+        assert!(route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            wifi.clone()
+        ));
 
-        assert!(!route_backoff_should_wake(&wifi, &mut pending, wifi.clone()));
-        assert!(!route_backoff_should_wake(&wifi, &mut pending, hotspot.clone()));
+        assert!(!route_backoff_should_wake(
+            &wifi,
+            &mut pending,
+            wifi.clone()
+        ));
+        assert!(!route_backoff_should_wake(
+            &wifi,
+            &mut pending,
+            hotspot.clone()
+        ));
         assert!(route_backoff_should_wake(&wifi, &mut pending, hotspot));
     }
 }

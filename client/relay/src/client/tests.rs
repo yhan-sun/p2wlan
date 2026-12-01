@@ -788,15 +788,18 @@ async fn coalesced_write_batch_merges_ready_frames_and_isolates_boundary_rejecti
         .unwrap();
 
     let mut writer = RecordingWriter { writes: Vec::new() };
+    let write_ctx = write_batch::WriteBatchContext {
+        ping_expectations: &pings,
+        write_origin: &weak,
+        max_payload: 64 * 1024,
+        label: "Test",
+    };
     let outcome = write_batch::execute_coalesced_commands(
         &mut writer,
         first,
         &mut cmd_rx,
         &mut close_rx,
-        &pings,
-        &weak,
-        64 * 1024,
-        "Test",
+        &write_ctx,
     )
     .await;
 

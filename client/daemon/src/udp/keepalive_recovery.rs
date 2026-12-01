@@ -56,7 +56,10 @@ mod tests {
     #[test]
     fn fast_retry_follows_keepalive_timeout_without_exceeding_interval() {
         let interval = Duration::from_secs(8);
-        assert_eq!(next_keepalive_delay(false, interval), Duration::from_secs(8));
+        assert_eq!(
+            next_keepalive_delay(false, interval),
+            Duration::from_secs(8)
+        );
         assert_eq!(
             next_keepalive_delay(true, interval),
             Duration::from_millis(750)

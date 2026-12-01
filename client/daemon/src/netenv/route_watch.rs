@@ -8,9 +8,15 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::debug;
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
-#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
 use tokio::io::unix::AsyncFd;
 
 /// Debounce window to coalesce a burst of kernel route/address updates into
@@ -18,7 +24,10 @@ use tokio::io::unix::AsyncFd;
 pub(crate) const ROUTE_EVENT_COALESCE: Duration = Duration::from_millis(100);
 /// Fast second-sample delay once an initial route signature delta is observed.
 pub(crate) const ROUTE_CONFIRM_DEBOUNCE: Duration = Duration::from_millis(150);
-#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
 const MAX_DRAIN_MESSAGES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +43,10 @@ pub(crate) enum RouteTrigger {
 /// Dropping this watcher closes the underlying kernel socket / handle cleanly
 /// without leaving orphaned background tasks or threads behind.
 pub(crate) struct RouteEdgeWatcher {
-    #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+    #[cfg(any(
+        target_os = "macos",
+        all(target_os = "linux", not(target_env = "ohos"))
+    ))]
     native: Option<AsyncFd<OwnedFd>>,
     #[cfg(target_os = "windows")]
     native: Option<WindowsRouteNotify>,
@@ -44,7 +56,10 @@ pub(crate) struct RouteEdgeWatcher {
 
 impl RouteEdgeWatcher {
     pub(crate) fn new(fallback_interval: Duration, backstop_interval: Duration) -> Self {
-        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+        #[cfg(any(
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos"))
+        ))]
         let native = if tokio::runtime::Handle::try_current().is_ok() {
             open_native_route_async_fd()
         } else {
@@ -109,7 +124,10 @@ impl RouteEdgeWatcher {
             return RouteTrigger::Confirm;
         }
 
-        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+        #[cfg(any(
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos"))
+        ))]
         if let Some(async_fd) = self.native.as_ref() {
             enum WaitOutcome {
                 Readable,
@@ -183,7 +201,10 @@ impl RouteEdgeWatcher {
     }
 
     fn drain_pending_native(&mut self) {
-        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+        #[cfg(any(
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos"))
+        ))]
         if let Some(async_fd) = self.native.as_ref() {
             let ok = drain_native_socket(async_fd.get_ref().as_raw_fd());
             if !ok {
@@ -271,10 +292,15 @@ unsafe extern "system" fn windows_route_change_callback(
     tx.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
 fn open_native_route_async_fd() -> Option<AsyncFd<OwnedFd>> {
     let fd = open_native_route_fd()?;
-    match AsyncFd::new(fd) {
+    // SAFETY: `fd` is an exclusively owned descriptor moved into `AsyncFd`; it
+    // is neither closed nor replaced before `AsyncFd` deregisters and drops it.
+    match unsafe { AsyncFd::register(fd) } {
         Ok(async_fd) => Some(async_fd),
         Err(err) => {
             debug!("Failed to register OS route socket with Tokio AsyncFd: {err}");
@@ -353,12 +379,22 @@ fn configure_nonblocking_cloexec(raw_fd: libc::c_int) -> bool {
     (unsafe { libc::fcntl(raw_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) }) >= 0
 }
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
+#[cfg(any(
+    target_os = "macos",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
 fn drain_native_socket(raw_fd: libc::c_int) -> bool {
     let mut buf = [0u8; 2048];
     for _ in 0..MAX_DRAIN_MESSAGES {
         // SAFETY: Non-blocking recv into stack scratch buffer on valid fd.
-        let n = unsafe { libc::recv(raw_fd, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+        let n = unsafe {
+            libc::recv(
+                raw_fd,
+                buf.as_mut_ptr().cast(),
+                buf.len(),
+                libc::MSG_DONTWAIT,
+            )
+        };
         if n > 0 {
             continue;
         }
@@ -388,20 +424,16 @@ mod tests {
     async fn confirm_trigger_uses_short_debounce() {
         let mut watcher = RouteEdgeWatcher::fallback_only(Duration::from_secs(10));
         assert!(!watcher.is_native());
-        let trigger = tokio::time::timeout(
-            Duration::from_secs(2),
-            watcher.wait_for_trigger(true),
-        )
-        .await
-        .expect("confirm wait must complete quickly");
+        let trigger = tokio::time::timeout(Duration::from_secs(2), watcher.wait_for_trigger(true))
+            .await
+            .expect("confirm wait must complete quickly");
         assert_eq!(trigger, RouteTrigger::Confirm);
     }
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn macos_opens_native_route_socket_and_respects_backstop() {
-        let mut watcher =
-            RouteEdgeWatcher::new(Duration::from_secs(10), Duration::from_millis(40));
+        let mut watcher = RouteEdgeWatcher::new(Duration::from_secs(10), Duration::from_millis(40));
         // Sandboxes rarely deny PF_ROUTE, but accept fallback if restricted.
         if watcher.is_native() {
             let trigger = watcher.wait_for_trigger(false).await;

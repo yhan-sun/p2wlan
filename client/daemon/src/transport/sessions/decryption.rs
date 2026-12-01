@@ -170,25 +170,25 @@ impl WireGuardTransport {
                     break;
                 }
             }
-            if let Some((ref peer_id, ..)) = confirmed_active {
-                self.record_receiver_index_hint(receiver_index, peer_id);
+            if let Some(ref hit) = confirmed_active {
+                self.record_receiver_index_hint(receiver_index, &hit.peer_id);
             }
         }
-        if let Some((peer_id, packet, token, session_instance, source)) = confirmed_active {
+        if let Some(hit) = confirmed_active {
             drop(sessions);
-            if let Some(token) = token {
-                self.remember_promoted_responder_token(&peer_id, token);
+            if let Some(token) = hit.token {
+                self.remember_promoted_responder_token(&hit.peer_id, token);
             }
             return Ok(Some(DecryptedInboundWithSource {
-                packet: packet.map(|packet| InboundPacket {
+                packet: hit.packet.map(|packet| InboundPacket {
                     authenticated_ingress: None,
-                    peer_id,
+                    peer_id: hit.peer_id,
                     packet,
-                    session_instance: Some(session_instance),
+                    session_instance: Some(hit.session_instance),
                     from_previous_session: false,
                     trace: None,
                 }),
-                source,
+                source: hit.source,
             }));
         }
 
@@ -457,13 +457,7 @@ impl WireGuardTransport {
         record_failure: bool,
         replay_attributed_sessions: &mut Vec<(String, u64)>,
         first_decrypt_error: &mut Option<p2pnet_wireguard::WireGuardError>,
-    ) -> Option<(
-        String,
-        crate::dataplane_resources::RxOwned<Vec<u8>>,
-        Option<String>,
-        u64,
-        OriginalSessionSource,
-    )> {
+    ) -> Option<ConfirmedActiveSlotDecrypt> {
         let active = peer_sessions.active.as_mut()?;
         if active.session.our_index() != receiver_index {
             return None;
@@ -494,13 +488,13 @@ impl WireGuardTransport {
                     OriginalSessionRole::Active,
                     active.authorized_peer_lifecycle,
                 );
-                Some((
-                    peer_id.to_string(),
+                Some(ConfirmedActiveSlotDecrypt {
+                    peer_id: peer_id.to_string(),
                     packet,
                     token,
-                    active.session_instance,
+                    session_instance: active.session_instance,
                     source,
-                ))
+                })
             }
             Err(error) => {
                 if record_failure {
@@ -542,6 +536,14 @@ impl WireGuardTransport {
             false
         }
     }
+}
+
+struct ConfirmedActiveSlotDecrypt {
+    peer_id: String,
+    packet: crate::dataplane_resources::RxOwned<Vec<u8>>,
+    token: Option<String>,
+    session_instance: u64,
+    source: OriginalSessionSource,
 }
 
 #[cfg(test)]

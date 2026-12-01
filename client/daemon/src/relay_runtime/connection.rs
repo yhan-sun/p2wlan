@@ -71,9 +71,7 @@ impl RelayRouteMonitor {
 
     async fn wait_for_change(&mut self) -> Vec<String> {
         loop {
-            self.watcher
-                .wait_for_trigger(self.pending.is_some())
-                .await;
+            self.watcher.wait_for_trigger(self.pending.is_some()).await;
             let observed =
                 tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
                     .await

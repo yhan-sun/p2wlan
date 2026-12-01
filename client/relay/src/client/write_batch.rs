@@ -83,6 +83,31 @@ fn finish_data_completion(
     });
 }
 
+pub(super) struct WriteBatchContext<'a> {
+    pub(super) ping_expectations: &'a SharedPingExpectations,
+    pub(super) write_origin: &'a mpsc::WeakSender<ClientCommand>,
+    pub(super) max_payload: usize,
+    pub(super) label: &'static str,
+}
+
+fn abort_pending_batch(
+    pending_pings: Vec<u64>,
+    pending_data: Vec<PreparedDataWrite>,
+    ping_expectations: &SharedPingExpectations,
+) {
+    for ping_token in pending_pings {
+        cancel_ping(ping_expectations, ping_token);
+    }
+    for entry in pending_data {
+        finish_data_completion(
+            entry.completion,
+            &entry.dst,
+            entry.data_len,
+            Err(RelayError::WriterStoppedBeforeWrite),
+        );
+    }
+}
+
 /// Coalesce `first` with up to `MAX_COALESCED_WRITE_COMMANDS - 1` ready
 /// commands from `cmd_rx`, evaluate each `SendData` write boundary before
 /// touching the socket, and issue one merged `write_all_or_shutdown`.
@@ -91,10 +116,7 @@ pub(super) async fn execute_coalesced_commands<W>(
     first: ClientCommand,
     cmd_rx: &mut mpsc::Receiver<ClientCommand>,
     close_rx: &mut watch::Receiver<bool>,
-    ping_expectations: &SharedPingExpectations,
-    write_origin: &mpsc::WeakSender<ClientCommand>,
-    max_payload: usize,
-    label: &'static str,
+    ctx: &WriteBatchContext<'_>,
 ) -> WriteBatchOutcome
 where
     W: tokio::io::AsyncWrite + Unpin,
@@ -113,14 +135,14 @@ where
     }
 
     let mut coalesced = Vec::new();
-    let mut pending_data = Vec::new();
+    let mut pending_data: Vec<PreparedDataWrite> = Vec::new();
     let mut pending_pings = Vec::new();
 
     for cmd in batch {
         match cmd {
             ClientCommand::SendFrame(frame) => {
-                if frame.payload.len() > max_payload {
-                    warn!("{label}: frame payload exceeds max limit");
+                if frame.payload.len() > ctx.max_payload {
+                    warn!("{}: frame payload exceeds max limit", ctx.label);
                     continue;
                 }
                 coalesced.extend_from_slice(&frame.encode());
@@ -139,42 +161,24 @@ where
                     bytes = data_len,
                     "relay writer dequeued an accepted data command"
                 );
-                let encoded = match Frame::forward(&dst, &data) {
-                    Ok(frame) if frame.payload.len() > max_payload => {
-                        let err = RelayError::FrameTooLarge(frame.payload.len(), max_payload);
-                        finish_data_completion(completion, &dst, data_len, Err(err));
-                        for ping_token in pending_pings {
-                            cancel_ping(ping_expectations, ping_token);
-                        }
-                        for entry in pending_data {
-                            finish_data_completion(
-                                entry.completion,
-                                &entry.dst,
-                                entry.data_len,
-                                Err(RelayError::WriterStoppedBeforeWrite),
-                            );
-                        }
-                        return WriteBatchOutcome::CloseLocalWriteFailed;
-                    }
+                let frame_result = match Frame::forward(&dst, &data) {
+                    Ok(frame) if frame.payload.len() > ctx.max_payload => Err(
+                        RelayError::FrameTooLarge(frame.payload.len(), ctx.max_payload),
+                    ),
+                    other => other,
+                };
+                let encoded = match frame_result {
                     Ok(frame) => frame.encode(),
                     Err(err) => {
                         finish_data_completion(completion, &dst, data_len, Err(err));
-                        for ping_token in pending_pings {
-                            cancel_ping(ping_expectations, ping_token);
-                        }
-                        for entry in pending_data {
-                            finish_data_completion(
-                                entry.completion,
-                                &entry.dst,
-                                entry.data_len,
-                                Err(RelayError::WriterStoppedBeforeWrite),
-                            );
-                        }
+                        abort_pending_batch(pending_pings, pending_data, ctx.ping_expectations);
                         return WriteBatchOutcome::CloseLocalWriteFailed;
                     }
                 };
                 let write_started = Instant::now();
-                let boundary_accepted = write_boundary.map(|hook| hook(write_started)).unwrap_or(true);
+                let boundary_accepted = write_boundary
+                    .map(|hook| hook(write_started))
+                    .unwrap_or(true);
                 if !boundary_accepted {
                     finish_data_completion(
                         completion,
@@ -202,7 +206,7 @@ where
                 });
             }
             ClientCommand::Ping => {
-                let (ping_token, frame) = begin_ping(ping_expectations);
+                let (ping_token, frame) = begin_ping(ctx.ping_expectations);
                 coalesced.extend_from_slice(&frame.encode());
                 pending_pings.push(ping_token);
             }
@@ -219,7 +223,7 @@ where
             for entry in pending_data {
                 if let Some(observer) = entry.write_observer {
                     let fact = OriginalRelayWriteFact::completed(
-                        write_origin,
+                        ctx.write_origin,
                         entry.dst.clone(),
                         entry.data_len,
                         entry.encoded_len,
@@ -234,10 +238,10 @@ where
         }
         Err(err) => {
             for ping_token in pending_pings {
-                cancel_ping(ping_expectations, ping_token);
+                cancel_ping(ctx.ping_expectations, ping_token);
             }
             if pending_data.is_empty() {
-                warn!("{label} write error: {err}");
+                warn!("{} write error: {err}", ctx.label);
             } else {
                 let single = pending_data.len() == 1;
                 let shared_msg = err.to_string();

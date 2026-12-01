@@ -335,7 +335,8 @@ async fn run_signal_websocket_with_lifecycle(
                             break;
                         }
 
-                        let next_message = async { time::timeout(idle_remaining, socket.next()).await };
+                        let next_message =
+                            async { time::timeout(idle_remaining, socket.next()).await };
                         let telemetry_wait = async {
                             if ready && server_has_telemetry {
                                 if let Some(hub) = &telemetry_hub {

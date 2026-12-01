@@ -1308,7 +1308,10 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
     let local_endpoint = udp.local_addr().unwrap();
     let peer_id = "peer-dpl";
 
-    fixture.peers.add_peer(&test_peer(peer_id, remote_endpoint)).await;
+    fixture
+        .peers
+        .add_peer(&test_peer(peer_id, remote_endpoint))
+        .await;
     fixture
         .peers
         .set_local_interface_networks(vec![p2pnet_nat::LocalNetwork::new(
@@ -1328,20 +1331,14 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
     fixture.transport.add_session(peer_id, local_c).await;
 
     let generation = fixture.peers.current_network_generation_sync();
-    let peer_session_generation = fixture
-        .peers
-        .peer_session_generation_sync(peer_id)
-        .unwrap();
+    let peer_session_generation = fixture.peers.peer_session_generation_sync(peer_id).unwrap();
     let remote_candidate_epoch = fixture
         .peers
         .current_remote_candidate_epoch(peer_id)
         .await
         .unwrap();
-    let epoch = crate::peer::PathEpoch::new(
-        generation,
-        peer_session_generation,
-        remote_candidate_epoch,
-    );
+    let epoch =
+        crate::peer::PathEpoch::new(generation, peer_session_generation, remote_candidate_epoch);
     let validation = crate::peer::DirectValidationIdentity::authenticated_ack(
         epoch,
         91,
@@ -1494,7 +1491,11 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
     assert!(receiver_c.try_recv(&mut [0u8; 2048]).is_err());
 
     // Revoking the DPLPMTUD budget stops fast-path transmission without bypassing gate.
-    runtime.cancel_peer(peer_id, "fast_path_budget_revoked", now + Duration::from_secs(1));
+    runtime.cancel_peer(
+        peer_id,
+        "fast_path_budget_revoked",
+        now + Duration::from_secs(1),
+    );
     assert!(matches!(
         try_lan_direct_fast_path(
             isolated_packet(peer_id, 3),

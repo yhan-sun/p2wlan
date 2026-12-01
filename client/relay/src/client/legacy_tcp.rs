@@ -1,5 +1,7 @@
+use super::write_batch::{
+    execute_coalesced_commands, write_all_or_shutdown, WriteBatchContext, WriteBatchOutcome,
+};
 use super::*;
-use super::write_batch::{execute_coalesced_commands, write_all_or_shutdown, WriteBatchOutcome};
 
 impl RelayClient {
     #[allow(dead_code)]
@@ -101,15 +103,18 @@ impl RelayClient {
                             note_close_reason(&write_reason, RelayCloseReason::LocalShutdown);
                             break;
                         };
+                        let write_ctx = WriteBatchContext {
+                            ping_expectations: &write_ping_expectations,
+                            write_origin: &write_origin,
+                            max_payload,
+                            label: "Legacy relay",
+                        };
                         if execute_coalesced_commands(
                             &mut writer,
                             cmd,
                             &mut cmd_rx,
                             &mut write_close_rx,
-                            &write_ping_expectations,
-                            &write_origin,
-                            max_payload,
-                            "Legacy relay",
+                            &write_ctx,
                         )
                         .await == WriteBatchOutcome::CloseLocalWriteFailed
                         {

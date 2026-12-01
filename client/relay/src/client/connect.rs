@@ -1,5 +1,7 @@
+use super::write_batch::{
+    execute_coalesced_commands, write_all_or_shutdown, WriteBatchContext, WriteBatchOutcome,
+};
 use super::*;
-use super::write_batch::{execute_coalesced_commands, write_all_or_shutdown, WriteBatchOutcome};
 
 impl RelayClient {
     pub async fn connect(
@@ -325,15 +327,18 @@ impl RelayClient {
                 tokio::select! {
                     command = cmd_rx.recv() => {
                         let Some(cmd) = command else { break; };
+                        let write_ctx = WriteBatchContext {
+                            ping_expectations: &write_ping_expectations,
+                            write_origin: &write_origin,
+                            max_payload,
+                            label: "Relay",
+                        };
                         if execute_coalesced_commands(
                             &mut writer,
                             cmd,
                             &mut cmd_rx,
                             &mut write_close_rx,
-                            &write_ping_expectations,
-                            &write_origin,
-                            max_payload,
-                            "Relay",
+                            &write_ctx,
                         )
                         .await == WriteBatchOutcome::CloseLocalWriteFailed
                         {
