@@ -8,9 +8,9 @@ use std::time::Duration;
 use tokio::time::sleep;
 use tracing::debug;
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
 use tokio::io::unix::AsyncFd;
 
 /// Debounce window to coalesce a burst of kernel route/address updates into
@@ -18,7 +18,7 @@ use tokio::io::unix::AsyncFd;
 pub(crate) const ROUTE_EVENT_COALESCE: Duration = Duration::from_millis(100);
 /// Fast second-sample delay once an initial route signature delta is observed.
 pub(crate) const ROUTE_CONFIRM_DEBOUNCE: Duration = Duration::from_millis(150);
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
 const MAX_DRAIN_MESSAGES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +34,7 @@ pub(crate) enum RouteTrigger {
 /// Dropping this watcher closes the underlying kernel socket / handle cleanly
 /// without leaving orphaned background tasks or threads behind.
 pub(crate) struct RouteEdgeWatcher {
-    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
     native: Option<AsyncFd<OwnedFd>>,
     #[cfg(target_os = "windows")]
     native: Option<WindowsRouteNotify>,
@@ -44,7 +44,7 @@ pub(crate) struct RouteEdgeWatcher {
 
 impl RouteEdgeWatcher {
     pub(crate) fn new(fallback_interval: Duration, backstop_interval: Duration) -> Self {
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
         let native = if tokio::runtime::Handle::try_current().is_ok() {
             open_native_route_async_fd()
         } else {
@@ -59,8 +59,7 @@ impl RouteEdgeWatcher {
         Self {
             #[cfg(any(
                 target_os = "macos",
-                target_os = "linux",
-                target_os = "android",
+                all(target_os = "linux", not(target_env = "ohos")),
                 target_os = "windows"
             ))]
             native,
@@ -74,8 +73,7 @@ impl RouteEdgeWatcher {
         Self {
             #[cfg(any(
                 target_os = "macos",
-                target_os = "linux",
-                target_os = "android",
+                all(target_os = "linux", not(target_env = "ohos")),
                 target_os = "windows"
             ))]
             native: None,
@@ -88,8 +86,7 @@ impl RouteEdgeWatcher {
     pub(crate) fn is_native(&self) -> bool {
         #[cfg(any(
             target_os = "macos",
-            target_os = "linux",
-            target_os = "android",
+            all(target_os = "linux", not(target_env = "ohos")),
             target_os = "windows"
         ))]
         {
@@ -97,8 +94,7 @@ impl RouteEdgeWatcher {
         }
         #[cfg(not(any(
             target_os = "macos",
-            target_os = "linux",
-            target_os = "android",
+            all(target_os = "linux", not(target_env = "ohos")),
             target_os = "windows"
         )))]
         {
@@ -113,7 +109,7 @@ impl RouteEdgeWatcher {
             return RouteTrigger::Confirm;
         }
 
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
         if let Some(async_fd) = self.native.as_ref() {
             enum WaitOutcome {
                 Readable,
@@ -187,7 +183,7 @@ impl RouteEdgeWatcher {
     }
 
     fn drain_pending_native(&mut self) {
-        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+        #[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
         if let Some(async_fd) = self.native.as_ref() {
             let ok = drain_native_socket(async_fd.get_ref().as_raw_fd());
             if !ok {
@@ -275,7 +271,7 @@ unsafe extern "system" fn windows_route_change_callback(
     tx.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
 fn open_native_route_async_fd() -> Option<AsyncFd<OwnedFd>> {
     let fd = open_native_route_fd()?;
     match AsyncFd::new(fd) {
@@ -304,7 +300,7 @@ fn open_native_route_fd() -> Option<OwnedFd> {
     Some(fd)
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 fn open_native_route_fd() -> Option<OwnedFd> {
     // SAFETY: NETLINK_ROUTE socket is unprivileged for reading routing/link
     // notifications; OwnedFd guarantees descriptor cleanup on error.
@@ -357,7 +353,7 @@ fn configure_nonblocking_cloexec(raw_fd: libc::c_int) -> bool {
     (unsafe { libc::fcntl(raw_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) }) >= 0
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))]
 fn drain_native_socket(raw_fd: libc::c_int) -> bool {
     let mut buf = [0u8; 2048];
     for _ in 0..MAX_DRAIN_MESSAGES {
