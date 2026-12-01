@@ -918,29 +918,24 @@ async fn run_udp_direct_instance(
         let _ = worker.await;
     }
 
-    let _original_inbound_join_error = match inbound_worker.take() {
-        Some(worker) => {
-            worker.abort();
-            let join_result = worker.await;
-            #[cfg(test)]
-            {
+    #[cfg(test)]
+    {
+        let original_inbound_join_error = match inbound_worker.take() {
+            Some(worker) => {
+                worker.abort();
+                let join_result = worker.await;
                 inbound_worker_join_error(&join_result)
             }
-            #[cfg(not(test))]
-            {
-                let _ = join_result;
-            }
+            None => inbound_join_error.flatten(),
+        };
+        if let Some(owner) = &original_instance_for_test {
+            owner.joined(3, original_inbound_id, original_inbound_join_error);
         }
-        None => {
-            #[cfg(test)]
-            {
-                inbound_join_error.flatten()
-            }
-        }
-    };
-    #[cfg(test)]
-    if let Some(owner) = &original_instance_for_test {
-        owner.joined(3, original_inbound_id, _original_inbound_join_error);
+    }
+    #[cfg(not(test))]
+    if let Some(worker) = inbound_worker.take() {
+        worker.abort();
+        let _ = worker.await;
     }
 
     // This sends the ownership-scoped stop signal before withdrawing the

@@ -20,9 +20,7 @@ impl UdpTransport {
             .probe_consent_targets(targets, ack_timeout, Some(&mut recheck))
             .await;
         if !recheck.is_empty() {
-            any_timeout |= self
-                .probe_consent_targets(recheck, ack_timeout, None)
-                .await;
+            any_timeout |= self.probe_consent_targets(recheck, ack_timeout, None).await;
         }
         any_timeout
     }

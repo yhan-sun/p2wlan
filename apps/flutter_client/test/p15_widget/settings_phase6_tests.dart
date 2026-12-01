@@ -707,9 +707,11 @@ void _registerSettingsPhase6Tests() {
       expect(find.byKey(const Key('settings-save-button')), findsNothing);
       expect(stores.settingsStore.settings.mtu, 1400);
       final persisted = (await tester.runAsync(
-        () async => jsonDecode(
-          await File(stores.settingsStore.configPath!).readAsString(),
-        ) as Map<String, dynamic>,
+        () async =>
+            jsonDecode(
+                  await File(stores.settingsStore.configPath!).readAsString(),
+                )
+                as Map<String, dynamic>,
       ))!;
       expect(persisted['mtu'], 1400);
       expect(persisted['authToken'], isEmpty);
@@ -769,7 +771,7 @@ void _registerSettingsPhase6Tests() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('MTU must be an integer between 576 and 65535'),
+        find.text('Enter a whole number from 576 to 65535.'),
         findsOneWidget,
       );
       expect(stores.settingsStore.settings.mtu, 1380);
@@ -838,8 +840,9 @@ Future<_Stores> _pumpSettingsShell(
     final unscaledShell = shell;
     shell = Builder(
       builder: (context) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
         child: unscaledShell,
       ),
     );

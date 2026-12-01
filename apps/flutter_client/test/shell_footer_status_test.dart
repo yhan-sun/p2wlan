@@ -44,6 +44,7 @@ class _FakeRoomRuntime implements RoomRuntime {
     'virtual_ip': '10.21.1.2',
     'node_id': 'local',
     'ready_phase': 'discovering_peers',
+    'health': {'status': 'healthy'},
   });
 
   @override

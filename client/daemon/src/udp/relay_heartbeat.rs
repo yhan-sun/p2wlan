@@ -297,11 +297,15 @@ impl UdpTransport {
                 && !self.peers.is_direct_sync(peer_id)
                 && self.peers.current_network_generation_sync() == generation
         };
-        if !path_valid() {
-            return false;
+        #[cfg(not(test))]
+        {
+            path_valid()
         }
         #[cfg(test)]
         {
+            if !path_valid() {
+                return false;
+            }
             let gate = self
                 .heartbeat_send_gate
                 .lock()
@@ -314,8 +318,8 @@ impl UdpTransport {
                     return false;
                 }
             }
+            true
         }
-        true
     }
 
     /// Emit diagnostics for exactly one relay-backoff heartbeat service beat.
