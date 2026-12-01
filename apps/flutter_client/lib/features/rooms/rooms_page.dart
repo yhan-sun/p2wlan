@@ -2,7 +2,9 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,7 @@ import '../../core/rooms/room_connectivity.dart';
 import '../../core/rooms/parallel_rooms.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 
 part 'room_overview.dart';
 
@@ -2110,6 +2113,8 @@ class RoomsPageState extends State<RoomsPage> {
                       ),
                     ),
                   ),
+                  if (!kIsWeb && Platform.isWindows)
+                    const SizedBox(width: WindowsWindowControls.width),
                 ],
                 if (state == 'blocked' &&
                     (room.isOwner || access['blocked_by'] == _api.userId))
@@ -3338,7 +3343,14 @@ class RoomsPageState extends State<RoomsPage> {
             : null,
         appBar: widget.embedded
             ? null
-            : AppBar(title: Text(_s("房间")), actions: [_roomRefreshButton()]),
+            : AppBar(
+                title: Text(_s("房间")),
+                actions: [
+                  _roomRefreshButton(),
+                  if (!kIsWeb && Platform.isWindows)
+                    const SizedBox(width: WindowsWindowControls.width),
+                ],
+              ),
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, viewport) {

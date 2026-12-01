@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -31,6 +33,7 @@ import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_heading.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 
 part 'settings_page/categories.dart';
 part 'settings_page/common.dart';

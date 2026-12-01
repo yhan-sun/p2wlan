@@ -322,8 +322,10 @@ class _LoginPageState extends State<LoginPage> {
                                       _submitting ? null : _submit(),
                                 ),
                                 const SizedBox(height: AppTokens.space16),
-                                SizedBox(
-                                  height: 48,
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 48,
+                                  ),
                                   child: FilledButton.icon(
                                     onPressed: _submitting ? null : _submit,
                                     icon: _submitting

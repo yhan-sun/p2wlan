@@ -40,47 +40,72 @@ class UpdateBanner extends StatelessWidget {
             bottom: BorderSide(color: theme.colorScheme.outlineVariant),
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.system_update_outlined,
-              color: theme.colorScheme.primary,
-            ),
-            const SizedBox(width: AppTokens.space12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    strings.updateBannerTitle,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final header = Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.system_update_outlined,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: AppTokens.space12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        strings.updateBannerTitle,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        strings.updateBannerBody(
+                          result.currentAppVersion,
+                          update.version.tag,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    strings.updateBannerBody(
-                      result.currentAppVersion,
-                      update.version.tag,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: AppTokens.space8),
-            FilledButton(
+                ),
+              ],
+            );
+            final actionButton = FilledButton(
               key: const Key('automatic-update-open-button'),
               onPressed: onOpen,
               child: Text(strings.viewNewVersion),
-            ),
-            IconButton(
+            );
+            final closeButton = IconButton(
               key: const Key('automatic-update-dismiss-button'),
               tooltip: strings.dismissUpdate,
               onPressed: onDismiss,
               icon: const Icon(Icons.close_rounded),
-            ),
-          ],
+            );
+            if (constraints.maxWidth >= 520) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: header),
+                  const SizedBox(width: AppTokens.space8),
+                  actionButton,
+                  closeButton,
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                header,
+                const SizedBox(height: AppTokens.space8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [actionButton, closeButton],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
