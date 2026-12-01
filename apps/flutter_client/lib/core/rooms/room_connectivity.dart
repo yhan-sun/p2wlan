@@ -1,3 +1,4 @@
+import '../../app/app_strings.dart';
 import '../models/diagnostics_models.dart';
 
 class RoomConnectivitySummary {
@@ -77,6 +78,27 @@ class RoomConnectivitySummary {
 
   String get details =>
       '在线 $online · 链路已建立 $established · 直连 $direct / 中继 $relay / 待建链 $pending';
+
+  String localizedLabel(AppStrings strings) {
+    if (dataWarning != null) return dataWarning!;
+    if (online == 0) return strings.roomsStateWaitingFriends;
+    if (established == 0) {
+      if (establishingSession) return strings.roomsStateEncrypting;
+      if (punching) return strings.roomsStateProbing;
+      return strings.roomsStateHandshaking;
+    }
+    if (pending > 0) return strings.roomsStatePartial;
+    if (direct > 0 && relay > 0) return strings.roomsStateMixed;
+    return direct > 0 ? strings.roomsStateDirect : strings.roomsStateRelay;
+  }
+
+  String localizedDetails(AppStrings strings) => strings.roomsSummaryLine(
+    online: online,
+    established: established,
+    direct: direct,
+    relay: relay,
+    pending: pending,
+  );
 }
 
 String roomDeviceNodeId(Map<String, dynamic> device) {
@@ -180,4 +202,68 @@ String roomDeviceDataLabel(
     return '近期已收房间数据';
   }
   return '尚未验证收包';
+}
+
+String localizedRoomDeviceDataLabel(
+  AppStrings strings,
+  Map<String, dynamic> device,
+  DiagnosticsSnapshot? snapshot,
+) {
+  if (snapshot == null) return strings.roomsLocalNotConnected;
+  if (snapshot.peerSnapshotStale) return strings.roomsStatusStale;
+  if (roomDeviceMappingMismatch(device, snapshot.peers)) {
+    return strings.roomsSyncingAddress;
+  }
+  final data = snapshot.roomDataPlane;
+  if (data == null) return strings.roomsDataUnverified;
+  if (data.blockingLabel case final label?) return label;
+  if (data.localIp != snapshot.virtualIp) {
+    return strings.roomsDataLocalIpSyncing;
+  }
+  if (roomDeviceIsSnapshotLocal(device, snapshot)) {
+    return strings.roomsDataAuthValid;
+  }
+  final id = roomDeviceNodeId(device);
+  final ip = device['virtual_ip'];
+  Map<String, dynamic>? traffic;
+  for (final peer in data.peers) {
+    if (id.isNotEmpty && peer['node_id'] == id && peer['virtual_ip'] == ip) {
+      traffic = peer;
+      break;
+    }
+  }
+  if (traffic == null) return strings.roomsDataMemberSyncing;
+  final drop = data.lastDrop;
+  if (drop != null &&
+      drop['age_ms'] is num &&
+      (drop['age_ms'] as num) + data.elapsedMs < 10000 &&
+      (drop['peer_id'] == id || drop['destination_ip'] == ip)) {
+    final lastSuccess =
+        traffic[drop['direction'] == 'rx'
+            ? 'last_rx_age_ms'
+            : 'last_tx_age_ms'];
+    if (lastSuccess is! num || lastSuccess > (drop['age_ms'] as num)) {
+      return switch (drop['reason']) {
+        'source_not_local' ||
+        'overlay_source_rejected' => strings.roomsDataSourceRejected,
+        'unknown_virtual_ip' ||
+        'peer_ip_mismatch' => strings.roomsDataIpMappingBad,
+        'local_ip_mismatch' => strings.roomsDataLocalIpSyncing,
+        'acl_denied' => strings.roomsDataAclDenied,
+        'authorization_expired' => strings.roomsDataAuthExpired,
+        'authorization_missing' ||
+        'authorization_changed' ||
+        'peer_missing' => strings.roomsDataAuthPending,
+        _ => strings.roomsDataPacketRejected,
+      };
+    }
+  }
+  final receivedAge = traffic['last_rx_age_ms'];
+  if (receivedAge is num &&
+      receivedAge + data.elapsedMs < 30000 &&
+      traffic['rx_delivered_packets'] is num &&
+      (traffic['rx_delivered_packets'] as num) > 0) {
+    return strings.roomsDataRecentRx;
+  }
+  return strings.roomsDataNotRxYet;
 }

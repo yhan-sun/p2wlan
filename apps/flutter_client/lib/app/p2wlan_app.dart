@@ -330,22 +330,20 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           themeMode: themeMode,
           builder: (context, child) {
             final content = child ?? const SizedBox.shrink();
-            if (kIsWeb || !Platform.isWindows) return content;
-
-            // Hidden Windows title bars still need a native resize hit area at
-            // the top edge. The package frame preserves that behavior while
-            // leaving the entire visible caption to Flutter.
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                VirtualWindowFrame(child: content),
-                const Positioned(
-                  top: 0,
-                  right: 0,
-                  child: WindowsWindowControls(),
-                ),
-              ],
-            );
+            final frame = (kIsWeb || !Platform.isWindows)
+                ? content
+                : Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      VirtualWindowFrame(child: content),
+                      const Positioned(
+                        top: 0,
+                        right: 0,
+                        child: WindowsWindowControls(),
+                      ),
+                    ],
+                  );
+            return AppStringsScope(strings: strings, child: frame);
           },
           home: AppStringsScope(
             strings: strings,

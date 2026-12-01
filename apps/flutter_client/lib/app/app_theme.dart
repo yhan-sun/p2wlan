@@ -144,6 +144,55 @@ abstract final class AppTheme {
         ),
       ),
       chipTheme: _lightChipTheme,
+      popupMenuTheme: PopupMenuThemeData(
+        color: P2WlanColors.light.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          side: const BorderSide(color: AppTokens.colorBorder),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        preferBelow: false,
+        waitDuration: const Duration(milliseconds: 450),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.space10,
+          vertical: AppTokens.space6,
+        ),
+        textStyle: const TextStyle(
+          color: AppTokens.colorConsoleText,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+        decoration: BoxDecoration(
+          color: AppTokens.colorConsoleBg,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          border: Border.all(color: AppTokens.colorConsoleBorder),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          enabledMouseCursor: SystemMouseCursors.click,
+          disabledMouseCursor: SystemMouseCursors.basic,
+          minimumSize: const Size(AppTokens.minTouchTarget, 38),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.space12,
+            vertical: AppTokens.space8,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        radius: const Radius.circular(6),
+        thickness: const WidgetStatePropertyAll(6),
+        thumbColor: WidgetStatePropertyAll(
+          AppTokens.colorTextMuted.withValues(alpha: 0.45),
+        ),
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: P2WlanColors.light.surfaceElevated,
         surfaceTintColor: Colors.transparent,
@@ -169,6 +218,7 @@ abstract final class AppTheme {
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          side: const BorderSide(color: AppTokens.colorDarkBorder),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
@@ -348,6 +398,55 @@ abstract final class AppTheme {
         ),
       ),
       chipTheme: _darkChipTheme,
+      popupMenuTheme: PopupMenuThemeData(
+        color: P2WlanColors.dark.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+          side: const BorderSide(color: AppTokens.colorDarkBorder),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        preferBelow: false,
+        waitDuration: const Duration(milliseconds: 450),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.space10,
+          vertical: AppTokens.space6,
+        ),
+        textStyle: const TextStyle(
+          color: AppTokens.colorDarkTextPrimary,
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+        ),
+        decoration: BoxDecoration(
+          color: P2WlanColors.dark.surfaceElevated,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          border: Border.all(color: AppTokens.colorDarkBorder),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          enabledMouseCursor: SystemMouseCursors.click,
+          disabledMouseCursor: SystemMouseCursors.basic,
+          minimumSize: const Size(AppTokens.minTouchTarget, 38),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.space12,
+            vertical: AppTokens.space8,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          ),
+          textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        radius: const Radius.circular(6),
+        thickness: const WidgetStatePropertyAll(6),
+        thumbColor: WidgetStatePropertyAll(
+          AppTokens.colorDarkTextMuted.withValues(alpha: 0.45),
+        ),
+      ),
       dialogTheme: DialogThemeData(
         backgroundColor: P2WlanColors.dark.surfaceElevated,
         surfaceTintColor: Colors.transparent,
@@ -373,6 +472,7 @@ abstract final class AppTheme {
         ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          side: const BorderSide(color: AppTokens.colorDarkBorder),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(

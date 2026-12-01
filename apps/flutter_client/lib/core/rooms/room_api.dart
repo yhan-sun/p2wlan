@@ -22,7 +22,7 @@ String roomControlServer(String value) {
       uri.userInfo.isNotEmpty ||
       uri.hasQuery ||
       uri.hasFragment) {
-    throw const RoomException('控制服务器地址无效');
+    throw const RoomException('控制服务器地址无效', code: 'server_invalid');
   }
   return uri.replace(path: uri.path.replaceAll(RegExp(r'/+$'), '')).toString();
 }
@@ -116,7 +116,9 @@ bool validRoomIp(String ip, String cidr) {
 class RoomInvitation {
   const RoomInvitation(this.server, this.code, this.token);
   factory RoomInvitation.parse(String text, String currentServer) {
-    if (text.length > 4096) throw const RoomException('邀请链接过长');
+    if (text.length > 4096) {
+      throw const RoomException('邀请链接过长', code: 'invite_too_long');
+    }
     final uri = Uri.tryParse(text.trim());
     if (uri == null ||
         uri.scheme != 'p2wlan' ||
@@ -124,7 +126,10 @@ class RoomInvitation {
         uri.userInfo.isNotEmpty ||
         uri.hasPort ||
         uri.path.isNotEmpty) {
-      throw const RoomException('请输入完整的 P2WLAN 房间邀请链接');
+      throw const RoomException(
+        '请输入完整的 P2WLAN 房间邀请链接',
+        code: 'invite_format_invalid',
+      );
     }
     final query = uri.queryParametersAll;
     final fragment = Uri.splitQueryString(uri.fragment);
@@ -134,17 +139,23 @@ class RoomInvitation {
         fragment.length != 1 ||
         !fragment.containsKey('invite') ||
         uri.fragment.split('&').length != 1) {
-      throw const RoomException('邀请链接格式无效');
+      throw const RoomException('邀请链接格式无效', code: 'invite_format_invalid');
     }
     final server = roomControlServer(query['server']!.single);
     if (server != roomControlServer(currentServer)) {
-      throw const RoomException('邀请来自其他控制服务器。请先在设置中确认并登录该服务器，当前登录凭证不会被发送过去。');
+      throw const RoomException(
+        '邀请来自其他控制服务器。请先在设置中确认并登录该服务器，当前登录凭证不会被发送过去。',
+        code: 'invite_server_mismatch',
+      );
     }
     final code = query['room']!.single;
     final token = fragment['invite']!;
     if (!RegExp(r'^[0-9]{8}$').hasMatch(code) ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(token)) {
-      throw const RoomException('邀请链接中的房间号或凭证无效');
+      throw const RoomException(
+        '邀请链接中的房间号或凭证无效',
+        code: 'invite_credential_invalid',
+      );
     }
     return RoomInvitation(server, code, token);
   }
@@ -181,7 +192,7 @@ class RoomRoster {
 
 Map<String, dynamic> _object(Object? value) {
   if (value is! Map<String, dynamic>) {
-    throw const RoomException('服务器响应格式无效');
+    throw const RoomException('服务器响应格式无效', code: 'invalid_response');
   }
   return value;
 }
@@ -210,12 +221,16 @@ class RoomApi {
     List<String> segments, [
     Map<String, dynamic>? payload,
   ]) async {
-    if (token.trim().isEmpty) throw const RoomException('请先登录');
+    if (token.trim().isEmpty) {
+      throw const RoomException('请先登录', code: 'auth_required');
+    }
     HttpClientRequest? active;
     var expired = false;
     final timer = Timer(requestTimeout, () {
       expired = true;
-      active?.abort(const RoomException('房间服务请求超时，请刷新后确认操作结果'));
+      active?.abort(
+        const RoomException('房间服务请求超时，请刷新后确认操作结果', code: 'timeout'),
+      );
     });
     try {
       return await _request(method, segments, payload, (request) {
@@ -228,9 +243,9 @@ class RoomApi {
     } on RoomException {
       rethrow;
     } on TimeoutException {
-      throw const RoomException('房间服务请求超时，请刷新后确认操作结果');
+      throw const RoomException('房间服务请求超时，请刷新后确认操作结果', code: 'timeout');
     } catch (_) {
-      throw const RoomException('无法访问房间服务，请检查网络和服务器版本');
+      throw const RoomException('无法访问房间服务，请检查网络和服务器版本', code: 'network');
     } finally {
       timer.cancel();
     }
@@ -260,7 +275,7 @@ class RoomApi {
     await for (final chunk in response) {
       if (bytes.length + chunk.length > 1024 * 1024) {
         req.abort();
-        throw const RoomException('房间服务响应超过大小限制');
+        throw const RoomException('房间服务响应超过大小限制', code: 'response_too_large');
       }
       bytes.addAll(chunk);
     }
@@ -302,7 +317,7 @@ class RoomApi {
   Future<List<FriendRoom>> list() async {
     final json = await request('GET', []);
     if (json['room_protocol_version'] != 1) {
-      throw const RoomException('当前服务器不支持此版本的好友房间');
+      throw const RoomException('当前服务器不支持此版本的好友房间', code: 'room_unsupported');
     }
     userId = json['user_id'] as String? ?? '';
     return _objects(json['rooms']).map(FriendRoom.fromJson).toList();

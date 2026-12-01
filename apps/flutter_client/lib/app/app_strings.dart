@@ -1,6 +1,9 @@
 import 'package:flutter/widgets.dart';
 
 import '../core/models/diagnostics_models.dart';
+import '../core/rooms/room_api.dart';
+
+part 'app_strings_rooms.dart';
 
 class AppStringsScope extends InheritedWidget {
   const AppStringsScope({

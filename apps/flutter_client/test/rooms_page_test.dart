@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:p2wlan_flutter_client/app/app_strings.dart';
+import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/rooms/parallel_rooms.dart';
@@ -30,11 +33,15 @@ Map<String, dynamic> _room(String role) => {
 };
 
 class _FakeRoomApi extends RoomApi {
-  _FakeRoomApi({this.role = 'owner', this.empty = false, this.controls = false})
-    : super(server: 'https://control.example', token: _token);
+  _FakeRoomApi({
+    this.role = 'owner',
+    this.empty = false,
+    this.controls = false,
+    this.accessState = 'allowed',
+  }) : super(server: 'https://control.example', token: _token);
   final String role;
   final bool controls;
-  String accessState = 'allowed';
+  String accessState;
   bool approvalRequired = false;
   bool empty;
   bool ownerOnline = false;
@@ -197,6 +204,9 @@ void main() {
     bool enterRoom = true,
     bool enableDaemonPolling = false,
     bool controls = false,
+    String accessState = 'allowed',
+    String languageCode = defaultLanguageCode,
+    bool darkTheme = false,
     void Function(VoidCallback)? onStatusPulse,
   }) async {
     final dir = await tester.runAsync(
@@ -212,6 +222,8 @@ void main() {
         AppSettings(
           controlServer: 'https://control.example',
           authToken: _token,
+          languageCode: languageCode,
+          themeMode: darkTheme ? 'dark' : 'light',
           onboardingCompleted: true,
         ),
       );
@@ -234,29 +246,39 @@ void main() {
       enableFreshnessTimer: false,
     );
     onStatusPulse?.call(status.pulse);
-    final api = _FakeRoomApi(role: role, empty: empty, controls: controls);
+    final api = _FakeRoomApi(
+      role: role,
+      empty: empty,
+      controls: controls,
+      accessState: accessState,
+    );
     addTearDown(() {
       api.close();
       status.dispose();
       settings.dispose();
       dir.deleteSync(recursive: true);
     });
+    final strings = AppStrings.fromCode(languageCode);
     await tester.pumpWidget(
       MaterialApp(
-        home: shell
-            ? P2WlanShell(
-                settingsStore: settings,
-                statusStore: status,
-                roomInvitation: invitation,
-                capabilities: PlatformCapabilities.fromPlatform('ios'),
-              )
-            : RoomsPage(
-                settingsStore: settings,
-                statusStore: status,
-                api: api,
-                capabilities: PlatformCapabilities.fromPlatform('ios'),
-                initialInvitation: invitation,
-              ),
+        theme: darkTheme ? AppTheme.darkTheme : AppTheme.lightTheme,
+        home: AppStringsScope(
+          strings: strings,
+          child: shell
+              ? P2WlanShell(
+                  settingsStore: settings,
+                  statusStore: status,
+                  roomInvitation: invitation,
+                  capabilities: PlatformCapabilities.fromPlatform('ios'),
+                )
+              : RoomsPage(
+                  settingsStore: settings,
+                  statusStore: status,
+                  api: api,
+                  capabilities: PlatformCapabilities.fromPlatform('ios'),
+                  initialInvitation: invitation,
+                ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -868,4 +890,84 @@ void main() {
       reason: '500ms adaptive polling must fetch a fresh daemon snapshot',
     );
   });
+
+  testWidgets('ui/ux: password visibility toggle and quick room code copy', (
+    tester,
+  ) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+
+    await pump(tester, enterRoom: false);
+    await tester.tap(find.byTooltip('复制房间号'));
+    await tester.pumpAndSettle();
+    expect(copied, '12345678');
+    expect(find.text('房间号已复制'), findsOneWidget);
+
+    await tester.tap(find.text('加入房间'));
+    await tester.pumpAndSettle();
+    final passwordEditable = find.descendant(
+      of: find.byKey(const ValueKey('房间密码')),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(passwordEditable).obscureText, isTrue);
+
+    await tester.tap(find.byTooltip('显示密码'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(passwordEditable).obscureText, isFalse);
+    expect(find.byTooltip('隐藏密码'), findsOneWidget);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'ui/ux: english localization and dark theme render room controls',
+    (tester) async {
+      await pump(
+        tester,
+        controls: true,
+        accessState: 'pending',
+        languageCode: 'en',
+        darkTheme: true,
+        enterRoom: false,
+      );
+      expect(find.text('Interconnect'), findsAtLeastNWidgets(1));
+      expect(find.text('Pending 1'), findsOneWidget);
+      expect(
+        Theme.of(tester.element(find.text('Interconnect').first)).brightness,
+        Brightness.dark,
+      );
+
+      await tester.tap(find.text('Join room'));
+      await tester.pumpAndSettle();
+      expect(find.text('Room password'), findsOneWidget);
+      expect(find.byTooltip('Show password'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('room-card-$_roomId')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('1 device request(s) awaiting owner approval below.'),
+        findsOneWidget,
+      );
+      expect(find.text('Devices & links · 1'), findsOneWidget);
+      expect(find.text('Manage members · 2'), findsOneWidget);
+      expect(find.text('Room settings'), findsOneWidget);
+    },
+  );
 }
