@@ -2113,8 +2113,6 @@ class RoomsPageState extends State<RoomsPage> {
                       ),
                     ),
                   ),
-                  if (!kIsWeb && Platform.isWindows)
-                    const SizedBox(width: WindowsWindowControls.width),
                 ],
                 if (state == 'blocked' &&
                     (room.isOwner || access['blocked_by'] == _api.userId))

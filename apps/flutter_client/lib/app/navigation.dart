@@ -31,6 +31,7 @@ import '../shared/widgets/desktop_sidebar.dart';
 import '../shared/widgets/desktop_card.dart';
 import '../shared/widgets/desktop_icon.dart';
 import '../shared/widgets/status_badge.dart';
+import '../shared/widgets/windows_window_controls.dart';
 
 class P2WlanShell extends StatefulWidget {
   const P2WlanShell({
