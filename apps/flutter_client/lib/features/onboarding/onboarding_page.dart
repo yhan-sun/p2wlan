@@ -591,26 +591,36 @@ class _PrimaryAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final waiting = step == OnboardingStep.virtualIp;
-    return Row(
-      children: [
-        if (waiting) ...[
+    if (waiting) {
+      return Row(
+        children: [
           const SizedBox.square(
             dimension: 16,
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
           const SizedBox(width: AppTokens.space10),
-          Text(
-            strings.onboardingConnecting,
-            style: TextStyle(color: P2WlanColors.of(context).textMuted),
+          Expanded(
+            child: Text(
+              strings.onboardingConnecting,
+              style: TextStyle(color: P2WlanColors.of(context).textMuted),
+            ),
           ),
-          const Spacer(),
-        ] else ...[
+        ],
+      );
+    }
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: skippable ? WrapAlignment.spaceBetween : WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppTokens.space12,
+        runSpacing: AppTokens.space8,
+        children: [
           if (skippable)
             TextButton(
               onPressed: busy ? null : onSkip,
               child: Text(strings.onboardingSkip),
             ),
-          const Spacer(),
           FilledButton(
             onPressed: busy ? null : onPrimary,
             child: Padding(
@@ -619,7 +629,7 @@ class _PrimaryAction extends StatelessWidget {
             ),
           ),
         ],
-      ],
+      ),
     );
   }
 }

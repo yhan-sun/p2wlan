@@ -229,6 +229,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
                 onOpenTroubleshooting: () =>
                     _select(P2WlanSection.troubleshooting),
               ),
+              if (_usesWindowsChrome)
+                const SizedBox(width: WindowsWindowControls.width),
             ]
           : [
               _ShellStatusActions(
@@ -403,6 +405,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () {
               Navigator.of(context).pop();

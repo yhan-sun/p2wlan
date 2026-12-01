@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +26,7 @@ import '../../shared/widgets/device_type_icon.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/page_scaffold.dart';
 import '../../shared/widgets/status_badge.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 
 part 'nodes/local_node.dart';
 part 'nodes/toolbar.dart';
@@ -478,19 +480,23 @@ class _NodesPageState extends State<NodesPage> {
     required bool mobile,
   }) async {
     if (mobile) {
+      final strings = stringsOf(context);
       await Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
           settings: RouteSettings(name: '/devices/${peer.nodeId}'),
-          builder: (_) => _MobilePeerDetails(
-            peer: peer,
-            strings: stringsOf(context),
-            statusStore: widget.statusStore,
-            copiedKey: _copiedKey,
-            busyPeerId: _busyPeerId,
-            onCopy: _copy,
-            onEdit: _editPeer,
-            onDelete: _deletePeer,
-            onSpeedTest: _showSpeedTest,
+          builder: (_) => AppStringsScope(
+            strings: strings,
+            child: _MobilePeerDetails(
+              peer: peer,
+              strings: strings,
+              statusStore: widget.statusStore,
+              copiedKey: _copiedKey,
+              busyPeerId: _busyPeerId,
+              onCopy: _copy,
+              onEdit: _editPeer,
+              onDelete: _deletePeer,
+              onSpeedTest: _showSpeedTest,
+            ),
           ),
         ),
       );
@@ -536,36 +542,40 @@ class _NodesPageState extends State<NodesPage> {
         builder: (dialogContext) {
           return StatefulBuilder(
             builder: (context, setDialogState) {
+              void submit() {
+                final name = controller.text.trim();
+                if (name.isEmpty) {
+                  setDialogState(() {
+                    error = strings.deviceNameRequired;
+                  });
+                  return;
+                }
+                Navigator.of(dialogContext).pop(name);
+              }
+
               return AlertDialog(
                 title: Text(title),
-                content: TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: InputDecoration(
-                    labelText: strings.deviceName,
-                    errorText: error,
+                content: SingleChildScrollView(
+                  child: TextField(
+                    controller: controller,
+                    autofocus: true,
+                    textInputAction: TextInputAction.done,
+                    decoration: InputDecoration(
+                      labelText: strings.deviceName,
+                      errorText: error,
+                    ),
+                    onChanged: (_) {
+                      if (error != null) setDialogState(() => error = null);
+                    },
+                    onSubmitted: (_) => submit(),
                   ),
-                  onSubmitted: (value) =>
-                      Navigator.of(dialogContext).pop(value),
                 ),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.of(dialogContext).pop(),
                     child: Text(strings.cancel),
                   ),
-                  FilledButton(
-                    onPressed: () {
-                      final name = controller.text.trim();
-                      if (name.isEmpty) {
-                        setDialogState(() {
-                          error = strings.deviceNameRequired;
-                        });
-                        return;
-                      }
-                      Navigator.of(dialogContext).pop(name);
-                    },
-                    child: Text(strings.save),
-                  ),
+                  FilledButton(onPressed: submit, child: Text(strings.save)),
                 ],
               );
             },
@@ -589,38 +599,84 @@ class _NodesPageState extends State<NodesPage> {
     final strings = stringsOf(context);
     final nameController = TextEditingController(text: initialName);
     final ipController = TextEditingController(text: initialVirtualIp);
-    String? error;
+    String? nameError;
+    String? ipError;
     try {
       final result = await showDialog<_LocalNodeProfileResult>(
         context: context,
         builder: (dialogContext) {
           return StatefulBuilder(
             builder: (context, setDialogState) {
+              void submit() {
+                final name = nameController.text.trim();
+                final virtualIp = ipController.text.trim();
+                if (name.isEmpty) {
+                  setDialogState(() {
+                    nameError = strings.deviceNameRequired;
+                    ipError = null;
+                  });
+                  return;
+                }
+                final parsedIp = virtualIp.isEmpty
+                    ? null
+                    : InternetAddress.tryParse(virtualIp);
+                if (virtualIp.isNotEmpty &&
+                    parsedIp?.type != InternetAddressType.IPv4) {
+                  setDialogState(() {
+                    nameError = null;
+                    ipError = strings.virtualIpFormatHint;
+                  });
+                  return;
+                }
+                Navigator.of(dialogContext).pop(
+                  _LocalNodeProfileResult(
+                    deviceName: name,
+                    virtualIp: virtualIp,
+                  ),
+                );
+              }
+
               return AlertDialog(
                 title: Text(strings.editThisDevice),
                 content: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextField(
-                        controller: nameController,
-                        autofocus: true,
-                        decoration: InputDecoration(
-                          labelText: strings.deviceName,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextField(
+                          controller: nameController,
+                          autofocus: true,
+                          textInputAction: TextInputAction.next,
+                          decoration: InputDecoration(
+                            labelText: strings.deviceName,
+                            errorText: nameError,
+                          ),
+                          onChanged: (_) {
+                            if (nameError != null) {
+                              setDialogState(() => nameError = null);
+                            }
+                          },
                         ),
-                      ),
-                      const SizedBox(height: AppTokens.space12),
-                      TextField(
-                        controller: ipController,
-                        decoration: InputDecoration(
-                          labelText: strings.requestedVirtualIp,
-                          helperText: strings.requestedVirtualIpHelper,
-                          errorText: error,
+                        const SizedBox(height: AppTokens.space12),
+                        TextField(
+                          controller: ipController,
+                          textInputAction: TextInputAction.done,
+                          decoration: InputDecoration(
+                            labelText: strings.requestedVirtualIp,
+                            helperText: strings.requestedVirtualIpHelper,
+                            errorText: ipError,
+                          ),
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) {
+                            if (ipError != null) {
+                              setDialogState(() => ipError = null);
+                            }
+                          },
+                          onSubmitted: (_) => submit(),
                         ),
-                        keyboardType: TextInputType.number,
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 actions: [
@@ -628,35 +684,7 @@ class _NodesPageState extends State<NodesPage> {
                     onPressed: () => Navigator.of(dialogContext).pop(),
                     child: Text(strings.cancel),
                   ),
-                  FilledButton(
-                    onPressed: () {
-                      final name = nameController.text.trim();
-                      final virtualIp = ipController.text.trim();
-                      if (name.isEmpty) {
-                        setDialogState(() {
-                          error = strings.deviceNameRequired;
-                        });
-                        return;
-                      }
-                      final parsedIp = virtualIp.isEmpty
-                          ? null
-                          : InternetAddress.tryParse(virtualIp);
-                      if (virtualIp.isNotEmpty &&
-                          parsedIp?.type != InternetAddressType.IPv4) {
-                        setDialogState(() {
-                          error = strings.virtualIpFormatHint;
-                        });
-                        return;
-                      }
-                      Navigator.of(dialogContext).pop(
-                        _LocalNodeProfileResult(
-                          deviceName: name,
-                          virtualIp: virtualIp,
-                        ),
-                      );
-                    },
-                    child: Text(strings.save),
-                  ),
+                  FilledButton(onPressed: submit, child: Text(strings.save)),
                 ],
               );
             },

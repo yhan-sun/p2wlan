@@ -321,6 +321,9 @@ class _MobileSettingsCategoryPage extends StatelessWidget {
               ),
               title: Text(category.label(strings)),
               centerTitle: false,
+              actions: !kIsWeb && Platform.isWindows
+                  ? const [SizedBox(width: WindowsWindowControls.width)]
+                  : null,
               elevation: 0,
               scrolledUnderElevation: 0,
               surfaceTintColor: Colors.transparent,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -17,6 +19,7 @@ import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
 import '../../shared/widgets/app_notice.dart';
 import '../../shared/widgets/device_type_icon.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 import '../nodes/nodes_page.dart';
 
 part 'rooms/room_actions.dart';
@@ -435,6 +438,8 @@ class _RoomsPageState extends State<RoomsPage> {
                     onPressed: _busy ? null : () => _refresh(),
                     icon: const Icon(Icons.refresh_rounded),
                   ),
+                  if (!kIsWeb && Platform.isWindows)
+                    const SizedBox(width: WindowsWindowControls.width),
                 ],
               ),
         body: SafeArea(

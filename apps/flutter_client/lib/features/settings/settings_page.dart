@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +27,7 @@ import '../../core/update/update_service.dart';
 import '../../shared/permission_copy.dart';
 import '../../shared/widgets/app_back_button.dart';
 import '../../shared/widgets/app_select.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 
 part 'settings_page/categories.dart';
 part 'settings_page/common.dart';

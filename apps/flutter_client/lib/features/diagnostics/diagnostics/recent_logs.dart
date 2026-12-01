@@ -132,6 +132,8 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                   DropdownButton<LogLevelFilter>(
                     key: const Key('daemon-log-level-filter'),
                     value: _level,
+                    dropdownColor: P2WlanColors.of(context).surfaceElevated,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
                     items: [
                       DropdownMenuItem(
                         value: LogLevelFilter.information,

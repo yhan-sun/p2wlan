@@ -80,7 +80,11 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppTokens.space12,
+          runSpacing: AppTokens.space6,
           children: [
             Text(
               widget.strings.speedTestMbps,
@@ -90,15 +94,19 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const Spacer(),
-            _ChartLegendItem(
-              color: widget.downloadColor,
-              label: widget.strings.speedTestDownload,
-            ),
-            const SizedBox(width: 16),
-            _ChartLegendItem(
-              color: widget.uploadColor,
-              label: widget.strings.speedTestUpload,
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ChartLegendItem(
+                  color: widget.downloadColor,
+                  label: widget.strings.speedTestDownload,
+                ),
+                const SizedBox(width: 16),
+                _ChartLegendItem(
+                  color: widget.uploadColor,
+                  label: widget.strings.speedTestUpload,
+                ),
+              ],
             ),
           ],
         ),

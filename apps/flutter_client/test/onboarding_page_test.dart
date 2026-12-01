@@ -519,4 +519,40 @@ void main() {
 
     status.dispose();
   });
+
+  testWidgets(
+    'OnboardingPage handles English copy at narrow 360px and 1.5x text scale',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final settings = await _makeSettings(tester, false);
+      final status = _makeStatus(settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: OnboardingPage(
+                settingsStore: settings,
+                statusStore: status,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      status.dispose();
+    },
+  );
 }

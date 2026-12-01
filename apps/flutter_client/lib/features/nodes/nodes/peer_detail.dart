@@ -1052,6 +1052,9 @@ class _MobilePeerDetails extends StatelessWidget {
       appBar: AppBar(
         leading: const AppBackButton(key: Key('nodes-mobile-detail-back')),
         title: Text(strings.deviceDetails),
+        actions: !kIsWeb && Platform.isWindows
+            ? const [SizedBox(width: WindowsWindowControls.width)]
+            : null,
         backgroundColor: colors.surface,
         elevation: 0,
         scrolledUnderElevation: 0,
