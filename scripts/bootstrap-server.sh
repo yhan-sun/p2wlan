@@ -20,6 +20,26 @@ main() {
   BOOT_NO_START=0
 
   die() { echo "bootstrap-server: $*" >&2; exit 1; }
+  ui_paint() {
+    local fd=$1 code=$2 text=$3
+    if [ -z "${NO_COLOR+x}" ] && [ -t "$fd" ]; then
+      printf '\033[%sm%s\033[0m' "$code" "$text"
+    else
+      printf '%s' "$text"
+    fi
+  }
+  ui_step() {
+    local fd=$1 label=$2
+    printf '\n%s %s\n' "$(ui_paint "$fd" 36 '▌')" "$(ui_paint "$fd" 1 "$label")" >&"$fd"
+  }
+  ui_ok() {
+    local fd=$1 text=$2
+    printf '  %s %s\n' "$(ui_paint "$fd" 32 '✔')" "$text" >&"$fd"
+  }
+  ui_wait() {
+    local fd=$1 text=$2
+    printf '  ⏳ %s\n' "$text" >&"$fd"
+  }
   usage() {
     cat <<'HELP'
 P2WLAN complete native/systemd or Docker server bootstrap
@@ -78,9 +98,12 @@ HELP
   value() { [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != --* ]] || die "$1 requires a value"; }
   prompt() {
     local variable=$1 label=$2 default=${3:-} reply
-    printf '%s%s: ' "$label" "${default:+ [$default]}" >&3
+    printf '%s %s%s: ' "$(ui_paint 3 36 '?')" "$label" "${default:+ [$default]}" >&3
     IFS= read -r reply <&3 || die 'terminal input ended; installation cancelled'
-    case "${reply%$'\r'}" in q|Q|quit|QUIT|exit|EXIT) printf '安装已取消。\n' >&3; exit 0 ;; esac
+    reply=${reply%$'\r'}
+    reply=${reply#"${reply%%[![:space:]]*}"}
+    reply=${reply%"${reply##*[![:space:]]}"}
+    case "$reply" in q|Q|quit|QUIT|exit|EXIT|cancel|Cancel|CANCEL|取消) printf '安装已取消。\n' >&3; exit 0 ;; esac
     printf -v "$variable" '%s' "${reply:-$default}"
   }
   valid_version() { [[ "$1" =~ ^server-v[A-Za-z0-9._-]+$ ]] || die 'version must be a fixed server-vX.Y.Z tag'; }
@@ -117,10 +140,14 @@ HELP
   [ "$BOOT_DRY_RUN" -eq 1 ] || [ "$(id -u)" -eq 0 ] || die 'run as root, or pipe this script to sudo bash'
   if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     { exec 3<>/dev/tty; } 2>/dev/null || die 'interactive deployment requires a terminal; use --non-interactive (optionally with --version TAG)'
-    printf '\n════════ P2WLAN 一键安装向导 ════════\n阶段一：选择安装方式\n' >&3
+    printf '\n%s\n' "$(ui_paint 3 36 '══════════════════════════════════════════════════')" >&3
+    printf '  %s\n' "$(ui_paint 3 '1;36' 'P2WLAN 一键安装向导')" >&3
+    printf '  所有步骤可输入 q 取消；方括号内为默认值。\n' >&3
+    printf '%s\n' "$(ui_paint 3 36 '══════════════════════════════════════════════════')" >&3
+    ui_step 3 '阶段一：选择安装方式'
+    docker_description='Compose 本机源码构建'
+    [ "$BOOT_DOCKER_MODE" != image ] || docker_description='预构建镜像'
     if [ -z "$BOOT_METHOD" ]; then
-      docker_description='Compose 本机源码构建'
-      [ "$BOOT_DOCKER_MODE" != image ] || docker_description='预构建镜像'
       printf '  1) 直接安装（Linux + systemd，不需要 Docker）\n  2) Docker 部署（%s）\n  0/q) 取消并退出\n' "$docker_description" >&3
       while [ -z "$BOOT_METHOD" ]; do
         prompt method_choice '安装方式' 2
@@ -128,11 +155,16 @@ HELP
           1) BOOT_METHOD=native ;;
           2) BOOT_METHOD=docker ;;
           0|q|Q|quit|QUIT|exit|EXIT) printf '安装已取消。\n' >&3; return 0 ;;
-          *) printf '请输入 1、2 或 0。\n' >&3 ;;
+          *) printf '  %s 请输入 1、2 或 0。\n' "$(ui_paint 3 31 '✗')" >&3 ;;
         esac
       done
     fi
-    printf '已选择：%s\n\n阶段二：检测系统与准备所选方式的运行环境\n' "$BOOT_METHOD" >&3
+    if [ "$BOOT_METHOD" = native ]; then
+      ui_ok 3 '已选择：直接安装（Linux + systemd）'
+    else
+      ui_ok 3 "已选择：Docker 部署（${docker_description}）"
+    fi
+    ui_step 3 '阶段二：检测系统与准备运行环境'
   fi
   BOOT_METHOD=${BOOT_METHOD:-docker}
   if [ "$BOOT_METHOD" = native ]; then
@@ -206,11 +238,12 @@ HELP
         case "$answer" in
           1|y|Y|yes) BOOT_INSTALL_DEPS=1 ;;
           0|n|N|no|q|Q|quit|QUIT|exit|EXIT) echo '安装已取消。' >&3; return 0 ;;
-          *) printf '请输入 1 安装，或 0 退出。\n' >&3 ;;
+          *) printf '  %s 请输入 1 安装，或 0 退出。\n' "$(ui_paint 3 31 '✗')" >&3 ;;
         esac
       done
     fi
     [ "$BOOT_INSTALL_DEPS" -eq 1 ] || die 'missing prerequisites; pass --install-deps to allow dependency installation'
+    [ "$BOOT_INTERACTIVE" -eq 0 ] || ui_wait 3 '正在安装缺失运行依赖…'
     apt-get update
     if [ "$need_base" -eq 1 ]; then
       base_packages=(ca-certificates curl python3)
@@ -279,6 +312,13 @@ if command(['docker', 'info']).returncode:
     if command(['docker', 'info']).returncode:
         sys.exit('bootstrap-server: Docker Engine is unavailable; check its service')
 PY_ENGINE
+  fi
+  if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
+    if [ "$BOOT_DRY_RUN" -eq 1 ]; then
+      ui_ok 3 '演练模式（--dry-run），跳过依赖安装'
+    else
+      ui_ok 3 '运行环境已就绪'
+    fi
   fi
 
   cat > "$BOOT_TMP_DIR/verify.py" <<'PY'
@@ -527,35 +567,36 @@ except (OSError, ValueError, TypeError, AttributeError, tarfile.TarError, Unicod
 PY
 
   bundle_method=$BOOT_METHOD
+  bundle_label="Linux $BOOT_ARCH 原生归档"
   if [ "$BOOT_METHOD" = docker ] && [ "$BOOT_DOCKER_MODE" = build ]; then
     bundle_method=docker-source
+    bundle_label='Docker 源码构建包'
+  elif [ "$BOOT_METHOD" = docker ]; then
+    bundle_label='Docker 预构建镜像包'
   fi
+  ui_fd=1
+  [ "$BOOT_INTERACTIVE" -eq 0 ] || ui_fd=3
   if [ -z "$BOOT_VERSION" ]; then
-    if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-      printf '\n──────── 阶段三：获取最新正式版本 ────────\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method" >&3
-    else
-      printf '\n──────── 阶段三：获取最新正式版本 ────────\n正在查找带完整 %s 部署包的最新正式版本…\n' "$bundle_method"
-    fi
+    ui_step "$ui_fd" '阶段三：获取最新正式版本'
+    ui_wait "$ui_fd" "正在查找带完整${bundle_label}的最新正式版本…"
     pages=()
     for page in 1 2 3 4 5; do
       result="$BOOT_TMP_DIR/releases-$page.json"
-      curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 8388608 \
-        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-        "https://api.github.com/repos/$BOOT_REPO/releases?per_page=100&page=$page" -o "$result"
+      if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 8388608 \
+          -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+          "https://api.github.com/repos/$BOOT_REPO/releases?per_page=100&page=$page" -o "$result"; then
+        die "failed to query GitHub releases for $BOOT_REPO; check network or pass --version server-vX.Y.Z"
+      fi
       pages+=("$result")
       count=$(python3 "$BOOT_TMP_DIR/verify.py" count "$result")
       [ "$count" -ge 100 ] || break
     done
     BOOT_VERSION=$(python3 "$BOOT_TMP_DIR/verify.py" select "$bundle_method" "$BOOT_ARCH" "${pages[@]}")
-    if [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-      printf '  ✔ 已选择最新正式版本：%s\n' "$BOOT_VERSION" >&3
-    else
-      printf '  ✔ 已选择最新正式版本：%s\n' "$BOOT_VERSION"
-    fi
+    ui_ok "$ui_fd" "已选择最新正式版本：${BOOT_VERSION}"
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
-    printf '\n──────── 阶段三：使用指定服务端版本 %s ────────\n' "$BOOT_VERSION" >&3
+    ui_step 3 "阶段三：使用指定服务端版本 ${BOOT_VERSION}"
   fi
-  printf '\n──────── 阶段四：下载并校验发布包 %s（%s）────────\n' "$BOOT_VERSION" "$BOOT_METHOD"
+  ui_step 1 "阶段四：下载并校验发布包 ${BOOT_VERSION}（${bundle_label}）"
   asset=p2wlan-server-docker.tar.gz
   max_size=16777216
   download_timeout=120
@@ -570,8 +611,10 @@ PY
   fi
   base="https://github.com/$BOOT_REPO/releases/download/$BOOT_VERSION"
   for name in "$asset" "$asset.sha256"; do
-    curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
-      "$base/$name" -o "$BOOT_TMP_DIR/$name"
+    if ! curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
+        "$base/$name" -o "$BOOT_TMP_DIR/$name"; then
+      die "failed to download release asset $name for $BOOT_VERSION"
+    fi
   done
   python3 "$BOOT_TMP_DIR/verify.py" verify "$BOOT_TMP_DIR/$asset" "$BOOT_TMP_DIR/deployment" "$BOOT_VERSION" "$bundle_method" "$BOOT_ARCH"
   if [ "$BOOT_DRY_RUN" -eq 1 ]; then
@@ -583,7 +626,7 @@ PY
   else
     BOOT_FORWARD=(--non-interactive "${BOOT_FORWARD[@]}")
   fi
-  echo 'Starting the verified release installer. Existing deployment data and credentials are preserved.'
+  ui_ok 1 '发布包校验通过，启动安装向导（已有配置、凭据与数据将保留）'
   # Do not exec: keep the EXIT cleanup active for both successful deployments
   # and installers that fail their health checks.
   if [ "$BOOT_METHOD" = native ]; then

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import shutil
@@ -458,7 +459,7 @@ else:
 
     def test_existing_nginx_site_conflict_fails_before_removing_the_edge(self):
         self.existing_public_deployment()
-        conflict = self.nginx_dir / 'x-ui.conf'
+        conflict = self.nginx_dir / 'existing-site.conf'
         conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
         before = (self.target / '.env').read_bytes()
         self.log.unlink(missing_ok=True)
@@ -472,7 +473,7 @@ else:
     @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
     def test_existing_nginx_site_conflict_can_be_disabled_after_confirmation(self):
         self.existing_public_deployment()
-        conflict = self.nginx_dir / 'x-ui.conf'
+        conflict = self.nginx_dir / 'existing-site.conf'
         conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
         code, output = self.run_interactive([
             ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''), ('确认部署', '1'),
@@ -585,7 +586,8 @@ else:
                                     if not line.startswith('P2WLAN_PANEL_DOMAIN=')))
         code, output = self.run_interactive([('确认部署', '1')], '--no-start')
         self.assertEqual(code, 0, output)
-        self.assertIn('面板域名：relay.example.test', output)
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', output)
+        self.assertRegex(plain, r'面板域名\s+relay\.example\.test')
 
     def test_switching_from_host_nginx_to_external_removes_only_the_managed_site(self):
         self.existing_public_deployment()
@@ -1700,6 +1702,7 @@ tempfile.TemporaryDirectory = forbidden
         result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:28081', '--tls-mode', 'selfsigned')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('HTTPS edge verification failed', result.stderr)
+        self.assertIn('HTTP 502', result.stderr)
         self.assertEqual(self.calls()[-1]['args'][-1], 'stop')
 
     def test_saved_source_corruption_is_rejected_before_rebuilding(self):
@@ -1744,6 +1747,134 @@ tempfile.TemporaryDirectory = forbidden
         self.assertIn(f'P2WLAN_VERSION={version}', settings)
         self.assertIn('P2WLAN_IMAGE=sha256:' + 'd' * 64, settings)
         self.assertEqual(sum('--output' in call['args'] for call in self.calls()), 1)
+
+    def test_dev_localhost_prints_standard_loopback_admin_and_relay_addresses(self):
+        result = self.run_installer('--dev-localhost', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('服务端地址（Control）：http://127.0.0.1:18080', result.stdout)
+        self.assertIn('管理后台地址：http://127.0.0.1:18080/admin/', result.stdout)
+        self.assertIn('Relay 地址：tls://localhost:18081', result.stdout)
+        self.assertNotIn('复用现有 nginx/反向代理', result.stdout)
+
+    def test_existing_relay_port_cannot_collide_with_metrics_port(self):
+        self.existing_public_deployment()
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18082', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('18082', result.stderr)
+
+    def test_host_nginx_rejects_web_ports_before_interactive_wizard_or_docker(self):
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'selfsigned', '--edge-mode', 'nginx',
+                                    '--http-port', '8080', '--no-start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('宿主机 nginx 模式固定使用 80/443，不接受网页端口参数', result.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(self.target.exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_nginx_conflict_detects_single_line_server_block_ignores_comments_and_uses_unique_ssl_zone(self):
+        self.existing_public_deployment()
+        comment_only = self.nginx_dir / 'comment-only.conf'
+        comment_only.write_text('# server_name relay.example.test;\nserver { listen 80; server_name other.example.test; }\n')
+        single = self.nginx_dir / 'single.conf'
+        single.write_text('server { listen 443 ssl; server_name "relay.example.test"; }\n')
+        code, output = self.run_interactive([
+            ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''), ('确认部署', '1'),
+            ('处理 nginx 站点冲突', '1'), ('确认停用请完整输入', str(single)),
+        ], '--no-start')
+        self.assertEqual(code, 0, output)
+        self.assertTrue(comment_only.is_file())
+        self.assertFalse(single.exists())
+        site = self.nginx_site().read_text()
+        self.assertIn('ssl_session_cache shared:p2wlan_', site)
+        self.assertNotIn('shared:SSL:', site)
+
+    def test_existing_host_nginx_upgrade_checks_panel_when_cert_sans_cover_panel_domain(self):
+        first = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                   '--tls-mode', 'selfsigned', '--edge-mode', 'nginx',
+                                   '--panel-domain', 'p2wlan.example.test', '--publish-host', '127.0.0.1')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.executable(self.bin / 'curl', '#!/bin/sh\necho "curl: (60) SSL certificate problem: unable to get local issuer certificate" >&2\nexit 60\n')
+        second = self.run_installer()
+        self.assertNotEqual(second.returncode, 0)
+        self.assertIn('HTTPS edge verification failed', second.stderr)
+        self.assertIn('SSL certificate problem', second.stderr)
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_interactive_switching_host_nginx_external_builtin_still_guards_80_443_and_clears_panel_domain(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--panel-domain', 'p2wlan.example.test', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        code, output = self.run_interactive([
+            ('确认部署', '5'), ('HTTPS入口', '3'),
+            ('确认部署', '5'), ('HTTPS入口', '1'), ('面板域名', ''),
+            ('确认部署', '5'), ('HTTPS入口', '3'),
+            ('确认部署', '1'),
+        ], '--no-start')
+        self.assertEqual(code, 0, output)
+        self.assertIn('宿主机 nginx 仍占用 80/443', output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=external', settings)
+        self.assertNotIn('P2WLAN_PANEL_DOMAIN=', settings)
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_public_wizard_reprompts_on_ip_auto_tls_and_syncs_stale_edge_config(self):
+        code, output = self.run_interactive([
+            ('部署模式', '1'), ('Relay主机', '203.0.113.10'), ('Relay端口', ''),
+            ('HTTPS入口', '1'), ('证书来源', '1'), ('证书来源', '2'),
+            ('Control端口', ''), ('metrics端口', ''), ('Relay绑定IP', ''),
+            ('启动方式', '2'), ('确认部署', '1'), *ACCOUNT_INPUT,
+        ])
+        self.assertEqual(code, 0, output)
+        self.assertIn('Relay 是 IP', output)
+        self.assertIn('relay-ca.crt', output)
+        edge_conf = self.target / 'config/edge/nginx.conf'
+        edge_conf.write_text(edge_conf.read_text().replace('proxy_pass http://control:18080;', 'proxy_pass http://control:19999;'))
+        second = self.run_installer('--no-start')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertIn('proxy_pass http://control:18080;', edge_conf.read_text())
+
+    def test_host_nginx_retries_panel_check_across_async_reload_and_clears_panel_domain_on_builtin(self):
+        attempts = self.path / 'curl-attempts.txt'
+        self.executable(self.bin / 'curl', '#!' + sys.executable + '\n' + f'''
+import pathlib, sys
+log = pathlib.Path({str(attempts)!r})
+count = len(log.read_text().splitlines()) if log.exists() else 0
+log.write_text((log.read_text() if log.exists() else '') + f'attempt-{{count + 1}}\\n')
+if count < 2:
+    print('curl: (60) SSL certificate problem: unable to get local issuer certificate', file=sys.stderr)
+    sys.exit(60)
+print('200')
+''')
+        first = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                   '--tls-mode', 'selfsigned', '--edge-mode', 'nginx',
+                                   '--panel-domain', 'p2wlan.example.test', '--publish-host', '127.0.0.1')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertEqual(len(attempts.read_text().splitlines()), 3)
+        second = self.run_installer('--edge-mode', 'external', '--no-start')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        third = self.run_installer('--edge-mode', 'builtin', '--no-start')
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertNotIn('P2WLAN_PANEL_DOMAIN=', (self.target / '.env').read_text())
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_nginx_conflict_moves_regular_site_into_configured_sites_available_dir(self):
+        self.existing_public_deployment()
+        sites_available = self.path / 'nginx-sites-available'
+        sites_available.mkdir()
+        self.env['P2WLAN_NGINX_SITES_AVAILABLE_DIR'] = str(sites_available)
+        conflict = self.nginx_dir / 'existing-site.conf'
+        conflict.write_text('server {\n    listen 443 ssl;\n    server_name relay.example.test;\n}\n')
+        code, output = self.run_interactive([
+            ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''), ('确认部署', '1'),
+            ('处理 nginx 站点冲突', '1'), ('确认停用请完整输入', str(conflict)),
+        ], '--no-start')
+        self.assertEqual(code, 0, output)
+        self.assertFalse(conflict.exists())
+        disabled = sites_available / 'existing-site.conf.p2wlan-disabled'
+        self.assertTrue(disabled.is_file())
+        self.assertIn('sudo mv ', output)
+        self.assertIn(str(disabled), output)
 
 
 if __name__ == '__main__':
