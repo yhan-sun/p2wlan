@@ -213,7 +213,10 @@ mod interface_pinning_tests {
                 "en0".to_string(),
                 "240e:34c:115:d300::1234".parse::<IpAddr>().unwrap(),
             ),
-            ("utun4".to_string(), "240e:9999::1".parse::<IpAddr>().unwrap()),
+            (
+                "utun4".to_string(),
+                "240e:9999::1".parse::<IpAddr>().unwrap(),
+            ),
         ];
 
         assert_eq!(
