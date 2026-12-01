@@ -66,11 +66,62 @@ struct PeerUpdateResources<'a> {
 }
 
 impl PeerManager {
+    fn stale_peer_registration_floor(
+        &self,
+        connections: &HashMap<String, PeerConnection>,
+        info: &PeerInfo,
+    ) -> Option<u64> {
+        let registration_floor = connections
+            .get(&info.node_id)
+            .filter(|conn| conn.public_key == info.public_key)
+            .map_or(0, |conn| conn.registration_seq)
+            .max(
+                self.remote_identity_ledger
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&info.node_id)
+                    .filter(|identity| identity.public_key == info.public_key)
+                    .map_or(0, |identity| identity.registration_seq),
+            );
+        (info.registration_seq < registration_floor).then_some(registration_floor)
+    }
+
+    fn finalize_peer_update_resources<'a>(
+        &'a self,
+        trace: &mut PeerUpdateLockTrace<'_>,
+        info: &PeerInfo,
+        epoch_guard: crate::peer::NetworkEpochGuard<'a>,
+        connections: ConnectionsWriteGuard<'a>,
+        ip_map: tokio::sync::RwLockWriteGuard<'a, HashMap<String, String>>,
+    ) -> Option<PeerUpdateResources<'a>> {
+        let generation = self.current_network_generation_sync();
+        if let Some(current) = self.stale_peer_registration_floor(&connections, info) {
+            debug!(
+                peer = %info.node_id,
+                reason_code = "peer_registration_snapshot_stale",
+                incoming = info.registration_seq,
+                current,
+                "Ignoring stale peer capability and metadata snapshot"
+            );
+            trace.released(PeerUpdateLockResource::IpToNodeWrite);
+            trace.released(PeerUpdateLockResource::ConnectionsWrite);
+            trace.released(PeerUpdateLockResource::NetworkEpochGate);
+            return None;
+        }
+        Some(PeerUpdateResources {
+            epoch_guard,
+            conns: connections,
+            ip_map,
+            generation,
+        })
+    }
+
     async fn lock_peer_update_resources<'a>(
         &'a self,
         trace: &mut PeerUpdateLockTrace<'_>,
         info: &PeerInfo,
     ) -> Option<PeerUpdateResources<'a>> {
+        let mut backoff_step = 0u32;
         loop {
             let epoch_guard = match self.network_epoch_gate.try_lock() {
                 Ok(guard) => guard,
@@ -89,36 +140,24 @@ impl PeerManager {
                 Ok(connections) => {
                     trace.acquired(PeerUpdateLockResource::NetworkEpochGate);
                     trace.acquired(PeerUpdateLockResource::ConnectionsWrite);
-                    let generation = self.current_network_generation_sync();
-                    // Keep the original early stale-roster fence under the
-                    // epoch/connection owners, before waiting for the IP map.
-                    let registration_floor = connections
-                        .get(&info.node_id)
-                        .filter(|conn| conn.public_key == info.public_key)
-                        .map_or(0, |conn| conn.registration_seq)
-                        .max(
-                            self.remote_identity_ledger
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .get(&info.node_id)
-                                .filter(|identity| identity.public_key == info.public_key)
-                                .map_or(0, |identity| identity.registration_seq),
-                        );
-                    if info.registration_seq < registration_floor {
+                    if let Some(current) = self.stale_peer_registration_floor(&connections, info) {
                         debug!(peer = %info.node_id, reason_code = "peer_registration_snapshot_stale",
-                            incoming = info.registration_seq, current = registration_floor,
+                            incoming = info.registration_seq, current,
                             "Ignoring stale peer capability and metadata snapshot");
+                        trace.released(PeerUpdateLockResource::ConnectionsWrite);
+                        trace.released(PeerUpdateLockResource::NetworkEpochGate);
                         return None;
                     }
                     match self.ip_to_node.try_write() {
                         Ok(ip_map) => {
                             trace.acquired(PeerUpdateLockResource::IpToNodeWrite);
-                            return Some(PeerUpdateResources {
+                            return self.finalize_peer_update_resources(
+                                trace,
+                                info,
                                 epoch_guard,
-                                conns: connections,
+                                connections,
                                 ip_map,
-                                generation,
-                            });
+                            );
                         }
                         Err(_) => {
                             drop(connections);
@@ -130,14 +169,27 @@ impl PeerManager {
                                 "fair_writer_queue_probe",
                                 "none",
                             );
-                            // Preserve the original IP writer's fair queue,
-                            // but wait with neither epoch nor connections held.
-                            // The same loop reacquires all original resources
-                            // and rechecks the stale-roster prefix before any
-                            // peer mutation can use the generation snapshot.
-                            let queue_probe = self.ip_to_node.write().await;
+                            // Wait without holding upstream locks to preserve lock order,
+                            // then try non-blocking upstream re-acquisition before dropping
+                            // so releasing the probe does not immediately wake a queued reader
+                            // and livelock.
+                            let ip_map = self.ip_to_node.write().await;
+                            if let Ok(epoch_guard) = self.network_epoch_gate.try_lock() {
+                                if let Ok(connections) = self.connections.try_write() {
+                                    trace.acquired(PeerUpdateLockResource::NetworkEpochGate);
+                                    trace.acquired(PeerUpdateLockResource::ConnectionsWrite);
+                                    trace.acquired(PeerUpdateLockResource::IpToNodeWrite);
+                                    return self.finalize_peer_update_resources(
+                                        trace,
+                                        info,
+                                        epoch_guard,
+                                        connections,
+                                        ip_map,
+                                    );
+                                }
+                            }
                             trace.queue_probe_acquired(PeerUpdateLockResource::IpToNodeWrite);
-                            drop(queue_probe);
+                            drop(ip_map);
                             trace.queue_probe_released(PeerUpdateLockResource::IpToNodeWrite);
                         }
                     }
@@ -150,14 +202,41 @@ impl PeerManager {
                         "fair_writer_queue_probe",
                         "none",
                     );
-                    let queue_probe = self.connections.write().await;
+                    let connections = self.connections.write().await;
+                    if let Ok(epoch_guard) = self.network_epoch_gate.try_lock() {
+                        if let Ok(ip_map) = self.ip_to_node.try_write() {
+                            trace.acquired(PeerUpdateLockResource::NetworkEpochGate);
+                            trace.acquired(PeerUpdateLockResource::ConnectionsWrite);
+                            trace.acquired(PeerUpdateLockResource::IpToNodeWrite);
+                            return self.finalize_peer_update_resources(
+                                trace,
+                                info,
+                                epoch_guard,
+                                connections,
+                                ip_map,
+                            );
+                        }
+                    }
                     trace.queue_probe_acquired(PeerUpdateLockResource::ConnectionsWrite);
-                    drop(queue_probe);
+                    drop(connections);
                     trace.queue_probe_released(PeerUpdateLockResource::ConnectionsWrite);
                 }
             }
+            peer_update_lock_backoff(&mut backoff_step).await;
         }
     }
+}
+
+async fn peer_update_lock_backoff(step: &mut u32) {
+    if *step == 0 {
+        *step = 1;
+        tokio::task::yield_now().await;
+        return;
+    }
+    let shift = (*step - 1).min(5);
+    *step = step.saturating_add(1);
+    let delay = std::time::Duration::from_micros((100u64 << shift).min(2_000));
+    tokio::time::sleep(delay).await;
 }
 
 impl PeerManager {

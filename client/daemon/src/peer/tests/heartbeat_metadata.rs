@@ -285,3 +285,84 @@ async fn path_telemetry_heartbeat_samples_current_committed_state_without_a_tran
     assert!(manager.try_refresh_peer_last_seen(&peer).is_none());
     assert!(!telemetry.has_dirty());
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn peer_update_lock_acquires_cleanly_under_reader_pressure_without_spin_storm() {
+    let manager = Arc::new(PeerManager::new(test_config()));
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("node-a", 0);
+    manager.set_timeline(timeline.clone());
+    let mut peer = test_peer("contended-peer", "192.0.2.2:51820".parse().unwrap());
+    peer.registration_seq = 1;
+    manager.add_peer(&peer).await;
+
+    // Hold `connections` writer, queue competing readers behind it, then invoke
+    // a structural update (`registration_seq = 2`) that enters the writer queue.
+    let conn_guard = manager.connections.write().await;
+    let stop_readers = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let m = manager.clone();
+        let stop = stop_readers.clone();
+        readers.push(tokio::spawn(async move {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                let _guard = m.connections.read().await;
+                tokio::task::yield_now().await;
+            }
+        }));
+    }
+    // Let the reader tasks park in the FIFO lock queue before releasing.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
+
+    let mut update_peer = peer.clone();
+    update_peer.registration_seq = 2;
+    let update_handle = {
+        let m = manager.clone();
+        let p = update_peer.clone();
+        tokio::spawn(async move { m.add_peer(&p).await })
+    };
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            if timeline
+                .snapshot()
+                .events
+                .iter()
+                .any(|event| event.event == "peer_update_lock_wait_started")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("peer update should observe writer contention");
+
+    drop(conn_guard);
+    let update = tokio::time::timeout(Duration::from_secs(2), update_handle)
+        .await
+        .expect("peer update livelocked under reader pressure")
+        .expect("peer update task panicked");
+    stop_readers.store(true, std::sync::atomic::Ordering::Relaxed);
+    for reader in readers {
+        reader.await.expect("reader task failed");
+    }
+
+    assert!(update.registration_changed);
+    let events = timeline.snapshot().events;
+    assert!(
+        events
+            .iter()
+            .any(|event| event.event == "peer_update_lock_acquired"),
+        "expected peer_update_lock_acquired event"
+    );
+    let probe_storm_count = events
+        .iter()
+        .filter(|event| event.event.starts_with("peer_update_lock_queue_probe_"))
+        .count();
+    assert_eq!(
+        probe_storm_count, 0,
+        "queue_probe must not flood milestone timeline under reader contention"
+    );
+}
