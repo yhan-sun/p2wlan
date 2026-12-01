@@ -670,6 +670,44 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'layout fits 360x640 dark with 1.5x text scale and error banner',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: LoginPage(
+                settingsStore: stores.settingsStore,
+                statusStore: stores.statusStore,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+                controlApi: _FakeControlApi(),
+                onAuthenticated: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Server address required'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Future<void> _pumpLogin(

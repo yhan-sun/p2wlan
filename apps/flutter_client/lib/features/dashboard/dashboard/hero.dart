@@ -232,8 +232,6 @@ class _NetworkHero extends StatelessWidget {
                 : status == _NetworkStatus.unavailable
                 ? strings.issueStatusUnavailableDetail
                 : strings.homeUnavailableDetail,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: theme.colorScheme.onSurfaceVariant,
               fontSize: 13,
@@ -356,16 +354,19 @@ class _VirtualIpBlock extends StatelessWidget {
                     child: Row(
                       children: [
                         Flexible(
-                          child: Text(
-                            dash(virtualIp),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: theme.colorScheme.onSurface,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w700,
-                              height: 1.1,
-                              fontFeatures: AppTokens.tabularFontFeatures,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              dash(virtualIp),
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurface,
+                                fontSize: 28,
+                                fontWeight: FontWeight.w700,
+                                height: 1.1,
+                                fontFeatures: AppTokens.tabularFontFeatures,
+                              ),
                             ),
                           ),
                         ),
@@ -587,16 +588,18 @@ class _MetricCell extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 2),
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: theme.colorScheme.onSurfaceVariant,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            height: 1.2,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
+            ),
           ),
         ),
       ],

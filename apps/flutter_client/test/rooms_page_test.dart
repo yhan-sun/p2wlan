@@ -207,6 +207,7 @@ void main() {
     String accessState = 'allowed',
     String languageCode = defaultLanguageCode,
     bool darkTheme = false,
+    double textScale = 1.0,
     void Function(VoidCallback)? onStatusPulse,
   }) async {
     final dir = await tester.runAsync(
@@ -259,26 +260,34 @@ void main() {
       dir.deleteSync(recursive: true);
     });
     final strings = AppStrings.fromCode(languageCode);
+    final page = AppStringsScope(
+      strings: strings,
+      child: shell
+          ? P2WlanShell(
+              settingsStore: settings,
+              statusStore: status,
+              roomInvitation: invitation,
+              capabilities: PlatformCapabilities.fromPlatform('ios'),
+            )
+          : RoomsPage(
+              settingsStore: settings,
+              statusStore: status,
+              api: api,
+              capabilities: PlatformCapabilities.fromPlatform('ios'),
+              initialInvitation: invitation,
+            ),
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: darkTheme ? AppTheme.darkTheme : AppTheme.lightTheme,
-        home: AppStringsScope(
-          strings: strings,
-          child: shell
-              ? P2WlanShell(
-                  settingsStore: settings,
-                  statusStore: status,
-                  roomInvitation: invitation,
-                  capabilities: PlatformCapabilities.fromPlatform('ios'),
-                )
-              : RoomsPage(
-                  settingsStore: settings,
-                  statusStore: status,
-                  api: api,
-                  capabilities: PlatformCapabilities.fromPlatform('ios'),
-                  initialInvitation: invitation,
-                ),
-        ),
+        builder: textScale == 1.0
+            ? null
+            : (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(textScale)),
+                child: child ?? const SizedBox.shrink(),
+              ),
+        home: page,
       ),
     );
     await tester.pumpAndSettle();
@@ -968,6 +977,46 @@ void main() {
       expect(find.text('Devices & links · 1'), findsOneWidget);
       expect(find.text('Manage members · 2'), findsOneWidget);
       expect(find.text('Room settings'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ui/ux: 360x640 scale 1.5 dark english room overview and detail render cleanly',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await pump(
+        tester,
+        controls: true,
+        accessState: 'pending',
+        languageCode: 'en',
+        darkTheme: true,
+        textScale: 1.5,
+        enterRoom: false,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('room-card-$_roomId')));
+      await tester.pumpAndSettle();
+
+      Future<void> openSection(String label) async {
+        final target = find.text(label);
+        await tester.scrollUntilVisible(
+          target,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await openSection('Manage members · 2');
+      await openSection('Room settings');
+      await openSection('Invites');
+      expect(tester.takeException(), isNull);
     },
   );
 }
