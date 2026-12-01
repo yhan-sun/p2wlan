@@ -84,7 +84,7 @@ class _GeneralSection extends StatelessWidget {
                   ),
                 ];
                 final vertical =
-                    constraints.maxWidth < 300 ||
+                    constraints.maxWidth < 360 ||
                     MediaQuery.textScalerOf(context).scale(14) > 18;
                 return SegmentedButton<String>(
                   key: const ValueKey('settings-theme-select'),

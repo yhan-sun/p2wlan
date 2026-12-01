@@ -61,57 +61,65 @@ class _NodeToolbar extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppTokens.space8),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppTokens.space8,
+            runSpacing: AppTokens.space4,
+            children: [
+              Text(
                 strings.deviceCountSummary(allPeers.length, onlineCount),
                 key: const Key('nodes-summary'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
-            ),
-            _MenuButton<_NodeFilter>(
-              buttonKey: const Key('nodes-filter-button'),
-              tooltip: strings.filter,
-              initialValue: filter,
-              label: filter == _NodeFilter.all
-                  ? strings.filter
-                  : _filterLabel(strings, filter),
-              onSelected: onFilterChanged,
-              itemBuilder: (context) => [
-                for (final item in _NodeFilter.values)
-                  CheckedPopupMenuItem(
-                    key: Key('nodes-filter-${item.name}'),
-                    value: item,
-                    checked: filter == item,
-                    child: Text(_filterLabel(strings, item)),
+              Wrap(
+                spacing: AppTokens.space4,
+                runSpacing: AppTokens.space4,
+                children: [
+                  _MenuButton<_NodeFilter>(
+                    buttonKey: const Key('nodes-filter-button'),
+                    tooltip: strings.filter,
+                    initialValue: filter,
+                    label: filter == _NodeFilter.all
+                        ? strings.filter
+                        : _filterLabel(strings, filter),
+                    onSelected: onFilterChanged,
+                    itemBuilder: (context) => [
+                      for (final item in _NodeFilter.values)
+                        CheckedPopupMenuItem(
+                          key: Key('nodes-filter-${item.name}'),
+                          value: item,
+                          checked: filter == item,
+                          child: Text(_filterLabel(strings, item)),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-            const SizedBox(width: AppTokens.space4),
-            _MenuButton<_NodeSort>(
-              buttonKey: const Key('nodes-sort-button'),
-              tooltip: _sortLabel(strings, sort),
-              initialValue: sort,
-              label: _sortLabel(strings, sort),
-              onSelected: onSortChanged,
-              itemBuilder: (context) => [
-                for (final item in _NodeSort.values)
-                  CheckedPopupMenuItem(
-                    key: Key('nodes-sort-${item.name}'),
-                    value: item,
-                    checked: sort == item,
-                    child: Text(_sortLabel(strings, item)),
+                  _MenuButton<_NodeSort>(
+                    buttonKey: const Key('nodes-sort-button'),
+                    tooltip: _sortLabel(strings, sort),
+                    initialValue: sort,
+                    label: _sortLabel(strings, sort),
+                    onSelected: onSortChanged,
+                    itemBuilder: (context) => [
+                      for (final item in _NodeSort.values)
+                        CheckedPopupMenuItem(
+                          key: Key('nodes-sort-${item.name}'),
+                          value: item,
+                          checked: sort == item,
+                          child: Text(_sortLabel(strings, item)),
+                        ),
+                    ],
                   ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -168,12 +176,16 @@ class _MenuButton<T> extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
               const SizedBox(width: AppTokens.space6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: theme.colorScheme.onSurface,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: theme.colorScheme.onSurface,
+                  ),
                 ),
               ),
             ],

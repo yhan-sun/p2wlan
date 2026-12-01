@@ -447,13 +447,15 @@ class _AdvancedSubsectionHeader extends StatelessWidget {
     );
     final trailingWidget = trailing;
     if (trailingWidget == null) return titleWidget;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Expanded(child: titleWidget),
-        const SizedBox(width: AppTokens.space12),
-        trailingWidget,
-      ],
+    return SizedBox(
+      width: double.infinity,
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppTokens.space12,
+        runSpacing: AppTokens.space6,
+        children: [titleWidget, trailingWidget],
+      ),
     );
   }
 }

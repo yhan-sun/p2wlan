@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/api/control_api.dart';
 import '../../app/app_strings.dart';
+import '../../app/app_tokens.dart';
+import '../../core/api/control_api.dart';
 import '../../shared/widgets/app_notice.dart';
 
 /// Usernames are account display names, independent of login email and devices.
@@ -13,21 +14,25 @@ class UsernameSettings extends StatefulWidget {
     this.email = '',
     this.username = '',
     this.onProfileLoaded,
+    this.controlApi,
   });
   final String server;
   final String token;
   final String email;
   final String username;
   final ValueChanged<AccountProfile>? onProfileLoaded;
+  final ControlApi? controlApi;
   @override
   State<UsernameSettings> createState() => _UsernameSettingsState();
 }
 
 class _UsernameSettingsState extends State<UsernameSettings> {
-  final _api = ControlApi();
+  late final ControlApi _api;
+  late final bool _ownsApi;
   final _name = TextEditingController();
   bool _busy = true;
   bool _loaded = false;
+  int _requestGeneration = 0;
   String? _error;
   String? _saved;
   late String _email;
@@ -35,6 +40,8 @@ class _UsernameSettingsState extends State<UsernameSettings> {
   @override
   void initState() {
     super.initState();
+    _ownsApi = widget.controlApi == null;
+    _api = widget.controlApi ?? ControlApi();
     _email = widget.email.trim();
     _name.text = widget.username.trim();
     _loaded = _name.text.isNotEmpty;
@@ -44,6 +51,16 @@ class _UsernameSettingsState extends State<UsernameSettings> {
   @override
   void didUpdateWidget(covariant UsernameSettings oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.server != widget.server || oldWidget.token != widget.token) {
+      _requestGeneration++;
+      _email = widget.email.trim();
+      _name.text = widget.username.trim();
+      _loaded = _name.text.isNotEmpty;
+      _error = null;
+      _saved = null;
+      _load();
+      return;
+    }
     final nextEmail = widget.email.trim();
     if (nextEmail.isNotEmpty && nextEmail != _email) _email = nextEmail;
     final nextUsername = widget.username.trim();
@@ -54,31 +71,36 @@ class _UsernameSettingsState extends State<UsernameSettings> {
   }
 
   Future<void> _load() async {
+    final generation = _requestGeneration;
     setState(() {
       _busy = true;
       _error = null;
+      _saved = null;
     });
     try {
       final profile = await _api.accountProfile(
         controlServer: widget.server,
         authToken: widget.token,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       _email = profile.email.isEmpty ? _email : profile.email;
       _name.text = profile.username;
       _loaded = true;
       widget.onProfileLoaded?.call(profile);
     } catch (_) {
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         _error = AppStringsScope.of(context).settingsUsernameLoadError;
-        showAppNotice(context, content: Text(_error!));
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _busy = false);
+      }
     }
   }
 
   Future<void> _save() async {
+    if (_busy) return;
+    final generation = _requestGeneration;
     setState(() {
       _busy = true;
       _error = null;
@@ -90,24 +112,32 @@ class _UsernameSettingsState extends State<UsernameSettings> {
         authToken: widget.token,
         username: _name.text,
       );
-      if (!mounted) return;
+      if (!mounted || generation != _requestGeneration) return;
       _email = profile.email.isEmpty ? _email : profile.email;
       _name.text = profile.username;
       widget.onProfileLoaded?.call(profile);
       _saved = AppStringsScope.of(context).settingsUsernameSaved;
     } on ControlApiException catch (error) {
-      if (mounted) {
+      if (mounted && generation == _requestGeneration) {
         _error = error.message;
         showAppNotice(context, content: Text(error.message));
       }
+    } catch (_) {
+      if (mounted && generation == _requestGeneration) {
+        final fallback = AppStringsScope.of(context).settingsUsernameLoadError;
+        _error = fallback;
+        showAppNotice(context, content: Text(fallback));
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && generation == _requestGeneration) {
+        setState(() => _busy = false);
+      }
     }
   }
 
   @override
   void dispose() {
-    _api.close();
+    if (_ownsApi) _api.close();
     _name.dispose();
     super.dispose();
   }
@@ -116,7 +146,7 @@ class _UsernameSettingsState extends State<UsernameSettings> {
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: AppTokens.space16),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
@@ -138,10 +168,11 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTokens.space16),
               ],
               if (_loaded)
                 TextField(
+                  key: const ValueKey('settings-username-field'),
                   controller: _name,
                   enabled: !_busy,
                   maxLength: 32,
@@ -150,7 +181,17 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                     hintText: strings.settingsUsernameHint,
                     helperText: strings.settingsUsernameHelper,
                     helperMaxLines: 3,
+                    errorText: _error,
+                    errorMaxLines: 3,
                   ),
+                  onChanged: (_) {
+                    if (_error != null || _saved != null) {
+                      setState(() {
+                        _error = null;
+                        _saved = null;
+                      });
+                    }
+                  },
                   onSubmitted: _busy ? null : (_) => _save(),
                 )
               else
@@ -158,10 +199,13 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                   strings.settingsUsername,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
-              if (_busy) const LinearProgressIndicator(),
-              if (_error != null && _name.text.trim().isEmpty)
+              if (_busy) ...[
+                const SizedBox(height: AppTokens.space6),
+                const LinearProgressIndicator(),
+              ],
+              if (!_loaded && _error != null)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.only(top: AppTokens.space8),
                   child: Text(
                     _error!,
                     style: TextStyle(
@@ -170,14 +214,19 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                   ),
                 ),
               if (_saved != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _saved!,
-                    style: Theme.of(context).textTheme.bodySmall,
+                Padding(
+                  padding: const EdgeInsets.only(top: AppTokens.space6),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _saved!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 ),
+              const SizedBox(height: AppTokens.space8),
               TextButton(
+                key: const ValueKey('settings-username-action'),
                 onPressed: _busy
                     ? null
                     : _loaded
