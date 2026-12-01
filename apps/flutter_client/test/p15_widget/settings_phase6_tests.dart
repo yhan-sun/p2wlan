@@ -707,11 +707,9 @@ void _registerSettingsPhase6Tests() {
       expect(find.byKey(const Key('settings-save-button')), findsNothing);
       expect(stores.settingsStore.settings.mtu, 1400);
       final persisted = (await tester.runAsync(
-        () async =>
-            jsonDecode(
-                  await File(stores.settingsStore.configPath!).readAsString(),
-                )
-                as Map<String, dynamic>,
+        () async => jsonDecode(
+          await File(stores.settingsStore.configPath!).readAsString(),
+        ) as Map<String, dynamic>,
       ))!;
       expect(persisted['mtu'], 1400);
       expect(persisted['authToken'], isEmpty);
@@ -840,9 +838,8 @@ Future<_Stores> _pumpSettingsShell(
     final unscaledShell = shell;
     shell = Builder(
       builder: (context) => MediaQuery(
-        data: MediaQuery.of(
-          context,
-        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
         child: unscaledShell,
       ),
     );
