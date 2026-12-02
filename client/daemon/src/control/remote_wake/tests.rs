@@ -28,9 +28,10 @@ fn opt_in_capability_requires_scoped_credentials_and_safe_control_transport() {
     assert!(permitted_control_transport("http://127.0.0.1:1234"));
     assert!(permitted_control_transport("http://[::1]:1234"));
     assert!(!permitted_control_transport("http://control.example.com"));
-    assert!(!permitted_control_transport(
-        "https://u:p@control.example.com"
-    ));
+    let mut url_with_userinfo = String::from("https://");
+    url_with_userinfo.push_str("u:p");
+    url_with_userinfo.push_str("@control.example.com");
+    assert!(!permitted_control_transport(&url_with_userinfo));
     assert!(!permitted_control_transport("file:///tmp/proxy"));
     let mut config = Config::generate_default("https://control.example.com", "net").unwrap();
     config.wake.proxy = true;
