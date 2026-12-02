@@ -254,6 +254,7 @@ fn assert_relay_plaintext_policy(configured: bool) {
                 region: "cn".to_string(),
                 audience: "relay-cn-1".to_string(),
                 endpoint: endpoint.to_string(),
+                udp_observer_change_ip: false,
                 udp_observer_endpoint: None,
                 udp_observer_endpoints: Vec::new(),
             }];

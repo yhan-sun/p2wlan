@@ -919,10 +919,17 @@ impl UdpTransport {
                                     ) else {
                                         continue;
                                     };
-                                    let ack_fence = self
-                                        .peers
-                                        .try_snapshot_probe_send_fence(&identity.source_node_id, false);
-                                    self.send_probe_datagram(&socket, &ack, source, ack_fence.as_ref()).await
+                                    let ack_fence = self.peers.try_snapshot_probe_send_fence(
+                                        &identity.source_node_id,
+                                        false,
+                                    );
+                                    self.send_probe_datagram(
+                                        &socket,
+                                        &ack,
+                                        source,
+                                        ack_fence.as_ref(),
+                                    )
+                                    .await
                                 };
                                 match sent {
                                     Ok(_) => {

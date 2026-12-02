@@ -42,6 +42,7 @@ impl Config {
                 network: self.network.clone(),
                 control: self.control.clone(),
                 relay: self.relay.clone(),
+                transport: self.transport.clone(),
                 diagnostics: self.diagnostics.clone(),
                 port_mappings: self.port_mappings.clone(),
                 dns: self.dns.clone(),
