@@ -14,7 +14,7 @@ class _ProtocolMtuPanel extends StatelessWidget {
       return AppPanel(
         title: strings.protocolAndMtu,
         child: Text(
-          strings.isZh ? '当前快照未上报协议边界或 MTU 策略。' : 'The current snapshot has no protocol boundary or MTU policy data.',
+          strings.diagnosticsNoProtocolOrMtu,
           style: TextStyle(fontSize: 13, color: themeTextSecondary(context)),
         ),
       );
@@ -27,25 +27,25 @@ class _ProtocolMtuPanel extends StatelessWidget {
         children: [
           if (protocol.isNotEmpty) ...[
             MetricTile(
-              label: strings.isZh ? '数据面' : 'Data plane',
+              label: strings.diagnosticsDataPlane,
               value: _value(protocol['data_plane']),
             ),
             MetricTile(
-              label: strings.isZh ? '握手' : 'Handshake',
+              label: strings.diagnosticsHandshake,
               value: _value(protocol['handshake']),
             ),
             MetricTile(
-              label: strings.isZh ? 'AEAD' : 'AEAD',
+              label: strings.diagnosticsAead,
               value: _value(protocol['aead']),
             ),
             MetricTile(
-              label: strings.isZh ? '安全审计' : 'Security audit',
+              label: strings.diagnosticsSecurityAudit,
               value: _value(protocol['security_audit']),
             ),
           ],
           if (mtu.isNotEmpty) ...[
             MetricTile(
-              label: strings.isZh ? '运行 MTU' : 'Runtime MTU',
+              label: strings.diagnosticsRuntimeMtu,
               value: _value(mtu['configured_mtu']),
             ),
             MetricTile(
@@ -53,11 +53,11 @@ class _ProtocolMtuPanel extends StatelessWidget {
               value: _value(mtu['profile']),
             ),
             MetricTile(
-              label: strings.isZh ? '中继安全 MTU' : 'Relay-safe',
+              label: strings.diagnosticsRelaySafeMtu,
               value: _value(mtu['relay_safe_mtu']),
             ),
             MetricTile(
-              label: strings.isZh ? '自动 PMTU' : 'Auto PMTU',
+              label: strings.diagnosticsAutoPmtu,
               value: _value(mtu['automatic_pmtu']),
             ),
           ],
@@ -81,9 +81,7 @@ class _TaskPanel extends StatelessWidget {
       title: strings.criticalTasks,
       child: tasks.isEmpty
           ? Text(
-              strings.isZh
-                  ? '当前快照没有关键任务明细。'
-                  : 'No critical task details in the current snapshot.',
+              strings.diagnosticsNoCriticalTasks,
               style: TextStyle(
                 fontSize: 13,
                 color: themeTextSecondary(context),

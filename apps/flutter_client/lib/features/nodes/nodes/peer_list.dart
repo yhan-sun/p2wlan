@@ -33,8 +33,7 @@ class _PeerList extends StatelessWidget {
                   ? null
                   : peers[index].identity,
               scopeLabel: showScope
-                  ? (peers[index].roomName ??
-                        (strings.isZh ? '当前网络' : 'Current network'))
+                  ? (peers[index].roomName ?? strings.homeCurrentNetwork)
                   : null,
               current: peers[index].current,
               speedBytesPerSecond: peers[index].transferBytesPerSecond,
@@ -99,7 +98,7 @@ class _PeerListRow extends StatelessWidget {
               ),
               if (onWake != null)
                 IconButton(
-                  tooltip: WakeStrings(strings.isZh).title,
+                  tooltip: WakeStrings.forLanguage(strings.appLanguage).title,
                   icon: const Icon(Icons.power_settings_new_rounded, size: 18),
                   onPressed: onWake,
                 ),

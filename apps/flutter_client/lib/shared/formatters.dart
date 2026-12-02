@@ -1,3 +1,5 @@
+import '../app/app_strings.dart';
+
 String dash(String? value) {
   if (value == null || value.trim().isEmpty) return '—';
   return value;
@@ -85,17 +87,12 @@ String formatOptionalBytes(int? value) =>
     value == null || value < 0 ? '—' : formatBytes(value);
 
 /// Human duration for connection/service age; transport RTTs keep formatDuration.
-String formatElapsedTime(int? milliseconds, {bool isZh = false}) {
-  if (milliseconds == null || milliseconds < 0) return '—';
-  final seconds = milliseconds ~/ 1000;
-  final days = seconds ~/ 86400;
-  final hours = seconds % 86400 ~/ 3600;
-  final minutes = seconds % 3600 ~/ 60;
-  final rest = seconds % 60;
-  if (days > 0) return isZh ? '$days 天 $hours 小时' : '${days}d ${hours}h';
-  if (hours > 0) {
-    return isZh ? '$hours 小时 $minutes 分钟' : '${hours}h ${minutes}m';
-  }
-  if (minutes > 0) return isZh ? '$minutes 分钟 $rest 秒' : '${minutes}m ${rest}s';
-  return isZh ? '$rest 秒' : '${rest}s';
+String formatElapsedTime(
+  int? milliseconds, {
+  bool isZh = false,
+  AppStrings? strings,
+}) {
+  final effectiveStrings =
+      strings ?? AppStrings.fromCode(isZh ? 'zh-Hans' : 'en');
+  return effectiveStrings.elapsedDuration(milliseconds);
 }

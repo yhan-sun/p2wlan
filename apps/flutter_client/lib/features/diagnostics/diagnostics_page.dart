@@ -169,9 +169,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  strings.isZh
-                      ? '检查范围：本机默认连接'
-                      : 'Checking: default local connection',
+                  strings.diagnosticsScopeDefaultLocal,
                   style: TextStyle(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,

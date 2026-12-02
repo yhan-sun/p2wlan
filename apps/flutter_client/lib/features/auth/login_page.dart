@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -6,12 +7,16 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../app/app_constants.dart';
 import '../../app/app_strings.dart';
+import '../../app/app_theme.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/api/control_api.dart';
 import '../../core/capabilities/platform_capabilities.dart';
+import '../../core/models/diagnostics_models.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
+import '../../shared/widgets/app_motion.dart';
+import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/windows_window_controls.dart';
 import 'login_errors.dart';
 
@@ -25,6 +30,10 @@ class LoginPage extends StatefulWidget {
     this.controlApi,
     this.onCancel,
     this.isReauthentication = false,
+    this.languageCode,
+    this.onLanguageChanged,
+    this.themeMode,
+    this.onThemeModeChanged,
   });
 
   final SettingsStore settingsStore;
@@ -32,6 +41,10 @@ class LoginPage extends StatefulWidget {
   final VoidCallback onAuthenticated;
   final VoidCallback? onCancel;
   final bool isReauthentication;
+  final String? languageCode;
+  final Future<void> Function(String languageCode)? onLanguageChanged;
+  final AppThemeMode? themeMode;
+  final Future<void> Function(AppThemeMode themeMode)? onThemeModeChanged;
 
   /// Platform capability override, primarily for tests. Defaults to the
   /// current platform when omitted.
@@ -60,10 +73,12 @@ class _LoginPageState extends State<LoginPage> {
   final _identifierFocus = FocusNode();
   final _passwordFocus = FocusNode();
   final _submissionErrorKey = GlobalKey();
-  String? _serverError;
-  String? _identifierError;
-  String? _passwordError;
-  _LoginError? _submissionError;
+  _ServerFieldError? _serverError;
+  var _identifierError = false;
+  var _passwordError = false;
+  _SubmissionFailure? _submissionError;
+  String? _localLanguageCode;
+  AppThemeMode? _localThemeMode;
 
   @override
   void initState() {
@@ -97,308 +112,458 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
+  Future<void> _selectLanguage(String code) async {
+    setState(() => _localLanguageCode = code);
+    if (widget.onLanguageChanged != null) {
+      await widget.onLanguageChanged!(code);
+      return;
+    }
+    try {
+      await widget.settingsStore.updateLanguageCode(code);
+    } catch (_) {
+      // Keep active UI switch even if pre-auth disk persistence is unavailable.
+    }
+  }
+
+  Future<void> _toggleTheme(bool isDark) async {
+    final nextMode = isDark ? AppThemeMode.light : AppThemeMode.dark;
+    if (widget.onThemeModeChanged != null) {
+      await widget.onThemeModeChanged!(nextMode);
+      return;
+    }
+    setState(() => _localThemeMode = nextMode);
+    try {
+      await widget.settingsStore.updateThemeMode(nextMode.code);
+    } catch (_) {
+      // Keep active UI switch even if pre-auth disk persistence is unavailable.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final desktopCopy = _capabilities.canActAsLocalVpnNode;
-    final isZh = strings.isZh;
-    return PopScope(
-      canPop: !_submitting,
-      child: Scaffold(
-        body: Stack(
-          children: [
-            if (_usesWindowsWindowControls)
-              const Positioned(
-                top: 0,
-                left: 0,
-                right: WindowsWindowControls.width,
-                height: 52,
-                child: DragToMoveArea(child: SizedBox.expand()),
-              ),
-            Center(
-              child: SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: MediaQuery.sizeOf(context).width < 600 ? 20 : 28,
-                  vertical: 28,
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 42,
-                            height: 42,
-                            padding: const EdgeInsets.all(5),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: theme.colorScheme.outline,
-                              ),
-                            ),
-                            child: Image.asset(
-                              'assets/tray_icon.png',
-                              fit: BoxFit.contain,
-                            ),
+    final scopedStrings = AppStringsScope.of(context);
+    final effectiveLanguageCode =
+        widget.languageCode ??
+        _localLanguageCode ??
+        scopedStrings.appLanguage.code;
+    final strings = AppStrings.fromCode(effectiveLanguageCode);
+
+    Widget buildBody(BuildContext themedContext) {
+      final theme = Theme.of(themedContext);
+      final colors = P2WlanColors.of(themedContext);
+      final isDark = theme.brightness == Brightness.dark;
+      final desktop = AppTokens.isDesktopPlatform(theme.platform);
+      final desktopCopy = _capabilities.canActAsLocalVpnNode;
+      final size = MediaQuery.sizeOf(themedContext);
+      final compactWidth = size.width < 600;
+      final narrowWidth = size.width < 400;
+      final motionDuration = AppMotion.durationOf(themedContext);
+      final serverErrorText = switch (_serverError) {
+        _ServerFieldError.required => strings.loginServerRequiredTitle,
+        _ServerFieldError.invalid => strings.loginErrorInvalidServerTitle,
+        null => null,
+      };
+      final identifierErrorText = _identifierError
+          ? strings.loginErrorEmailRequired
+          : null;
+      final passwordErrorText = _passwordError
+          ? strings.loginErrorPasswordTooShort
+          : null;
+      final activeBanner = _submissionError?.resolve(strings);
+
+      return PopScope(
+        canPop: !_submitting,
+        child: Scaffold(
+          body: Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(
+                        center: const Alignment(0, -0.82),
+                        radius: 1.15,
+                        colors: [
+                          theme.colorScheme.primary.withValues(
+                            alpha: isDark ? 0.08 : 0.055,
                           ),
-                          const SizedBox(width: AppTokens.space14),
-                          Expanded(
-                            child: Text(
-                              p2wlanAppName,
-                              style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                            ),
-                          ),
+                          theme.colorScheme.primary.withValues(alpha: 0),
                         ],
                       ),
-                      const SizedBox(height: 22),
-                      if (widget.isReauthentication) ...[
-                        Text(
-                          isZh ? '重新登录' : 'Sign in again',
-                          style: theme.textTheme.headlineSmall,
-                        ),
-                        const SizedBox(height: AppTokens.space8),
-                      ],
-                      Text(
-                        widget.isReauthentication
-                            ? (isZh
-                                  ? '确认账号和服务器，恢复连接。'
-                                  : 'Confirm your account and server to reconnect.')
-                            : desktopCopy
-                            ? strings.loginSubtitleDesktop
-                            : strings.loginSubtitleMobile,
-                        style: TextStyle(
-                          fontSize: 15,
-                          height: 1.35,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: AppTokens.space20),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.surface,
-                          border: Border.all(
-                            color: isDark
-                                ? theme.colorScheme.outline
-                                : theme.colorScheme.outlineVariant,
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Padding(
-                          padding: EdgeInsets.all(
-                            MediaQuery.sizeOf(context).width < 600 ? 20 : 24,
-                          ),
-                          child: AutofillGroup(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TextField(
-                                  key: const ValueKey('login-server'),
-                                  controller: _controlServerController,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    height: 1.4,
-                                    color: theme.colorScheme.onSurface,
-                                  ),
-                                  focusNode: _serverFocus,
-                                  onChanged: (_) => _clearErrors(server: true),
-                                  onSubmitted: (_) =>
-                                      _identifierFocus.requestFocus(),
-                                  decoration: InputDecoration(
-                                    labelText: strings.loginServerAddress,
-                                    helperText: _serverError == null
-                                        ? strings.loginServerRequiredHelper
-                                        : null,
-                                    helperMaxLines: 3,
-                                    errorText: _serverError,
-                                    errorMaxLines: 3,
-                                    prefixIcon: const Icon(
-                                      Icons.dns_outlined,
-                                      size: 20,
-                                    ),
-                                  ),
-                                  keyboardType: TextInputType.url,
-                                  textInputAction: TextInputAction.next,
-                                  enabled: !_submitting,
-                                ),
-                                if (_serverError != null) ...[
-                                  const SizedBox(height: AppTokens.space6),
-                                  Text(
-                                    _serverError ==
-                                            strings.loginErrorInvalidServerTitle
-                                        ? strings.loginErrorInvalidServerBody
-                                        : strings.loginServerRequiredHelper,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.error,
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: AppTokens.space12),
-                                TextField(
-                                  key: const ValueKey('login-identifier'),
-                                  controller: _emailController,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    height: 1.4,
-                                    color: theme.colorScheme.onSurface,
-                                  ),
-                                  focusNode: _identifierFocus,
-                                  enabled: !_submitting,
-                                  onChanged: (_) =>
-                                      _clearErrors(identifier: true),
-                                  decoration: InputDecoration(
-                                    labelText: _register
-                                        ? strings.email
-                                        : strings.loginIdentifier,
-                                    prefixIcon: const Icon(
-                                      Icons.mail_outline,
-                                      size: 20,
-                                    ),
-                                    errorText: _identifierError,
-                                    errorMaxLines: 3,
-                                  ),
-                                  keyboardType: _register
-                                      ? TextInputType.emailAddress
-                                      : TextInputType.text,
-                                  autofillHints: const [AutofillHints.email],
-                                  textInputAction: TextInputAction.next,
-                                  onSubmitted: (_) =>
-                                      _passwordFocus.requestFocus(),
-                                ),
-                                const SizedBox(height: AppTokens.space12),
-                                TextField(
-                                  key: const ValueKey('login-password'),
-                                  controller: _passwordController,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    height: 1.4,
-                                    color: theme.colorScheme.onSurface,
-                                  ),
-                                  focusNode: _passwordFocus,
-                                  enabled: !_submitting,
-                                  onChanged: (_) =>
-                                      _clearErrors(password: true),
-                                  decoration: InputDecoration(
-                                    labelText: strings.password,
-                                    errorText: _passwordError,
-                                    errorMaxLines: 3,
-                                    prefixIcon: const Icon(
-                                      Icons.key_outlined,
-                                      size: 20,
-                                    ),
-                                    suffixIcon: IconButton(
-                                      tooltip: _showPassword
-                                          ? strings.hidePassword
-                                          : strings.showPassword,
-                                      onPressed: _submitting
-                                          ? null
-                                          : () => setState(
-                                              () => _showPassword =
-                                                  !_showPassword,
-                                            ),
-                                      icon: Icon(
-                                        _showPassword
-                                            ? Icons.visibility_off_outlined
-                                            : Icons.visibility_outlined,
-                                      ),
-                                    ),
-                                  ),
-                                  obscureText: !_showPassword,
-                                  autofillHints: [
-                                    _register
-                                        ? AutofillHints.newPassword
-                                        : AutofillHints.password,
-                                  ],
-                                  textInputAction: TextInputAction.done,
-                                  onSubmitted: (_) =>
-                                      _submitting ? null : _submit(),
-                                ),
-                                const SizedBox(height: AppTokens.space16),
-                                ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    minHeight: 48,
-                                  ),
-                                  child: FilledButton.icon(
-                                    onPressed: _submitting ? null : _submit,
-                                    icon: _submitting
-                                        ? const SizedBox.square(
-                                            dimension: 16,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(Icons.login_rounded),
-                                    label: Text(
-                                      _submitting
-                                          ? (_register
-                                                ? strings.creatingAccount
-                                                : strings.signingIn)
-                                          : (_register
-                                                ? strings.createAccount
-                                                : strings.signIn),
-                                    ),
-                                  ),
-                                ),
-                                if (!widget.isReauthentication)
-                                  TextButton(
-                                    onPressed: _submitting
-                                        ? null
-                                        : () => setState(() {
-                                            _register = !_register;
-                                            _serverError = null;
-                                            _identifierError = null;
-                                            _passwordError = null;
-                                            _submissionError = null;
-                                          }),
-                                    child: Text(
-                                      _register
-                                          ? strings.alreadyHaveAccount
-                                          : strings.noAccountYet,
-                                    ),
-                                  ),
-                                if (widget.onCancel != null)
-                                  TextButton(
-                                    key: const ValueKey('login-cancel'),
-                                    onPressed: _submitting
-                                        ? null
-                                        : widget.onCancel,
-                                    child: Text(strings.cancel),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: AppTokens.space12),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 88),
-                        child: _submissionError == null
-                            ? const SizedBox.shrink()
-                            : Semantics(
-                                key: _submissionErrorKey,
-                                liveRegion: true,
-                                child: _LoginErrorBanner(
-                                  error: _submissionError!,
-                                ),
-                              ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+              if (_usesWindowsWindowControls)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: WindowsWindowControls.width,
+                  height: 52,
+                  child: DragToMoveArea(child: SizedBox.expand()),
+                ),
+              Center(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    compactWidth ? AppTokens.space20 : AppTokens.space28,
+                    _usesWindowsWindowControls
+                        ? 56
+                        : (narrowWidth ? AppTokens.space20 : AppTokens.space28),
+                    compactWidth ? AppTokens.space20 : AppTokens.space28,
+                    narrowWidth ? AppTokens.space20 : AppTokens.space28,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _LoginHeaderBar(
+                          desktop: desktop,
+                          isDark: isDark,
+                          submitting: _submitting,
+                          strings: strings,
+                          onSelectLanguage: _selectLanguage,
+                          onToggleTheme: () => unawaited(_toggleTheme(isDark)),
+                        ),
+                        SizedBox(
+                          height: narrowWidth
+                              ? AppTokens.space16
+                              : AppTokens.space20,
+                        ),
+                        if (widget.isReauthentication) ...[
+                          Text(
+                            strings.signInAgain,
+                            style: theme.textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: AppTokens.space8),
+                        ],
+                        AnimatedSwitcher(
+                          duration: motionDuration,
+                          switchInCurve: AppMotion.curve,
+                          switchOutCurve: AppMotion.curve,
+                          layoutBuilder: (currentChild, previousChildren) =>
+                              Stack(
+                                alignment: AlignmentDirectional.centerStart,
+                                children: [...previousChildren, ?currentChild],
+                              ),
+                          child: Text(
+                            widget.isReauthentication
+                                ? strings.reauthSubtitle
+                                : desktopCopy
+                                ? strings.loginSubtitleDesktop
+                                : strings.loginSubtitleMobile,
+                            key: ValueKey(
+                              'subtitle-${widget.isReauthentication}-${strings.appLanguage.code}',
+                            ),
+                            style: TextStyle(
+                              fontSize: 15,
+                              height: 1.35,
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          height: narrowWidth
+                              ? AppTokens.space16
+                              : AppTokens.space20,
+                        ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: theme.colorScheme.surface,
+                            border: Border.all(
+                              color: isDark ? colors.border : colors.border,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusLg,
+                            ),
+                            boxShadow: isDark
+                                ? null
+                                : [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(
+                                        alpha: 0.045,
+                                      ),
+                                      blurRadius: 18,
+                                      offset: const Offset(0, 6),
+                                    ),
+                                  ],
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(
+                              compactWidth
+                                  ? AppTokens.space20
+                                  : AppTokens.space24,
+                            ),
+                            child: AnimatedSize(
+                              duration: motionDuration,
+                              curve: AppMotion.curve,
+                              alignment: Alignment.topCenter,
+                              child: AutofillGroup(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    TextField(
+                                      key: const ValueKey('login-server'),
+                                      controller: _controlServerController,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        height: 1.4,
+                                        color: theme.colorScheme.onSurface,
+                                      ),
+                                      focusNode: _serverFocus,
+                                      onChanged: (_) =>
+                                          _clearErrors(server: true),
+                                      onSubmitted: (_) =>
+                                          _identifierFocus.requestFocus(),
+                                      decoration: InputDecoration(
+                                        labelText: strings.loginServerAddress,
+                                        helperText: serverErrorText == null
+                                            ? strings.loginServerRequiredHelper
+                                            : null,
+                                        helperMaxLines: 3,
+                                        errorText: serverErrorText,
+                                        errorMaxLines: 3,
+                                        prefixIcon: const Icon(
+                                          Icons.dns_outlined,
+                                          size: 20,
+                                        ),
+                                      ),
+                                      keyboardType: TextInputType.url,
+                                      textInputAction: TextInputAction.next,
+                                      enabled: !_submitting,
+                                    ),
+                                    if (_serverError != null) ...[
+                                      const SizedBox(height: AppTokens.space6),
+                                      Text(
+                                        _serverError ==
+                                                _ServerFieldError.invalid
+                                            ? strings
+                                                  .loginErrorInvalidServerBody
+                                            : strings.loginServerRequiredHelper,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                              color: theme.colorScheme.error,
+                                            ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: AppTokens.space12),
+                                    TextField(
+                                      key: const ValueKey('login-identifier'),
+                                      controller: _emailController,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        height: 1.4,
+                                        color: theme.colorScheme.onSurface,
+                                      ),
+                                      focusNode: _identifierFocus,
+                                      enabled: !_submitting,
+                                      onChanged: (_) =>
+                                          _clearErrors(identifier: true),
+                                      decoration: InputDecoration(
+                                        labelText: _register
+                                            ? strings.email
+                                            : strings.loginIdentifier,
+                                        prefixIcon: const Icon(
+                                          Icons.mail_outline,
+                                          size: 20,
+                                        ),
+                                        errorText: identifierErrorText,
+                                        errorMaxLines: 3,
+                                      ),
+                                      keyboardType: _register
+                                          ? TextInputType.emailAddress
+                                          : TextInputType.text,
+                                      autofillHints: const [
+                                        AutofillHints.email,
+                                      ],
+                                      textInputAction: TextInputAction.next,
+                                      onSubmitted: (_) =>
+                                          _passwordFocus.requestFocus(),
+                                    ),
+                                    const SizedBox(height: AppTokens.space12),
+                                    TextField(
+                                      key: const ValueKey('login-password'),
+                                      controller: _passwordController,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        height: 1.4,
+                                        color: theme.colorScheme.onSurface,
+                                      ),
+                                      focusNode: _passwordFocus,
+                                      enabled: !_submitting,
+                                      onChanged: (_) =>
+                                          _clearErrors(password: true),
+                                      decoration: InputDecoration(
+                                        labelText: strings.password,
+                                        errorText: passwordErrorText,
+                                        errorMaxLines: 3,
+                                        prefixIcon: const Icon(
+                                          Icons.key_outlined,
+                                          size: 20,
+                                        ),
+                                        suffixIcon: IconButton(
+                                          tooltip: _showPassword
+                                              ? strings.hidePassword
+                                              : strings.showPassword,
+                                          onPressed: _submitting
+                                              ? null
+                                              : () => setState(
+                                                  () => _showPassword =
+                                                      !_showPassword,
+                                                ),
+                                          icon: Icon(
+                                            _showPassword
+                                                ? Icons.visibility_off_outlined
+                                                : Icons.visibility_outlined,
+                                          ),
+                                        ),
+                                      ),
+                                      obscureText: !_showPassword,
+                                      autofillHints: [
+                                        _register
+                                            ? AutofillHints.newPassword
+                                            : AutofillHints.password,
+                                      ],
+                                      textInputAction: TextInputAction.done,
+                                      onSubmitted: (_) =>
+                                          _submitting ? null : _submit(),
+                                    ),
+                                    const SizedBox(height: AppTokens.space16),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minHeight: 48,
+                                      ),
+                                      child: FilledButton.icon(
+                                        onPressed: _submitting ? null : _submit,
+                                        icon: _submitting
+                                            ? const SizedBox.square(
+                                                dimension: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : Icon(
+                                                _register
+                                                    ? Icons.person_add_outlined
+                                                    : Icons.login_rounded,
+                                              ),
+                                        label: AnimatedSwitcher(
+                                          duration: motionDuration,
+                                          switchInCurve: AppMotion.curve,
+                                          switchOutCurve: AppMotion.curve,
+                                          child: Text(
+                                            _submitting
+                                                ? (_register
+                                                      ? strings.creatingAccount
+                                                      : strings.signingIn)
+                                                : (_register
+                                                      ? strings.createAccount
+                                                      : strings.signIn),
+                                            key: ValueKey(
+                                              'submit-$_submitting-$_register-${strings.appLanguage.code}',
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (!widget.isReauthentication)
+                                      TextButton(
+                                        onPressed: _submitting
+                                            ? null
+                                            : () => setState(() {
+                                                _register = !_register;
+                                                _serverError = null;
+                                                _identifierError = false;
+                                                _passwordError = false;
+                                                _submissionError = null;
+                                              }),
+                                        child: AnimatedSwitcher(
+                                          duration: motionDuration,
+                                          switchInCurve: AppMotion.curve,
+                                          switchOutCurve: AppMotion.curve,
+                                          child: Text(
+                                            _register
+                                                ? strings.alreadyHaveAccount
+                                                : strings.noAccountYet,
+                                            key: ValueKey(
+                                              'mode-toggle-$_register-${strings.appLanguage.code}',
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (widget.onCancel != null)
+                                      TextButton(
+                                        key: const ValueKey('login-cancel'),
+                                        onPressed: _submitting
+                                            ? null
+                                            : widget.onCancel,
+                                        child: Text(strings.cancel),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: AppTokens.space12),
+                        ConstrainedBox(
+                          key: _submissionErrorKey,
+                          constraints: const BoxConstraints(minHeight: 88),
+                          child: AnimatedSwitcher(
+                            duration: motionDuration,
+                            switchInCurve: AppMotion.curve,
+                            switchOutCurve: AppMotion.curve,
+                            layoutBuilder: (currentChild, previousChildren) =>
+                                Stack(
+                                  alignment: Alignment.topCenter,
+                                  children: [
+                                    ...previousChildren,
+                                    ?currentChild,
+                                  ],
+                                ),
+                            transitionBuilder: (child, anim) =>
+                                FadeTransition(opacity: anim, child: child),
+                            child: activeBanner == null
+                                ? const SizedBox.shrink()
+                                : Semantics(
+                                    liveRegion: true,
+                                    child: _LoginErrorBanner(
+                                      error: activeBanner,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    }
+
+    Widget content = Builder(builder: buildBody);
+    if (_localThemeMode != null && widget.onThemeModeChanged == null) {
+      final targetTheme = switch (_localThemeMode!) {
+        AppThemeMode.light => AppTheme.lightTheme,
+        AppThemeMode.dark => AppTheme.darkTheme,
+        AppThemeMode.system =>
+          MediaQuery.platformBrightnessOf(context) == Brightness.dark
+              ? AppTheme.darkTheme
+              : AppTheme.lightTheme,
+      };
+      content = AnimatedTheme(
+        data: targetTheme,
+        duration: AppMotion.navigationDurationOf(context),
+        curve: AppMotion.curve,
+        child: content,
+      );
+    }
+    return AppStringsScope(strings: strings, child: content);
   }
 
   void _clearErrors({
@@ -408,40 +573,37 @@ class _LoginPageState extends State<LoginPage> {
   }) {
     setState(() {
       if (server) _serverError = null;
-      if (identifier) _identifierError = null;
-      if (password) _passwordError = null;
+      if (identifier) _identifierError = false;
+      if (password) _passwordError = false;
       _submissionError = null;
     });
   }
 
   Future<void> _submit() async {
     if (_submitting) return;
-    final strings = AppStringsScope.of(context);
     final email = _emailController.text.trim();
     final password = _passwordController.text;
-    String? serverError;
+    _ServerFieldError? serverError;
     if (_controlServerController.text.trim().isEmpty) {
-      serverError = strings.loginServerRequiredTitle;
+      serverError = _ServerFieldError.required;
     } else {
       try {
         normalizeControlServer(_controlServerController.text);
       } on FormatException {
-        serverError = strings.loginErrorInvalidServerTitle;
+        serverError = _ServerFieldError.invalid;
       }
     }
     setState(() {
       _serverError = serverError;
-      _identifierError = email.isEmpty ? strings.loginErrorEmailRequired : null;
-      _passwordError = password.length < 6
-          ? strings.loginErrorPasswordTooShort
-          : null;
+      _identifierError = email.isEmpty;
+      _passwordError = password.length < 6;
       _submissionError = null;
     });
     final invalidFocus = serverError != null
         ? _serverFocus
-        : _identifierError != null
+        : _identifierError
         ? _identifierFocus
-        : _passwordError != null
+        : _passwordError
         ? _passwordFocus
         : null;
     if (invalidFocus != null) {
@@ -502,11 +664,12 @@ class _LoginPageState extends State<LoginPage> {
       if (mounted) {
         _presentError(
           error is AccountSessionChangeException
-              ? _LoginError(
-                  title: strings.loginFailedTitle,
-                  body: strings.isZh ? error.message : 'Network operations are still finishing. Try signing in again shortly.',
+              ? const _SubmissionFailure.banner(_LoginBannerKind.networkBusy)
+              : error is SettingsCredentialRestoreException
+              ? const _SubmissionFailure.banner(
+                  _LoginBannerKind.credentialRestoreFailed,
                 )
-              : _errorTextFor(strings, error),
+              : _SubmissionFailure.error(error),
         );
       }
     } finally {
@@ -516,12 +679,12 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
-  void _presentError(_LoginError error) {
+  void _presentError(_SubmissionFailure failure) {
     if (!mounted) return;
-    setState(() => _submissionError = error);
+    setState(() => _submissionError = failure);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _submissionErrorKey.currentContext;
-      if (!mounted || _submissionError != error || target == null) return;
+      if (!mounted || _submissionError != failure || target == null) return;
       Scrollable.ensureVisible(
         target,
         alignment: 1,
@@ -534,19 +697,179 @@ class _LoginPageState extends State<LoginPage> {
   }
 }
 
-_LoginError _errorTextFor(AppStrings strings, Object error) {
-  if (error is SettingsCredentialRestoreException) {
-    return _LoginError(
-      title: strings.loginFailedTitle,
-      body: strings.isZh ? '配置保存失败，登录凭据未能恢复，请重新登录后再连接。' : 'Settings could not be saved and your sign-in credential could not be restored. Sign in again before reconnecting.',
+class _LoginHeaderBar extends StatelessWidget {
+  const _LoginHeaderBar({
+    required this.desktop,
+    required this.isDark,
+    required this.submitting,
+    required this.strings,
+    required this.onSelectLanguage,
+    required this.onToggleTheme,
+  });
+
+  final bool desktop;
+  final bool isDark;
+  final bool submitting;
+  final AppStrings strings;
+  final ValueChanged<String> onSelectLanguage;
+  final VoidCallback onToggleTheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
+    final controlHeight = desktop
+        ? AppTokens.desktopControlHeight
+        : AppTokens.minTouchTarget;
+    final controlRadius = desktop ? AppTokens.radiusSm : AppTokens.radiusMd;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(13) / 13;
+        final selectWidth = (132 * textScale).clamp(
+          120.0,
+          (constraints.maxWidth - controlHeight - AppTokens.space8).clamp(
+            120.0,
+            188.0,
+          ),
+        );
+        final brand = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+                border: Border.all(color: theme.colorScheme.outline),
+              ),
+              child: Image.asset('assets/tray_icon.png', fit: BoxFit.contain),
+            ),
+            const SizedBox(width: AppTokens.space12),
+            Flexible(
+              child: Text(
+                p2wlanAppName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ),
+          ],
+        );
+        final controls = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppSelect<String>(
+              key: const ValueKey('login-language-select'),
+              width: selectWidth,
+              leadingIcon: Icons.language_rounded,
+              tooltip: strings.languageSelectorTooltip,
+              menuTitle: strings.language,
+              value: strings.appLanguage.code,
+              options: [
+                for (final language in AppLanguage.values)
+                  AppSelectOption(
+                    value: language.code,
+                    label: strings.languageLabel(language.code),
+                  ),
+              ],
+              onChanged: submitting ? null : onSelectLanguage,
+            ),
+            const SizedBox(width: AppTokens.space8),
+            Tooltip(
+              message: strings.themeSwitchTooltip,
+              child: SizedBox(
+                width: controlHeight,
+                height: controlHeight,
+                child: OutlinedButton(
+                  key: const ValueKey('login-theme-toggle'),
+                  onPressed: submitting ? null : onToggleTheme,
+                  style: OutlinedButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    backgroundColor: colors.surfaceElevated,
+                    foregroundColor: colors.textSecondary,
+                    side: BorderSide(color: colors.border),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(controlRadius),
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: AnimatedSwitcher(
+                    duration: AppMotion.feedbackDurationOf(context),
+                    transitionBuilder: (child, anim) => ScaleTransition(
+                      scale: CurvedAnimation(
+                        parent: anim,
+                        curve: AppMotion.curve,
+                      ),
+                      child: FadeTransition(opacity: anim, child: child),
+                    ),
+                    child: Icon(
+                      isDark
+                          ? Icons.light_mode_outlined
+                          : Icons.dark_mode_outlined,
+                      key: ValueKey(isDark),
+                      size: 18,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+        return SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppTokens.space12,
+            runSpacing: AppTokens.space10,
+            children: [brand, controls],
+          ),
+        );
+      },
     );
   }
+}
+
+enum _ServerFieldError { required, invalid }
+
+enum _LoginBannerKind { networkBusy, credentialRestoreFailed }
+
+class _SubmissionFailure {
+  const _SubmissionFailure.banner(this.kind) : error = null;
+  const _SubmissionFailure.error(this.error) : kind = null;
+
+  final _LoginBannerKind? kind;
+  final Object? error;
+
+  _LoginError resolve(AppStrings strings) {
+    return switch (kind) {
+      _LoginBannerKind.networkBusy => _LoginError(
+        title: strings.loginFailedTitle,
+        body: strings.loginNetworkBusy,
+      ),
+      _LoginBannerKind.credentialRestoreFailed => _LoginError(
+        title: strings.loginFailedTitle,
+        body: strings.credentialSaveRestoreFailed,
+      ),
+      null => _errorTextFor(strings, error!),
+    };
+  }
+}
+
+_LoginError _errorTextFor(AppStrings strings, Object error) {
   switch (loginErrorKindOf(error)) {
     case LoginErrorKind.validation:
       return _LoginError(
         title: strings.loginFailedTitle,
         body: error is LoginValidationException
-            ? error.message
+            ? strings.localizeRuntimeError(error.message)
             : strings.loginErrorEmailRequired,
       );
     case LoginErrorKind.authentication:

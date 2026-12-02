@@ -163,20 +163,16 @@ class _StartupRegistrationPreferenceState
   }
 }
 
-String _startupLabel(AppStrings strings) =>
-    strings.isZh ? '登录时启动 P2WLAN' : 'Launch P2WLAN at login';
+String _startupLabel(AppStrings strings) => strings.settingsLaunchAtLogin;
 
-String _startupHelper(AppStrings strings) => strings.isZh
-    ? '登录桌面后启动；账号和本机配置就绪时自动连接。'
-    : 'Launch at desktop sign-in and connect when your account and device are ready.';
+String _startupHelper(AppStrings strings) =>
+    strings.settingsLaunchAtLoginHelper;
 
-String _startupReadError(AppStrings strings) => strings.isZh
-    ? '无法读取系统登录自启设置。请检查当前用户权限后重试。'
-    : 'Unable to read the desktop login-startup setting. Check the current user permissions and try again.';
+String _startupReadError(AppStrings strings) =>
+    strings.settingsLaunchAtLoginReadError;
 
-String _startupUpdateError(AppStrings strings) => strings.isZh
-    ? '无法更新系统登录自启设置。请检查当前用户权限后重试。'
-    : 'Unable to update the desktop login-startup setting. Check the current user permissions and try again.';
+String _startupUpdateError(AppStrings strings) =>
+    strings.settingsLaunchAtLoginUpdateError;
 
 class _WakeTargetPreference extends StatefulWidget {
   const _WakeTargetPreference({required this.store, required this.strings});
@@ -205,9 +201,7 @@ class _WakeTargetPreferenceState extends State<_WakeTargetPreference> {
       if (!mounted) return;
       showAppNotice(
         context,
-        content: Text(
-          strings.isZh ? '无法保存远程开机设置。' : 'Could not save remote wake settings.',
-        ),
+        content: Text(strings.settingsRemoteWakeSaveError),
       );
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -220,8 +214,8 @@ class _WakeTargetPreferenceState extends State<_WakeTargetPreference> {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) => _PreferenceRow(
-        label: strings.isZh ? '允许本机远程开机' : 'Allow this PC to be woken remotely',
-        subtitle: strings.isZh ? '登记本机的有线网卡，使同一局域网代理可以发送唤醒包。重启 P2WLAN 后生效。' : 'Register this PC’s wired adapter so an agent on its LAN can send a wake packet. Applies after P2WLAN restarts.',
+        label: strings.settingsAllowRemoteWake,
+        subtitle: strings.settingsAllowRemoteWakeHelper,
         inlineControl: true,
         trailing: Switch(
           key: const ValueKey('settings-allow-remote-wake'),

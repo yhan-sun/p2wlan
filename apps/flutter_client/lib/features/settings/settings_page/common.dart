@@ -552,9 +552,7 @@ class _SaveBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  busy
-                      ? (strings.isZh ? '正在保存更改' : 'Saving changes')
-                      : strings.unsavedChanges,
+                  busy ? strings.settingsSavingChanges : strings.unsavedChanges,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -588,7 +586,7 @@ class _SaveBar extends StatelessWidget {
               alignment: Alignment.center,
               children: [
                 Text(strings.saveChanges),
-                Text(strings.isZh ? '保存中…' : 'Saving…'),
+                Text(strings.settingsSavingEllipsis),
               ],
             ),
           );
@@ -721,9 +719,7 @@ class _PendingRestartNotice extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             canRestart
-                ? (strings.isZh
-                      ? '重新连接会短暂中断本机默认连接。'
-                      : 'Reconnecting briefly interrupts the default local connection.')
+                ? strings.settingsReconnectInterruptsBriefly
                 : strings.restartWillApplyLater,
             style: TextStyle(
               color: colors.warningText,

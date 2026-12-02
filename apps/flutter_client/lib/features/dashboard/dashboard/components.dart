@@ -10,7 +10,7 @@ class _ConnectionDetails extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
     final overlayTone = _overlayTone(snapshot);
-    final separator = strings.isZh ? '：' : ': ';
+    final separator = strings.colonSeparator;
     final issues = <String>[
       if (!snapshot.health.controlConnected)
         '${strings.componentControlServer}$separator${_controlStatusLabel(strings, snapshot)}',
@@ -20,7 +20,7 @@ class _ConnectionDetails extends StatelessWidget {
         '${strings.componentPeerConnectivity}$separator${counts.direct + counts.relay} / ${counts.online}',
     ];
     if (issues.isEmpty && snapshot.health.status.toLowerCase() != 'healthy') {
-      issues.add(strings.isZh ? '连接状态需要检查' : 'Connection needs review');
+      issues.add(strings.homeConnectionNeedsReview);
     }
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppTokens.radiusLg),
@@ -39,13 +39,13 @@ class _ConnectionDetails extends StatelessWidget {
       collapsedShape: shape,
       initiallyExpanded: snapshot.health.status.toLowerCase() != 'healthy',
       title: Text(
-        strings.isZh ? '连接详情' : 'Connection details',
+        strings.homeConnectionDetails,
         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
       subtitle: Text(
         issues.isEmpty
             ? '${strings.componentControlServer} · ${_controlStatusLabel(strings, snapshot)}'
-            : issues.join(strings.isZh ? '；' : '; '),
+            : issues.join(strings.semicolonSeparator),
         key: const Key('home-connection-details-summary'),
         style: TextStyle(
           fontSize: 12,

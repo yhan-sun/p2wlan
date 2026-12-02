@@ -39,6 +39,7 @@ class _SidebarItemState extends State<SidebarItem> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
     final foreground = widget.selected
         ? theme.colorScheme.primary
         : colors.textSecondary;
@@ -65,7 +66,11 @@ class _SidebarItemState extends State<SidebarItem> {
             color: fill,
             borderRadius: radius,
             border: Border.all(
-              color: _focused ? theme.colorScheme.primary : Colors.transparent,
+              color: _focused
+                  ? theme.colorScheme.primary
+                  : widget.selected
+                  ? theme.colorScheme.primary.withValues(alpha: 0.14)
+                  : Colors.transparent,
             ),
           ),
           child: Material(
@@ -89,12 +94,27 @@ class _SidebarItemState extends State<SidebarItem> {
                   child: widget.iconOnly
                       ? Center(child: _icon(foreground, AppTokens.iconMd))
                       : Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppTokens.space12,
-                            vertical: AppTokens.space4,
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            AppTokens.space6,
+                            AppTokens.space4,
+                            AppTokens.space12,
+                            AppTokens.space4,
                           ),
                           child: Row(
                             children: [
+                              AnimatedContainer(
+                                duration: AppMotion.feedbackDurationOf(context),
+                                curve: AppMotion.curve,
+                                width: 3,
+                                height: widget.selected ? 18 : 0,
+                                decoration: BoxDecoration(
+                                  color: widget.selected
+                                      ? theme.colorScheme.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                              const SizedBox(width: AppTokens.space6),
                               _icon(
                                 foreground,
                                 widget.desktopIcon == null
@@ -103,16 +123,29 @@ class _SidebarItemState extends State<SidebarItem> {
                               ),
                               const SizedBox(width: AppTokens.space10),
                               Expanded(
-                                child: Text(
-                                  widget.label,
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: foreground,
-                                    fontSize: widget.desktopIcon == null
-                                        ? null
-                                        : 14,
-                                    fontWeight: widget.selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
+                                child: AnimatedDefaultTextStyle(
+                                  duration: AppMotion.feedbackDurationOf(
+                                    context,
+                                  ),
+                                  curve: AppMotion.curve,
+                                  style:
+                                      (theme.textTheme.labelLarge ??
+                                              const TextStyle())
+                                          .copyWith(
+                                            color: foreground,
+                                            fontSize: widget.desktopIcon == null
+                                                ? null
+                                                : 14,
+                                            fontWeight: widget.selected
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                          ),
+                                  child: Text(
+                                    widget.label,
+                                    maxLines: largeText ? null : 1,
+                                    overflow: largeText
+                                        ? TextOverflow.clip
+                                        : TextOverflow.ellipsis,
                                   ),
                                 ),
                               ),

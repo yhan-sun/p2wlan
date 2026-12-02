@@ -158,6 +158,7 @@ abstract final class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: colors.surface,
+        hoverColor: colors.hoverSurface,
         isDense: desktop,
         contentPadding: EdgeInsets.symmetric(
           horizontal: AppTokens.space12,
@@ -237,6 +238,41 @@ abstract final class AppTheme {
           (states) => states.contains(WidgetState.disabled)
               ? SystemMouseCursors.basic
               : SystemMouseCursors.click,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          if (states.contains(WidgetState.disabled)) {
+            return selected
+                ? onPrimary.withValues(alpha: 0.7)
+                : colors.textMuted;
+          }
+          return selected ? onPrimary : colors.textSecondary;
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          final selected = states.contains(WidgetState.selected);
+          if (states.contains(WidgetState.disabled)) {
+            return selected
+                ? primary.withValues(alpha: 0.4)
+                : colors.surfaceMuted.withValues(alpha: 0.6);
+          }
+          return selected ? primary : colors.surfaceMuted;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? Colors.transparent
+              : colors.border,
+        ),
+        trackOutlineWidth: const WidgetStatePropertyAll(AppTokens.borderWidth),
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thickness: const WidgetStatePropertyAll(6),
+        radius: const Radius.circular(6),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.hovered) ||
+                  states.contains(WidgetState.dragged)
+              ? colors.textSecondary.withValues(alpha: 0.55)
+              : colors.textMuted.withValues(alpha: 0.45),
         ),
       ),
       snackBarTheme: SnackBarThemeData(

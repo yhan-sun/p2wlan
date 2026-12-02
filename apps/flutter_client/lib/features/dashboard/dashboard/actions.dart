@@ -31,8 +31,8 @@ class _HomeActions extends StatelessWidget {
         : !hasRoomEntry
         ? strings.startP2wlan
         : configuredRoom
-        ? (strings.isZh ? '连接当前配置房间' : 'Connect configured room')
-        : (strings.isZh ? '启动个人网络' : 'Start personal network');
+        ? strings.homeConnectConfiguredRoom
+        : strings.homeStartPersonalNetwork;
     final Widget configuredStart = hasRoomEntry
         ? OutlinedButton.icon(
             key: const Key('dashboard-start-button'),
@@ -65,7 +65,7 @@ class _HomeActions extends StatelessWidget {
                     key: const Key('home-open-rooms'),
                     onPressed: onOpenRooms,
                     icon: const Icon(Icons.meeting_room_outlined, size: 18),
-                    label: Text(strings.isZh ? '选择并连接房间' : 'Choose a room'),
+                    label: Text(strings.homeChooseRoom),
                   ),
                   configuredStart,
                 ],

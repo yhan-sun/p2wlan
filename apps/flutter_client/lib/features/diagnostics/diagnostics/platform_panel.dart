@@ -34,11 +34,11 @@ class _PlatformPanelState extends State<_PlatformPanel> {
             ? StatusTone.warn
             : StatusTone.good;
         final label = permission == null
-            ? (strings.isZh ? '检查中' : 'Checking')
+            ? strings.diagnosticsPermChecking
             : permission.bad
-            ? (strings.isZh ? '需处理' : 'Action needed')
+            ? strings.diagnosticsPermActionNeeded
             : permission.warn
-            ? (strings.isZh ? '需确认' : 'Review')
+            ? strings.diagnosticsPermReview
             : strings.loaded;
         return AppPanel(
           title: strings.platformPermissions,
@@ -69,15 +69,15 @@ class _PlatformPanelState extends State<_PlatformPanel> {
                       runSpacing: 12,
                       children: [
                         MetricTile(
-                          label: strings.isZh ? '平台' : 'Platform',
+                          label: strings.diagnosticsPlatformLabel,
                           value: permission.platform,
                         ),
                         MetricTile(
-                          label: strings.isZh ? '创建 TUN' : 'Create TUN',
+                          label: strings.diagnosticsCreateTun,
                           value: permission.canCreateTunLabel,
                         ),
                         MetricTile(
-                          label: strings.isZh ? '修改路由' : 'Modify routes',
+                          label: strings.diagnosticsModifyRoutes,
                           value: permission.canModifyRoutesLabel,
                         ),
                       ],

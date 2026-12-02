@@ -92,8 +92,8 @@ class _DesktopHomeState extends State<_DesktopHome> {
             : null;
         return PageScaffold(
           scrollController: widget.scrollController,
-          title: strings.isZh ? '网络概览' : 'Network overview',
-          subtitle: strings.isZh ? '查看虚拟局域网的连接状态、设备与传输活动。' : 'See your virtual network, connected devices and transfer activity.',
+          title: strings.shellHomeTitle,
+          subtitle: strings.shellHomeSubtitle,
           showHeader: page.showHeader,
           maxWidth: AppTokens.desktopPageMaxWidth,
           children: [
@@ -290,7 +290,7 @@ class _DesktopConnection extends StatelessWidget {
         _DesktopGhostDanger(
           key: const Key('home-disconnect-room'),
           onPressed: () => _disconnectRoom(context, focus!),
-          label: strings.isZh ? '断开房间' : 'Disconnect room',
+          label: strings.homeDisconnectRoom,
         ),
       if (canChooseRoom && roomAction != null && issue == null)
         FilledButton(
@@ -301,11 +301,10 @@ class _DesktopConnection extends StatelessWidget {
             focus?.isRunning ?? overview.hasRunningNetwork,
             room,
           )) {
-            (true, _, _) => strings.isZh ? '加入或创建房间' : 'Join or create a room',
-            (false, false, _) => strings.isZh ? '连接房间' : 'Connect a room',
-            (false, true, null) =>
-              strings.isZh ? '选择房间邀请' : 'Choose a room to invite',
-            (false, true, _) => strings.isZh ? '邀请设备' : 'Invite a device',
+            (true, _, _) => strings.homeJoinOrCreateRoom,
+            (false, false, _) => strings.homeConnectRoom,
+            (false, true, null) => strings.homeChooseRoomInvite,
+            (false, true, _) => strings.homeInviteDevice,
           }),
         ),
       if (canStartPrimary && (issue == null || cancelled))
@@ -338,7 +337,7 @@ class _DesktopConnection extends StatelessWidget {
     final scopeLabel = !online || focus == null
         ? null
         : focus!.isPrimary && focus!.roomId == null
-        ? (strings.isZh ? '主网络' : 'Main network')
+        ? strings.homeMainNetwork
         : networkScopeLabel(strings, focus!);
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
@@ -473,8 +472,8 @@ class _DesktopConnection extends StatelessWidget {
       return (
         StatusTone.neutral,
         starting
-            ? (strings.isZh ? '正在连接 P2WLAN' : 'Connecting to P2WLAN')
-            : (strings.isZh ? '正在断开 P2WLAN' : 'Disconnecting P2WLAN'),
+            ? strings.homeConnectingP2wlan
+            : strings.homeDisconnectingP2wlan,
         starting ? strings.homeLoading : strings.daemonWorking,
       );
     }
@@ -490,7 +489,7 @@ class _DesktopConnection extends StatelessWidget {
     return switch (scope.state) {
       NetworkDisplayState.running => (
         StatusTone.good,
-        strings.isZh ? '本机网络已连接' : 'Local network connected',
+        strings.homeLocalNetworkConnected,
         strings.homeJoinedSubtitle,
       ),
       NetworkDisplayState.attention => (
@@ -500,7 +499,7 @@ class _DesktopConnection extends StatelessWidget {
       ),
       NetworkDisplayState.stale => (
         StatusTone.warn,
-        strings.isZh ? '上次连接信息' : 'Last known connection',
+        strings.homeLastKnownConnection,
         strings.homeStaleNote,
       ),
       NetworkDisplayState.unavailable => (
@@ -510,7 +509,7 @@ class _DesktopConnection extends StatelessWidget {
       ),
       _ => (
         StatusTone.bad,
-        strings.isZh ? 'P2WLAN 未运行' : 'P2WLAN is stopped',
+        strings.homeP2wlanStopped,
         strings.homeStoppedDetail,
       ),
     };
@@ -573,7 +572,7 @@ class _DesktopConnection extends StatelessWidget {
     final explanation = needsLogin
         ? strings.issueReauthRequired
         : message != null && message.trim().isNotEmpty
-        ? RoomStrings(strings.isZh).runtimeText(message)
+        ? RoomStrings.forLanguage(strings.appLanguage).runtimeText(message)
         : issue.state == NetworkDisplayState.stale
         ? strings.homeStaleNote
         : strings.issueServiceStatusDetail;
@@ -589,7 +588,7 @@ class _DesktopConnection extends StatelessWidget {
       actionLabel: needsLogin && page.onReauthenticate != null
           ? null
           : room != null && page.onOpenRoom != null
-          ? (strings.isZh ? '处理此房间' : 'Resolve this room')
+          ? strings.homeResolveThisRoom
           : strings.checkIssues,
       actionKey: const Key('home-resolve-room-issue'),
       primaryAction: true,
@@ -611,7 +610,10 @@ class _DesktopConnection extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     showAppNotice(
       context,
-      content: Text(RoomStrings(strings.isZh).runtimeText(result.message)),
+      content: Text(
+        RoomStrings.forLanguage(strings.appLanguage)
+            .runtimeText(result.message),
+      ),
     );
   }
 }
@@ -879,7 +881,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
               Semantics(
                 header: true,
                 child: Text(
-                  strings.isZh ? '在线设备' : 'Online devices',
+                  strings.onlineDevices,
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -928,9 +930,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
                           Text(
                             hasCurrentData
                                 ? strings.noDevicesOnlineDetail
-                                : (strings.isZh
-                                      ? '连接网络后可查看在线设备。'
-                                      : 'Online devices appear once the network is connected.'),
+                                : strings.homeConnectToSeeOnlineDevices,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colors.textSecondary,
                             ),
@@ -959,8 +959,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
                       item: item,
                       rowKey: Key('home-device-row-${item.identity}'),
                       scopeLabel: scopeLabels
-                          ? item.roomName ??
-                                (strings.isZh ? '当前网络' : 'Current network')
+                          ? item.roomName ?? strings.homeCurrentNetwork
                           : null,
                       onOpen: onOpenPeer(item),
                       onDiagnostics: () => onDiagnostics(item),

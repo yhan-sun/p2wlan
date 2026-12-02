@@ -530,4 +530,52 @@ void main() {
     expect(peer.isDirectVerified, isFalse);
     expect(peer.latencyMs, isNull);
   });
+
+  test('AppLanguage resolves OS locale tags across all supported languages and falls back to en', () {
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'zh', scriptCode: 'Hant', countryCode: 'TW'),
+      ]),
+      AppLanguage.traditionalChinese,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'zh', scriptCode: null, countryCode: 'HK'),
+      ]),
+      AppLanguage.traditionalChinese,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'zh', scriptCode: null, countryCode: 'CN'),
+      ]),
+      AppLanguage.simplifiedChinese,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'ja', scriptCode: null, countryCode: 'JP'),
+      ]),
+      AppLanguage.japanese,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'ko', scriptCode: null, countryCode: 'KR'),
+      ]),
+      AppLanguage.korean,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'fr', scriptCode: null, countryCode: 'FR'),
+      ], platformLocaleName: 'zh_Hant_MO.UTF-8'),
+      AppLanguage.traditionalChinese,
+    );
+    expect(
+      AppLanguage.resolveFromLocaleTags(const [
+        (languageCode: 'fr', scriptCode: null, countryCode: 'FR'),
+      ], platformLocaleName: 'de_DE.UTF-8'),
+      AppLanguage.english,
+    );
+    expect(AppLanguage.fromCode('ja-JP'), AppLanguage.japanese);
+    expect(AppLanguage.fromCode('ko_KR'), AppLanguage.korean);
+    expect(AppLanguage.fromCode('zh-MO'), AppLanguage.traditionalChinese);
+  });
 }

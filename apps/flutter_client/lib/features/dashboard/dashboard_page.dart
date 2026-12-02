@@ -211,7 +211,7 @@ class _DashboardPageState extends State<DashboardPage> {
             : null;
         return PageScaffold(
           scrollController: _scrollController,
-          title: strings.isZh ? '网络概览' : 'Network overview',
+          title: strings.shellHomeTitle,
           subtitle: '',
           toolbar: capabilities.canActAsLocalVpnNode && overview.hasRooms
               ? NetworkScopePicker(

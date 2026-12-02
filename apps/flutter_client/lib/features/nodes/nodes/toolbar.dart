@@ -52,9 +52,7 @@ class _NodeToolbar extends StatelessWidget {
         style: const TextStyle(fontSize: 13),
         decoration: InputDecoration(
           hintText: desktop
-              ? (strings.isZh
-                    ? '搜索设备名称或虚拟 IP'
-                    : 'Search device name or virtual IP')
+              ? strings.nodesSearchPlaceholder
               : strings.searchDevicesPlaceholder,
           prefixIcon: desktop
               ? const Center(
@@ -100,7 +98,7 @@ class _NodeToolbar extends StatelessWidget {
       desktop: desktop,
       initialValue: sort,
       label: desktop && sort == _NodeSort.recommended
-          ? (strings.isZh ? '默认排序' : 'Default sort')
+          ? strings.nodesDefaultSort
           : _sortLabel(strings, sort),
       onSelected: onSortChanged,
       itemBuilder: (context) => [
@@ -119,7 +117,7 @@ class _NodeToolbar extends StatelessWidget {
             dimension: controlHeight,
             child: IconButton(
               key: const ValueKey('devices-remote-wake'),
-              tooltip: WakeStrings(strings.isZh).title,
+              tooltip: WakeStrings.forLanguage(strings.appLanguage).title,
               onPressed: onOpenWakeCatalog,
               icon: const Icon(Icons.power_settings_new_rounded, size: 18),
             ),
@@ -171,9 +169,7 @@ class _NodeToolbar extends StatelessWidget {
           );
     final summary = Text(
       scopeConnections
-          ? (strings.isZh
-                ? '$totalCount 个设备连接 · $onlineCount 在线'
-                : '$totalCount device connections · $onlineCount online')
+          ? strings.nodesSummaryTotalAndOnline(totalCount, onlineCount)
           : strings.deviceCountSummary(totalCount, onlineCount),
       key: const Key('nodes-summary'),
       style: theme.textTheme.bodySmall!.copyWith(color: colors.textSecondary),

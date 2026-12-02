@@ -142,9 +142,7 @@ class _NetworkDiagnosticsSectionState
         _routeCheckFailed = routeState == null;
         if (routeState != null) _lastRouteCheckedAt = DateTime.now();
         _message = routeState == null
-            ? (strings.isZh
-                  ? '修复操作已完成，但未能重新检查结果。请再次检查路由。'
-                  : 'The repair operation finished, but its result could not be checked. Check routes again.')
+            ? strings.diagnosticsRouteRepairRecheckFailed
             : changed
             ? strings.tunnelRouteRepaired(after)
             : strings.tunnelRouteAlreadyInstalled;
@@ -381,9 +379,7 @@ class _NetworkDiagnosticsSectionState
         _KvRow(
           label: strings.routeDetail,
           value: _routeCheckFailed
-              ? (strings.isZh
-                    ? '本次检查失败，当前路由状态待确认。'
-                    : 'The latest check failed. Current route status is unconfirmed.')
+              ? strings.diagnosticsRouteCheckFailed
               : state == null
               ? strings.routeNotRead
               : strings.routeAuthoritative(
@@ -392,7 +388,7 @@ class _NetworkDiagnosticsSectionState
         ),
         if (_lastRouteCheckedAt case final checkedAt?)
           _KvRow(
-            label: strings.isZh ? '上次成功检查' : 'Last successful check',
+            label: strings.diagnosticsLastSuccessfulCheck,
             value: checkedAt
                 .toLocal()
                 .toIso8601String()
@@ -406,7 +402,7 @@ class _NetworkDiagnosticsSectionState
         children: [
           if (_routeCheckFailed) ...[
             _NetworkMessage(
-              message: strings.isZh ? '未能完成本次路由检查。上次结果不能代表当前状态，请重新检查。' : 'The latest route check could not be completed. Previous results do not confirm the current state. Check again.',
+              message: strings.diagnosticsRouteCheckIncomplete,
               tone: StatusTone.warn,
             ),
             const SizedBox(height: AppTokens.space10),

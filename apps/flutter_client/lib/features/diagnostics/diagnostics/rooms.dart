@@ -37,12 +37,8 @@ class _RoomConnectionsPanel extends StatelessWidget {
         .length;
     final running = scopes.where((scope) => scope.isRunning).length;
     final summary = attention > 0
-        ? (strings.isZh
-              ? '${scopes.length} 个房间 · $attention 个需处理'
-              : '${scopes.length} rooms · $attention ${attention == 1 ? 'needs' : 'need'} attention')
-        : (strings.isZh
-              ? '${scopes.length} 个房间 · $running 个运行中'
-              : '${scopes.length} rooms · $running running');
+        ? strings.diagnosticsRoomsAttentionSummary(scopes.length, attention)
+        : strings.diagnosticsRoomsRunningSummary(scopes.length, running);
     final ordered = scopes.indexed.toList()
       ..sort((a, b) {
         final priority = _priority(a.$2.state).compareTo(_priority(b.$2.state));
@@ -85,7 +81,7 @@ class _RoomConnectionsPanel extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            strings.isZh ? '房间连接' : 'Rooms',
+                            strings.diagnosticsRoomConnections,
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -138,7 +134,7 @@ class _RoomConnectionsPanel extends StatelessWidget {
                       child: TextButton(
                         key: const Key('diagnostics-open-rooms'),
                         onPressed: onOpenRooms,
-                        child: Text(strings.isZh ? '所有房间' : 'All rooms'),
+                        child: Text(strings.diagnosticsAllRooms),
                       ),
                     ),
                 ],

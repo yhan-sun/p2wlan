@@ -2083,8 +2083,8 @@ class RoomsPageState extends State<RoomsPage> {
         room.isOwner &&
         device['id'] is String &&
         (device['id'] as String).isNotEmpty;
-    final wakeStrings = WakeStrings(
-      AppStrings.fromCode(widget.settingsStore.settings.languageCode).isZh,
+    final wakeStrings = WakeStrings.fromCode(
+      widget.settingsStore.settings.languageCode,
     );
     final deviceId = device['id'];
     final openWake =
@@ -2602,7 +2602,9 @@ class RoomsPageState extends State<RoomsPage> {
                   _s("服务运行时长"),
                   formatElapsedTime(
                     snapshot?.reportedUptimeMs,
-                    isZh: _strings.isZh,
+                    strings: AppStrings.fromCode(
+                      widget.settingsStore.settings.languageCode,
+                    ),
                   ),
                 ),
                 _roomMetric(
@@ -2680,8 +2682,8 @@ class RoomsPageState extends State<RoomsPage> {
   );
 
   Widget _manualWakeTargetsButton(FriendRoom room) {
-    final strings = WakeStrings(
-      AppStrings.fromCode(widget.settingsStore.settings.languageCode).isZh,
+    final strings = WakeStrings.fromCode(
+      widget.settingsStore.settings.languageCode,
     );
     return Align(
       alignment: Alignment.centerLeft,

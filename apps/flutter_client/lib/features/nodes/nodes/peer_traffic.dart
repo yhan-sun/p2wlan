@@ -27,7 +27,7 @@ class _PeerTrafficSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _DetailSection(
     key: const Key('peer-detail-traffic-card'),
-    title: strings.isZh ? '当前记录流量' : 'Current recorded traffic',
+    title: strings.nodesCurrentRecordedTraffic,
     icon: Icons.swap_vert_rounded,
     inspector: inspector,
     rows: [
@@ -36,23 +36,24 @@ class _PeerTrafficSection extends StatelessWidget {
         child: TrafficTotals(counters: counters, keyPrefix: 'peer-traffic'),
       ),
       _DetailLine(
-        label: strings.isZh ? '当前速率（合计）' : 'Current combined rate',
+        label: strings.nodesCurrentCombinedRate,
         value: formatTransferRate(current ? transferBytesPerSecond : null),
       ),
       if (localScope)
         _DetailLine(
-          label: strings.isZh ? '服务运行时长' : 'Service uptime',
+          label: strings.trafficServiceUptime,
           value: formatElapsedTime(
             current ? serviceUptimeMs : null,
-            isZh: strings.isZh,
+            strings: strings,
           ),
         ),
       Padding(
         padding: const EdgeInsets.only(top: 8, bottom: 10),
         child: Text(
-          strings.isZh
-              ? '${localScope ? '本机在此网络的业务流量' : '本机与此设备的业务流量'}；服务重启或设备记录移除后重新累计。${current ? '' : ' 当前显示最近一次记录，速率不可用。'}'
-              : '${localScope ? 'This client’s data traffic on this network' : 'This client’s data traffic with this device'}; counters restart after service restart or device record removal.${current ? '' : ' Showing the last recorded totals; live rate unavailable.'}',
+          strings.nodesTrafficFootnote(
+            localScope: localScope,
+            current: current,
+          ),
           style: TextStyle(
             fontSize: 12,
             height: 1.45,

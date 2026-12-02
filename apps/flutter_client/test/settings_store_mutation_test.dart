@@ -301,6 +301,59 @@ void main() {
         expect(restored.settings.authToken, original.authToken);
       },
     );
+
+    test('resolves OS language on initial load and missing-key migration while preserving explicit selection', () async {
+      final dir = Directory.systemTemp.createTempSync('p2wlan_locale_');
+      addTearDown(() {
+        if (dir.existsSync()) {
+          dir.deleteSync(recursive: true);
+        }
+      });
+      final settingsFile = File('${dir.path}/settings.json');
+      final tokens = InMemorySecureTokenRepository();
+
+      final freshJapanese = SettingsStore(
+        settingsFile: settingsFile,
+        tokenRepository: tokens,
+        resolveSystemLanguageCode: () => 'ja',
+      );
+      addTearDown(freshJapanese.dispose);
+      await freshJapanese.load();
+      expect(freshJapanese.settings.languageCode, AppLanguage.japanese.code);
+
+      // Legacy settings file without languageCode should adopt resolved OS locale.
+      await settingsFile.writeAsString(
+        jsonEncode({'controlServer': 'https://control.example.com'}),
+      );
+      final migratedKorean = SettingsStore(
+        settingsFile: settingsFile,
+        tokenRepository: tokens,
+        resolveSystemLanguageCode: () => 'ko',
+      );
+      addTearDown(migratedKorean.dispose);
+      await migratedKorean.load();
+      expect(migratedKorean.settings.languageCode, AppLanguage.korean.code);
+      expect(
+        migratedKorean.settings.controlServer,
+        'https://control.example.com',
+      );
+
+      // An explicitly persisted languageCode wins over system locale on reload.
+      await migratedKorean.updateLanguageCode(
+        AppLanguage.traditionalChinese.code,
+      );
+      final reloaded = SettingsStore(
+        settingsFile: settingsFile,
+        tokenRepository: tokens,
+        resolveSystemLanguageCode: () => 'en',
+      );
+      addTearDown(reloaded.dispose);
+      await reloaded.load();
+      expect(
+        reloaded.settings.languageCode,
+        AppLanguage.traditionalChinese.code,
+      );
+    });
   }
 }
 

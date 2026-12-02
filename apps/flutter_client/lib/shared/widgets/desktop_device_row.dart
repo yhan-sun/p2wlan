@@ -66,9 +66,9 @@ class DesktopDeviceListHeader extends StatelessWidget {
               ),
               child: _CatalogColumns(
                 identity: Text(identityLabel ?? strings.deviceName),
-                address: Text(strings.isZh ? '虚拟 IP' : 'Virtual IP'),
-                status: Text(strings.isZh ? '状态' : 'Status'),
-                path: Text(strings.isZh ? '连接方式' : 'Path'),
+                address: Text(strings.virtualIp),
+                status: Text(strings.trayStatus),
+                path: Text(strings.connectionMethod),
                 latency: const Text('RTT'),
                 wide: wide,
               ),
@@ -94,8 +94,8 @@ class DesktopDeviceListHeader extends StatelessWidget {
               Expanded(child: Text(identityLabel ?? strings.deviceName)),
               if (_showPreviewColumns(context, constraints.maxWidth))
                 _PreviewMetrics(
-                  address: Text(strings.isZh ? '虚拟 IP' : 'Virtual IP'),
-                  path: Text(strings.isZh ? '连接' : 'Path'),
+                  address: Text(strings.virtualIp),
+                  path: Text(strings.path),
                   latency: const Text('RTT'),
                 ),
               const SizedBox(width: _previewActionWidth),
@@ -164,10 +164,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
       showAppNotice(context, content: Text(strings.copied));
     } on PlatformException {
       if (!mounted) return;
-      showAppNotice(
-        context,
-        content: Text(strings.isZh ? '无法复制 IP' : 'Could not copy the IP'),
-      );
+      showAppNotice(context, content: Text(strings.copyIpFailed));
     }
   }
 
@@ -190,7 +187,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         widget.onSpeedTest != null ||
         widget.onRename != null ||
         widget.onWake != null;
-    final menuLabel = strings.isZh ? '设备操作' : 'Device actions';
+    final menuLabel = strings.deviceActions;
     final selected = widget.selected || _menuOpen;
     return MenuAnchor(
       controller: _menu,
@@ -217,7 +214,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
           MenuItemButton(
             leadingIcon: const Icon(Icons.power_settings_new_rounded, size: 16),
             onPressed: widget.onWake,
-            child: Text(WakeStrings(strings.isZh).title),
+            child: Text(WakeStrings.forLanguage(strings.appLanguage).title),
           ),
         if (hasAddress)
           MenuItemButton(
@@ -792,18 +789,8 @@ class _CatalogDeviceStatus extends StatelessWidget {
   }
 }
 
-String _relativeLastSeen(AppStrings strings, Duration? elapsed) {
-  if (elapsed == null || elapsed.isNegative) return '—';
-  if (elapsed.inMinutes == 0) return strings.isZh ? '刚刚' : 'Just now';
-  final (amount, unitZh, unitEn) = elapsed.inDays > 0
-      ? (elapsed.inDays, '天', 'day')
-      : elapsed.inHours > 0
-      ? (elapsed.inHours, '小时', 'hour')
-      : (elapsed.inMinutes, '分钟', 'minute');
-  return strings.isZh
-      ? '$amount $unitZh前'
-      : "$amount $unitEn${amount == 1 ? '' : 's'} ago";
-}
+String _relativeLastSeen(AppStrings strings, Duration? elapsed) =>
+    strings.relativeLastSeen(elapsed);
 
 class _CatalogDevicePath extends StatelessWidget {
   const _CatalogDevicePath({required this.item});
@@ -816,17 +803,9 @@ class _CatalogDevicePath extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
     final (label, text, background) = item.peer.isDirectVerified
-        ? (
-            strings.isZh ? 'P2P 直连' : strings.direct,
-            colors.direct,
-            colors.selectedSurface,
-          )
+        ? (strings.p2pDirectLabel, colors.direct, colors.selectedSurface)
         : item.peer.isRelayVerified
-        ? (
-            strings.isZh ? 'Relay 中继' : strings.relay,
-            colors.relay,
-            colors.warningSurface,
-          )
+        ? (strings.relayChipLabel, colors.relay, colors.warningSurface)
         : (strings.probing, colors.probing, colors.surfaceMuted);
     final error = item.peer.lastError?.trim();
     final chip = Container(

@@ -349,7 +349,11 @@ class _DeveloperSection extends StatelessWidget {
         ),
         if (state.widget.settingsStore.lastError != null) ...[
           const SizedBox(height: 16),
-          _SettingsErrorNotice(message: state.widget.settingsStore.lastError!),
+          _SettingsErrorNotice(
+            message: strings.localizeRuntimeError(
+              state.widget.settingsStore.lastError!,
+            ),
+          ),
         ],
       ],
     );

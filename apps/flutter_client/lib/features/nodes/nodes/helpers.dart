@@ -15,9 +15,8 @@ bool _canRunSpeedTest(PeerSnapshot peer) =>
     peer.isDirectVerified &&
     peer.virtualIp.trim().isNotEmpty;
 
-String _speedTestUnavailableMessage(AppStrings strings) => strings.isZh
-    ? '测速需要已确认的直连路径和有效虚拟 IP；中继或离线设备暂不支持。'
-    : 'Speed tests require a confirmed direct path and a virtual IP; relay and offline devices are not supported.';
+String _speedTestUnavailableMessage(AppStrings strings) =>
+    strings.nodesSpeedTestDirectRequired;
 
 String _connectionLabel(AppStrings strings, PeerSnapshot peer) {
   if (_peerIsOffline(peer)) return strings.offline;

@@ -124,12 +124,22 @@ abstract final class AppTokens {
   static const tabularFontFeatures = [FontFeature.tabularFigures()];
 
   // Prefer modern, readable CJK UI fonts before generic platform fallbacks.
-  // This avoids Windows falling back to older serif-style Chinese glyphs.
+  // This avoids Windows/Linux falling back to older serif-style glyphs
+  // across Simplified Chinese, Traditional Chinese, Japanese, and Korean.
   static const fontFamilyFallback = [
     'Microsoft YaHei UI',
+    'Microsoft JhengHei UI',
+    'Yu Gothic UI',
+    'Malgun Gothic',
     'Microsoft YaHei',
     'PingFang SC',
+    'PingFang TC',
+    'Hiragino Sans',
+    'Apple SD Gothic Neo',
     'Noto Sans CJK SC',
+    'Noto Sans CJK TC',
+    'Noto Sans CJK JP',
+    'Noto Sans CJK KR',
     'Source Han Sans SC',
     'Hiragino Sans GB',
     'WenQuanYi Micro Hei',

@@ -39,12 +39,9 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
         : [
             if (snapshot != null)
               '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
-            if (roomSummary)
-              strings.isZh ? '$current 个网络运行中' : '$current active networks',
+            if (roomSummary) strings.homeActiveNetworksCount(current),
             if (peers.isNotEmpty)
-              strings.isZh
-                  ? '$confirmed / ${peers.length} 条链路已确认'
-                  : '$confirmed / ${peers.length} verified paths',
+              strings.homeConfirmedLinksRatio(confirmed, peers.length),
           ].join(' · ');
     return DesktopCard(
       padding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
@@ -67,7 +64,7 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
           size: AppTokens.iconMd,
         ),
         title: Text(
-          strings.isZh ? '连接诊断' : 'Connection diagnostics',
+          strings.homeConnectionDiagnostics,
           style: theme.textTheme.titleSmall,
         ),
         subtitle: Text(
@@ -122,7 +119,7 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
                   size: AppTokens.iconSm,
                 ),
                 iconAlignment: IconAlignment.end,
-                label: Text(strings.isZh ? '打开故障排查' : 'Open Troubleshooting'),
+                label: Text(strings.openTroubleshooting),
               ),
             ),
         ],
@@ -166,9 +163,7 @@ class _DesktopNetworkComponents extends StatelessWidget {
       ),
       (
         strings.componentPeerConnectivity,
-        strings.isZh
-            ? '$reachable / ${online.length} 可达'
-            : '$reachable / ${online.length} reachable',
+        strings.homeReachableRatio(reachable, online.length),
         online.isEmpty
             ? StatusTone.neutral
             : reachable == online.length
@@ -185,16 +180,14 @@ class _DesktopNetworkComponents extends StatelessWidget {
           Semantics(
             header: true,
             child: Text(
-              strings.isZh ? '网络组件状态' : 'Network components',
+              strings.networkComponents,
               style: theme.textTheme.titleMedium,
             ),
           ),
           const SizedBox(height: AppTokens.space10),
           Text(
             scope.isPrimary && scope.roomId == null
-                ? (strings.isZh
-                      ? '主网络 · 当前会话'
-                      : 'Main network · Current session')
+                ? strings.homePrimaryNetworkSession
                 : networkScopeLabel(strings, scope),
             style: theme.textTheme.bodySmall?.copyWith(
               fontSize: 11,
@@ -303,9 +296,7 @@ class _DesktopPathDiagnostics extends StatelessWidget {
                 key: const Key('home-diagnostic-peer'),
                 value: item.identity,
                 width: 360,
-                tooltip: strings.isZh
-                    ? '选择诊断设备'
-                    : 'Select a device to diagnose',
+                tooltip: strings.homeSelectDiagnosticDeviceTooltip,
                 options: [
                   for (final candidate in peers)
                     AppSelectOption(
@@ -332,7 +323,7 @@ class _DesktopPathDiagnostics extends StatelessWidget {
               : strings.natTraversalTypeCompactLabel(nat.displayTraversalType),
         ),
         _DesktopDiagnosticField(
-          label: strings.isZh ? '当前通信路径' : 'Current path',
+          label: strings.homeCurrentPath,
           value: peer == null
               ? strings.unavailable
               : _peerStatusLabel(strings, peer),
@@ -344,28 +335,28 @@ class _DesktopPathDiagnostics extends StatelessWidget {
               : formatLatency(peer!.latencyMs),
         ),
         _DesktopDiagnosticField(
-          label: strings.isZh ? '抖动' : 'Jitter',
+          label: strings.homeJitter,
           value: peer?.jitterMs == null
               ? strings.unavailable
               : formatLatency(peer!.jitterMs),
         ),
         _DesktopDiagnosticField(
-          label: strings.isZh ? '丢包' : 'Packet loss',
+          label: strings.homePacketLoss,
           value: strings.unavailable,
         ),
         _DesktopDiagnosticField(
-          label: strings.isZh ? '打洞状态' : 'Hole punching',
+          label: strings.homeHolePunching,
           value: _punchState(strings, path?.directState),
         ),
         _DesktopDiagnosticField(
-          label: strings.isZh ? '中继回退原因' : 'Relay fallback reason',
+          label: strings.homeRelayFallbackReason,
           value: relayReason == null
               ? strings.unavailable
               : _pathEventLabel(strings, relayReason),
         ),
         const SizedBox(height: AppTokens.space12),
         Text(
-          strings.isZh ? '最近连接事件' : 'Recent connection events',
+          strings.homeRecentConnectionEvents,
           style: theme.textTheme.titleSmall,
         ),
         const SizedBox(height: AppTokens.space4),
@@ -380,9 +371,7 @@ class _DesktopPathDiagnostics extends StatelessWidget {
           for (final event in events)
             _DesktopDiagnosticField(
               label: _pathEventLabel(strings, event.eventKind),
-              value: strings.isZh
-                  ? '${formatElapsedTime(event.ageMs, isZh: true)}前'
-                  : '${formatElapsedTime(event.ageMs)} ago',
+              value: strings.elapsedAgo(strings.elapsedDuration(event.ageMs)),
             ),
         const SizedBox(height: AppTokens.space8),
       ],
@@ -429,32 +418,27 @@ class _DesktopPathDiagnostics extends StatelessWidget {
       reason == 'direct_path_failed';
 
   String _punchState(AppStrings strings, String? state) => switch (state) {
-    'idle' => strings.isZh ? '空闲' : 'Idle',
+    'idle' => strings.eventIdle,
     'probing' => strings.probing,
-    'validating' => strings.isZh ? '正在验证' : 'Validating',
-    'committed' => strings.isZh ? '已确认直连' : 'Direct path confirmed',
+    'validating' => strings.eventValidating,
+    'committed' => strings.eventDirectCommitted,
     _ => strings.unavailable,
   };
 
   String _pathEventLabel(AppStrings strings, String code) => switch (code) {
-    'peer_online' => strings.isZh ? '设备上线' : 'Device came online',
-    'peer_left' => strings.isZh ? '设备离线' : 'Device went offline',
-    'direct_first_deadline' =>
-      strings.isZh ? '等待直连超时' : 'Direct connection timed out',
-    'direct_probe_started' => strings.isZh ? '开始直连探测' : 'Direct probe started',
-    'direct_validation_started' =>
-      strings.isZh ? '开始验证直连' : 'Direct validation started',
-    'direct_committed' => strings.isZh ? '直连已确认' : 'Direct path confirmed',
-    'direct_probe_failed' => strings.isZh ? '直连探测失败' : 'Direct probe failed',
-    'direct_path_failed' => strings.isZh ? '直连链路失败' : 'Direct path failed',
-    'relay_business_usable' =>
-      strings.isZh ? '中继链路可用' : 'Relay path became usable',
-    'relay_peer_confirmed' => strings.isZh ? '中继对端已确认' : 'Relay peer confirmed',
-    'relay_health_observed' =>
-      strings.isZh ? '已采样中继状态' : 'Relay health sampled',
-    'relay_path_failed' => strings.isZh ? '中继链路失败' : 'Relay path failed',
-    'network_generation_advanced' =>
-      strings.isZh ? '网络环境变化' : 'Network changed',
+    'peer_online' => strings.eventPeerOnline,
+    'peer_left' => strings.eventPeerLeft,
+    'direct_first_deadline' => strings.eventDirectTimeout,
+    'direct_probe_started' => strings.eventDirectProbeStarted,
+    'direct_validation_started' => strings.eventDirectValidationStarted,
+    'direct_committed' => strings.eventDirectCommitted,
+    'direct_probe_failed' => strings.eventDirectProbeFailed,
+    'direct_path_failed' => strings.eventDirectPathFailed,
+    'relay_business_usable' => strings.eventRelayUsable,
+    'relay_peer_confirmed' => strings.eventRelayPeerConfirmed,
+    'relay_health_observed' => strings.eventRelayHealthSampled,
+    'relay_path_failed' => strings.eventRelayPathFailed,
+    'network_generation_advanced' => strings.eventNetworkChanged,
     '' => strings.unavailable,
     _ => code.replaceAll('_', ' '),
   };

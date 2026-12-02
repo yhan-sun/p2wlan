@@ -132,10 +132,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       if (mounted) await _refreshPreflight();
     } catch (_) {
       if (mounted) {
-        final isZh = AppStringsScope.of(context).isZh;
-        setState(
-          () => _error = isZh ? '暂时无法刷新连接状态，请检查服务或修改服务器设置。' : 'Could not refresh the connection. Check the service or server settings.',
-        );
+        final strings = AppStringsScope.of(context);
+        setState(() => _error = strings.onboardingRefreshFailed);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -441,9 +439,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                               size: 18,
                                             ),
                                             label: Text(
-                                              strings.isZh
-                                                  ? '修改服务器或账号'
-                                                  : 'Server or account',
+                                              strings.onboardingServerOrAccount,
                                             ),
                                           ),
                                         if (step != OnboardingStep.auth &&
@@ -459,11 +455,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                               Icons.login_rounded,
                                               size: 18,
                                             ),
-                                            label: Text(
-                                              strings.isZh
-                                                  ? '重新登录'
-                                                  : 'Sign in again',
-                                            ),
+                                            label: Text(strings.signInAgain),
                                           ),
                                       ],
                                     ),
@@ -839,7 +831,7 @@ class _PrimaryAction extends StatelessWidget {
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : const Icon(Icons.refresh_rounded, size: 18),
-          label: Text(strings.isZh ? '重新检测' : 'Check again'),
+          label: Text(strings.checkAgain),
         ),
       );
     }
@@ -870,7 +862,7 @@ class _WaitingForIpProgress extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isZh = AppStringsScope.of(context).isZh;
+    final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final elapsed =
         '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}${seconds >= 300 ? '+' : ''}';
@@ -893,27 +885,19 @@ class _WaitingForIpProgress extends StatelessWidget {
                 color: theme.colorScheme.primary,
               ),
               const SizedBox(width: AppTokens.space8),
-              Expanded(
-                child: Text(isZh ? '本机服务已启动' : 'Local service is running'),
-              ),
+              Expanded(child: Text(strings.onboardingLocalServiceRunning)),
             ],
           ),
           const SizedBox(height: AppTokens.space12),
           Text(
-            isZh
-                ? '正在等待控制服务器分配虚拟 IP · 已等待 $elapsed'
-                : 'Waiting for a virtual IP from the control server · $elapsed elapsed',
+            strings.onboardingWaitingVirtualIpElapsed(elapsed),
             style: theme.textTheme.bodyMedium,
           ),
           const SizedBox(height: AppTokens.space8),
           Text(
             seconds >= 30
-                ? (isZh
-                      ? '等待时间较长。可重新检测当前状态，或确认服务器和账号后重新登录。'
-                      : 'This is taking longer than usual. Check the current status or confirm your server and sign in again.')
-                : (isZh
-                      ? '地址分配完成后会自动进入下一步。'
-                      : 'Setup continues automatically when an address is assigned.'),
+                ? strings.onboardingWaitingVirtualIpLongHint
+                : strings.onboardingWaitingVirtualIpNextHint,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

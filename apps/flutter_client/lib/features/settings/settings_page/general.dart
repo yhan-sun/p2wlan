@@ -132,7 +132,7 @@ class _GeneralSection extends StatelessWidget {
         ),
         if (desktop && state._capabilities.canUseSystemTray)
           _SettingsGroup(
-            title: strings.isZh ? '启动与窗口' : 'Startup & window',
+            title: strings.settingsStartupWindowTitle,
             children: [_ApplicationSection(state: state, strings: strings)],
           ),
       ],

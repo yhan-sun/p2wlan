@@ -21,44 +21,35 @@ extension _SettingsDraftValidation on _SettingsPageState {
 
   bool _validateCategory(SettingsCategory category, AppStrings strings) {
     final errors = <TextEditingController, String>{};
-    final isZh = strings.isZh;
     switch (category) {
       case SettingsCategory.general:
         if (_deviceNameController.text.trim().isEmpty) {
-          errors[_deviceNameController] = isZh
-              ? '请输入设备名称。'
-              : 'Enter a device name.';
+          errors[_deviceNameController] =
+              strings.settingsDeviceNameRequiredDraft;
         }
       case SettingsCategory.accountNetwork:
         try {
           final server = normalizeControlServer(_controlServerController.text);
           final current = widget.settingsStore.settings;
           if (server.isEmpty) {
-            errors[_controlServerController] = isZh
-                ? '请输入完整的 HTTP 或 HTTPS 服务器地址。'
-                : 'Server URL must use http or https, for example https://example.com.';
+            errors[_controlServerController] =
+                strings.settingsServerUrlInvalidDraft;
           } else if (_authTokenController.text.trim().isEmpty &&
               current.authToken.trim().isNotEmpty &&
               server != normalizeControlServer(current.controlServer)) {
-            errors[_controlServerController] = isZh
-                ? '更换服务器需要该服务器的登录凭据。请重新登录，或在“更换凭据”中填写新凭据。'
-                : 'Sign in to the new server, or enter its credential under Change credential before saving.';
+            errors[_controlServerController] =
+                strings.settingsServerCredentialNeededDraft;
           }
         } on FormatException {
-          errors[_controlServerController] = isZh
-              ? '请输入完整的 HTTP 或 HTTPS 服务器地址。'
-              : 'Server URL must use http or https, for example https://example.com.';
+          errors[_controlServerController] =
+              strings.settingsServerUrlInvalidDraft;
         }
         if (_networkIdController.text.trim().isEmpty) {
-          errors[_networkIdController] = isZh
-              ? '请输入网络 ID。'
-              : 'Enter a network ID.';
+          errors[_networkIdController] = strings.settingsNetworkIdRequiredDraft;
         }
         final ip = _virtualIpController.text.trim();
         if (ip.isNotEmpty && !_draftIpv4Valid(ip)) {
-          errors[_virtualIpController] = isZh
-              ? '请输入有效的 IPv4 地址，例如 10.20.0.42；留空可自动分配。'
-              : 'Enter an IPv4 address such as 10.20.0.42, or leave blank for automatic assignment.';
+          errors[_virtualIpController] = strings.settingsVirtualIpInvalidDraft;
         }
       case SettingsCategory.advancedNetwork:
         final mtuText = _mtuController.text.trim();
@@ -67,9 +58,7 @@ extension _SettingsDraftValidation on _SettingsPageState {
             mtu == null ||
             mtu < 576 ||
             mtu > 65535) {
-          errors[_mtuController] = isZh
-              ? '请输入 576–65535 之间的整数。'
-              : 'Enter a whole number from 576 to 65535.';
+          errors[_mtuController] = strings.settingsMtuInvalidDraft;
         }
         final cidr = _overlayCidrController.text.trim().split('/');
         final prefix = cidr.length == 2 ? int.tryParse(cidr[1]) : null;
@@ -78,21 +67,19 @@ extension _SettingsDraftValidation on _SettingsPageState {
             prefix == null ||
             prefix < 0 ||
             prefix > 32) {
-          errors[_overlayCidrController] = isZh
-              ? '请输入有效的 IPv4 网段，例如 10.20.0.0/16。'
-              : 'Enter an IPv4 CIDR such as 10.20.0.0/16.';
+          errors[_overlayCidrController] =
+              strings.settingsOverlayCidrInvalidDraft;
         }
         if (!_draftSocketValid(_udpBindController.text, allowPortZero: true)) {
-          errors[_udpBindController] = isZh
-              ? '请输入 IP 地址和端口，例如 0.0.0.0:60207。'
-              : 'Enter an IP address and port such as 0.0.0.0:60207.';
+          errors[_udpBindController] = strings.settingsUdpBindInvalidDraft;
         }
         final advertise = _udpAdvertiseController.text.trim();
         if (advertise.isNotEmpty &&
             (!_draftSocketValid(advertise, allowPortZero: false) ||
                 advertise.startsWith('0.0.0.0:') ||
                 advertise.startsWith('[::]:'))) {
-          errors[_udpAdvertiseController] = isZh ? '请输入可访问的 IP 地址和端口；留空可自动选择。' : 'Enter a reachable IP address and port, or leave blank for automatic selection.';
+          errors[_udpAdvertiseController] =
+              strings.settingsUdpAdvertiseInvalidDraft;
         }
       case SettingsCategory.developer:
         // Keep localized Diagnostics URL validation and running-daemon guard.

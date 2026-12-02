@@ -256,7 +256,7 @@ class _NodesSectionLabel extends StatelessWidget {
                           Tooltip(
                             message: strings.transferSpeed,
                             child: _PeerMetricText(
-                              value: strings.isZh ? '速率' : 'Rate',
+                              value: strings.nodesRateLabel,
                               width: 72,
                               color: color,
                             ),
@@ -272,7 +272,7 @@ class _NodesSectionLabel extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           _PeerMetricText(
-                            value: strings.isZh ? '连接' : 'Path',
+                            value: strings.path,
                             width: 60,
                             color: color,
                           ),

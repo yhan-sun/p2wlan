@@ -135,11 +135,9 @@ class _NetworkHero extends StatelessWidget {
                   Flexible(
                     child: Text(
                       status == _NetworkStatus.healthy
-                          ? (strings.isZh
-                                ? '本机网络已连接'
-                                : 'Local network connected')
+                          ? strings.homeLocalNetworkConnected
                           : status == _NetworkStatus.stale
-                          ? (strings.isZh ? '上次连接信息' : 'Last known connection')
+                          ? strings.homeLastKnownConnection
                           : _networkStatusLabel(
                               strings,
                               status,
@@ -193,7 +191,7 @@ class _NetworkHero extends StatelessWidget {
               ),
               StatusBadge(
                 label: startupPending
-                    ? (strings.isZh ? '连接中' : 'Connecting')
+                    ? strings.componentStatusConnecting
                     : _networkStatusLabel(
                         strings,
                         status,
@@ -223,9 +221,9 @@ class _NetworkHero extends StatelessWidget {
         ] else ...[
           Text(
             startupPending
-                ? (strings.isZh ? '正在连接 P2WLAN' : 'Connecting to P2WLAN')
+                ? strings.homeConnectingP2wlan
                 : showRoomGuide
-                ? (strings.isZh ? '连接这台设备' : 'Connect this device')
+                ? strings.homeConnectThisDevice
                 : showStartGuide
                 ? strings.homeStoppedTitle
                 : status == _NetworkStatus.unavailable
@@ -241,13 +239,9 @@ class _NetworkHero extends StatelessWidget {
           const SizedBox(height: AppTokens.space6),
           Text(
             startupPending
-                ? (strings.isZh
-                      ? '正在等待本地网络服务就绪；如出现系统授权，请完成授权。'
-                      : 'Waiting for the local network service. Complete the system permission prompt if shown.')
+                ? strings.homeWaitLocalServiceReadyHint
                 : showRoomGuide
-                ? (strings.isZh
-                      ? '在房间页面选择要连接的房间，也可加入或创建房间。'
-                      : 'Choose a room to connect to. You can also join or create a room.')
+                ? strings.homeChooseRoomHint
                 : showStartGuide
                 ? strings.homeStoppedDetail
                 : status == _NetworkStatus.unavailable
@@ -393,9 +387,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final label = Text(
-      widget.stale
-          ? (strings.isZh ? '上次记录的虚拟 IP' : 'Last recorded virtual IP')
-          : strings.virtualIpLabel,
+      widget.stale ? strings.homeLastRecordedVirtualIp : strings.virtualIpLabel,
       style: TextStyle(
         color: theme.colorScheme.onSurfaceVariant,
         fontSize: 12,
@@ -499,10 +491,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
       _resetCopy?.cancel();
       setState(() => _copied = false);
       final strings = AppStringsScope.of(context);
-      showAppNotice(
-        context,
-        content: Text(strings.isZh ? '复制失败，请重试' : 'Copy failed. Try again.'),
-      );
+      showAppNotice(context, content: Text(strings.copyFailedRetry));
       return;
     }
     if (!mounted || revision != _copyRevision) return;
@@ -537,9 +526,7 @@ class _StopDaemonButton extends StatelessWidget {
         key: const Key('dashboard-stop-button'),
         onPressed: daemonBusy ? null : onStopDaemon,
         pending: daemonBusy,
-        label: daemonBusy
-            ? strings.daemonWorking
-            : (strings.isZh ? '断开' : 'Disconnect'),
+        label: daemonBusy ? strings.daemonWorking : strings.disconnectAction,
       );
     }
     return OutlinedButton.icon(
@@ -627,8 +614,8 @@ class _HomeMetrics extends StatelessWidget {
         _MetricCell(
           key: const Key('dashboard-count-available'),
           value: '${counts.direct + counts.relay}',
-          label: strings.isZh ? '确认链路' : 'Confirmed paths',
-          tooltip: strings.isZh ? '本机已确认的直连或中继路径；在线设备不一定已有可用路径。' : 'Direct or relay paths confirmed by this device. An online device may still be establishing a path.',
+          label: strings.confirmedPaths,
+          tooltip: strings.confirmedPathsTooltip,
         ),
         _PathBreakdown(
           key: const Key('dashboard-count-direct'),

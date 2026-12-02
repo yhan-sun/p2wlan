@@ -217,7 +217,7 @@ class _SettingsOverviewFooter extends StatelessWidget {
             children: [
               const DesktopIcon('keyboard', size: 17),
               keycap(mac ? '⌘ 1–4' : 'Ctrl+1–4'),
-              Text(strings.isZh ? '切换页面' : 'Switch pages', style: style),
+              Text(strings.settingsSwitchPages, style: style),
               keycap(mac ? '⌘ R' : 'Ctrl+R'),
               Text(strings.refresh, style: style),
             ],
@@ -236,22 +236,10 @@ String _desktopSettingsDescription(
   SettingsCategory category,
   AppStrings strings,
 ) => switch (category) {
-  SettingsCategory.general =>
-    strings.isZh
-        ? '应用外观、语言和启动行为'
-        : 'Appearance, language, and startup behavior',
-  SettingsCategory.accountNetwork =>
-    strings.isZh
-        ? '登录账户、设备名称和连接偏好'
-        : 'Sign-in, device name, and connection preferences',
-  SettingsCategory.advancedNetwork =>
-    strings.isZh
-        ? '虚拟网段、UDP 和中继设置'
-        : 'Virtual subnets, UDP, and relay settings',
-  SettingsCategory.developer =>
-    strings.isZh
-        ? '诊断日志、版本信息和更新'
-        : 'Diagnostic logs, version information, and updates',
+  SettingsCategory.general => strings.settingsNavSubtitleGeneral,
+  SettingsCategory.accountNetwork => strings.settingsNavSubtitleAccount,
+  SettingsCategory.advancedNetwork => strings.settingsNavSubtitleAdvanced,
+  SettingsCategory.developer => strings.settingsNavSubtitleDeveloper,
 };
 
 class _SettingsCategoryIcon extends StatelessWidget {

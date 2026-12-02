@@ -175,9 +175,7 @@ DiagnosticsModel buildDiagnosticsModel({
             for (final check in checks)
               DiagnosticCheck(
                 title: check.title,
-                value: strings.isZh
-                    ? '上次状态：${check.value}'
-                    : 'Last reported: ${check.value}',
+                value: strings.diagnosticsPreviousStateValue(check.value),
                 severity: DiagnosticSeverity.neutral,
               ),
           ]

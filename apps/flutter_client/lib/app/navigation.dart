@@ -360,29 +360,15 @@ class _P2WlanShellState extends State<P2WlanShell> {
 
   Widget _buildDesktopHeader(AppStrings strings, {required bool shortWindow}) {
     final (title, subtitle) = switch (_section) {
-      P2WlanSection.home => (
-        strings.isZh ? '网络概览' : 'Network overview',
-        strings.isZh
-            ? '查看虚拟局域网的连接状态、设备与传输活动。'
-            : 'View your virtual network, devices, and transfer activity.',
-      ),
-      P2WlanSection.devices => (
-        strings.devices,
-        strings.isZh
-            ? '查看和管理当前网络中的本机与其他设备。'
-            : 'View and manage this device and other devices on the network.',
-      ),
+      P2WlanSection.home => (strings.shellHomeTitle, strings.shellHomeSubtitle),
+      P2WlanSection.devices => (strings.devices, strings.shellDevicesSubtitle),
       P2WlanSection.interconnect => (
         strings.sectionLabel(_section.name),
-        strings.isZh
-            ? '管理联机房间，以及本机与每个房间的连接。'
-            : 'Manage rooms and this device’s connection to each room.',
+        strings.shellRoomsSubtitle,
       ),
       P2WlanSection.settings => (
         strings.settings,
-        strings.isZh
-            ? '管理应用偏好、账户与网络配置。'
-            : 'Manage app preferences, your account, and network settings.',
+        strings.shellSettingsSubtitle,
       ),
       P2WlanSection.troubleshooting => (
         strings.troubleshooting,
@@ -1070,7 +1056,7 @@ class _ShellRefresh extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Text(
-            strings.isZh ? '更新于 $time' : 'Updated $time',
+            strings.updatedAtTime(time),
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: P2WlanColors.of(context).textMuted,
               fontFeatures: AppTokens.tabularFontFeatures,

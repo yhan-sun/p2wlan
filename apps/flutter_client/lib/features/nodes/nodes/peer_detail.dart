@@ -48,7 +48,7 @@ class _DetailLine extends StatelessWidget {
                 ),
                 IconButton(
                   key: copyKey,
-                  tooltip: strings.isZh ? '复制$label' : 'Copy $label',
+                  tooltip: strings.copyLabeled(label),
                   onPressed: onCopy,
                   icon: const Icon(Icons.copy_outlined, size: 17),
                 ),
@@ -307,10 +307,10 @@ class _PeerDetailsContent extends StatelessWidget {
             _DetailLine(label: strings.lastSeen, value: _formatLastSeen(peer)),
             _networkLine(strings.virtualIp, peer.virtualIp, 'ip'),
             _DetailLine(
-              label: strings.isZh ? '连接时长' : 'Connected for',
+              label: strings.nodesConnectedFor,
               value: formatElapsedTime(
                 current && peer.online ? peer.connectedForMs : null,
-                isZh: strings.isZh,
+                strings: strings,
               ),
             ),
             _DetailLine(
