@@ -33,7 +33,10 @@ pub struct DhKeyPair {
 impl DhKeyPair {
     /// Generate a new random X25519 key pair.
     pub fn generate() -> Self {
-        let secret = StaticSecret::random_from_rng(OsRng);
+        let mut secret_bytes = [0u8; 32];
+        OsRng.fill_bytes(&mut secret_bytes);
+        let secret = StaticSecret::from(secret_bytes);
+        secret_bytes.zeroize();
         let public = PublicKey::from(&secret);
         Self { secret, public }
     }
