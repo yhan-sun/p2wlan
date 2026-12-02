@@ -124,4 +124,59 @@ impl Daemon {
         record.last_verdict = "apply";
         OfferIngressVerdict::Apply
     }
+
+    /// Enforce configured peer-trust rules before dispatching roster events.
+    /// Keeps canonical `PeerLeft` cleanup even for direct event injection.
+    fn enforce_peer_trust_on_control_event(&self, event: ControlEvent) -> ControlEvent {
+        match event {
+            ControlEvent::PeerJoined(info) | ControlEvent::PeerUpdated(info)
+                if !self.config.network.peer_identity_allowed(
+                    &info.node_id,
+                    &info.public_key,
+                    &info.virtual_ip,
+                ) =>
+            {
+                warn!(
+                    reason_code = "peer_identity_untrusted",
+                    "Peer roster event rejected by local policy"
+                );
+                ControlEvent::PeerLeft(info.node_id)
+            }
+            event => event,
+        }
+    }
+}
+
+fn control_event_kind(event: &control::ControlEvent) -> &'static str {
+    match event {
+        control::ControlEvent::DeliveredSignal { event, .. } => control_event_kind(event),
+        control::ControlEvent::Registered { .. } => "registered",
+        control::ControlEvent::PeerJoined(_) => "peer_joined",
+        control::ControlEvent::PeerUpdated(_) => "peer_updated",
+        control::ControlEvent::PeerLeft(_) => "peer_left",
+        control::ControlEvent::PeerOffer { .. } => "peer_offer",
+        control::ControlEvent::PeerAnswer { .. } => "peer_answer",
+        control::ControlEvent::PeerReflexive { .. } => "peer_reflexive",
+        control::ControlEvent::PeerRejected { .. } => "peer_rejected",
+        control::ControlEvent::TunnelCreated { .. } => "tunnel_created",
+        control::ControlEvent::ServerError { .. } => "server_error",
+        control::ControlEvent::Disconnected => "disconnected",
+        control::ControlEvent::ReauthRequired { .. } => "reauth_required",
+        control::ControlEvent::ControlRecovered { .. } => "control_recovered",
+        control::ControlEvent::ControlHealthy => "control_healthy",
+    }
+}
+
+fn log_control_event_phase(kind: &'static str, phase: &'static str) {
+    if kind == "control_healthy" {
+        debug!(
+            event = "control_event_phase",
+            phase, kind, "control_event_phase phase={} kind={}", phase, kind
+        );
+    } else {
+        info!(
+            event = "control_event_phase",
+            phase, kind, "control_event_phase phase={} kind={}", phase, kind
+        );
+    }
 }

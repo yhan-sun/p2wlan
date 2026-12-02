@@ -56,6 +56,28 @@ Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemet
 
 `p2wlan doctor` 显示已加载的配置和运行指标。`p2wlan status --json` 的 `transport` 对象包含 MSS 钳制、FEC 恢复、压缩节省、QoS 丢弃、防重放拒绝和当前 Relay 模式。其 `peers` 列表包含当前路径 MTU、RTT、最小 RTT、抖动、接收丢包估计、发送 FEC 档位和采样吞吐。首次读取吞吐需要建立采样基线，RTT 和 Relay 模式在未获得证据时为空。
 
+客户端的 `relay.allow_insecure_plaintext` 默认是 `false`。HTTP Control 或服务端下发的明文 Relay 地址不会自动开启它。隔离开发测试可在本地配置中显式设为 `true`，也可以向 daemon 传入 `--allow-insecure-plaintext-relay`。公网部署保持关闭。
+
+## 对端身份与本地私钥
+
+在指定 profile 的 `network` 下设置 `peer_trust` 可启用严格对端验证。以下为示例字段，需替换为独立核验后的设备数据：
+
+```json
+{
+  "peer_trust": {
+    "mode": "strict",
+    "network_id": "example-network",
+    "peers": [{
+      "node_id": "node-example",
+      "public_key": "119923bc9a827521e55af245bd2a27f7fa339675fd7135e93ec39c535f00d6b3",
+      "virtual_ip": "10.20.0.2"
+    }]
+  }
+}
+```
+
+名单最多包含 1024 台设备，网络 ID 必须与该 profile 一致。空的严格名单会拒绝所有对端。默认 `control` 模式按 Control 提供的身份映射工作。对端管理员可在自己的设备上通过 `p2wlan config show` 读取 `device-public-key`，通过 `p2wlan status --json` 读取注册后的 `node_id` 和 `virtual_ip`，然后经独立可信渠道确认这些值。更换设备、公钥或虚拟地址时，停止该 profile，核对新字段，更新条目后再启动。设备私钥封装的操作见[客户端指南](../guides/client.md#保护本地设备私钥)。
+
 ## 客户端资源观测
 
 客户端软件缓冲观测由 `diagnostics.resource_capture` 控制，缺省为 `false`。只有它与 `diagnostics.enabled` 同为 `true` 时，daemon 才为本次进程建立观测。CLI 可设置并保存：
@@ -65,6 +87,12 @@ Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemet
 该命令同时启用本地诊断；重新启动对应 daemon 后生效。读取使用 `p2wlan status --resources`，经原有实例诊断令牌访问 `GET /resources`。关闭使用 `p2wlan config set resource-capture false` 后重启，不会关闭其他诊断。资源观测的单位、不可用状态和覆盖限制见[路径可观测性](path-observability.md#软件缓冲资源观测)。
 
 ## 客户端路径策略
+
+`network.business_padding_16` 默认关闭。开启后，满足条件的 IPv4 和 IPv6 业务报文在加密前最多补 15 字节，长度向上对齐至 16 字节。Direct 只在有当前业务 MTU 预算时填充，Relay 填充后的内部 IP 报文最多为 1168 字节。原包可发送而填充超预算时，仍按原长发送。保活、控制及 MTU 探针继续使用原长度。
+
+    p2wlan config set business-padding-16 true
+
+重启对应 profile 后生效。填充降低长度精度，端点、时序及包量仍可观察。
 
 新生成的配置使用 `relay.path_policy=direct-sticky`。对端确认加密 Relay 后即可承载首包。双方协商紧凑探测时，同一 UDP 地址和本地 socket 须连续返回两个独立挑战，随后由 WireGuard 验证直连。已确认的健康 Direct 保持优先，失活后可回到已确认的 Relay。
 

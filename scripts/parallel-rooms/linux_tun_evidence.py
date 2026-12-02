@@ -68,6 +68,8 @@ class EvidenceLab(original.Lab):
         if getattr(self.args, "relay_application", None) and is_daemon:
             if not getattr(self.args, "startup_policy", None):
                 command = [*command, "--relay-only"]
+            if not getattr(self.args, "relay_tls", False):
+                command = [*command, "--allow-insecure-plaintext-relay"]
             if getattr(self.args, "relay_tls", False):
                 clean["SSL_CERT_FILE"] = str(self.root / "relay-test-ca.pem")
         if is_daemon and not alternate_build and any(getattr(self.args, flag, False) for flag in

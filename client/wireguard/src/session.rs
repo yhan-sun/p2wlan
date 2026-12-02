@@ -4,6 +4,7 @@
 //! Implements replay protection via a sliding window.
 
 use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 use p2pnet_crypto::aead::{
     decrypt_in_place_with_counter, decrypt_with_counter, encrypt_with_counter,
@@ -16,6 +17,7 @@ use crate::error::{Result, WireGuardError};
 use crate::handshake::TransportKeyPair;
 use crate::types::MessageTransport;
 
+mod padding;
 mod prepared;
 pub use prepared::PreparedTransportBuffer;
 
@@ -30,9 +32,9 @@ const REPLAY_WINDOW_WORDS: usize = (REPLAY_WINDOW_SIZE as usize / 64) + 1;
 /// transport keys derived from the Noise IK handshake.
 pub struct TransportSession {
     /// Key for sending data.
-    send_key: Hash,
+    send_key: Zeroizing<Hash>,
     /// Key for receiving data.
-    recv_key: Hash,
+    recv_key: Zeroizing<Hash>,
     /// Our session index (used in the receiver_index field of outgoing messages).
     our_index: u32,
     /// Peer's session index (used to identify incoming messages).
@@ -58,8 +60,8 @@ impl TransportSession {
     /// Create a new transport session from handshake-derived keys.
     pub fn new(keys: TransportKeyPair) -> Self {
         Self {
-            send_key: keys.send_key,
-            recv_key: keys.recv_key,
+            send_key: Zeroizing::new(keys.send_key),
+            recv_key: Zeroizing::new(keys.recv_key),
             our_index: keys.our_index,
             peer_index: keys.peer_index,
             send_counter: 0,
@@ -171,10 +173,13 @@ impl TransportSession {
     /// The decrypted IP packet, or an error if decryption fails or replay is detected.
     pub fn decrypt(&mut self, msg: &MessageTransport) -> Result<Vec<u8>> {
         self.authorize_receive(msg.receiver_index, msg.counter)?;
-        let plaintext =
+        let mut plaintext =
             decrypt_with_counter(&self.recv_key, msg.counter, b"", &msg.encrypted_payload)
                 .map_err(|_| WireGuardError::DecryptionFailed)?;
         self.update_replay(msg.counter);
+        // Interpret lengths only after authentication. Non-IP control data,
+        // keepalives and nonzero/malformed trailers retain their exact bytes.
+        padding::strip_ip_padding(&mut plaintext);
         Ok(plaintext)
     }
 
@@ -207,6 +212,7 @@ impl TransportSession {
         decrypt_in_place_with_counter(&self.recv_key, counter, b"", &mut plaintext, &tag)
             .map_err(|_| WireGuardError::DecryptionFailed)?;
         self.update_replay(counter);
+        padding::strip_ip_padding(&mut plaintext);
         Ok(plaintext)
     }
 
@@ -310,3 +316,6 @@ include!("session/tests.rs");
 
 #[cfg(test)]
 mod prepared_tests;
+
+#[cfg(test)]
+mod padding_tests;
