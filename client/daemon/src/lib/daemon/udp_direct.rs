@@ -82,7 +82,26 @@ fn direct_socket_interface_for_bind(
     if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
         return Ok(None);
     }
+    if udp_bind.is_ipv6() {
+        return environment.direct_ipv6_socket_interface();
+    }
     environment.direct_socket_interface()
+}
+
+fn direct_ipv6_bind_plan_for_bind(
+    environment: &crate::netenv::DirectRouteSnapshot,
+    udp_bind: SocketAddr,
+    fresh_mapping_harness_loopback: bool,
+) -> std::result::Result<crate::netenv::Ipv6SocketBindPlan, String> {
+    if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
+        return Ok(crate::netenv::Ipv6SocketBindPlan::Bind(None));
+    }
+    if udp_bind.is_ipv6() {
+        return environment
+            .direct_ipv6_socket_interface()
+            .map(crate::netenv::Ipv6SocketBindPlan::Bind);
+    }
+    Ok(environment.direct_ipv6_bind_plan())
 }
 
 async fn run_udp_direct_task(ctx: UdpDirectTaskContext) -> Result<()> {
@@ -109,19 +128,41 @@ async fn run_udp_direct_task(ctx: UdpDirectTaskContext) -> Result<()> {
                 fresh_mapping_harness_loopback,
             )
             .map_err(DaemonError::Network)?;
+            let ipv6_bind_plan = direct_ipv6_bind_plan_for_bind(
+                &environment,
+                udp_bind,
+                fresh_mapping_harness_loopback,
+            )
+            .map_err(DaemonError::Network)?;
+            let ipv6_interface_for_log = match &ipv6_bind_plan {
+                crate::netenv::Ipv6SocketBindPlan::Bind(iface) => iface.as_deref(),
+                crate::netenv::Ipv6SocketBindPlan::Disabled => Some("disabled"),
+            };
             if fresh_mapping_harness_loopback && udp_bind.ip().is_loopback() {
                 info!(
                     bind = %udp_bind,
                     "Using loopback routing for the explicit NAT simulator harness"
                 );
-            } else if let Some(interface) = outbound_interface.as_deref() {
+            } else if outbound_interface.is_some()
+                || matches!(
+                    ipv6_bind_plan,
+                    crate::netenv::Ipv6SocketBindPlan::Bind(Some(_))
+                )
+            {
                 info!(
-                    interface,
+                    interface = ?outbound_interface,
+                    ipv6_interface = ?ipv6_interface_for_log,
                     capture_interface = ?environment.capture_iface,
-                    "Binding direct UDP sockets to the physical route interface"
+                    "Binding direct UDP sockets to physical route interfaces"
                 );
             }
-            let udp = UdpTransport::bind_to_interface(udp_bind, peers, outbound_interface).await?;
+            let udp = UdpTransport::bind_with_interfaces(
+                udp_bind,
+                peers,
+                outbound_interface,
+                ipv6_bind_plan,
+            )
+            .await?;
             Ok(UdpDirectBinding {
                 udp,
                 route_signature: environment.signature,
@@ -467,24 +508,46 @@ async fn run_udp_direct_instance(
     // the reader-owned STUN waiter registry; starting it only after a serial
     // gather made public candidates wait behind observer timeouts and left
     // the first Direct offer with only a private host candidate.
-    let mut inbound_worker = tokio::spawn({
+    #[cfg(test)]
+    let test_inbound_exit_rx = take_inbound_exit_for_test();
+    let mut inbound_worker = Some(tokio::spawn({
         let udp = udp.clone();
         let inbound_tx = udp_inbound_tx.clone();
-        async move { udp.run_inbound_with_sink(inbound_tx).await }
-    });
+        async move {
+            #[cfg(test)]
+            if let Some(mut exit_rx) = test_inbound_exit_rx {
+                tokio::select! {
+                    biased;
+                    forced = &mut exit_rx => return forced.unwrap_or(Ok(())),
+                    result = udp.run_inbound_with_sink(inbound_tx) => return result,
+                }
+            }
+            udp.run_inbound_with_sink(inbound_tx).await
+        }
+    }));
 
+    #[cfg(test)]
+    let original_inbound_id = inbound_worker
+        .as_ref()
+        .expect("inbound worker just spawned")
+        .id();
     #[cfg(test)]
     if let Some(owner) = &original_instance_for_test {
         owner.spawned(0, validation_scheduler_worker.id());
         owner.spawned(1, dplpmtud_scheduler_worker.id());
         owner.spawned(2, peer_reflexive_worker.id());
-        owner.spawned(3, inbound_worker.id());
+        owner.spawned(3, original_inbound_id);
     }
     let mut initial_publication_worker = None;
+    #[cfg(test)]
+    let mut inbound_join_error: Option<Option<String>> = None;
     // One lifecycle future covers startup discovery as well as steady-state
     // work. Cancellation drops the gather, then runs the same owner-scoped
     // cleanup; a queued edge cannot wait behind an entire STUN refresh.
     let outcome = {
+        let inbound_worker_slot = &mut inbound_worker;
+        #[cfg(test)]
+        let inbound_join_error_slot = &mut inbound_join_error;
         let work = async {
             // The local cfg fixture exercises lifecycle/socket ownership only.
             // Do not reach route/STUN/HTTP setup or hold the candidate lock.
@@ -513,9 +576,12 @@ async fn run_udp_direct_instance(
                     .flatten()
                 {
                     host_candidates.extend(
-                        p2pnet_nat::ice::host_addresses_for_bind(bound)
-                            .into_iter()
-                            .map(|ip| SocketAddr::new(ip, bound.port()).to_string()),
+                        p2pnet_nat::ice::host_addresses_for_bind_on_interface(
+                            bound,
+                            udp.outbound_interface_for_addr(bound),
+                        )
+                        .into_iter()
+                        .map(|ip| SocketAddr::new(ip, bound.port()).to_string()),
                     );
                 }
             }
@@ -828,80 +894,53 @@ async fn run_udp_direct_instance(
             // Keep the route captured with the bind, even if it changed during
             // STUN or candidate preparation. The first two changed samples must
             // rebuild this socket rather than adopt that newer route as baseline.
-            if keepalive_interval.is_zero() {
-                let refresh_udp = udp.clone();
-                tokio::select! {
-                    result = &mut inbound_worker => match result {
+            let keepalive_udp = udp.clone();
+            let refresh_udp = udp.clone();
+            tokio::select! {
+                result = inbound_worker_slot
+                    .as_mut()
+                    .expect("inbound worker handle active inside select") => {
+                    // Drop the already-completed JoinHandle immediately so cleanup
+                    // never calls `.await` on it a second time.
+                    drop(inbound_worker_slot.take());
+                    #[cfg(test)]
+                    {
+                        *inbound_join_error_slot = Some(inbound_worker_join_error(&result));
+                    }
+                    match result {
                         Ok(result) => result,
                         Err(error) => Err(DaemonError::Network(format!(
                             "UDP inbound worker failed: {error}"
                         ))),
-                    },
-                    _ = run_udp_candidate_refresh(UdpCandidateRefreshContext {
-                        udp: refresh_udp,
-                        stun_servers,
-                        stun_timeout,
-                        udp_advertise,
-                        upnp_enabled,
-                        allow_loopback_stun_endpoint: fresh_mapping_harness_loopback,
-                        published_endpoint,
-                         local_candidates: local_candidates.clone(),
-                         local_candidate_sources: udp_local_candidate_sources.clone(),
-                         local_network_identity: local_network_identity.clone(),
-                         candidate_snapshot: candidate_snapshot.clone(),
-                        candidate_refresh_lock: candidate_refresh_lock.clone(),
-                        nat_profile,
-                        gateway_mapping_runtime,
-                        gateway_mapping_diagnostics,
-                        punch_deduplicator,
-                        control: control.clone(),
-                        peers: peers.clone(),
-                        probe_interval: udp_punch_interval,
-                        punch_attempts: udp_punch_attempts,
-                        boot_epoch_ms,
-                    }) => Ok(()),
-                    changed = wait_for_network_route_change(initial_route_signature, excluded_interfaces.clone()) => {
-                        Err(DaemonError::Network(format!("network route changed; rebuilding direct UDP transport: {changed:?}")))
-                    },
-                }
-            } else {
-                let keepalive_udp = udp.clone();
-                let refresh_udp = udp.clone();
-                tokio::select! {
-                    result = &mut inbound_worker => match result {
-                        Ok(result) => result,
-                        Err(error) => Err(DaemonError::Network(format!(
-                            "UDP inbound worker failed: {error}"
-                        ))),
-                    },
-                    _ = keepalive_udp.run_keepalives(keepalive_interval) => Ok(()),
-                    _ = run_udp_candidate_refresh(UdpCandidateRefreshContext {
-                        udp: refresh_udp,
-                        stun_servers,
-                        stun_timeout,
-                        udp_advertise,
-                        upnp_enabled,
-                        allow_loopback_stun_endpoint: fresh_mapping_harness_loopback,
-                        published_endpoint,
-                         local_candidates: local_candidates.clone(),
-                         local_candidate_sources: udp_local_candidate_sources.clone(),
-                         local_network_identity: local_network_identity.clone(),
-                         candidate_snapshot: candidate_snapshot.clone(),
-                        candidate_refresh_lock: candidate_refresh_lock.clone(),
-                        nat_profile,
-                        gateway_mapping_runtime,
-                        gateway_mapping_diagnostics,
-                        punch_deduplicator,
-                        control: control.clone(),
-                        peers: peers.clone(),
-                        probe_interval: udp_punch_interval,
-                        punch_attempts: udp_punch_attempts,
-                        boot_epoch_ms,
-                    }) => Ok(()),
-                    changed = wait_for_network_route_change(initial_route_signature, excluded_interfaces.clone()) => {
-                        Err(DaemonError::Network(format!("network route changed; rebuilding direct UDP transport: {changed:?}")))
-                    },
-                }
+                    }
+                },
+                _ = await_optional_keepalives(keepalive_udp, keepalive_interval) => Ok(()),
+                _ = run_udp_candidate_refresh(UdpCandidateRefreshContext {
+                    udp: refresh_udp,
+                    stun_servers,
+                    stun_timeout,
+                    udp_advertise,
+                    upnp_enabled,
+                    allow_loopback_stun_endpoint: fresh_mapping_harness_loopback,
+                    published_endpoint,
+                    local_candidates: local_candidates.clone(),
+                    local_candidate_sources: udp_local_candidate_sources.clone(),
+                    local_network_identity: local_network_identity.clone(),
+                    candidate_snapshot: candidate_snapshot.clone(),
+                    candidate_refresh_lock: candidate_refresh_lock.clone(),
+                    nat_profile,
+                    gateway_mapping_runtime,
+                    gateway_mapping_diagnostics,
+                    punch_deduplicator,
+                    control: control.clone(),
+                    peers: peers.clone(),
+                    probe_interval: udp_punch_interval,
+                    punch_attempts: udp_punch_attempts,
+                    boot_epoch_ms,
+                }) => Ok(()),
+                changed = wait_for_network_route_change(initial_route_signature, excluded_interfaces.clone()) => {
+                    Err(DaemonError::Network(format!("network route changed; rebuilding direct UDP transport: {changed:?}")))
+                },
             }
         };
         tokio::select! {
@@ -924,17 +963,23 @@ async fn run_udp_direct_instance(
     }
 
     #[cfg(test)]
-    let original_inbound_id = inbound_worker.id();
-    inbound_worker.abort();
-    let _original_inbound_join = inbound_worker.await;
-    #[cfg(test)]
-    if let Some(owner) = &original_instance_for_test {
-        let error = match &_original_inbound_join {
-            Ok(Ok(())) => None,
-            Err(error) if error.is_cancelled() => None,
-            other => Some(format!("original inbound join: {other:?}")),
+    {
+        let original_inbound_join_error = match inbound_worker.take() {
+            Some(worker) => {
+                worker.abort();
+                let join_result = worker.await;
+                inbound_worker_join_error(&join_result)
+            }
+            None => inbound_join_error.flatten(),
         };
-        owner.joined(3, original_inbound_id, error);
+        if let Some(owner) = &original_instance_for_test {
+            owner.joined(3, original_inbound_id, original_inbound_join_error);
+        }
+    }
+    #[cfg(not(test))]
+    if let Some(worker) = inbound_worker.take() {
+        worker.abort();
+        let _ = worker.await;
     }
 
     // This sends the ownership-scoped stop signal before withdrawing the
@@ -1010,17 +1055,27 @@ async fn wait_for_network_route_change(
     baseline: Vec<String>,
     excluded_interfaces: Vec<String>,
 ) -> Vec<String> {
-    wait_for_network_route_change_with_sampler(baseline, move || {
+    let mut watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
+        Duration::from_secs(2),
+        Duration::from_secs(15),
+    );
+    let mut confirmation = RouteChangeConfirmation::new(baseline);
+    loop {
+        watcher
+            .wait_for_trigger(confirmation.pending_change.is_some())
+            .await;
         let excluded = excluded_interfaces.clone();
-        async move {
+        let current =
             tokio::task::spawn_blocking(move || crate::netenv::network_route_signature(&excluded))
                 .await
-                .unwrap_or_default()
+                .unwrap_or_default();
+        if let Some(changed) = confirmation.observe(current) {
+            return changed;
         }
-    })
-    .await
+    }
 }
 
+#[cfg(test)]
 async fn wait_for_network_route_change_with_sampler<F, Fut>(
     baseline: Vec<String>,
     mut sample: F,
@@ -1748,6 +1803,38 @@ mod udp_direct_tests {
     }
 
     #[test]
+    fn direct_ipv6_bind_plan_selects_separate_ipv6_interface_and_respects_harness_loopback() {
+        let split_mac = crate::netenv::DirectRouteSnapshot {
+            physical_route_interface: Some("en5".to_string()),
+            ipv6_physical_route_interface: Some("en0".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&split_mac, "0.0.0.0:0".parse().unwrap(), false)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Bind(Some("en0".to_string()))
+        );
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&split_mac, "127.0.0.1:0".parse().unwrap(), true)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Bind(None)
+        );
+        let captured_v6 = crate::netenv::DirectRouteSnapshot {
+            ipv6_tun_capture: true,
+            capture_iface: Some("utun4".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            direct_ipv6_bind_plan_for_bind(&captured_v6, "[::]:0".parse().unwrap(), false).is_err()
+        );
+        assert_eq!(
+            direct_ipv6_bind_plan_for_bind(&captured_v6, "0.0.0.0:0".parse().unwrap(), false)
+                .unwrap(),
+            crate::netenv::Ipv6SocketBindPlan::Disabled
+        );
+    }
+
+    #[test]
     fn route_change_requires_two_matching_nonempty_observations() {
         let baseline = vec!["default:en0:192.168.1.1".to_string()];
         let changed = vec!["default:en5:192.168.0.1".to_string()];
@@ -1976,6 +2063,116 @@ mod udp_direct_tests {
             "a short-lived UDP instance must retain exponential backoff"
         );
     }
+
+    async fn assert_inbound_exit_rebinds_without_panic(
+        keepalive_interval: Duration,
+        forced_exit: Result<()>,
+    ) {
+        let daemon = Daemon::new(Config::generate_default("https://ctrl.test", "net1").unwrap());
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let mut context = test_context(&daemon, shutdown_rx);
+        context.keepalive_interval = keepalive_interval;
+        let mut updates = daemon.udp_transport_publication.subscribe();
+
+        let (exit_tx, exit_rx) = tokio::sync::oneshot::channel();
+        let queue = std::sync::Arc::new(std::sync::Mutex::new(std::collections::VecDeque::from([
+            exit_rx,
+        ])));
+        let worker = tokio::spawn(INBOUND_EXIT_QUEUE_FOR_TEST.scope(
+            queue,
+            run_udp_direct_task_with_binder(context, bind_test_udp_direct),
+        ));
+
+        timeout(Duration::from_secs(1), updates.changed())
+            .await
+            .expect("initial UDP publication did not arrive")
+            .expect("UDP publication sender closed");
+        let first_instance = updates
+            .borrow()
+            .clone()
+            .expect("initial UDP transport must be published")
+            .transport_instance_id();
+
+        exit_tx
+            .send(forced_exit)
+            .expect("inbound worker test exit receiver dropped prematurely");
+
+        timeout(Duration::from_secs(2), updates.changed())
+            .await
+            .expect("old UDP publication was not withdrawn after inbound exit")
+            .expect("UDP publication sender closed");
+        assert!(updates.borrow().is_none());
+
+        timeout(Duration::from_secs(3), updates.changed())
+            .await
+            .expect("replacement UDP publication did not arrive after inbound exit")
+            .expect("UDP publication sender closed");
+        let second_instance = updates
+            .borrow()
+            .clone()
+            .expect("replacement UDP transport must be published")
+            .transport_instance_id();
+        assert_ne!(first_instance, second_instance);
+
+        let _ = shutdown_tx.send(true);
+        timeout(Duration::from_secs(2), worker)
+            .await
+            .expect("UDP supervisor must stop promptly on shutdown")
+            .expect("UDP supervisor must not panic after inbound worker exited first")
+            .expect("UDP supervisor must exit cleanly");
+    }
+
+    #[tokio::test]
+    async fn inbound_worker_early_error_does_not_double_await_panic_and_rebinds() {
+        assert_inbound_exit_rebinds_without_panic(
+            Duration::ZERO,
+            Err(DaemonError::Network(
+                "simulated UDP receive failure".to_string(),
+            )),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn inbound_worker_unexpected_ok_with_keepalives_rebinds_without_panic() {
+        assert_inbound_exit_rebinds_without_panic(Duration::from_secs(30), Ok(())).await;
+    }
+}
+
+async fn await_optional_keepalives(udp: UdpTransport, keepalive_interval: Duration) {
+    if keepalive_interval.is_zero() {
+        std::future::pending::<()>().await;
+    } else {
+        udp.run_keepalives(keepalive_interval).await;
+    }
+}
+
+#[cfg(test)]
+fn inbound_worker_join_error(
+    result: &std::result::Result<Result<()>, tokio::task::JoinError>,
+) -> Option<String> {
+    match result {
+        Ok(Ok(())) => None,
+        Err(error) if error.is_cancelled() => None,
+        other => Some(format!("original inbound join: {other:?}")),
+    }
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    static INBOUND_EXIT_QUEUE_FOR_TEST: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::VecDeque<tokio::sync::oneshot::Receiver<Result<()>>>,
+        >,
+    >;
+}
+
+#[cfg(test)]
+fn take_inbound_exit_for_test() -> Option<tokio::sync::oneshot::Receiver<Result<()>>> {
+    INBOUND_EXIT_QUEUE_FOR_TEST
+        .try_with(|queue| queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front())
+        .ok()
+        .flatten()
 }
 
 async fn stop_direct_validation_scheduler_worker(

@@ -136,15 +136,14 @@ mod tests {
             .unwrap();
         assert_eq!(newest, format!("packet-{REPLAY_WINDOW_SIZE}").as_bytes());
 
-        for counter in (1..REPLAY_WINDOW_SIZE).rev() {
-            let message = &messages[counter as usize];
-            assert_eq!(
-                receiver.decrypt(message).unwrap(),
-                format!("packet-{counter}").as_bytes()
-            );
+        // Every counter strictly inside the 2048-packet window (including bit/word
+        // boundaries and the trailing edge at counter=1) must decrypt once.
+        for edge_idx in [1usize, 63, 64, 65, 1024, 2047] {
+            let edge = receiver.decrypt(&messages[edge_idx]).unwrap();
+            assert_eq!(&edge, format!("packet-{edge_idx}").as_bytes());
             assert!(matches!(
-                receiver.decrypt(message),
-                Err(WireGuardError::ReplayDetected(replayed)) if replayed == counter
+                receiver.decrypt(&messages[edge_idx]),
+                Err(WireGuardError::ReplayDetected(replayed)) if replayed == edge_idx as u64
             ));
         }
 

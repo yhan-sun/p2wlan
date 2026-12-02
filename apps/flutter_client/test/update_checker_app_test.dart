@@ -83,6 +83,14 @@ void main() {
       expect(transport.calls, 1);
       expect(find.text('发现新版本'), findsOneWidget);
       expect(find.byKey(const Key('automatic-update-banner')), findsOneWidget);
+
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('automatic-update-banner')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

@@ -99,20 +99,36 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
   }
 
   DateTime? _lastAccessCheck;
+  Map<String, String>? _cachedIdentity;
+  RoomApi? _ownedControlApi;
   String? _controlWarning;
   @override
   String? get controlWarning => _controlWarning;
 
+  Future<Map<String, String>?> _resolveIdentity() async {
+    final cached = _cachedIdentity;
+    if (cached != null) return cached;
+    final resolved = await _daemon.roomDeviceIdentity(plan.settings);
+    if (resolved != null) _cachedIdentity = resolved;
+    return resolved;
+  }
+
+  RoomApi _controlApi({Duration requestTimeout = const Duration(seconds: 8)}) {
+    final factory = controlApiFactory;
+    if (factory != null) return factory();
+    return _ownedControlApi ??= RoomApi(
+      server: plan.settings.controlServer,
+      token: plan.settings.authToken,
+      requestTimeout: requestTimeout,
+    );
+  }
+
   Future<void> _requestAccess({required bool resume}) async {
     if (!plan.room.deviceControls) return;
-    final identity = await _daemon.roomDeviceIdentity(plan.settings);
+    final identity = await _resolveIdentity();
     if (identity == null) return;
-    final api =
-        controlApiFactory?.call() ??
-        RoomApi(
-          server: plan.settings.controlServer,
-          token: plan.settings.authToken,
-        );
+    final transientApi = controlApiFactory != null;
+    final api = _controlApi();
     try {
       await api.request(
         'POST',
@@ -135,7 +151,7 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
       }
       rethrow;
     } finally {
-      api.close();
+      if (transientApi) api.close();
     }
   }
 
@@ -143,24 +159,19 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
     if (!plan.room.deviceControls) return;
     final now = DateTime.now();
     if (_lastAccessCheck != null &&
-        now.difference(_lastAccessCheck!) < const Duration(seconds: 2)) {
+        now.difference(_lastAccessCheck!) < const Duration(seconds: 5)) {
       return;
     }
     _lastAccessCheck = now;
+    final transientApi = controlApiFactory != null;
     RoomApi? api;
     try {
-      final identity = await _daemon.roomDeviceIdentity(plan.settings);
+      final identity = await _resolveIdentity();
       if (identity == null) {
         _controlWarning = '无法读取本机设备身份；房间访问仍由本地服务校验。';
         return;
       }
-      api =
-          controlApiFactory?.call() ??
-          RoomApi(
-            server: plan.settings.controlServer,
-            token: plan.settings.authToken,
-            requestTimeout: const Duration(seconds: 2),
-          );
+      api = _controlApi(requestTimeout: const Duration(seconds: 2));
       final roster = await api.roster(plan.room.id);
       for (final access in roster.deviceAccess) {
         if (access['public_key'] != identity['public_key']) continue;
@@ -185,10 +196,14 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
     } catch (_) {
       _controlWarning = '暂时无法从控制服务器同步房间权限；本地连接状态独立检查，授权过期后会暂停通信。';
     } finally {
-      api?.close();
+      if (transientApi) api?.close();
     }
   }
 
   @override
-  void close() => _api.close();
+  void close() {
+    _ownedControlApi?.close();
+    _ownedControlApi = null;
+    _api.close();
+  }
 }

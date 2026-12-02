@@ -396,15 +396,19 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                     const SizedBox(width: 9),
-                    Text(
-                      strings.speedTesting,
-                      style: TextStyle(
-                        color: colorScheme.onSurface,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                    Expanded(
+                      child: Text(
+                        strings.speedTesting,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: colorScheme.onSurface,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(width: AppTokens.space8),
                     Text(
                       strings.speedTestProgress(cappedElapsed.inSeconds),
                       style: TextStyle(

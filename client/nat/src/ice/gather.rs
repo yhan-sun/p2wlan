@@ -11,10 +11,41 @@ pub async fn gather_candidates(
     Ok(gather_candidate_report(socket, config).await?.candidates)
 }
 
+fn build_host_candidates(
+    local_addr: SocketAddr,
+    outbound_interface: Option<&str>,
+    log_debug: bool,
+) -> Vec<IceCandidate> {
+    let mut candidates = Vec::new();
+    for ip in host_addresses_for_bind_on_interface(local_addr, outbound_interface) {
+        let candidate = IceCandidate {
+            candidate_type: CandidateType::Host,
+            endpoint: crate::Endpoint::new(&ip.to_string(), local_addr.port()),
+            priority: compute_priority(CandidateType::Host),
+            source: crate::CandidateSource::Host,
+        };
+        if log_debug {
+            debug!("Host candidate: {}", candidate.endpoint.to_string());
+        }
+        candidates.push(candidate);
+    }
+    candidates
+}
+
 /// Gather ICE candidates and a behavioral NAT profile for the given socket.
 pub async fn gather_candidate_report(
     socket: &UdpSocket,
     config: &IceConfig,
+) -> Result<CandidateGatherReport> {
+    gather_candidate_report_on_interface(socket, config, None).await
+}
+
+/// Gather ICE candidates and a behavioral NAT profile for a socket pinned to
+/// `outbound_interface`, scoping wildcard host candidates to that interface.
+pub async fn gather_candidate_report_on_interface(
+    socket: &UdpSocket,
+    config: &IceConfig,
+    outbound_interface: Option<&str>,
 ) -> Result<CandidateGatherReport> {
     let local_addr = socket.local_addr()?;
     let mut candidates = Vec::new();
@@ -22,16 +53,7 @@ pub async fn gather_candidate_report(
 
     // 1. Host candidates
     if config.gather_host {
-        for ip in host_addresses_for_bind(local_addr) {
-            let candidate = IceCandidate {
-                candidate_type: CandidateType::Host,
-                endpoint: crate::Endpoint::new(&ip.to_string(), local_addr.port()),
-                priority: compute_priority(CandidateType::Host),
-                source: crate::CandidateSource::Host,
-            };
-            debug!("Host candidate: {}", candidate.endpoint.to_string());
-            candidates.push(candidate);
-        }
+        candidates.extend(build_host_candidates(local_addr, outbound_interface, true));
     }
 
     // 2. Server-reflexive candidates
@@ -133,6 +155,18 @@ pub fn candidate_report_from_observations(
     gather_host: bool,
     observations: Vec<StunObservation>,
 ) -> CandidateGatherReport {
+    candidate_report_from_observations_for_interface(local_addr, gather_host, None, observations)
+}
+
+/// Build a candidate report from STUN observations already collected by an
+/// external socket dispatcher, scoping wildcard host candidates to
+/// `outbound_interface` when pinned.
+pub fn candidate_report_from_observations_for_interface(
+    local_addr: SocketAddr,
+    gather_host: bool,
+    outbound_interface: Option<&str>,
+    observations: Vec<StunObservation>,
+) -> CandidateGatherReport {
     let socket_is_ipv4 = local_addr.ip().is_ipv4();
     let observations = observations
         .into_iter()
@@ -152,14 +186,7 @@ pub fn candidate_report_from_observations(
         .collect::<Vec<_>>();
     let mut candidates = Vec::new();
     if gather_host {
-        for ip in host_addresses_for_bind(local_addr) {
-            candidates.push(IceCandidate {
-                candidate_type: CandidateType::Host,
-                endpoint: crate::Endpoint::new(&ip.to_string(), local_addr.port()),
-                priority: compute_priority(CandidateType::Host),
-                source: crate::CandidateSource::Host,
-            });
-        }
+        candidates.extend(build_host_candidates(local_addr, outbound_interface, false));
     }
     for observation in &observations {
         let Some(reflexive) = observation
@@ -201,7 +228,28 @@ pub fn candidate_report_from_unordered_observations(
     gather_host: bool,
     observations: Vec<StunObservation>,
 ) -> CandidateGatherReport {
-    let mut report = candidate_report_from_observations(local_addr, gather_host, observations);
+    candidate_report_from_unordered_observations_for_interface(
+        local_addr,
+        gather_host,
+        None,
+        observations,
+    )
+}
+
+/// Variant of [`candidate_report_from_unordered_observations`] that scopes
+/// wildcard host candidates to `outbound_interface` when pinned.
+pub fn candidate_report_from_unordered_observations_for_interface(
+    local_addr: SocketAddr,
+    gather_host: bool,
+    outbound_interface: Option<&str>,
+    observations: Vec<StunObservation>,
+) -> CandidateGatherReport {
+    let mut report = candidate_report_from_observations_for_interface(
+        local_addr,
+        gather_host,
+        outbound_interface,
+        observations,
+    );
     if report.nat_profile.mapping_behavior == MappingBehavior::AddressOrPortDependent {
         report.nat_profile.confidence = report.nat_profile.confidence.min(60);
     }

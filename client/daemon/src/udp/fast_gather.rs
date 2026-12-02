@@ -88,11 +88,14 @@ impl UdpTransport {
             let observations = self
                 .gather_socket_observations(socket, &stun_servers, stun_timeout, progress.as_ref())
                 .await;
-            Some(p2pnet_nat::candidate_report_from_unordered_observations(
-                address,
-                hosts,
-                observations,
-            ))
+            Some(
+                p2pnet_nat::ice::candidate_report_from_unordered_observations_for_interface(
+                    address,
+                    hosts,
+                    self.ipv6_outbound_interface(),
+                    observations,
+                ),
+            )
         };
         let pool = join_all(self.active_sockets().iter().enumerate().skip(1).map(
             |(index, socket)| {
@@ -114,11 +117,13 @@ impl UdpTransport {
             },
         ));
         let (observations, ipv6, pool) = tokio::join!(primary, ipv6, pool);
-        let mut report = p2pnet_nat::candidate_report_from_unordered_observations(
-            local_addr,
-            hosts,
-            observations,
-        );
+        let mut report =
+            p2pnet_nat::ice::candidate_report_from_unordered_observations_for_interface(
+                local_addr,
+                hosts,
+                self.outbound_interface_for_addr(local_addr),
+                observations,
+            );
         // Concurrent replies say nothing about allocation order. Recheck three
         // responsive observers sequentially on this same primary socket during
         // background refresh; never delay the startup candidate publication.
@@ -147,7 +152,13 @@ impl UdpTransport {
                     .iter()
                     .all(|sample| sample.mapped_address.is_some() && sample.error.is_none())
                 {
-                    let measured = candidate_report_from_observations(local_addr, hosts, ordered);
+                    let measured =
+                        p2pnet_nat::ice::candidate_report_from_observations_for_interface(
+                            local_addr,
+                            hosts,
+                            self.outbound_interface_for_addr(local_addr),
+                            ordered,
+                        );
                     // Keep the full gathered candidate set, including additional
                     // observers. Only the primary classification uses the ordered sample.
                     for candidate in measured.candidates {

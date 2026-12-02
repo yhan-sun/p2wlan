@@ -31,6 +31,7 @@ import '../shared/widgets/desktop_sidebar.dart';
 import '../shared/widgets/desktop_card.dart';
 import '../shared/widgets/desktop_icon.dart';
 import '../shared/widgets/status_badge.dart';
+import '../shared/widgets/windows_window_controls.dart';
 
 class P2WlanShell extends StatefulWidget {
   const P2WlanShell({
@@ -536,6 +537,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
                 onOpenTroubleshooting: () =>
                     _select(P2WlanSection.troubleshooting),
               ),
+              if (_usesWindowsChrome)
+                const SizedBox(width: WindowsWindowControls.width),
             ]
           : [
               _ShellStatusActions(
@@ -793,6 +796,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
             ),
             onPressed: () {
               Navigator.of(context).pop();

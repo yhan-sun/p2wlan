@@ -713,3 +713,197 @@ fn close_reason_first_writer_wins_for_write_failure() {
 mod original_read_origin;
 
 mod original_write_origin;
+
+struct RecordingWriter {
+    writes: Vec<Vec<u8>>,
+}
+
+impl tokio::io::AsyncWrite for RecordingWriter {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.writes.push(buf.to_vec());
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn coalesced_write_batch_merges_ready_frames_and_isolates_boundary_rejections() {
+    use tokio::io::AsyncRead;
+
+    let _ = <tokio::io::DuplexStream as AsyncRead>::poll_read;
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ClientCommand>(8);
+    let weak = cmd_tx.downgrade();
+    let (_close_tx, mut close_rx) = watch::channel(false);
+    let pings = new_ping_expectations(Duration::from_secs(5));
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+
+    let (c1_tx, c1_rx) = oneshot::channel();
+    let (c2_tx, c2_rx) = oneshot::channel();
+    let (c3_tx, c3_rx) = oneshot::channel();
+
+    let obs1 = observed.clone();
+    let first = ClientCommand::SendData {
+        dst: "peer-a".to_string(),
+        data: b"alpha".to_vec(),
+        write_boundary: Some(Box::new(|_| true)),
+        write_observer: Some(Box::new(move |fact| {
+            obs1.lock().unwrap().push(fact.destination().to_string());
+        })),
+        completion: c1_tx,
+    };
+    cmd_tx
+        .try_send(ClientCommand::SendData {
+            dst: "peer-b".to_string(),
+            data: b"blocked".to_vec(),
+            write_boundary: Some(Box::new(|_| false)),
+            write_observer: None,
+            completion: c2_tx,
+        })
+        .unwrap();
+    let obs3 = observed.clone();
+    cmd_tx
+        .try_send(ClientCommand::SendData {
+            dst: "peer-c".to_string(),
+            data: b"omega".to_vec(),
+            write_boundary: Some(Box::new(|_| true)),
+            write_observer: Some(Box::new(move |fact| {
+                obs3.lock().unwrap().push(fact.destination().to_string());
+            })),
+            completion: c3_tx,
+        })
+        .unwrap();
+
+    let mut writer = RecordingWriter { writes: Vec::new() };
+    let write_ctx = write_batch::WriteBatchContext {
+        ping_expectations: &pings,
+        write_origin: &weak,
+        max_payload: 64 * 1024,
+        label: "Test",
+    };
+    let outcome = write_batch::execute_coalesced_commands(
+        &mut writer,
+        first,
+        &mut cmd_rx,
+        &mut close_rx,
+        &write_ctx,
+    )
+    .await;
+
+    assert_eq!(outcome, write_batch::WriteBatchOutcome::Continue);
+    assert_eq!(
+        writer.writes.len(),
+        1,
+        "ready accepted frames must coalesce into one write"
+    );
+    let f1 = Frame::forward("peer-a", b"alpha").unwrap().encode();
+    let f3 = Frame::forward("peer-c", b"omega").unwrap().encode();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&f1);
+    expected.extend_from_slice(&f3);
+    assert_eq!(writer.writes[0], expected);
+    assert!(c1_rx.await.unwrap().is_ok());
+    assert!(matches!(
+        c2_rx.await.unwrap(),
+        Err(RelayError::WriteBoundaryRejected)
+    ));
+    assert!(c3_rx.await.unwrap().is_ok());
+    assert_eq!(
+        observed.lock().unwrap().as_slice(),
+        &["peer-a".to_string(), "peer-c".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn coalesced_write_batch_bounds_buffered_bytes_and_notifies_all_observers() {
+    let (cmd_tx, mut cmd_rx) = mpsc::channel::<ClientCommand>(8);
+    let weak = cmd_tx.downgrade();
+    let (_close_tx, mut close_rx) = watch::channel(false);
+    let pings = new_ping_expectations(Duration::from_secs(5));
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let chunk = vec![0x5au8; 8 * 1024];
+
+    let (c1_tx, c1_rx) = oneshot::channel();
+    let (c2_tx, c2_rx) = oneshot::channel();
+    let (c3_tx, mut c3_rx) = oneshot::channel();
+
+    let obs1 = observed.clone();
+    let first = ClientCommand::SendData {
+        dst: "peer-1".to_string(),
+        data: chunk.clone(),
+        write_boundary: None,
+        write_observer: Some(Box::new(move |fact| {
+            obs1.lock().unwrap().push(fact.destination().to_string());
+        })),
+        completion: c1_tx,
+    };
+    let obs2 = observed.clone();
+    cmd_tx
+        .try_send(ClientCommand::SendData {
+            dst: "peer-2".to_string(),
+            data: chunk.clone(),
+            write_boundary: None,
+            write_observer: Some(Box::new(move |fact| {
+                obs2.lock().unwrap().push(fact.destination().to_string());
+            })),
+            completion: c2_tx,
+        })
+        .unwrap();
+    cmd_tx
+        .try_send(ClientCommand::SendData {
+            dst: "peer-3".to_string(),
+            data: chunk,
+            write_boundary: None,
+            write_observer: None,
+            completion: c3_tx,
+        })
+        .unwrap();
+
+    let mut writer = RecordingWriter { writes: Vec::new() };
+    let write_ctx = write_batch::WriteBatchContext {
+        ping_expectations: &pings,
+        write_origin: &weak,
+        max_payload: 64 * 1024,
+        label: "Test",
+    };
+    let outcome = write_batch::execute_coalesced_commands(
+        &mut writer,
+        first,
+        &mut cmd_rx,
+        &mut close_rx,
+        &write_ctx,
+    )
+    .await;
+
+    assert_eq!(outcome, write_batch::WriteBatchOutcome::Continue);
+    assert_eq!(writer.writes.len(), 1);
+    assert!(
+        writer.writes[0].len() <= 17 * 1024,
+        "coalesced batch must stop once it exceeds the TLS record budget"
+    );
+    assert!(c1_rx.await.unwrap().is_ok());
+    assert!(c2_rx.await.unwrap().is_ok());
+    assert!(matches!(
+        c3_rx.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    assert_eq!(
+        observed.lock().unwrap().as_slice(),
+        &["peer-1".to_string(), "peer-2".to_string()]
+    );
+    assert!(cmd_rx.try_recv().is_ok());
+}

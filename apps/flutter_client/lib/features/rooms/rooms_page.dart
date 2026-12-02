@@ -2,7 +2,9 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,6 +32,7 @@ import '../../core/rooms/room_connectivity.dart';
 import '../../core/rooms/parallel_rooms.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
+import '../../shared/widgets/windows_window_controls.dart';
 
 part 'room_overview.dart';
 
@@ -82,6 +85,7 @@ class RoomsPageState extends State<RoomsPage> {
   String? _invitesError;
   final _localIdentities = <String, Map<String, String>>{};
   final _autoConnect = <String, bool>{};
+  final _lastRecoveredAt = <String, DateTime>{};
   List<Map<String, dynamic>> _invites = [];
   String? _invitesRoomId;
   String? _selectedId;
@@ -334,8 +338,20 @@ class RoomsPageState extends State<RoomsPage> {
       final rooms = await _api.list();
       if (!refreshIsCurrent()) return;
       if (_parallel.supported) {
+        final now = DateTime.now();
         for (final room in rooms) {
-          unawaited(_parallel.recover(room));
+          final existingSession = _parallel.session(room.id);
+          final lastRecovered = _lastRecoveredAt[room.id];
+          final recoverDue =
+              !silent ||
+              (existingSession == null &&
+                  (lastRecovered == null ||
+                      now.difference(lastRecovered) >=
+                          const Duration(seconds: 5)));
+          if (recoverDue) {
+            _lastRecoveredAt[room.id] = now;
+            unawaited(_parallel.recover(room));
+          }
         }
       }
       final id = rooms.any((room) => room.id == selected) ? selected : null;
@@ -393,6 +409,7 @@ class RoomsPageState extends State<RoomsPage> {
         _rosters.removeWhere((roomId, _) => removed(roomId));
         _rosterErrors.removeWhere((roomId, _) => removed(roomId));
         _rosterUpdatedAt.removeWhere((roomId, _) => removed(roomId));
+        _lastRecoveredAt.removeWhere((roomId, _) => removed(roomId));
         _rosters.addAll(summaries);
         for (final roomId in summaries.keys) {
           _rosterErrors.remove(roomId);
@@ -3324,7 +3341,14 @@ class RoomsPageState extends State<RoomsPage> {
             : null,
         appBar: widget.embedded
             ? null
-            : AppBar(title: Text(_s("房间")), actions: [_roomRefreshButton()]),
+            : AppBar(
+                title: Text(_s("房间")),
+                actions: [
+                  _roomRefreshButton(),
+                  if (!kIsWeb && Platform.isWindows)
+                    const SizedBox(width: WindowsWindowControls.width),
+                ],
+              ),
         body: SafeArea(
           child: LayoutBuilder(
             builder: (context, viewport) {

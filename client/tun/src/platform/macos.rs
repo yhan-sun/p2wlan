@@ -181,19 +181,24 @@ impl VirtualInterface for UtunDevice {
             let mut guard = self.fd.readable().await?;
 
             // On macOS utun, the first 4 bytes are the protocol family.
-            // We read into a buffer that has room for the prefix, then skip it.
-            let mut read_buf = [0u8; 65535 + 4];
+            // Scatter-read the 4-byte prefix and IP payload directly into `buf`
+            // without zeroing a 64 KiB stack array per packet.
+            let mut af_prefix = [0u8; 4];
 
             match guard.try_io(|inner| {
                 let fd = inner.get_ref().as_raw_fd();
-                // Safety: reading from a valid fd into a valid buffer.
-                let n = unsafe {
-                    libc::read(
-                        fd,
-                        read_buf.as_mut_ptr() as *mut libc::c_void,
-                        read_buf.len(),
-                    )
-                };
+                let mut iov = [
+                    libc::iovec {
+                        iov_base: af_prefix.as_mut_ptr() as *mut libc::c_void,
+                        iov_len: af_prefix.len(),
+                    },
+                    libc::iovec {
+                        iov_base: buf.as_mut_ptr() as *mut libc::c_void,
+                        iov_len: buf.len(),
+                    },
+                ];
+                // Safety: valid open fd and caller buffers matching their exact lengths.
+                let n = unsafe { libc::readv(fd, iov.as_mut_ptr(), iov.len() as libc::c_int) };
                 if n < 0 {
                     Err(io::Error::last_os_error())
                 } else {
@@ -202,14 +207,10 @@ impl VirtualInterface for UtunDevice {
             }) {
                 Ok(result) => {
                     let n = result.map_err(Error::Io)?;
-                    // Skip the 4-byte protocol family prefix
                     if n <= 4 {
                         return Ok(0);
                     }
-                    let pkt_len = n - 4;
-                    let copy_len = pkt_len.min(buf.len());
-                    buf[..copy_len].copy_from_slice(&read_buf[4..4 + copy_len]);
-                    return Ok(copy_len);
+                    return Ok((n - 4).min(buf.len()));
                 }
                 Err(_would_block) => {
                     continue;
@@ -222,31 +223,37 @@ impl VirtualInterface for UtunDevice {
         loop {
             let mut guard = self.fd.writable().await?;
 
-            // Prepend the 4-byte protocol family.
+            // Prepend the 4-byte protocol family via writev (zero heap allocation).
             // AF_INET = 2 for IPv4, AF_INET6 = 30 for IPv6
-            let mut write_buf = Vec::with_capacity(buf.len() + 4);
             let af = if !buf.is_empty() && (buf[0] >> 4) == 4 {
                 libc::AF_INET as u32
             } else {
                 libc::AF_INET6 as u32
             };
-            write_buf.extend_from_slice(&af.to_be_bytes());
-            write_buf.extend_from_slice(buf);
+            let af_prefix = af.to_be_bytes();
+            let expected_len = af_prefix.len() + buf.len();
 
             match guard.try_io(|inner| {
                 let fd = inner.get_ref().as_raw_fd();
                 #[cfg(test)]
                 if let Some(syscall) = self.test_write_syscall.as_ref() {
-                    return syscall.write(fd, &write_buf);
+                    let mut test_buf = Vec::with_capacity(expected_len);
+                    test_buf.extend_from_slice(&af_prefix);
+                    test_buf.extend_from_slice(buf);
+                    return syscall.write(fd, &test_buf);
                 }
-                // Safety: writing from a valid buffer to a valid fd.
-                let n = unsafe {
-                    libc::write(
-                        fd,
-                        write_buf.as_ptr() as *const libc::c_void,
-                        write_buf.len(),
-                    )
-                };
+                let iov = [
+                    libc::iovec {
+                        iov_base: af_prefix.as_ptr() as *mut libc::c_void,
+                        iov_len: af_prefix.len(),
+                    },
+                    libc::iovec {
+                        iov_base: buf.as_ptr() as *mut libc::c_void,
+                        iov_len: buf.len(),
+                    },
+                ];
+                // Safety: `writev` reads only from the valid iovec slices above.
+                let n = unsafe { libc::writev(fd, iov.as_ptr(), iov.len() as libc::c_int) };
                 if n < 0 {
                     Err(io::Error::last_os_error())
                 } else {
@@ -255,14 +262,13 @@ impl VirtualInterface for UtunDevice {
             }) {
                 Ok(result) => {
                     let written = result.map_err(Error::Io)?;
-                    if written != write_buf.len() {
+                    if written != expected_len {
                         // A utun write hands off one prefixed IP packet. Never
                         // resume or replay a completed partial packet syscall.
                         return Err(Error::Io(io::Error::new(
                             io::ErrorKind::WriteZero,
                             format!(
-                                "incomplete utun packet write: wrote {written} of {} bytes including the AF prefix",
-                                write_buf.len()
+                                "incomplete utun packet write: wrote {written} of {expected_len} bytes including the AF prefix"
                             ),
                         )));
                     }

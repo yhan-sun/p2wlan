@@ -25,6 +25,8 @@
 //! }
 //! ```
 
+#[cfg(any(target_os = "android", target_env = "ohos", all(test, unix)))]
+mod buffer_pool;
 pub mod config;
 pub mod device;
 pub mod error;

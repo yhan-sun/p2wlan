@@ -14,6 +14,7 @@ pub(super) fn test_supervisor(ticket_cache: Option<Arc<RelayTicketCache>>) -> Re
         relay_transport: Arc::new(RwLock::new(None)),
         relay_selection: Arc::new(RwLock::new(RelaySelectionDiagnostics::default())),
         relay_available_tx,
+        relay_probe_kick_tx: None,
         timeline: crate::connection_timeline::ConnectionTimeline::new("node-a", 0),
         inbound_tx: inbound_tx.into(),
         android_network_change_rx: None,

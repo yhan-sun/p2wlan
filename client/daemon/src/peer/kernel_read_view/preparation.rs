@@ -48,6 +48,31 @@ impl<'g> IdentityPreparationEpoch<'g> {
 }
 
 impl PeerManager {
+    /// Bind an already-acquired nonblocking original epoch guard for the LAN
+    /// Direct fast path, publishing a first-read expectation when capture is live.
+    pub(crate) fn bind_fast_path_original_identity_epoch<'g>(
+        &'g self,
+        mut epoch: NetworkEpochGuard<'g>,
+        prepared: Option<Arc<PreparedReadView>>,
+    ) -> Option<IdentityPreparationEpoch<'g>> {
+        if !epoch.protects(&self.network_epoch_gate) {
+            return None;
+        }
+        let view = match prepared.as_ref() {
+            Some(prepared) => {
+                self.publish_original_kernel_read_value(&mut epoch, prepared)?;
+                Some(ActiveView(prepared.clone()))
+            }
+            None => None,
+        };
+        Some(IdentityPreparationEpoch {
+            view,
+            epoch,
+            owner: self,
+            prepared,
+        })
+    }
+
     /// Consume the same actual grants and run only the canonical selector.
     /// Its identity-preserving mutations are covered by the epoch owned by
     /// the returned scope; release the connection writer at its old boundary.

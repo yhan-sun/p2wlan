@@ -16,14 +16,14 @@ use p2pnet_nat::{
     build_authenticated_punch_ack, build_authenticated_punch_packet_with_nomination,
     build_punch_ack, build_punch_packet, build_punch_packet_with_nonce,
     candidate_report_from_observations, decode_authenticated_punch_packet, decode_punch_packet,
-    gather_candidate_report, peek_authenticated_punch_identity, CandidateGatherReport,
-    FilteringBehavior, IceConfig, MappingBehavior, PunchPacketKind, StunAttribute, StunClient,
-    StunFailureKind, StunMessage, StunObservation, BINDING_RESPONSE, MAGIC_COOKIE,
+    peek_authenticated_punch_identity, CandidateGatherReport, FilteringBehavior, IceConfig,
+    MappingBehavior, PunchPacketKind, StunAttribute, StunClient, StunFailureKind, StunMessage,
+    StunObservation, BINDING_RESPONSE, MAGIC_COOKIE,
 };
 use tokio::net::UdpSocket;
 use tokio::sync::{mpsc, oneshot, watch, Mutex};
 use tokio::task::JoinSet;
-use tokio::time::{interval, sleep, timeout};
+use tokio::time::{sleep, timeout};
 use tracing::{debug, info, trace, warn};
 
 use crate::dataplane::global_dataplane_profiler;
@@ -99,6 +99,7 @@ include!("udp/admission.rs");
 include!("udp/gather.rs");
 include!("udp/fast_gather.rs");
 
+include!("udp/relay_heartbeat.rs");
 include!("udp/outbound.rs");
 include!("udp/consent.rs");
 include!("udp/inbound.rs");
@@ -218,6 +219,8 @@ pub struct UdpTransport {
     /// Physical interface used to bypass a foreign system TUN. `None` keeps
     /// ordinary multi-interface routing when no capture route is present.
     outbound_interface: Option<Arc<str>>,
+    /// Physical interface pinned onto `ipv6_socket`, when distinct or scoped.
+    ipv6_outbound_interface: Option<Arc<str>>,
     peers: Arc<PeerManager>,
     pending_probes: PendingProbes,
     /// Local-only binding from a Hard↔Hard probe nonce to its rendezvous
@@ -486,6 +489,7 @@ mod punch_pacing;
 pub(crate) use punch_pacing::hard_hard_first_wave_pacing_margin;
 use punch_pacing::HardHardProbePacer;
 
+mod keepalive_recovery;
 mod punch_reports;
 
 #[cfg(test)]

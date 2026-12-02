@@ -1597,6 +1597,7 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
     daemon.relay_available_tx.send_replace(true);
     let control = daemon.control.clone();
     let peers = daemon.peers.clone();
+    let health = daemon.health.clone();
     let timeline = daemon.timeline.clone();
     let pending = daemon.pending_handshakes.clone();
     let transport = daemon.transport.clone();
@@ -1619,12 +1620,13 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
         .send(ControlEvent::PeerJoined(peer_info))
         .unwrap();
     timeout(Duration::from_secs(1), async {
-        while !peers.peer_exists_sync(peer_id) {
+        while !peers.peer_exists_sync(peer_id) || !health.snapshot(&[]).await.control_api_reachable
+        {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .expect("peer lifecycle must be published before the contention edge");
+    .expect("peer lifecycle and registration must commit before the contention edge");
 
     // Publish the remote incarnation first so the two delivered offers take
     // the synchronous same-incarnation fast path. The contention below then

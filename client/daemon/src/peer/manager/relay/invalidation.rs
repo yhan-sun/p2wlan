@@ -477,6 +477,142 @@ impl PeerManager {
         }
     }
 
+    /// Seamlessly hand peers over from a retired relay transport incarnation to
+    /// its make-before-break replacement without recording a `RelayTransportLost`
+    /// health failure.  The replacement still requires a fresh encrypted probe
+    /// confirmation before business packets use it.
+    pub(crate) async fn replace_relay_transport_for_connection(
+        &self,
+        old_endpoint: &str,
+        retired_connection_id: u64,
+        new_endpoint: &str,
+        new_connection_id: u64,
+    ) {
+        let (replaced, cancelled_expectations, cancelled_path_commits) = {
+            let (_epoch_guard, mut conns) = self.lock_epoch_and_connections_write().await;
+            let generation = self.current_network_generation_sync();
+            let now = Instant::now();
+            let mut peer_replaced = Vec::new();
+            for conn in conns.values_mut() {
+                let transport_matches = [
+                    conn.relay_ready_connection_id,
+                    conn.relay_confirmed_connection_id,
+                ]
+                .into_iter()
+                .flatten()
+                .all(|known_id| known_id == retired_connection_id);
+                let bound_to_retired = transport_matches
+                    && (conn.relay_server.as_deref() == Some(old_endpoint)
+                        || conn.relay_ready_endpoint.as_deref() == Some(old_endpoint)
+                        || conn.relay_confirmed_endpoint.as_deref() == Some(old_endpoint));
+                if !bound_to_retired {
+                    continue;
+                }
+                let Some(peer_session_generation) =
+                    self.peer_session_generation_any_sync(&conn.node_id)
+                else {
+                    continue;
+                };
+                let relay_identity = RelayConnectionIdentity::new(
+                    PathEpoch::new(
+                        generation,
+                        peer_session_generation,
+                        conn.remote_candidate_epoch(),
+                    ),
+                    new_endpoint,
+                    Some(new_connection_id),
+                );
+                let had_confirmed = conn.relay_confirmed_at.is_some();
+                let outcome = conn.commit_path_transition(
+                    PathEvent::RelayTransportReady {
+                        relay: relay_identity,
+                    },
+                    |conn| {
+                        conn.relay_health.clear_timing_for_lifecycle_change();
+                        if conn.relay_server.is_some() {
+                            conn.relay_server = Some(new_endpoint.to_string());
+                        }
+                        if had_confirmed {
+                            conn.relay_confirmed_at = None;
+                            conn.relay_confirmed_generation = None;
+                            conn.relay_confirmed_endpoint = None;
+                            conn.relay_confirmed_connection_id = None;
+                            conn.relay_confirm_seq = conn.relay_confirm_seq.wrapping_add(1);
+                            self.bump_relay_confirm_seq(&conn.node_id);
+                        }
+                        conn.relay_ready_generation = Some(generation);
+                        conn.relay_ready_at = Some(now);
+                        conn.relay_ready_endpoint = Some(new_endpoint.to_string());
+                        conn.relay_ready_connection_id = Some(new_connection_id);
+                        if conn.relay_first.gate_generation != Some(generation) {
+                            conn.relay_first.gate_generation = Some(generation);
+                            conn.relay_first.gate_started_at = Some(now);
+                        } else {
+                            conn.relay_first.gate_started_at.get_or_insert(now);
+                        }
+                        conn.relay_first.business_sent_generation = None;
+                        conn.relay_first.business_received_generation = None;
+                        conn.relay_first.business_exchange_generation = None;
+                        conn.relay_first.business_pathcommit_generation = None;
+                    },
+                );
+                if outcome.accepted() {
+                    peer_replaced.push(conn.node_id.clone());
+                }
+            }
+            let mut expectations = self
+                .relay_probe_expectations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut expectation_cancelled = Vec::new();
+            expectations.retain(|node_id, expectation| {
+                let keep = !(expectation.relay_endpoint == old_endpoint
+                    && expectation.relay_connection_id == Some(retired_connection_id));
+                if !keep {
+                    expectation_cancelled.push(node_id.clone());
+                }
+                keep
+            });
+            let mut path_expectations = self
+                .path_commit_expectations
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut path_commit_cancelled = Vec::new();
+            path_expectations.retain(|node_id, expectation| {
+                let keep = !(expectation.relay_endpoint == old_endpoint
+                    && expectation.relay_connection_id == retired_connection_id);
+                if !keep {
+                    path_commit_cancelled.push(node_id.clone());
+                }
+                keep
+            });
+            (peer_replaced, expectation_cancelled, path_commit_cancelled)
+        };
+        for node_id in cancelled_expectations {
+            self.emit_timeline(
+                "relay_probe_expectation_cancelled",
+                Some("relay"),
+                Some("relay_transport_replaced"),
+                Some(format!(
+                    "peer={node_id} relay_endpoint={old_endpoint} retired_connection_id={retired_connection_id} replacement_connection_id={new_connection_id}"
+                )),
+            );
+        }
+        for node_id in cancelled_path_commits {
+            self.emit_timeline(
+                "path_commit_expectation_cancelled",
+                Some("relay"),
+                Some("relay_transport_replaced"),
+                Some(format!(
+                    "peer={node_id} relay_endpoint={old_endpoint} retired_connection_id={retired_connection_id} replacement_connection_id={new_connection_id}"
+                )),
+            );
+        }
+        for node_id in replaced {
+            self.cancel_relay_backoff_heartbeat(&node_id);
+        }
+    }
+
     /// Cancel in-flight relay control expectations belonging to a superseded
     /// local relay connection.  Existing confirmed state is intentionally left
     /// alone during make-before-break; the next probe loop tick binds a fresh

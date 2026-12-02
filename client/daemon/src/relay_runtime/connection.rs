@@ -17,18 +17,19 @@ pub(crate) fn relay_renewal_deadline(expires_at_unix: i64, now_unix: i64) -> Dur
 pub(super) struct RelayRouteMonitor {
     baseline: Vec<String>,
     pending: Option<(Vec<String>, u8)>,
-    ticker: tokio::time::Interval,
+    watcher: crate::netenv::route_watch::RouteEdgeWatcher,
     resume: crate::netenv::ResumeWatch,
 }
 
 impl RelayRouteMonitor {
     fn new(baseline: Vec<String>) -> Self {
-        let mut ticker = interval(RELAY_ROUTE_POLL_INTERVAL);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         Self {
             baseline,
             pending: None,
-            ticker,
+            watcher: crate::netenv::route_watch::RouteEdgeWatcher::new(
+                RELAY_ROUTE_POLL_INTERVAL,
+                Duration::from_secs(15),
+            ),
             resume: Default::default(),
         }
     }
@@ -70,7 +71,7 @@ impl RelayRouteMonitor {
 
     async fn wait_for_change(&mut self) -> Vec<String> {
         loop {
-            self.ticker.tick().await;
+            self.watcher.wait_for_trigger(self.pending.is_some()).await;
             let observed =
                 tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
                     .await
@@ -343,18 +344,17 @@ impl RelaySupervisor {
                                     current_transport.connection_id(),
                                 );
                             self.peers
-                                .invalidate_relay_transport_for_connection(
+                                .replace_relay_transport_for_connection(
                                     endpoint,
-                                    Some(current_transport.connection_id()),
-                                    "relay_transport_replaced",
-                                    format!(
-                                        "relay connection {} replaced by {}",
-                                        current_transport.connection_id(),
-                                        new_transport.connection_id()
-                                    ),
+                                    current_transport.connection_id(),
+                                    new_transport.endpoint(),
+                                    new_transport.connection_id(),
                                 )
                                 .await;
                             let _ = self.relay_available_tx.send(true);
+                            if let Some(kick_tx) = &self.relay_probe_kick_tx {
+                                kick_tx.send_modify(|revision| *revision = revision.wrapping_add(1));
+                            }
                             self.timeline.emit(
                                 "relay_transport_connected",
                                 Some("relay"),

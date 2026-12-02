@@ -71,10 +71,16 @@ class ControlApi {
     final normalizedControlServer = _normalizeAuthControlServer(controlServer);
     final normalizedIdentifier = email.trim();
     if (normalizedIdentifier.isEmpty) {
-      throw const ControlApiException('请输入邮箱或用户名');
+      throw const ControlApiException(
+        '请输入邮箱或用户名',
+        code: ControlApiErrorCode.validation,
+      );
     }
     if (password.length < 6) {
-      throw const ControlApiException('密码至少需要 6 个字符');
+      throw const ControlApiException(
+        '密码至少需要 6 个字符',
+        code: ControlApiErrorCode.validation,
+      );
     }
     final endpointPath =
         '/api/v1/${mode == AuthMode.register ? 'register' : 'login'}';
@@ -111,12 +117,18 @@ class ControlApi {
     }
     final responseBody = body;
     if (responseBody == null) {
-      throw lastEndpointError ?? const ControlApiException('控制服务器请求失败');
+      throw lastEndpointError ??
+          const ControlApiException(
+            '控制服务器请求失败',
+            code: ControlApiErrorCode.requestFailed,
+          );
     }
     final token = responseBody['token']?.toString() ?? '';
     if (token.isEmpty || responseBody['success'] == false) {
+      final rawError = responseBody['error']?.toString();
       throw ControlApiException(
-        _zhAuthError(responseBody['error']?.toString()),
+        _zhAuthError(rawError),
+        code: _authErrorCode(rawError),
       );
     }
     return AuthSession(
@@ -455,34 +467,45 @@ class ControlApi {
         if (body['error'] == null && response.statusCode >= 500) {
           throw ControlApiException(
             '无法连接控制服务器：${uri.origin}。请确认服务端已启动且地址/端口正确。',
+            code: ControlApiErrorCode.networkUnreachable,
           );
         }
+        final rawError = body['error']?.toString();
         throw ControlApiException(
-          _zhAuthError(
-            body['error']?.toString(),
-            response.statusCode,
-            unauthorizedMessage,
-          ),
+          _zhAuthError(rawError, response.statusCode, unauthorizedMessage),
+          code: _authErrorCode(rawError, response.statusCode),
         );
       }
       return body;
     } on ControlApiException {
       rethrow;
     } on TimeoutException {
-      throw ControlApiException('连接控制服务器超时：${uri.origin}');
+      throw ControlApiException(
+        '连接控制服务器超时：${uri.origin}',
+        code: ControlApiErrorCode.networkTimeout,
+      );
     } on SocketException catch (error) {
-      throw ControlApiException(_zhNetworkError(error, uri));
+      throw _controlNetworkException(error, uri);
     } on HandshakeException {
-      throw ControlApiException('控制服务器 TLS 握手失败：${uri.origin}');
+      throw ControlApiException(
+        '控制服务器 TLS 握手失败：${uri.origin}',
+        code: ControlApiErrorCode.networkTls,
+      );
     } on FormatException {
-      throw const ControlApiException('控制服务器返回了无法解析的数据');
+      throw const ControlApiException(
+        '控制服务器返回了无法解析的数据',
+        code: ControlApiErrorCode.invalidResponse,
+      );
     } on HttpException {
       // `HttpClient` reports a refused/closed socket as HttpException on
       // some platforms and SocketException on others.  At this point no HTTP
       // response exists, so exposing a generic request failure is not useful
       // to the user; classify every transport-level HttpException as an
       // unreachable control endpoint.
-      throw ControlApiException('无法连接控制服务器：${uri.origin}。请确认服务端已启动且地址/端口正确。');
+      throw ControlApiException(
+        '无法连接控制服务器：${uri.origin}。请确认服务端已启动且地址/端口正确。',
+        code: ControlApiErrorCode.networkUnreachable,
+      );
     }
   }
 
@@ -673,6 +696,16 @@ List<String> _authControlServerCandidates(String normalized) {
 }
 
 bool _isRetryableAuthEndpointError(ControlApiException error) {
+  if (error.code != null) {
+    return switch (error.code!) {
+      ControlApiErrorCode.networkUnreachable ||
+      ControlApiErrorCode.networkDns ||
+      ControlApiErrorCode.networkTls ||
+      ControlApiErrorCode.networkTimeout ||
+      ControlApiErrorCode.invalidResponse => true,
+      _ => false,
+    };
+  }
   final message = error.message;
   return message.startsWith('无法连接控制服务器') ||
       message.startsWith('无法解析控制服务器域名') ||
@@ -683,10 +716,27 @@ bool _isRetryableAuthEndpointError(ControlApiException error) {
       message.startsWith('控制服务器返回了无法解析的数据');
 }
 
+enum ControlApiErrorCode {
+  networkUnreachable,
+  networkDns,
+  networkTls,
+  networkTimeout,
+  invalidResponse,
+  serverUnsupported,
+  rateLimited,
+  authentication,
+  accountExists,
+  registrationFailed,
+  validation,
+  payloadTooLarge,
+  requestFailed,
+}
+
 class ControlApiException implements Exception {
-  const ControlApiException(this.message);
+  const ControlApiException(this.message, {this.code});
 
   final String message;
+  final ControlApiErrorCode? code;
 
   @override
   String toString() => message;
@@ -746,6 +796,53 @@ String _zhAuthError(
     return '日志包实例清单与实际文件不一致，请重试上传';
   }
   return raw.isEmpty ? '控制服务器请求失败' : raw;
+}
+
+ControlApiErrorCode _authErrorCode(String? message, [int? statusCode]) {
+  if (statusCode == 401 || statusCode == 403) {
+    return ControlApiErrorCode.authentication;
+  }
+  if (statusCode == 404) return ControlApiErrorCode.serverUnsupported;
+  if (statusCode == 409) return ControlApiErrorCode.accountExists;
+  if (statusCode == 413) return ControlApiErrorCode.payloadTooLarge;
+  if (statusCode == 429) return ControlApiErrorCode.rateLimited;
+  final normalized = message?.trim().toLowerCase() ?? '';
+  if (normalized.contains('rate limit')) return ControlApiErrorCode.rateLimited;
+  if (normalized.contains('registration failed')) {
+    return ControlApiErrorCode.registrationFailed;
+  }
+  if (normalized.contains('invalid credentials') ||
+      normalized.contains('invalid email') ||
+      normalized.contains('invalid password')) {
+    return ControlApiErrorCode.authentication;
+  }
+  if (normalized.contains('schema_version') ||
+      normalized.contains('schema version')) {
+    return ControlApiErrorCode.serverUnsupported;
+  }
+  if (normalized.contains('manifest') &&
+      normalized.contains('total_instances')) {
+    return ControlApiErrorCode.invalidResponse;
+  }
+  return ControlApiErrorCode.requestFailed;
+}
+
+ControlApiException _controlNetworkException(SocketException error, Uri uri) {
+  final osMessage = error.osError?.message.toLowerCase() ?? '';
+  final message = error.message.toLowerCase();
+  if (osMessage.contains('nodename nor servname') ||
+      osMessage.contains('name or service not known') ||
+      osMessage.contains('no address associated') ||
+      message.contains('failed host lookup')) {
+    return ControlApiException(
+      _zhNetworkError(error, uri),
+      code: ControlApiErrorCode.networkDns,
+    );
+  }
+  return ControlApiException(
+    _zhNetworkError(error, uri),
+    code: ControlApiErrorCode.networkUnreachable,
+  );
 }
 
 String _zhNetworkError(SocketException error, Uri uri) {

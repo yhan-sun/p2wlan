@@ -1767,6 +1767,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the actual attempt and its bound observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -1837,6 +1838,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the actual attempt and its bound observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -1906,6 +1908,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the actual attempt and its bound observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -1976,6 +1979,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the actual attempt and its bound observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -2051,6 +2055,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the exact attempt and observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -2180,6 +2185,7 @@ mod hard_hard_tests {
             )
             .await
             .expect("fixture must claim the actual attempt and its bound observation owner");
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let subscriber = tracing_subscriber::registry().with(archive.clone());
         let task = tokio::spawn({
@@ -2511,6 +2517,7 @@ mod hard_hard_tests {
             .unwrap();
         let report = report_for_observation_fixture(&record);
         let writer = peers.hold_connections_writer_for_test().await;
+        let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
         let archive = HardHardTerminalArchiveCapture::default();
         let mut commit = Box::pin(
             peers

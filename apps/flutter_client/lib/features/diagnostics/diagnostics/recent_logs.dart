@@ -16,6 +16,7 @@ class _RecentLogsPanel extends StatefulWidget {
 
 class _RecentLogsPanelState extends State<_RecentLogsPanel> {
   late Future<DiagnosticsLogPreview> _previewFuture;
+  final _searchController = TextEditingController();
   var _level = LogLevelFilter.information;
   var _collapseRepeats = true;
   var _search = '';
@@ -26,6 +27,12 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
     // Lazy mount: this panel is only constructed once the advanced section is
     // expanded, so the log tail read starts here, never while collapsed.
     _previewFuture = (widget.logPreviewLoader ?? _loadLogPreview)();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   @override
@@ -125,6 +132,8 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                   DropdownButton<LogLevelFilter>(
                     key: const Key('daemon-log-level-filter'),
                     value: _level,
+                    dropdownColor: P2WlanColors.of(context).surfaceElevated,
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
                     items: [
                       DropdownMenuItem(
                         value: LogLevelFilter.information,
@@ -157,14 +166,26 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                   ),
                 ],
               ),
+              const SizedBox(height: AppTokens.space10),
               TextField(
                 key: const Key('daemon-log-search'),
+                controller: _searchController,
                 decoration: InputDecoration(
                   isDense: true,
                   prefixIcon: const Icon(Icons.search, size: 18),
                   hintText: strings.isZh
                       ? '按模块、节点或原因筛选'
                       : 'Filter by module, peer or reason',
+                  suffixIcon: _search.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: strings.clearSearch,
+                          icon: const Icon(Icons.close_rounded, size: 17),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _search = '');
+                          },
+                        ),
                 ),
                 onChanged: (value) => setState(() => _search = value),
               ),

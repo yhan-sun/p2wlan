@@ -326,7 +326,8 @@ impl RelayTransport {
 
     /// Send a single encrypted packet through the relay.
     pub async fn send_packet(&self, packet: &EncryptedPeerPacket) -> Result<()> {
-        self.send_packet_inner(packet, None, None, None, None).await
+        self.send_packet_inner(packet, None, None, None, None, true)
+            .await
     }
     #[cfg(test)]
     /// Send a control packet whose expectation must be installed at the relay
@@ -339,8 +340,15 @@ impl RelayTransport {
     where
         F: FnOnce(Instant) -> bool + Send + 'static,
     {
-        self.send_packet_inner(packet, Some(Box::new(write_boundary)), None, None, None)
-            .await
+        self.send_packet_inner(
+            packet,
+            Some(Box::new(write_boundary)),
+            None,
+            None,
+            None,
+            true,
+        )
+        .await
     }
 
     // Staged neutral adapter. Canonical request/attempt and emit ownership are
@@ -351,24 +359,54 @@ impl RelayTransport {
         packet: &EncryptedPeerPacket,
         origin: Arc<RelaySendCapture>,
     ) -> Result<()> {
-        self.send_packet_inner(packet, None, Some(origin), None, None)
+        self.send_packet_inner(packet, None, Some(origin), None, None, true)
             .await
     }
 
-    /// Sealed REQUEST source is revalidated at the original writer prewrite.
-    pub(crate) async fn send_packet_with_original_echo(
+    /// Execute a sourced relay write without running advisory diagnostics or
+    /// `record_relay_attempt` ahead of the caller's publication boundary.
+    pub(crate) async fn send_packet_without_post_write_diagnostics(
         &self,
         packet: &EncryptedPeerPacket,
-        echo: Arc<crate::overlay_requests::OriginalEchoPrewrite>,
+        origin: Option<Arc<RelaySendCapture>>,
+        echo: Option<Arc<crate::overlay_requests::OriginalEchoPrewrite>>,
     ) -> Result<()> {
-        if !echo.matches_packet(packet) {
-            return Err(crate::error::DaemonError::RelaySend {
-                endpoint: self.relay_endpoint.clone(),
-                error: p2pnet_relay::RelayError::WriteBoundaryRejected,
-            });
+        if let Some(echo_ref) = echo.as_ref() {
+            if !echo_ref.matches_packet(packet) {
+                return Err(crate::error::DaemonError::RelaySend {
+                    endpoint: self.relay_endpoint.clone(),
+                    error: p2pnet_relay::RelayError::WriteBoundaryRejected,
+                });
+            }
         }
-        self.send_packet_inner(packet, None, None, Some(echo), None)
+        self.send_packet_inner(packet, None, origin, echo, None, false)
             .await
+    }
+
+    /// Advisory per-peer attempt update and completion diagnostics run after
+    /// the outbound attempt has published its physical fact.
+    pub(crate) async fn finish_write_diagnostics(&self, packet: &EncryptedPeerPacket) {
+        self.peers
+            .record_relay_attempt(&packet.peer_id, &self.relay_endpoint)
+            .await;
+        debug!(
+            event = "relay_outbound_write_completed",
+            peer_id = %packet.peer_id,
+            relay_connection_id = self.relay_connection_id,
+            relay_region = %self.relay_region,
+            bytes = packet.wire_bytes.len(),
+            counter = ?crate::transport::wire_counter(&packet.wire_bytes),
+            is_business = packet.is_business,
+            wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
+            relay_endpoint = %self.relay_endpoint,
+            "opaque encrypted frame completed the relay client write boundary"
+        );
+        debug!(
+            "Sent {} encrypted bytes to peer {} through relay {}",
+            packet.wire_bytes.len(),
+            packet.peer_id,
+            self.relay_endpoint
+        );
     }
 
     /// Frozen control diagnostics and advisory updates complete after the
@@ -389,7 +427,7 @@ impl RelayTransport {
                 error: p2pnet_relay::RelayError::WriteBoundaryRejected,
             });
         }
-        self.send_packet_inner(packet, boundary, None, None, Some(log))
+        self.send_packet_inner(packet, boundary, None, None, Some(log), true)
             .await
     }
 
@@ -400,6 +438,7 @@ impl RelayTransport {
         origin: Option<Arc<RelaySendCapture>>,
         echo: Option<Arc<crate::overlay_requests::OriginalEchoPrewrite>>,
         mut deferred: Option<&mut DeferredRelaySend>,
+        run_post_write_diagnostics: bool,
     ) -> Result<()> {
         if deferred.is_none() {
             debug!(
@@ -533,27 +572,9 @@ impl RelayTransport {
             log.sent();
             return Ok(());
         }
-        self.peers
-            .record_relay_attempt(&packet.peer_id, &self.relay_endpoint)
-            .await;
-        debug!(
-            event = "relay_outbound_write_completed",
-            peer_id = %packet.peer_id,
-            relay_connection_id = self.relay_connection_id,
-            relay_region = %self.relay_region,
-            bytes = packet.wire_bytes.len(),
-            counter = ?crate::transport::wire_counter(&packet.wire_bytes),
-            is_business = packet.is_business,
-            wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
-            relay_endpoint = %self.relay_endpoint,
-            "opaque encrypted frame completed the relay client write boundary"
-        );
-        debug!(
-            "Sent {} encrypted bytes to peer {} through relay {}",
-            packet.wire_bytes.len(),
-            packet.peer_id,
-            self.relay_endpoint
-        );
+        if run_post_write_diagnostics {
+            self.finish_write_diagnostics(packet).await;
+        }
         Ok(())
     }
 

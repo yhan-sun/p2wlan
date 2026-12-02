@@ -1049,6 +1049,14 @@ where
                 None => return Ok(()),
             }
         }
+        if self.peers.transport_config().enable_mss_clamping
+            && p2pnet_tun::packet::is_tcp_syn(inbound_packet.bytes())
+        {
+            let mtu = self.peers.inner_mtu_for_syn(&packet.peer_id).await;
+            if p2pnet_tun::packet::clamp_tcp_mss(inbound_packet.bytes_mut(), mtu) {
+                self.peers.count_mss_clamp();
+            }
+        }
 
         let parsed = match IpPacket::new(inbound_packet.bytes()) {
             Ok(parsed) => parsed,

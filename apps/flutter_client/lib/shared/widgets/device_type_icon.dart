@@ -13,16 +13,28 @@ import '../layout/app_breakpoints.dart';
 enum PeerDeviceKind { computer, phone }
 
 PeerDeviceKind peerDeviceKind(PeerSnapshot peer) {
-  final platform = peer.platform.trim().toLowerCase();
-  if (_mobilePlatformMarkers.any(platform.contains)) {
+  return peerDeviceKindFor(
+    platform: peer.platform,
+    displayName: peer.displayName,
+  );
+}
+
+PeerDeviceKind peerDeviceKindFor({
+  required String platform,
+  required String displayName,
+}) {
+  final normalizedPlatform = platform.trim().toLowerCase();
+  if (_mobilePlatformMarkers.any(normalizedPlatform.contains)) {
     return PeerDeviceKind.phone;
   }
-  if (_computerPlatformMarkers.any(platform.contains)) {
+  if (_computerPlatformMarkers.any(normalizedPlatform.contains)) {
     return PeerDeviceKind.computer;
   }
 
-  final name = peer.displayName.trim().toLowerCase();
-  if (_mobileNameMarkers.any(name.contains)) return PeerDeviceKind.phone;
+  final normalizedName = displayName.trim().toLowerCase();
+  if (_mobileNameMarkers.any(normalizedName.contains)) {
+    return PeerDeviceKind.phone;
+  }
   return PeerDeviceKind.computer;
 }
 

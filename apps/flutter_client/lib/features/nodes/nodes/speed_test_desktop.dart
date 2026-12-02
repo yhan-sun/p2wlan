@@ -56,7 +56,7 @@ class _DesktopSpeedLinkInfo extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       key: const Key('node-speedtest-link-info'),
-      height: 68,
+      constraints: const BoxConstraints(minHeight: 68),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
@@ -112,31 +112,35 @@ class _DesktopLinkValue extends StatelessWidget {
         const SizedBox(width: 2),
         Icon(icon, size: 23, color: theme.colorScheme.onSurfaceVariant),
         const SizedBox(width: 12),
-        Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: valueColor ?? theme.colorScheme.onSurface,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                fontFeatures: AppTokens.tabularFontFeatures,
+              const SizedBox(height: 2),
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: valueColor ?? theme.colorScheme.onSurface,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: AppTokens.tabularFontFeatures,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );
@@ -204,8 +208,12 @@ class _DesktopSpeedRateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final badgeIconColor =
+        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
+        ? AppTokens.colorSurface
+        : AppTokens.colorDarkBg;
     return Container(
-      height: 92,
+      constraints: const BoxConstraints(minHeight: 92),
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.045),
@@ -218,7 +226,7 @@ class _DesktopSpeedRateCard extends StatelessWidget {
             width: 42,
             height: 42,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Icon(icon, color: Colors.white, size: 25),
+            child: Icon(icon, color: badgeIconColor, size: 25),
           ),
           const SizedBox(width: 13),
           Expanded(
@@ -299,7 +307,7 @@ class _DesktopSpeedSummary extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       key: const Key('node-speedtest-summary'),
-      height: 72,
+      constraints: const BoxConstraints(minHeight: 72),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,

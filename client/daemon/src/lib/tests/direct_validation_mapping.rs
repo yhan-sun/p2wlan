@@ -332,6 +332,7 @@ async fn ordinary_validation_preflight_authenticates_return_mapping_without_chas
     let worker_udp = udp_a.clone();
     let worker_peers = peers_a.clone();
     let (completed_tx, completed_rx) = oneshot::channel();
+    let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
     let preflight = PreflightOutcomeCapture::default();
     let subscriber = tracing_subscriber::registry().with(preflight.clone());
     tasks.spawn(

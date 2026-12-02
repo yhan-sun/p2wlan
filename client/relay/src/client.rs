@@ -294,6 +294,7 @@ mod connect;
 mod data_completion;
 mod legacy_tcp;
 mod quic;
+mod write_batch;
 
 #[cfg(test)]
 pub(crate) mod original_workers_for_test;

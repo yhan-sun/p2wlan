@@ -281,34 +281,34 @@ impl PeerManager {
     pub(crate) async fn configure_relay_first(&self, required: bool) {
         self.relay_first_required
             .store(required, std::sync::atomic::Ordering::Release);
-        let epoch_gate = self.network_epoch_gate();
-        let _epoch_guard = epoch_gate.lock().await;
-        let generation = self.current_network_generation_sync();
-        let now = Instant::now();
-        let mut conns = self.connections.write().await;
-        for conn in conns.values_mut() {
-            if !conn.online || conn.state == ConnectionState::Closed {
-                continue;
-            }
-            if required {
-                if conn.relay_first.gate_generation != Some(generation) {
-                    conn.relay_first.gate_generation = Some(generation);
-                    conn.relay_first.gate_started_at = Some(now);
-                    self.emit_timeline(
-                        "relay_first_gate_armed",
-                        Some("relay"),
-                        None,
-                        Some(format!(
-                            "peer={} generation={} source=relay_catalog",
-                            conn.node_id, generation
-                        )),
-                    );
+        self.lock_epoch_and_connections_write_with(|_epoch_guard, mut conns| {
+            let generation = self.current_network_generation_sync();
+            let now = Instant::now();
+            for conn in conns.values_mut() {
+                if !conn.online || conn.state == ConnectionState::Closed {
+                    continue;
                 }
-            } else if conn.relay_confirmed_generation != Some(generation) {
-                conn.relay_first.gate_generation = None;
-                conn.relay_first.gate_started_at = None;
+                if required {
+                    if conn.relay_first.gate_generation != Some(generation) {
+                        conn.relay_first.gate_generation = Some(generation);
+                        conn.relay_first.gate_started_at = Some(now);
+                        self.emit_timeline(
+                            "relay_first_gate_armed",
+                            Some("relay"),
+                            None,
+                            Some(format!(
+                                "peer={} generation={} source=relay_catalog",
+                                conn.node_id, generation
+                            )),
+                        );
+                    }
+                } else if conn.relay_confirmed_generation != Some(generation) {
+                    conn.relay_first.gate_generation = None;
+                    conn.relay_first.gate_started_at = None;
+                }
             }
-        }
+        })
+        .await;
     }
 
     /// Whether the resolved topology requires relay-first admission.

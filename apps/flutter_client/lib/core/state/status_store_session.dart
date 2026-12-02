@@ -22,6 +22,7 @@ extension StatusStoreAccountSession on StatusStore {
     }
     _sessionChanging = true;
     _refreshGeneration++;
+    _explicitRefreshGeneration = null;
     lifecycleCoordinator.invalidateEventLoop();
     _eventLoopFuture = null;
     cancelSpeedTest();
@@ -38,12 +39,25 @@ extension StatusStoreAccountSession on StatusStore {
             );
           }
         }
-        _accountRequiresRestart = next.authToken.trim().isNotEmpty;
+        _captureRetiredSessionIdentity();
+        final hadPreviousDaemon =
+            current.authToken.trim().isNotEmpty ||
+            _snapshot != null ||
+            _healthReachable;
+        _accountRequiresRestart =
+            _canControlLocalDaemon &&
+            next.authToken.trim().isNotEmpty &&
+            hadPreviousDaemon;
+        if (next.authToken.trim().isEmpty) {
+          _accountRequiresRestart = false;
+          _clearRetiredSessionIdentity();
+        }
         _healthReachable = false;
         _routeHealthy = false;
         _clearSnapshot();
         _clearAccountHistory();
         await commit();
+        _lastAccountHasAuthToken = next.authToken.trim().isNotEmpty;
       });
     } finally {
       _sessionChanging = false;

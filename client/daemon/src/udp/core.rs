@@ -14,58 +14,83 @@ impl UdpTransport {
         peers: Arc<PeerManager>,
         outbound_interface: Option<String>,
     ) -> Result<Self> {
-        let socket = p2pnet_netbind::bind_udp(bind_addr, outbound_interface.as_deref())
+        Self::bind_with_interfaces(
+            bind_addr,
+            peers,
+            outbound_interface.clone(),
+            crate::netenv::Ipv6SocketBindPlan::Bind(outbound_interface),
+        )
+        .await
+    }
+
+    /// Bind direct UDP sockets with separate IPv4 and IPv6 physical interface
+    /// policies so multi-NIC hosts (e.g. IPv4-only Ethernet + IPv6 Wi-Fi) pin
+    /// each address family to its actual physical route interface.
+    pub async fn bind_with_interfaces(
+        bind_addr: SocketAddr,
+        peers: Arc<PeerManager>,
+        outbound_interface: Option<String>,
+        ipv6_bind_plan: crate::netenv::Ipv6SocketBindPlan,
+    ) -> Result<Self> {
+        let primary_interface = if bind_addr.is_ipv6() {
+            match &ipv6_bind_plan {
+                crate::netenv::Ipv6SocketBindPlan::Bind(iface) => {
+                    iface.clone().or_else(|| outbound_interface.clone())
+                }
+                crate::netenv::Ipv6SocketBindPlan::Disabled => outbound_interface.clone(),
+            }
+        } else {
+            outbound_interface.clone()
+        };
+        let socket = p2pnet_netbind::bind_udp(bind_addr, primary_interface.as_deref())
             .await
             .map_err(|e| {
                 DaemonError::Network(format!("failed to bind UDP socket at {bind_addr}: {e}"))
             })?;
         let socket_arc = Arc::new(socket);
-        let (primary_socket, ipv6_socket, ipv6_socket_diagnostics) = if bind_addr.is_ipv6() {
-            let diag = Arc::new(Mutex::new(Some(UdpSocketPoolMemberDiagnostics {
-                socket_index: IPV6_SOCKET_INDEX,
-                ..Default::default()
-            })));
-            (socket_arc.clone(), Some(socket_arc), diag)
-        } else {
-            let ipv6_bind_addr = if bind_addr.ip().is_loopback() {
-                SocketAddr::new(
-                    IpAddr::V6(Ipv6Addr::LOCALHOST),
-                    socket_arc.local_addr().map(|a| a.port()).unwrap_or(0),
-                )
-            } else {
-                SocketAddr::new(
-                    IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                    socket_arc.local_addr().map(|a| a.port()).unwrap_or(0),
-                )
-            };
-            let v6_socket = match p2pnet_netbind::bind_udp(
-                ipv6_bind_addr,
-                outbound_interface.as_deref(),
-            )
-            .await
-            {
-                Ok(s) => Some(Arc::new(s)),
-                Err(err) => {
-                    let fallback_addr = SocketAddr::new(ipv6_bind_addr.ip(), 0);
-                    match p2pnet_netbind::bind_udp(fallback_addr, outbound_interface.as_deref())
-                        .await
-                    {
-                        Ok(s) => Some(Arc::new(s)),
-                        Err(fallback_err) => {
-                            debug!("IPv6 UDP socket bind failed (running IPv4-only): {err}, fallback: {fallback_err}");
-                            None
-                        }
-                    }
-                }
-            };
-            let diag = Arc::new(Mutex::new(v6_socket.as_ref().map(|_| {
-                UdpSocketPoolMemberDiagnostics {
+        let (primary_socket, ipv6_socket, ipv6_outbound_interface, ipv6_socket_diagnostics) =
+            if bind_addr.is_ipv6() {
+                let diag = Arc::new(Mutex::new(Some(UdpSocketPoolMemberDiagnostics {
                     socket_index: IPV6_SOCKET_INDEX,
                     ..Default::default()
-                }
-            })));
-            (socket_arc, v6_socket, diag)
-        };
+                })));
+                (
+                    socket_arc.clone(),
+                    Some(socket_arc),
+                    primary_interface.clone(),
+                    diag,
+                )
+            } else {
+                let (v6_socket, v6_iface) = match ipv6_bind_plan {
+                    crate::netenv::Ipv6SocketBindPlan::Disabled => (None, None),
+                    crate::netenv::Ipv6SocketBindPlan::Bind(v6_interface) => {
+                        let ipv6_bind_addr = if bind_addr.ip().is_loopback() {
+                            SocketAddr::new(
+                                IpAddr::V6(Ipv6Addr::LOCALHOST),
+                                socket_arc.local_addr().map(|a| a.port()).unwrap_or(0),
+                            )
+                        } else {
+                            SocketAddr::new(
+                                IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+                                socket_arc.local_addr().map(|a| a.port()).unwrap_or(0),
+                            )
+                        };
+                        match bind_ipv6_secondary_socket(ipv6_bind_addr, v6_interface.as_deref())
+                            .await
+                        {
+                            Some(s) => (Some(Arc::new(s)), v6_interface),
+                            None => (None, None),
+                        }
+                    }
+                };
+                let diag = Arc::new(Mutex::new(v6_socket.as_ref().map(|_| {
+                    UdpSocketPoolMemberDiagnostics {
+                        socket_index: IPV6_SOCKET_INDEX,
+                        ..Default::default()
+                    }
+                })));
+                (socket_arc, v6_socket, v6_iface, diag)
+            };
         let network_epoch_gate = peers.network_epoch_gate();
 
         let direct_validation = DirectValidationRegistry::new();
@@ -85,7 +110,8 @@ impl UdpTransport {
             sockets: Arc::new(Vec::new()),
             ipv6_socket,
             ipv6_socket_diagnostics,
-            outbound_interface: outbound_interface.map(Arc::<str>::from),
+            outbound_interface: primary_interface.map(Arc::<str>::from),
+            ipv6_outbound_interface: ipv6_outbound_interface.map(Arc::<str>::from),
             firewall_cache: Default::default(),
             compact_budget: Arc::new(p2pnet_nat::engine::PunchPacer::new(
                 0,
@@ -222,6 +248,20 @@ impl UdpTransport {
     /// Interface currently enforced for public UDP egress, if any.
     pub fn outbound_interface(&self) -> Option<&str> {
         self.outbound_interface.as_deref()
+    }
+
+    /// Physical interface pinned onto the IPv6 UDP socket, if any.
+    pub fn ipv6_outbound_interface(&self) -> Option<&str> {
+        self.ipv6_outbound_interface.as_deref()
+    }
+
+    /// Return the pinned physical interface matching `bound`'s address family.
+    pub fn outbound_interface_for_addr(&self, bound: SocketAddr) -> Option<&str> {
+        if bound.is_ipv6() {
+            self.ipv6_outbound_interface()
+        } else {
+            self.outbound_interface()
+        }
     }
 
     pub fn ipv6_socket(&self) -> Option<Arc<UdpSocket>> {
@@ -442,5 +482,26 @@ impl UdpTransport {
     ) -> Self {
         self.validation_trigger = Some(trigger);
         self
+    }
+}
+
+async fn bind_ipv6_secondary_socket(
+    ipv6_bind_addr: SocketAddr,
+    outbound_interface: Option<&str>,
+) -> Option<UdpSocket> {
+    match p2pnet_netbind::bind_udp(ipv6_bind_addr, outbound_interface).await {
+        Ok(socket) => Some(socket),
+        Err(err) => {
+            let fallback_addr = SocketAddr::new(ipv6_bind_addr.ip(), 0);
+            match p2pnet_netbind::bind_udp(fallback_addr, outbound_interface).await {
+                Ok(socket) => Some(socket),
+                Err(fallback_err) => {
+                    debug!(
+                        "IPv6 UDP socket bind failed (running IPv4-only): {err}, fallback: {fallback_err}"
+                    );
+                    None
+                }
+            }
+        }
     }
 }

@@ -3,10 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/permission_preflight.dart';
@@ -676,6 +675,78 @@ void main() {
       }
       expect(find.text('首页'), findsWidgets);
       expect(find.text('把这台设备接入 P2WLAN'), findsNothing);
+
+      status.dispose();
+    },
+  );
+
+  testWidgets('OnboardingPage supports dark theme and triggers onSignOut', (
+    tester,
+  ) async {
+    final settings = await _makeSettings(tester, false);
+    final status = _makeStatus(settings);
+    var signedOut = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        themeMode: ThemeMode.dark,
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        home: AppStringsScope(
+          strings: AppStrings.fromCode('zh-Hans'),
+          child: OnboardingPage(
+            settingsStore: settings,
+            statusStore: status,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onSignOut: () => signedOut++,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final signOutButton = find.byKey(const Key('onboarding-sign-out'));
+    expect(signOutButton, findsOneWidget);
+    await tester.ensureVisible(signOutButton);
+    await tester.tap(signOutButton);
+    await tester.pump();
+    expect(signedOut, 1);
+    expect(tester.takeException(), isNull);
+
+    status.dispose();
+  });
+
+  testWidgets(
+    'OnboardingPage handles English copy at narrow 360px and 1.5x text scale',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final settings = await _makeSettings(tester, false);
+      final status = _makeStatus(settings);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: OnboardingPage(
+                settingsStore: settings,
+                statusStore: status,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
 
       status.dispose();
     },

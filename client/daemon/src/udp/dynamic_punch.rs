@@ -217,13 +217,14 @@ impl UdpTransport {
             Ok(addr) if !addr.ip().is_unspecified() => SocketAddr::new(addr.ip(), 0),
             _ => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
         };
-        let socket = p2pnet_netbind::bind_udp(bind_addr, self.outbound_interface.as_deref())
-            .await
-            .map_err(|error| {
-                DaemonError::Network(format!(
-                    "failed to bind fresh-mapping punch socket at {bind_addr}: {error}"
-                ))
-            })?;
+        let socket =
+            p2pnet_netbind::bind_udp(bind_addr, self.outbound_interface_for_addr(bind_addr))
+                .await
+                .map_err(|error| {
+                    DaemonError::Network(format!(
+                        "failed to bind fresh-mapping punch socket at {bind_addr}: {error}"
+                    ))
+                })?;
         let socket_index = self.next_dynamic_index();
         Ok((socket_index, Arc::new(socket)))
     }

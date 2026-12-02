@@ -413,6 +413,7 @@ mod hard_hard_production_diagnostics_tests {
         let value = offer(1, Some(token));
         let capture = Capture::default();
         let subscriber = tracing_subscriber::registry().with(capture.clone());
+        let _tracing_guard = crate::tracing_subscriber_test_rwlock().write().await;
         tracing::subscriber::with_default(subscriber, || {
             hard_hard_a0_stage_log(
                 &peers,

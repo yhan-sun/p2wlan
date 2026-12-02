@@ -1,27 +1,42 @@
 impl UdpTransport {
     /// Periodically refresh direct UDP NAT mappings.
     pub async fn run_keepalives(self, keepalive_interval: Duration) {
+        self.run_keepalives_with_ack_timeout(keepalive_interval, DIRECT_KEEPALIVE_ACK_TIMEOUT)
+            .await;
+    }
+
+    async fn run_keepalives_with_ack_timeout(
+        self,
+        keepalive_interval: Duration,
+        ack_timeout: Duration,
+    ) {
         if keepalive_interval.is_zero() {
             return;
         }
 
-        let mut ticker = interval(keepalive_interval);
-        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut next_wait = Duration::ZERO;
         loop {
-            ticker.tick().await;
-
-            self.run_keepalive_round(DIRECT_KEEPALIVE_ACK_TIMEOUT).await;
+            keepalive_recovery::sleep_until_next_round(next_wait, keepalive_interval).await;
+            let round_started = tokio::time::Instant::now();
+            let any_timeout = self.run_keepalive_round(ack_timeout).await;
+            next_wait = keepalive_recovery::next_keepalive_delay(
+                any_timeout,
+                round_started.elapsed(),
+                keepalive_interval,
+            );
         }
     }
 
-    async fn run_keepalive_round(&self, ack_timeout: Duration) {
+    async fn run_keepalive_round(&self, ack_timeout: Duration) -> bool {
         let targets = self.peers.direct_consent_targets().await;
         let mut recheck = Vec::new();
-        self.probe_consent_targets(targets, ack_timeout, Some(&mut recheck))
+        let mut any_timeout = self
+            .probe_consent_targets(targets, ack_timeout, Some(&mut recheck))
             .await;
         if !recheck.is_empty() {
-            self.probe_consent_targets(recheck, ack_timeout, None).await;
+            any_timeout |= self.probe_consent_targets(recheck, ack_timeout, None).await;
         }
+        any_timeout
     }
 
     async fn probe_consent_targets(
@@ -29,8 +44,9 @@ impl UdpTransport {
         targets: Vec<(String, crate::peer::DirectConsentPath)>,
         ack_timeout: Duration,
         mut recheck: Option<&mut Vec<(String, crate::peer::DirectConsentPath)>>,
-    ) {
+    ) -> bool {
         let mut sent = Vec::new();
+        let mut any_timeout = false;
         for (peer_id, target) in targets {
             if recheck.is_none() && !self.peers.consent_recheck_due(&peer_id, target).await {
                 continue;
@@ -114,7 +130,7 @@ impl UdpTransport {
         }
 
         if sent.is_empty() {
-            return;
+            return false;
         }
 
         sleep(ack_timeout).await;
@@ -162,6 +178,7 @@ impl UdpTransport {
                 .record_direct_consent_timeout(&peer_id, target, pending.local_endpoint)
                 .await
             {
+                any_timeout = true;
                 debug!("Direct UDP keepalive ACK timed out for peer {peer_id} at {endpoint}");
                 if let Some(pending) = recheck.as_mut() {
                     if self.peers.consent_recheck_due(&peer_id, target).await {
@@ -170,5 +187,6 @@ impl UdpTransport {
                 }
             }
         }
+        any_timeout
     }
 }

@@ -23,7 +23,7 @@ class _GeneralSection extends StatelessWidget {
           (AppThemeMode.dark.code, strings.themeDark),
         ];
         final vertical =
-            constraints.maxWidth < (desktop ? 220 : 300) ||
+            constraints.maxWidth < (desktop ? 220 : 360) ||
             MediaQuery.textScalerOf(context).scale(14) > 18;
         // Recreate the render object when changing between bounded and
         // shrink-wrapped layouts. SegmentedButton keeps its initial expansion.

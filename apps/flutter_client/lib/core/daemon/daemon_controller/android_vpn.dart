@@ -14,7 +14,7 @@ const _androidTunMode = String.fromEnvironment(
 );
 const _androidWifiLowLatency = bool.fromEnvironment(
   'P2WLAN_ANDROID_WIFI_LOW_LATENCY',
-  defaultValue: false,
+  defaultValue: true,
 );
 
 extension DaemonControllerAndroidVpn on DaemonController {

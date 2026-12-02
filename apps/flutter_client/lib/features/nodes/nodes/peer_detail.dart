@@ -962,6 +962,11 @@ class _DetailActions extends StatelessWidget {
           final narrow =
               constraints.maxWidth < 360 ||
               MediaQuery.textScalerOf(context).scale(13) > 17;
+          final speedTestUnavailable =
+              !_canRunSpeedTest(peer) && onSpeedTest != null;
+          if (buttons.isEmpty && !speedTestUnavailable) {
+            return const SizedBox.shrink();
+          }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -974,19 +979,31 @@ class _DetailActions extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppTokens.space10),
-              if (narrow)
-                ...buttons.map(
-                  (button) => Padding(
-                    padding: const EdgeInsets.only(bottom: AppTokens.space8),
-                    child: SizedBox(width: double.infinity, child: button),
+              if (buttons.isNotEmpty) ...[
+                if (narrow)
+                  ...buttons.map(
+                    (button) => Padding(
+                      padding: const EdgeInsets.only(bottom: AppTokens.space8),
+                      child: SizedBox(width: double.infinity, child: button),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: AppTokens.space8,
+                    runSpacing: AppTokens.space8,
+                    children: buttons,
                   ),
-                )
-              else
-                Wrap(
-                  spacing: AppTokens.space8,
-                  runSpacing: AppTokens.space8,
-                  children: buttons,
+              ],
+              if (speedTestUnavailable) ...[
+                if (buttons.isNotEmpty)
+                  const SizedBox(height: AppTokens.space8),
+                Text(
+                  _speedTestUnavailableMessage(strings),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.textMuted,
+                  ),
                 ),
+              ],
             ],
           );
         },
@@ -1292,6 +1309,9 @@ class _MobilePeerDetails extends StatelessWidget {
         appBar: AppBar(
           leading: const AppBackButton(key: Key('nodes-mobile-detail-back')),
           title: Text(strings.deviceDetails),
+          actions: !kIsWeb && Platform.isWindows
+              ? const [SizedBox(width: WindowsWindowControls.width)]
+              : null,
           backgroundColor: colors.surface,
           elevation: 0,
           scrolledUnderElevation: 0,

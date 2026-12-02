@@ -1,27 +1,7 @@
+use super::write_batch::{
+    execute_coalesced_commands, write_all_or_shutdown, WriteBatchContext, WriteBatchOutcome,
+};
 use super::*;
-
-/// Write one frame unless the connection has been invalidated.  A shutdown
-/// signal racing `write_all` is classified as delivery-uncertain: the frame
-/// may have been partially accepted by the kernel, so callers must consume
-/// its counter and must not retry the old ciphertext.
-async fn write_all_or_shutdown<W>(
-    writer: &mut W,
-    bytes: &[u8],
-    close_rx: &mut watch::Receiver<bool>,
-) -> std::result::Result<(), RelayError>
-where
-    W: tokio::io::AsyncWrite + Unpin,
-{
-    tokio::select! {
-        result = writer.write_all(bytes) => result.map_err(RelayError::from),
-        changed = close_rx.changed() => {
-            let _ = changed;
-            Err(RelayError::WriteUncertain(
-                "writer interrupted after command acceptance".into(),
-            ))
-        }
-    }
-}
 
 impl RelayClient {
     pub async fn connect(
@@ -347,132 +327,23 @@ impl RelayClient {
                 tokio::select! {
                     command = cmd_rx.recv() => {
                         let Some(cmd) = command else { break; };
-                        match cmd {
-                            ClientCommand::SendFrame(frame) => {
-                                if frame.payload.len() > max_payload { continue; }
-                                if let Err(err) = write_all_or_shutdown(
-                                    &mut writer,
-                                    &frame.encode(),
-                                    &mut write_close_rx,
-                                )
-                                .await
-                                {
-                                    warn!("Relay write error: {}", err);
-                                    note_close_reason(&write_reason, RelayCloseReason::LocalWriteFailed);
-                                    break;
-                                }
-                            }
-                            ClientCommand::SendData {
-                                dst,
-                                data,
-                                write_boundary,
-                                write_observer,
-                                completion,
-                            } => {
-                                let data_len = data.len();
-                                debug!(
-                                    event = "relay_write_dequeued",
-                                    peer_id = %dst,
-                                    bytes = data_len,
-                                    "relay writer dequeued an accepted data command"
-                                );
-                                let result = match Frame::forward(&dst, &data) {
-                                    Ok(frame) if frame.payload.len() > max_payload => {
-                                        Err(RelayError::FrameTooLarge(frame.payload.len(), max_payload))
-                                    }
-                                    Ok(frame) => {
-                                        let encoded = frame.encode();
-                                        let write_started = std::time::Instant::now();
-                                        let boundary_accepted = write_boundary
-                                            .map(|hook| hook(write_started))
-                                            .unwrap_or(true);
-                                        if !boundary_accepted {
-                                            Err(RelayError::WriteBoundaryRejected)
-                                        } else {
-                                            debug!(
-                                                event = "relay_write_started",
-                                                peer_id = %dst,
-                                                bytes = data_len,
-                                                "relay writer passed the write-boundary guard and is entering write_all"
-                                            );
-                                            match write_all_or_shutdown(
-                                                &mut writer,
-                                                &encoded,
-                                                &mut write_close_rx,
-                                            )
-                                            .await
-                                            {
-                                                Ok(()) => {
-                                                    if let Some(observer) = write_observer {
-                                                        let completed_at = Instant::now();
-                                                        let fact = OriginalRelayWriteFact::completed(
-                                                            &write_origin,
-                                                            dst.clone(),
-                                                            data_len,
-                                                            encoded.len(),
-                                                            write_started,
-                                                            completed_at,
-                                                        );
-                                                        observer(fact);
-                                                    }
-                                                    Ok(())
-                                                }
-                                                Err(error) => Err(error),
-                                            }
-                                        }
-                                    }
-                                    Err(err) => Err(err),
-                                };
-                                // Both actual writers notify after the same original Full
-                                // observer and before subscriber callbacks can block it.
-                                let (failed, boundary_rejected) = super::data_completion::finish(
-                                    completion, result, |diagnostic| {
-                                if !diagnostic.failed {
-                                    debug!(
-                                        event = "relay_write_completed",
-                                        peer_id = %dst,
-                                        bytes = data_len,
-                                        "relay writer completed write_all; this is not a peer-delivery acknowledgement"
-                                    );
-                                } else if diagnostic.boundary_rejected {
-                                    debug!(
-                                        event = "relay_write_boundary_rejected",
-                                        peer_id = %dst,
-                                        bytes = data_len,
-                                        "relay frame rejected at the writer boundary before write_all"
-                                    );
-                                } else {
-                                    warn!(
-                                        event = "relay_write_failed",
-                                        peer_id = %dst,
-                                        bytes = data_len,
-                                        reason_code = "relay_write_uncertain_or_failed",
-                                        error = %diagnostic.error.as_deref().unwrap_or("None"),
-                                        "relay writer failed after command acceptance; ciphertext delivery is uncertain"
-                                    );
-                                }
-                                    },
-                                );
-                                if failed && !boundary_rejected {
-                                    note_close_reason(&write_reason, RelayCloseReason::LocalWriteFailed);
-                                    break;
-                                }
-                            }
-                            ClientCommand::Ping => {
-                                let (ping_token, frame) = begin_ping(&write_ping_expectations);
-                                if let Err(err) = write_all_or_shutdown(
-                                    &mut writer,
-                                    &frame.encode(),
-                                    &mut write_close_rx,
-                                )
-                                .await
-                                {
-                                    cancel_ping(&write_ping_expectations, ping_token);
-                                    warn!("Relay ping write error: {}", err);
-                                    note_close_reason(&write_reason, RelayCloseReason::LocalWriteFailed);
-                                    break;
-                                }
-                            }
+                        let write_ctx = WriteBatchContext {
+                            ping_expectations: &write_ping_expectations,
+                            write_origin: &write_origin,
+                            max_payload,
+                            label: "Relay",
+                        };
+                        if execute_coalesced_commands(
+                            &mut writer,
+                            cmd,
+                            &mut cmd_rx,
+                            &mut write_close_rx,
+                            &write_ctx,
+                        )
+                        .await == WriteBatchOutcome::CloseLocalWriteFailed
+                        {
+                            note_close_reason(&write_reason, RelayCloseReason::LocalWriteFailed);
+                            break;
                         }
                     }
                     _ = keepalive.tick() => {

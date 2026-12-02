@@ -1,5 +1,5 @@
 use super::*;
-use p2pnet_nat::engine::{check_udp_reachability, UdpReachability};
+use p2pnet_nat::engine::{check_udp_reachability_by_family, UdpReachability};
 use tokio::{sync::OnceCell, time::Instant as Clock};
 
 const RECHECK: Duration = Duration::from_secs(10);
@@ -73,10 +73,14 @@ impl UdpTransport {
                     return UdpReachability::Unknown;
                 }
                 match crate::parse_stun_servers(&specs, Duration::from_secs(1)).await {
-                    Ok(targets) => {
-                        check_udp_reachability(
+                    Ok(mut targets) => {
+                        if self.ipv6_socket.is_none() {
+                            targets.retain(|addr| addr.is_ipv4());
+                        }
+                        check_udp_reachability_by_family(
                             &targets,
-                            self.outbound_interface.as_deref(),
+                            self.outbound_interface(),
+                            self.ipv6_outbound_interface(),
                             Duration::from_millis(800),
                         )
                         .await

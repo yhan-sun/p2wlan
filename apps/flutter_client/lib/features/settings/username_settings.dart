@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../../core/api/control_api.dart';
 import '../../app/app_strings.dart';
+import '../../app/app_tokens.dart';
+import '../../core/api/control_api.dart';
 
 enum _UsernameErrorKind { load, invalid, save }
 
@@ -213,7 +214,7 @@ class _UsernameSettingsState extends State<UsernameSettings> {
       null => null,
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.only(bottom: AppTokens.space16),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
@@ -235,10 +236,11 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: AppTokens.space16),
               ],
               if (_loaded)
                 TextField(
+                  key: const ValueKey('settings-username-field'),
                   controller: _name,
                   enabled: !_busy,
                   maxLength: 32,
@@ -247,6 +249,7 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                     hintText: strings.settingsUsernameHint,
                     helperText: strings.settingsUsernameHelper,
                     helperMaxLines: 3,
+                    errorMaxLines: 3,
                     error: errorText == null
                         ? null
                         : Semantics(liveRegion: true, child: Text(errorText)),
@@ -262,10 +265,13 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                   strings.settingsUsername,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
-              if (_busy) const LinearProgressIndicator(),
+              if (_busy) ...[
+                const SizedBox(height: AppTokens.space6),
+                const LinearProgressIndicator(),
+              ],
               if (errorText != null && !_loaded)
                 Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  padding: const EdgeInsets.only(top: AppTokens.space8),
                   child: Semantics(
                     liveRegion: true,
                     child: Text(
@@ -277,14 +283,19 @@ class _UsernameSettingsState extends State<UsernameSettings> {
                   ),
                 ),
               if (_saved != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    _saved!,
-                    style: Theme.of(context).textTheme.bodySmall,
+                Padding(
+                  padding: const EdgeInsets.only(top: AppTokens.space6),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _saved!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 ),
+              const SizedBox(height: AppTokens.space8),
               TextButton(
+                key: const ValueKey('settings-username-action'),
                 onPressed: _busy
                     ? null
                     : _loaded

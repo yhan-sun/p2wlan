@@ -574,6 +574,27 @@ impl UdpTransport {
         )
     }
 
+    pub(crate) fn try_resolve_committed_direct_socket_with_lease(
+        &self,
+        peer_id: &str,
+        local_endpoint: SocketAddr,
+        generation: u64,
+    ) -> std::result::Result<Option<(usize, Arc<UdpSocket>, DynamicSocketSendLease)>, ()> {
+        if generation != self.peers.current_network_generation_sync() {
+            return Ok(None);
+        }
+        if let Some(fixed) = self.resolve_committed_fixed_socket_with_lease(local_endpoint) {
+            return Ok(Some(fixed));
+        }
+        let state = self.socket_state.try_lock().map_err(|_| ())?;
+        Ok(self.resolve_committed_dynamic_socket_with_lease(
+            &state,
+            peer_id,
+            local_endpoint,
+            generation,
+        ))
+    }
+
     // Fixed membership is immutable. Both preparation and the original
     // resolver use this exact lookup and the same no-op lease construction.
     pub(super) fn resolve_committed_fixed_socket_with_lease(

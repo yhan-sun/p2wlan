@@ -1372,3 +1372,61 @@ async fn unavailable_pending_probe_transaction_is_not_acked_or_learned() {
 
     worker.abort();
 }
+
+#[tokio::test]
+async fn keepalives_do_not_extend_interval_when_ack_timeout_exceeds_interval() {
+    let peers = peer_manager();
+    let remote = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let remote_addr = remote.local_addr().unwrap();
+    peers
+        .add_peer(&peer("peer-b", "10.20.0.2", Some(remote_addr)))
+        .await;
+    peers
+        .record_direct_probe_success_with_latency(
+            "peer-b",
+            remote_addr,
+            Some(Duration::from_millis(5)),
+        )
+        .await;
+    peers
+        .record_direct_success("peer-b", Some(remote_addr))
+        .await;
+
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    let local_addr = transport.local_addr().unwrap();
+    let (tx, _rx) = mpsc::channel(4);
+    let inbound_worker = tokio::spawn(transport.clone().run_inbound(tx));
+    let keepalive_worker =
+        tokio::spawn(transport.clone().run_keepalives_with_ack_timeout(
+            Duration::from_millis(150),
+            Duration::from_millis(250),
+        ));
+
+    let (first_probe_at, second_probe_at) = timeout(Duration::from_secs(2), async {
+        let mut times = Vec::with_capacity(2);
+        let mut buf = [0u8; 256];
+        while times.len() < 2 {
+            let (n, _) = remote.recv_from(&mut buf).await.unwrap();
+            let probe = decode_punch_packet(&buf[..n]).expect("valid keepalive probe");
+            times.push(Instant::now());
+            remote
+                .send_to(&build_punch_ack(probe.nonce), local_addr)
+                .await
+                .unwrap();
+        }
+        (times[0], times[1])
+    })
+    .await
+    .expect("two responsive keepalive rounds must complete within 2s");
+
+    let round_gap = second_probe_at.saturating_duration_since(first_probe_at);
+    assert!(
+        round_gap < Duration::from_millis(360),
+        "keepalive round stretched instead of keeping Interval::Skip cadence: round_gap={round_gap:?}"
+    );
+
+    keepalive_worker.abort();
+    inbound_worker.abort();
+}

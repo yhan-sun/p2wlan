@@ -1631,6 +1631,186 @@ void _registerNodesTests() {
     tester.view.resetDevicePixelRatio();
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Nodes profile dialog validates device name on its own field and keyboard submit',
+    (tester) async {
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final stores = (await tester.runAsync(
+        () =>
+            _makeStores(api: _FakeDiagnosticsApi(health: true, snapshot: base)),
+      ))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+
+      await tester.pumpWidget(
+        _TestApp(
+          child: NodesPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('nodes-edit-local')));
+      await tester.pumpAndSettle();
+
+      final dialogFields = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      );
+      expect(dialogFields, findsNWidgets(2));
+
+      await tester.enterText(dialogFields.at(0), '   ');
+      await tester.enterText(dialogFields.at(1), 'not-an-ip');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      final nameField = tester.widget<TextField>(dialogFields.at(0));
+      final ipField = tester.widget<TextField>(dialogFields.at(1));
+      expect(nameField.decoration?.errorText, 'Device name is required');
+      expect(ipField.decoration?.errorText, isNull);
+
+      await tester.enterText(dialogFields.at(0), 'My-Workstation');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(
+        tester.widget<TextField>(dialogFields.at(0)).decoration?.errorText,
+        isNull,
+      );
+      expect(
+        tester.widget<TextField>(dialogFields.at(1)).decoration?.errorText,
+        isNotNull,
+      );
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Nodes desktop dark speed test scales at 1.5x text without overflow and uses contrast icons',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final api = _FakeDiagnosticsApi(
+        health: true,
+        snapshot: snapshot,
+        speedTestResult: SpeedTestResult(
+          peerVirtualIp: '10.20.0.11',
+          durationMs: 10000,
+          downloadMbps: 345.6,
+          uploadMbps: 89.1,
+          downloadBytes: 432000000,
+          uploadBytes: 111375000,
+        ),
+      );
+      final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(900, 1000),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: Scaffold(
+                body: NodesPage(
+                  settingsStore: stores.settingsStore,
+                  statusStore: stores.statusStore,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
+      await tester.pumpAndSettle();
+      final speedTestAction = find.byKey(
+        const Key('node-detail-speedtest-peer-direct-001'),
+      );
+      await tester.ensureVisible(speedTestAction);
+      await tester.pumpAndSettle();
+      await tester.tap(speedTestAction);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('node-speedtest-start')));
+      await tester.pump();
+      await tester.runAsync(() async {});
+      await tester.pumpAndSettle();
+
+      final downloadIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const Key('node-speedtest-dialog')),
+          matching: find.byIcon(Icons.arrow_downward_rounded),
+        ),
+      );
+      expect(downloadIcon.color, AppTokens.colorDarkBg);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Nodes toolbar wraps filter and sort menus cleanly at 360px and 1.5x text scale',
+    (tester) async {
+      tester.view.physicalSize = const Size(360, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final snapshot = _snapshotWithPeers(base, _searchPeerFixtures());
+      final stores = (await tester.runAsync(
+        () => _makeStores(
+          api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+        ),
+      ))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 640),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: Scaffold(
+                body: NodesPage(
+                  settingsStore: stores.settingsStore,
+                  statusStore: stores.statusStore,
+                  capabilities: PlatformCapabilities.fromPlatform('android'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('nodes-summary')), findsOneWidget);
+      expect(find.byKey(const Key('nodes-filter-button')), findsOneWidget);
+      expect(find.byKey(const Key('nodes-sort-button')), findsOneWidget);
+    },
+  );
 }
 
 /// Three peers for search coverage: Laptop / NAS / Office PC with distinct

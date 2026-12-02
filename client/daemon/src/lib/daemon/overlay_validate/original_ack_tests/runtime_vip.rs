@@ -262,6 +262,7 @@ pub(super) async fn exercise_runtime_vip(
         a.vip == "10.20.0.2" && b.vip == "10.20.0.3",
         "runtime-VIP controls must differ from both managers' real default bootstrap",
     )?;
+    let _tracing_read = crate::tracing_subscriber_test_rwlock().read().await;
     let capture = VerificationCapture::default();
     let subscriber = tracing_subscriber::registry().with(capture.clone());
     async {

@@ -247,8 +247,18 @@ impl RelaySupervisor {
             debug!(
                 "Relay supervisor sleeping {jittered:?} before the next selection attempt (base={retry_delay:?})"
             );
-            sleep(jittered).await;
-            retry_delay = retry_delay.saturating_mul(2).min(max_retry_delay);
+            let interrupted =
+                wait_backoff_or_network_change(jittered, self.android_network_change_rx.clone())
+                    .await;
+            if interrupted {
+                info!(
+                    "Relay supervisor observed network change during backoff; resetting retry delay and candidate cooldowns"
+                );
+                retry_delay = Duration::from_millis(100);
+                cooldowns.clear();
+            } else {
+                retry_delay = retry_delay.saturating_mul(2).min(max_retry_delay);
+            }
         }
     }
 }
@@ -298,4 +308,101 @@ pub(super) fn relay_failure_summary(diagnostics: &RelaySelectionDiagnostics) -> 
 
 pub(super) fn duration_millis(duration: Duration) -> u64 {
     duration.as_millis().min(u64::MAX as u128) as u64
+}
+
+fn route_backoff_should_wake(
+    baseline: &[String],
+    pending: &mut Option<Vec<String>>,
+    observed: Vec<String>,
+) -> bool {
+    if observed.is_empty() || observed.as_slice() == baseline {
+        *pending = None;
+        return false;
+    }
+    if pending.as_deref() == Some(observed.as_slice()) {
+        *pending = None;
+        return true;
+    }
+    *pending = Some(observed);
+    false
+}
+
+async fn wait_backoff_or_network_change(
+    backoff: Duration,
+    android_network_change_rx: Option<crate::AndroidNetworkChangeReceiver>,
+) -> bool {
+    if backoff.is_zero() {
+        return false;
+    }
+    if let Some(rx) = android_network_change_rx {
+        return tokio::select! {
+            _ = sleep(backoff) => false,
+            hint = super::connection::wait_for_android_network_change(Some(rx)) => hint.is_some(),
+        };
+    }
+
+    let baseline = tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
+        .await
+        .unwrap_or_default();
+    let mut watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
+        Duration::from_secs(2),
+        Duration::from_secs(15),
+    );
+    let mut pending = None;
+    let deadline = sleep(backoff);
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            _ = &mut deadline => return false,
+            _ = watcher.wait_for_trigger(pending.is_some()) => {
+                let observed = tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
+                    .await
+                    .unwrap_or_default();
+                if route_backoff_should_wake(&baseline, &mut pending, observed) {
+                    return true;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod backoff_route_tests {
+    use super::route_backoff_should_wake;
+
+    #[test]
+    fn route_backoff_wakes_on_confirmed_offline_to_online_or_route_switch() {
+        let offline: Vec<String> = Vec::new();
+        let wifi = vec!["default:en0:192.168.1.10".to_string()];
+        let hotspot = vec!["default:en5:172.20.10.2".to_string()];
+        let mut pending = None;
+
+        assert!(!route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            Vec::new()
+        ));
+        assert!(!route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            wifi.clone()
+        ));
+        assert!(route_backoff_should_wake(
+            &offline,
+            &mut pending,
+            wifi.clone()
+        ));
+
+        assert!(!route_backoff_should_wake(
+            &wifi,
+            &mut pending,
+            wifi.clone()
+        ));
+        assert!(!route_backoff_should_wake(
+            &wifi,
+            &mut pending,
+            hotspot.clone()
+        ));
+        assert!(route_backoff_should_wake(&wifi, &mut pending, hotspot));
+    }
 }

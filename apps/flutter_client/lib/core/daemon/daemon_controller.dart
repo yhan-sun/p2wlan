@@ -648,7 +648,10 @@ class DaemonController {
         launchPid = await _startWindowsElevated(binary: binary, args: args);
         await startupTrace?.stageAccepted(8, 'uac');
       } else if (requiresElevation && Platform.isLinux) {
-        await _startLinuxElevated(binary: binary, args: args);
+        launchPid = await _startLinuxElevated(binary: binary, args: args);
+        if (launchPid != null) {
+          await _writePidMarker(pidPath, launchPid);
+        }
         await startupTrace?.stageSkipped(8, 'uac');
       } else {
         final process = await _startDetached(
@@ -947,6 +950,9 @@ class DaemonController {
   DaemonStartupFailureCode _failureCodeForError(Object error) {
     if (error is _MacosElevationCancelled) {
       return DaemonStartupFailureCode.administratorAuthorizationCancelled;
+    }
+    if (error is _ElevationCancelledException) {
+      return DaemonStartupFailureCode.uacCancelled;
     }
     if (error is PosixLaunchPathProtectionException ||
         error is UnsafeLaunchPathException ||

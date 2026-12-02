@@ -90,6 +90,9 @@ pub(super) struct RelaySupervisor {
     /// Watch flipped whenever the shared relay transport slot is set/cleared,
     /// so the outbound path can wait event-driven for relay availability.
     pub(super) relay_available_tx: watch::Sender<bool>,
+    /// Optional wake signal for `run_relay_peer_probe_loop` so a replacement
+    /// connection probes peers immediately instead of waiting for the next tick.
+    pub(super) relay_probe_kick_tx: Option<watch::Sender<u64>>,
     /// Per-process connection timeline.
     pub(super) timeline: Arc<crate::connection_timeline::ConnectionTimeline>,
     // A2 fields

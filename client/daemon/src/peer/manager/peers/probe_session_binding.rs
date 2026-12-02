@@ -38,6 +38,8 @@ struct PeerUpdateLockTrace<'a> {
     wait_started: [Option<Instant>; 3],
     observed_contention: [bool; 3],
     held: [bool; 3],
+    queue_probe_acquired_logged: [bool; 3],
+    queue_probe_released_logged: [bool; 3],
 }
 
 impl<'a> PeerUpdateLockTrace<'a> {
@@ -72,6 +74,8 @@ impl<'a> PeerUpdateLockTrace<'a> {
             wait_started: [None; 3],
             observed_contention: [false; 3],
             held: [false; 3],
+            queue_probe_acquired_logged: [false; 3],
+            queue_probe_released_logged: [false; 3],
         }
     }
 
@@ -119,8 +123,13 @@ impl<'a> PeerUpdateLockTrace<'a> {
         }
     }
 
-    fn queue_probe_acquired(&self, resource: PeerUpdateLockResource) {
-        self.manager.emit_timeline(
+    fn queue_probe_acquired(&mut self, resource: PeerUpdateLockResource) {
+        let index = resource.index();
+        if self.queue_probe_acquired_logged[index] {
+            return;
+        }
+        self.queue_probe_acquired_logged[index] = true;
+        self.manager.emit_timeline_debug(
             "peer_update_lock_queue_probe_acquired",
             None,
             Some(resource.name()),
@@ -132,8 +141,13 @@ impl<'a> PeerUpdateLockTrace<'a> {
         );
     }
 
-    fn queue_probe_released(&self, resource: PeerUpdateLockResource) {
-        self.manager.emit_timeline(
+    fn queue_probe_released(&mut self, resource: PeerUpdateLockResource) {
+        let index = resource.index();
+        if self.queue_probe_released_logged[index] {
+            return;
+        }
+        self.queue_probe_released_logged[index] = true;
+        self.manager.emit_timeline_debug(
             "peer_update_lock_queue_probe_released",
             None,
             Some(resource.name()),
