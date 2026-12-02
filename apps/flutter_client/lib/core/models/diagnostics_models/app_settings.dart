@@ -8,7 +8,7 @@ const defaultControlServer = String.fromEnvironment(
   defaultValue: '',
 );
 const defaultNetworkId = 'default';
-const defaultLanguageCode = 'zh-Hans';
+const defaultLanguageCode = 'en';
 const defaultOverlayCidr = '10.20.0.0/16';
 const defaultMtu = 1420;
 const defaultUdpBind = '0.0.0.0:0';
@@ -65,7 +65,10 @@ enum AppThemeMode {
 
 enum AppLanguage {
   english('en'),
-  simplifiedChinese('zh-Hans');
+  simplifiedChinese('zh-Hans'),
+  traditionalChinese('zh-Hant'),
+  japanese('ja'),
+  korean('ko');
 
   const AppLanguage(this.code);
 
@@ -73,14 +76,92 @@ enum AppLanguage {
 
   static AppLanguage fromCode(String? code) {
     final trimmed = code?.trim();
-    final normalized =
-        (trimmed == null || trimmed.isEmpty ? defaultLanguageCode : trimmed)
-            .replaceAll('_', '-')
-            .toLowerCase();
-    return switch (normalized) {
-      'zh' || 'zh-cn' || 'zh-hans' || 'zh-hans-cn' => simplifiedChinese,
-      _ => english,
-    };
+    if (trimmed == null || trimmed.isEmpty) {
+      return _parseCode(defaultLanguageCode);
+    }
+    return _parseCode(trimmed);
+  }
+
+  static AppLanguage _parseCode(String raw) {
+    final parts = raw
+        .replaceAll('_', '-')
+        .toLowerCase()
+        .split('-')
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return english;
+    final lang = parts.first;
+    final rest = parts.skip(1).toSet();
+    if (lang == 'zh') {
+      if (rest.contains('hant') ||
+          rest.contains('tw') ||
+          rest.contains('hk') ||
+          rest.contains('mo')) {
+        return traditionalChinese;
+      }
+      return simplifiedChinese;
+    }
+    if (lang == 'ja') return japanese;
+    if (lang == 'ko') return korean;
+    return english;
+  }
+
+  static AppLanguage? tryMatchLocaleTags({
+    required String languageCode,
+    String? scriptCode,
+    String? countryCode,
+  }) {
+    final lang = languageCode.trim().toLowerCase();
+    final script = scriptCode?.trim().toLowerCase();
+    final country = countryCode?.trim().toLowerCase();
+    if (lang == 'zh') {
+      if (script == 'hant' ||
+          country == 'tw' ||
+          country == 'hk' ||
+          country == 'mo') {
+        return traditionalChinese;
+      }
+      return simplifiedChinese;
+    }
+    if (lang == 'ja') return japanese;
+    if (lang == 'ko') return korean;
+    if (lang == 'en') return english;
+    return null;
+  }
+
+  static AppLanguage resolveFromLocaleTags(
+    Iterable<({String languageCode, String? scriptCode, String? countryCode})>
+    locales, {
+    String? platformLocaleName,
+  }) {
+    for (final tag in locales) {
+      final matched = tryMatchLocaleTags(
+        languageCode: tag.languageCode,
+        scriptCode: tag.scriptCode,
+        countryCode: tag.countryCode,
+      );
+      if (matched != null) return matched;
+    }
+    final raw = platformLocaleName?.trim();
+    if (raw != null && raw.isNotEmpty) {
+      final parts = raw
+          .split(RegExp(r'[-_.@]'))
+          .where((part) => part.isNotEmpty)
+          .toList();
+      if (parts.isNotEmpty) {
+        final matched = tryMatchLocaleTags(
+          languageCode: parts.first,
+          scriptCode: parts.length > 1 && parts[1].length == 4
+              ? parts[1]
+              : null,
+          countryCode: parts.length > 1 && parts.last.length == 2
+              ? parts.last
+              : null,
+        );
+        if (matched != null) return matched;
+      }
+    }
+    return english;
   }
 }
 

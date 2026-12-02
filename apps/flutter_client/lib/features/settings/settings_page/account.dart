@@ -55,7 +55,7 @@ class _AccountSection extends StatelessWidget {
                   key: const ValueKey('settings-reauthenticate'),
                   onPressed: saving ? null : state.widget.onReauthenticate,
                   icon: const Icon(Icons.login_rounded, size: 18),
-                  label: Text(strings.isZh ? '重新登录' : 'Sign in again'),
+                  label: Text(strings.signInAgain),
                 ),
               ),
               const SizedBox(height: AppTokens.space12),

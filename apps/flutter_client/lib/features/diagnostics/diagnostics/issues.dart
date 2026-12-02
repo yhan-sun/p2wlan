@@ -155,7 +155,7 @@ class _IssueRow extends StatelessWidget {
           icon: const Icon(Icons.login_rounded, size: 16),
           label: Text(
             onReauthenticate != null
-                ? (strings.isZh ? '重新登录' : 'Sign in again')
+                ? strings.signInAgain
                 : strings.openSettings,
           ),
         );
@@ -180,7 +180,7 @@ class _IssueRow extends StatelessWidget {
     return OutlinedButton.icon(
       onPressed: onOpenTechnicalDetails,
       icon: const Icon(Icons.manage_search_rounded, size: 16),
-      label: Text(strings.isZh ? '查看详细原因' : 'View details'),
+      label: Text(strings.diagnosticsViewDetails),
     );
   }
 }

@@ -16,6 +16,7 @@ import '../app/p2wlan_colors.dart';
 import '../core/api/diagnostics_api.dart';
 import '../core/capabilities/platform_capabilities.dart';
 import '../core/daemon/daemon_controller.dart';
+import '../core/models/diagnostics_models.dart';
 import '../core/platform/windows_startup_registration.dart';
 import '../core/state/settings_store.dart';
 import '../core/state/status_store.dart';
@@ -27,8 +28,10 @@ import '../core/update/update_service.dart';
 import '../features/auth/login_page.dart';
 import '../core/rooms/room_profiles.dart';
 import '../features/onboarding/onboarding_page.dart';
+import '../shared/widgets/app_motion.dart';
 import '../shared/widgets/windows_window_controls.dart';
 import 'app_constants.dart';
+import 'app_tokens.dart';
 import 'navigation.dart';
 
 class P2WlanApp extends StatefulWidget {
@@ -343,7 +346,10 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
       if (!mounted) return;
       showAppNotice(
         _navigatorKey.currentState!.overlay!.context,
-        content: Text(error.message),
+        content: Text(
+          AppStrings.fromCode(_settingsStore.settings.languageCode)
+              .localizeRuntimeError(error.message),
+        ),
       );
       return;
     }
@@ -373,16 +379,27 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         MaterialPageRoute<void>(
           settings: const RouteSettings(name: '/reauthenticate'),
           fullscreenDialog: true,
-          builder: (routeContext) => AppStringsScope(
-            strings: AppStrings.fromCode(_settingsStore.settings.languageCode),
-            child: LoginPage(
-              settingsStore: _settingsStore,
-              statusStore: _statusStore,
-              capabilities: _capabilities,
-              isReauthentication: true,
-              onCancel: () => Navigator.of(routeContext).pop(),
-              onAuthenticated: () => Navigator.of(routeContext).pop(),
-            ),
+          builder: (routeContext) => AnimatedBuilder(
+            animation: _settingsStore,
+            builder: (context, _) {
+              final settings = _settingsStore.settings;
+              return AppStringsScope(
+                strings: AppStrings.fromCode(settings.languageCode),
+                child: LoginPage(
+                  settingsStore: _settingsStore,
+                  statusStore: _statusStore,
+                  capabilities: _capabilities,
+                  isReauthentication: true,
+                  languageCode: settings.languageCode,
+                  onLanguageChanged: _settingsStore.updateLanguageCode,
+                  themeMode: AppThemeMode.fromCode(settings.themeMode),
+                  onThemeModeChanged: (mode) =>
+                      _settingsStore.updateThemeMode(mode.code),
+                  onCancel: () => Navigator.of(routeContext).pop(),
+                  onAuthenticated: () => Navigator.of(routeContext).pop(),
+                ),
+              );
+            },
           ),
         ),
       );
@@ -413,15 +430,14 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     return AnimatedBuilder(
       animation: _settingsStore,
       builder: (context, _) {
-        final modeCode = _settingsStore.settings.themeMode;
+        final settings = _settingsStore.settings;
+        final modeCode = settings.themeMode;
         final themeMode = switch (modeCode) {
           'light' => ThemeMode.light,
           'dark' => ThemeMode.dark,
           _ => ThemeMode.system,
         };
-        final strings = AppStrings.fromCode(
-          _settingsStore.settings.languageCode,
-        );
+        final strings = AppStrings.fromCode(settings.languageCode);
         _scheduleRoomLink();
         return MaterialApp(
           navigatorKey: _navigatorKey,
@@ -430,6 +446,8 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeMode,
+          themeAnimationDuration: AppTokens.durationNavigation,
+          themeAnimationCurve: AppMotion.curve,
           builder: (context, child) {
             final content = TrafficHistoryScope(
               store: _trafficHistory,
@@ -486,6 +504,11 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                     settingsStore: _settingsStore,
                     statusStore: _statusStore,
                     capabilities: _capabilities,
+                    languageCode: settings.languageCode,
+                    onLanguageChanged: _settingsStore.updateLanguageCode,
+                    themeMode: AppThemeMode.fromCode(settings.themeMode),
+                    onThemeModeChanged: (mode) =>
+                        _settingsStore.updateThemeMode(mode.code),
                     onAuthenticated: () {
                       if (mounted) {
                         setState(() => _authenticated = true);

@@ -34,6 +34,7 @@ class SettingsStore extends ChangeNotifier {
     File? settingsFile,
     SecureTokenRepository? tokenRepository,
     VpnEngineSettingsSnapshotWriter? vpnEngineSnapshotWriter,
+    this.resolveSystemLanguageCode,
   }) : _settingsFileOverride = settingsFile,
        _vpnEngineSnapshotWriterOverride = vpnEngineSnapshotWriter {
     _tokenRepository = tokenRepository ?? LocalTokenRepository();
@@ -41,7 +42,26 @@ class SettingsStore extends ChangeNotifier {
 
   final File? _settingsFileOverride;
   final VpnEngineSettingsSnapshotWriter? _vpnEngineSnapshotWriterOverride;
+  final String Function()? resolveSystemLanguageCode;
   late final SecureTokenRepository _tokenRepository;
+
+  String _resolveInitialLanguageCode() {
+    final override = resolveSystemLanguageCode;
+    if (override != null) {
+      return AppLanguage.fromCode(override()).code;
+    }
+    final tags = PlatformDispatcher.instance.locales.map(
+      (locale) => (
+        languageCode: locale.languageCode,
+        scriptCode: locale.scriptCode,
+        countryCode: locale.countryCode,
+      ),
+    );
+    return AppLanguage.resolveFromLocaleTags(
+      tags,
+      platformLocaleName: Platform.localeName,
+    ).code;
+  }
 
   Future<void> Function(
     AppSettings current,
@@ -91,8 +111,16 @@ class SettingsStore extends ChangeNotifier {
             }
             effectiveToken = legacyToken;
           }
+          final rawLanguageCode = decoded['languageCode'];
+          final hasConfiguredLanguage =
+              rawLanguageCode is String && rawLanguageCode.trim().isNotEmpty;
           var restoredSettings = (await _migrateSettings(loadedSettings))
-              .copyWith(authToken: effectiveToken);
+              .copyWith(
+                authToken: effectiveToken,
+                languageCode: hasConfiguredLanguage
+                    ? loadedSettings.languageCode
+                    : _resolveInitialLanguageCode(),
+              );
           final encryptedAdminPassword = loadedSettings
               .macosAdminPasswordCiphertext
               .trim();
@@ -124,8 +152,9 @@ class SettingsStore extends ChangeNotifier {
           }
         }
       } else {
-        _settings = (await _migrateSettings(_settings))
-            .copyWith(authToken: (await _tokenRepository.read()) ?? '');
+        _settings = (await _migrateSettings(
+          _settings.copyWith(languageCode: _resolveInitialLanguageCode()),
+        )).copyWith(authToken: (await _tokenRepository.read()) ?? '');
       }
       _lastError = null;
       try {
@@ -140,7 +169,9 @@ class SettingsStore extends ChangeNotifier {
       _lastError = 'Failed to load local settings: $error';
       // Keep the parsed legacy value in memory when secure migration fails so
       // the caller cannot mistake a failed migration for an empty credential.
-      _settings = parsedSettings ?? const AppSettings();
+      _settings =
+          parsedSettings ??
+          AppSettings(languageCode: _resolveInitialLanguageCode());
     } finally {
       _loaded = true;
       notifyListeners();

@@ -390,7 +390,7 @@ class DesktopTrayController with TrayListener, WindowListener {
             submenu: Menu(
               items: [
                 MenuItem(
-                  label: strings.isZh ? '断开此房间' : 'Disconnect this room',
+                  label: strings.trayDisconnectRoom,
                   disabled: busy,
                   onClick: (_) => unawaited(
                     statusStore.parallelRooms.disconnect(entry.plan.room.id),
@@ -420,9 +420,7 @@ class DesktopTrayController with TrayListener, WindowListener {
         .where((entry) => entry.phase == RoomConnectionPhase.running)
         .length;
     if (runningRooms > 0) {
-      return strings.isZh
-          ? '$runningRooms 个并行房间已连接'
-          : '$runningRooms parallel rooms connected';
+      return strings.trayParallelRoomsConnected(runningRooms);
     }
     if (statusStore.parallelRooms.hasSessions) return strings.degraded;
     if (statusStore.snapshotStale) return strings.stale;

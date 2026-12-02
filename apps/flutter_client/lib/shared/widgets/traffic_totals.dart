@@ -21,9 +21,9 @@ class TrafficTotals extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final items = [
-      ('upload', strings.isZh ? '上传' : 'Uploaded', counters.uploadBytes),
-      ('download', strings.isZh ? '下载' : 'Downloaded', counters.downloadBytes),
-      ('total', strings.isZh ? '合计' : 'Total', counters.totalBytes),
+      ('upload', strings.trafficUploaded, counters.uploadBytes),
+      ('download', strings.trafficDownloaded, counters.downloadBytes),
+      ('total', strings.trafficTotal, counters.totalBytes),
     ];
     return LayoutBuilder(
       builder: (context, constraints) {

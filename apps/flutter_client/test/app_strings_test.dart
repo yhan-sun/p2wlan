@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
+import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
+import 'package:p2wlan_flutter_client/features/wake/wake_strings.dart';
 
 void main() {
   group('supported languages', () {
@@ -129,6 +131,97 @@ void main() {
       final en = AppStrings.fromCode('en');
       expect(zh.devicesOnlineOk(3), contains('台在线'));
       expect(en.devicesOnlineOk(3), '3 online, no path anomalies');
+    });
+
+    test(
+      'homeNetworksNeedAttention inflects singular vs plural in English',
+      () {
+        final en = AppStrings.fromCode('en');
+        expect(en.homeNetworksNeedAttention(1), '1 network needs attention');
+        expect(en.homeNetworksNeedAttention(2), '2 networks need attention');
+      },
+    );
+
+    test('all 5 locale tables preserve keys and placeholder tokens', () {
+      List<String> placeholders(String text) =>
+          RegExp(r'\{(\d+)\}').allMatches(text).map((m) => m.group(0)!).toList()
+            ..sort();
+
+      final appBase = AppStrings.localeTables[AppLanguage.english]!;
+      final appPluralKeys = appBase.keys
+          .where((k) => k.endsWith('_one'))
+          .toSet();
+      final appRequiredKeys = appBase.keys.toSet().difference(appPluralKeys);
+      for (final lang in AppLanguage.values) {
+        final table = AppStrings.localeTables[lang]!;
+        expect(
+          table.keys.toSet().containsAll(appRequiredKeys),
+          isTrue,
+          reason: 'AppStrings missing keys for ${lang.code}',
+        );
+        for (final key in appRequiredKeys) {
+          if (appBase[key]!.isNotEmpty) {
+            expect(
+              table[key]!.trim().isNotEmpty,
+              isTrue,
+              reason: 'AppStrings blank value for ${lang.code}:$key',
+            );
+          }
+          expect(
+            placeholders(table[key]!),
+            placeholders(appBase[key]!),
+            reason: 'AppStrings placeholder mismatch for ${lang.code}:$key',
+          );
+        }
+      }
+
+      final wakeBase = WakeStrings.localeTables[AppLanguage.english]!;
+      for (final lang in AppLanguage.values) {
+        final table = WakeStrings.localeTables[lang]!;
+        expect(
+          table.keys.toSet(),
+          wakeBase.keys.toSet(),
+          reason: 'WakeStrings key mismatch for ${lang.code}',
+        );
+        for (final key in wakeBase.keys) {
+          expect(
+            placeholders(table[key]!),
+            placeholders(wakeBase[key]!),
+            reason: 'WakeStrings placeholder mismatch for ${lang.code}:$key',
+          );
+        }
+      }
+
+      final roomBase = RoomStrings.localeTables[AppLanguage.english]!;
+      for (final lang in const [
+        AppLanguage.english,
+        AppLanguage.traditionalChinese,
+        AppLanguage.japanese,
+        AppLanguage.korean,
+      ]) {
+        final table = RoomStrings.localeTables[lang]!;
+        expect(
+          table.keys.toSet(),
+          roomBase.keys.toSet(),
+          reason: 'RoomStrings key mismatch for ${lang.code}',
+        );
+        for (final key in roomBase.keys) {
+          expect(
+            placeholders(table[key]!),
+            placeholders(roomBase[key]!),
+            reason: 'RoomStrings placeholder mismatch for ${lang.code}:$key',
+          );
+        }
+      }
+
+      for (final lang in AppLanguage.values) {
+        final appStrings = AppStrings(lang);
+        final wakeStrings = WakeStrings.forLanguage(lang);
+        final roomStrings = RoomStrings.forLanguage(lang);
+        expect(appStrings.signIn.trim().isNotEmpty, isTrue);
+        expect(wakeStrings.title.trim().isNotEmpty, isTrue);
+        expect(roomStrings.text('房间号 {0}', ['12345678']), isNotEmpty);
+      }
     });
   });
 }

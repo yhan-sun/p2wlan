@@ -32,9 +32,7 @@ class _HomeIssueBanner extends StatelessWidget {
     final onAction = onReauthenticate ?? onOpenTroubleshooting;
     final label =
         actionLabel ??
-        (onReauthenticate != null
-            ? (strings.isZh ? '重新登录' : 'Sign in again')
-            : strings.checkIssues);
+        (onReauthenticate != null ? strings.signInAgain : strings.checkIssues);
     final key =
         actionKey ??
         Key(

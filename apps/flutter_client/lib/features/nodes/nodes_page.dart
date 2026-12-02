@@ -373,9 +373,7 @@ class _NodesPageState extends State<NodesPage> {
                         showCompactTitle: !overview.hasRooms,
                         title: overview.hasRooms
                             ? stringsOf(context).devices
-                            : (stringsOf(context).isZh
-                                  ? '其他设备'
-                                  : 'Other devices'),
+                            : stringsOf(context).nodesOtherDevicesHeader,
                       ),
                       if (allPeers.isEmpty)
                         _EmptyNetworkDevices(
@@ -484,7 +482,9 @@ class _NodesPageState extends State<NodesPage> {
       key: const ValueKey('devices-remote-wake'),
       onPressed: _openWakeCatalog,
       icon: const Icon(Icons.power_settings_new_rounded, size: 18),
-      label: Text(WakeStrings(stringsOf(context).isZh).title),
+      label: Text(
+        WakeStrings.forLanguage(stringsOf(context).appLanguage).title,
+      ),
     ),
   );
 
@@ -494,7 +494,7 @@ class _NodesPageState extends State<NodesPage> {
       showWakeCatalog(
         context,
         settingsStore: widget.settingsStore,
-        strings: WakeStrings(stringsOf(context).isZh),
+        strings: WakeStrings.forLanguage(stringsOf(context).appLanguage),
         networkId: personalNetworkSettings(settings).networkId,
         includeDevices: true,
       ),
@@ -506,7 +506,7 @@ class _NodesPageState extends State<NodesPage> {
       showWakeDialog(
         context,
         settingsStore: widget.settingsStore,
-        strings: WakeStrings(stringsOf(context).isZh),
+        strings: WakeStrings.forLanguage(stringsOf(context).appLanguage),
         target: WakeTarget.device(item.peer.nodeId, item.peer.displayName),
       ),
     );

@@ -39,7 +39,7 @@ class _TrafficHistoryEntry extends StatelessWidget {
         ),
         icon: const Icon(Icons.history_rounded, size: 18),
         label: Text(
-          '${strings.isZh ? '查看历史流量' : 'View traffic history'} · ${formatOptionalBytes(saved.counters.totalBytes)}',
+          '${strings.trafficViewHistory} · ${formatOptionalBytes(saved.counters.totalBytes)}',
         ),
       ),
     );
@@ -77,7 +77,7 @@ class _TrafficOverviewSection extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  strings.isZh ? '流量统计' : 'Traffic usage',
+                  strings.trafficUsage,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -96,7 +96,7 @@ class _TrafficOverviewSection extends StatelessWidget {
                     ),
                   ),
                 ),
-                label: Text(strings.isZh ? '查看详情' : 'Details'),
+                label: Text(strings.trafficDetailsAction),
                 icon: const Icon(Icons.chevron_right_rounded, size: 17),
                 iconAlignment: IconAlignment.end,
               ),
@@ -111,13 +111,13 @@ class _TrafficOverviewSection extends StatelessWidget {
             children: [
               Text(
                 scopes.any((scope) => !scope.isRunning)
-                    ? (strings.isZh ? '上次记录' : 'Last recorded values')
-                    : (strings.isZh ? '当前设备记录' : 'Current device records'),
+                    ? strings.trafficLastRecordedShort
+                    : strings.trafficCurrentDeviceRecords,
                 style: TextStyle(color: muted, fontSize: 12),
               ),
               if (history != null)
                 Text(
-                  '${strings.isZh ? '历史累计' : 'Saved total'}  ${formatOptionalBytes(saved?.counters.totalBytes)}',
+                  '${strings.trafficSavedTotal}  ${formatOptionalBytes(saved?.counters.totalBytes)}',
                   key: const Key('home-traffic-history-total'),
                   style: TextStyle(
                     color: history.store.error == null
@@ -224,7 +224,7 @@ class _TrafficDetailsDialog extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      strings.isZh ? '流量详情' : 'Traffic details',
+                      strings.trafficDetails,
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w600,
@@ -233,7 +233,7 @@ class _TrafficDetailsDialog extends StatelessWidget {
                   ),
                   IconButton(
                     onPressed: () => Navigator.of(context).pop(),
-                    tooltip: strings.isZh ? '关闭' : 'Close',
+                    tooltip: strings.close,
                     icon: const Icon(Icons.close_rounded),
                   ),
                 ],
@@ -256,7 +256,7 @@ class _TrafficDetailsDialog extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            strings.isZh ? '当前记录' : 'Current records',
+                            strings.trafficCurrentRecords,
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -269,9 +269,7 @@ class _TrafficDetailsDialog extends StatelessWidget {
                           ),
                           const SizedBox(height: 12),
                           Text(
-                            strings.isZh
-                                ? '统计本机与设备之间已记录的业务流量。服务重启或设备记录移除后，当前计数可能重置；已保存的历史累计保留。'
-                                : 'Recorded traffic between this device and its peers. Current counters may reset after service restart or device-record removal; saved history is retained.',
+                            strings.trafficResetNotice,
                             style: TextStyle(
                               fontSize: 12,
                               height: 1.5,
@@ -291,10 +289,8 @@ class _TrafficDetailsDialog extends StatelessWidget {
                           const SizedBox(height: 12),
                           Text(
                             scopes.length > 1
-                                ? (strings.isZh ? '按网络查看' : 'By network')
-                                : (strings.isZh
-                                      ? '连接信息'
-                                      : 'Connection information'),
+                                ? strings.trafficByNetwork
+                                : strings.trafficConnectionInfo,
                             style: const TextStyle(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -310,9 +306,7 @@ class _TrafficDetailsDialog extends StatelessWidget {
                           ],
                           const SizedBox(height: 16),
                           Text(
-                            strings.isZh
-                                ? '历史仅记录本机观察到的流量；应用未运行、数据缺失或异常退出时可能不完整。'
-                                : 'History records traffic observed on this device. It may be incomplete while the app is not running, data is unavailable, or the app exits unexpectedly.',
+                            strings.trafficHistoryDisclaimer,
                             style: TextStyle(
                               fontSize: 12,
                               height: 1.5,
@@ -386,13 +380,13 @@ class _NetworkTrafficDetail extends StatelessWidget {
             runSpacing: 8,
             children: [
               Text(
-                '${strings.isZh ? '上传速度' : 'Upload rate'}  ${formatTransferRate(rate?.uploadBytesPerSecond)}',
+                '${strings.trafficUploadRate}  ${formatTransferRate(rate?.uploadBytesPerSecond)}',
               ),
               Text(
-                '${strings.isZh ? '下载速度' : 'Download rate'}  ${formatTransferRate(rate?.downloadBytesPerSecond)}',
+                '${strings.trafficDownloadRate}  ${formatTransferRate(rate?.downloadBytesPerSecond)}',
               ),
               Text(
-                '${strings.isZh ? '服务运行时长' : 'Service uptime'}  ${formatElapsedTime(scope.isRunning ? scope.snapshot?.reportedUptimeMs : null, isZh: strings.isZh)}',
+                '${strings.trafficServiceUptime}  ${formatElapsedTime(scope.isRunning ? scope.snapshot?.reportedUptimeMs : null, strings: strings)}',
               ),
             ],
           ),

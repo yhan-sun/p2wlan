@@ -2,8 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 
-import '../../core/rooms/room_api.dart';
 import '../../app/p2wlan_colors.dart';
+import '../../core/models/diagnostics_models.dart';
+import '../../core/rooms/room_api.dart';
 import 'room_strings.dart';
 
 class RoomJoinRequest {
@@ -22,7 +23,7 @@ class RoomJoinDialog extends StatefulWidget {
     required this.onJoin,
     required this.isCurrent,
     this.initial = '',
-    this.languageCode = 'zh-CN',
+    this.languageCode = defaultLanguageCode,
   });
   final String server;
   final String initial;

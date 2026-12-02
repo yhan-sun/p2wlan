@@ -34,7 +34,7 @@ class _RoomHomeOverview extends StatelessWidget {
         ? null
         : statusStore.parallelRooms.sessions[scope.roomId]?.message;
     if (message != null && message.trim().isNotEmpty) {
-      return RoomStrings(strings.isZh).runtimeText(message);
+      return RoomStrings.forLanguage(strings.appLanguage).runtimeText(message);
     }
     if (scope.state == NetworkDisplayState.stale) return strings.homeStaleNote;
     if (health != null && !health.controlConnected) {
@@ -75,12 +75,12 @@ class _RoomHomeOverview extends StatelessWidget {
     final hasRunning = scopes.any((scope) => scope.isRunning);
     final hasRoom = scopes.any((scope) => scope.roomId != null);
     final roomActionLabel = !hasRoom
-        ? (strings.isZh ? '查看房间' : 'View rooms')
+        ? strings.homeViewRooms
         : !hasRunning
-        ? (strings.isZh ? '连接房间' : 'Connect a room')
+        ? strings.homeConnectRoom
         : selectedRoomId != null && onOpenRoom != null
-        ? (strings.isZh ? '邀请设备' : 'Invite a device')
-        : (strings.isZh ? '选择房间邀请' : 'Choose a room to invite');
+        ? strings.homeInviteDevice
+        : strings.homeChooseRoomInvite;
     final displayedScopes = scopes
         .where(
           (scope) =>
@@ -108,18 +108,16 @@ class _RoomHomeOverview extends StatelessWidget {
               if (issue != null)
                 _HomeIssueBanner(
                   key: const Key('home-room-issue'),
-                  title: strings.isZh
-                      ? '${issues.length} 个网络需处理'
-                      : '${issues.length} ${issues.length == 1 ? 'network needs' : 'networks need'} attention',
+                  title: strings.homeNetworksNeedAttention(issues.length),
                   message:
-                      '${networkScopeLabel(strings, issue)}${strings.isZh ? '：' : ': '}${_issueReason(strings, issue)}',
+                      '${networkScopeLabel(strings, issue)}${strings.colonSeparator}${_issueReason(strings, issue)}',
                   tone: StatusTone.warn,
                   onOpenTroubleshooting: recovery,
                   actionLabel: requiresReauth && onReauthenticate != null
-                      ? (strings.isZh ? '重新登录' : 'Sign in again')
+                      ? strings.signInAgain
                       : issue.roomId != null && onOpenRoom != null
-                      ? (strings.isZh ? '处理此房间' : 'Resolve this room')
-                      : (strings.isZh ? '查看连接问题' : 'Review connection issues'),
+                      ? strings.homeResolveThisRoom
+                      : strings.homeReviewConnectionIssues,
                   actionKey: const Key('home-resolve-room-issue'),
                   primaryAction: true,
                 )
@@ -153,17 +151,17 @@ class _RoomHomeOverview extends StatelessWidget {
                 runSpacing: AppTokens.space6,
                 children: [
                   _RoomHomeMetric(
-                    label: strings.isZh ? '运行房间' : 'Running rooms',
+                    label: strings.homeRunningRoomsLabel,
                     value: '$running',
                   ),
                   _RoomHomeMetric(
-                    label: strings.isZh ? '在线连接' : 'Online connections',
+                    label: strings.homeOnlineConnectionsLabel,
                     value: '${online.length}',
                   ),
                   _RoomHomeMetric(
-                    label: strings.isZh ? '确认链路' : 'Confirmed paths',
+                    label: strings.confirmedPaths,
                     value: '$available',
-                    tooltip: strings.isZh ? '本机已确认的直连或中继路径；在线设备不一定已有可用路径。' : 'Direct or relay paths confirmed by this device. An online device may still be establishing a path.',
+                    tooltip: strings.confirmedPathsTooltip,
                   ),
                 ],
               ),
@@ -178,7 +176,7 @@ class _RoomHomeOverview extends StatelessWidget {
                   collapsedShape: const Border(),
                   expansionAnimationStyle: AppMotion.expansionStyleOf(context),
                   title: Text(
-                    strings.isZh ? '房间连接详情' : 'Room connection details',
+                    strings.homeRoomConnectionDetails,
                     style: TextStyle(fontSize: 13, color: colors.textSecondary),
                   ),
                   children: [
@@ -251,7 +249,7 @@ class _RoomHomeOverview extends StatelessWidget {
                   ),
                   const SizedBox(height: AppTokens.space4),
                   Text(
-                    strings.isZh ? '邀请其他设备加入同一房间，连接后即可在这里查看。' : 'Invite another device to the same room to see it here.',
+                    strings.homeInviteDeviceHint,
                     style: TextStyle(fontSize: 13, color: colors.textSecondary),
                   ),
                 ] else
@@ -259,9 +257,7 @@ class _RoomHomeOverview extends StatelessWidget {
                     _DeviceRow(
                       peer: item.peer,
                       scopeIdentity: item.identity,
-                      roomName:
-                          item.roomName ??
-                          (strings.isZh ? '当前网络' : 'Current network'),
+                      roomName: item.roomName ?? strings.homeCurrentNetwork,
                       speedBytesPerSecond: item.transferBytesPerSecond,
                       onTap: item.isPrimary
                           ? (onOpenPeer == null
@@ -371,7 +367,7 @@ class _RoomEntryAction extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        strings.isZh ? '加入或创建房间' : 'Join or create a room',
+                        strings.homeJoinOrCreateRoom,
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -379,9 +375,7 @@ class _RoomEntryAction extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        strings.isZh
-                            ? '与好友或自己的其他设备互联。'
-                            : 'Connect with friends and your other devices.',
+                        strings.homeRoomInterconnectSubtitle,
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.5,

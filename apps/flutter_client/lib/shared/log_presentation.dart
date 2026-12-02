@@ -1,3 +1,5 @@
+import '../app/app_strings.dart';
+
 enum LogLevelFilter { information, warnings, all }
 
 final _logTimestamp = RegExp(
@@ -23,8 +25,11 @@ String presentDaemonLogs(
   String search = '',
   bool collapseRepeats = true,
   bool isZh = false,
+  AppStrings? strings,
   String Function(DateTime)? timestampFormatter,
 }) {
+  final effectiveStrings =
+      strings ?? AppStrings.fromCode(isZh ? 'zh-Hans' : 'en');
   final format = timestampFormatter ?? formatLocalLogTimestamp;
   final query = search.trim().toLowerCase();
   final entries =
@@ -69,11 +74,7 @@ String presentDaemonLogs(
     } else {
       final last = entries[index + count - 1];
       output.add(entry.display);
-      output.add(
-        isZh
-            ? '  ↳ 连续重复 $count 次；最后一条：${last.display}'
-            : '  ↳ Repeated $count times; last entry: ${last.display}',
-      );
+      output.add(effectiveStrings.logRepeatCollapsed(count, last.display));
     }
     index += count - 1;
   }

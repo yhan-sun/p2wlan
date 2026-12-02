@@ -32,9 +32,9 @@ class DesktopCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(AppTokens.radiusLg),
       boxShadow: [
         BoxShadow(
-          color: dark ? const Color(0x2A000000) : const Color(0x0C102B20),
+          color: dark ? const Color(0x28000000) : const Color(0x0A102B20),
           offset: const Offset(0, 2),
-          blurRadius: 5,
+          blurRadius: dark ? 5 : 8,
         ),
       ],
     );

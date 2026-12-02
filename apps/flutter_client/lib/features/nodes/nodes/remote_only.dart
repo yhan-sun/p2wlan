@@ -48,7 +48,7 @@ class _RemoteOnlyNodesState extends StatelessWidget {
               key: const Key('remote-nodes-open-rooms'),
               onPressed: onOpenRooms,
               icon: const Icon(Icons.meeting_room_outlined, size: 18),
-              label: Text(strings.isZh ? '查看房间与设备' : 'View rooms and devices'),
+              label: Text(strings.nodesViewRoomsAndDevices),
             ),
           ],
         ],

@@ -72,7 +72,7 @@ class _OnlineDevicesSection extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  strings.isZh ? '邀请其他设备加入同一房间，连接后即可在这里查看。' : 'Invite another device to the same room to see it here.',
+                  strings.homeInviteDeviceHint,
                   style: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontSize: 12,
@@ -84,9 +84,7 @@ class _OnlineDevicesSection extends StatelessWidget {
                   OutlinedButton.icon(
                     onPressed: onOpenRooms,
                     icon: const Icon(Icons.group_add_outlined, size: 18),
-                    label: Text(
-                      strings.isZh ? '查看房间与邀请' : 'Rooms and invitations',
-                    ),
+                    label: Text(strings.homeRoomsAndInvitations),
                   ),
                 ],
               ],

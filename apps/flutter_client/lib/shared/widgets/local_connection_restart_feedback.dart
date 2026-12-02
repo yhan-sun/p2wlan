@@ -40,7 +40,7 @@ class LocalConnectionRestartFeedback extends StatelessWidget {
     if (phase == LocalConnectionRestartPhase.idle) {
       return const SizedBox.shrink();
     }
-    final isZh = AppStringsScope.of(context).isZh;
+    final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
     final failed =
         phase == LocalConnectionRestartPhase.stopFailed ||
@@ -59,32 +59,19 @@ class LocalConnectionRestartFeedback extends StatelessWidget {
         ? (colors.successSurface, colors.successBorder, colors.successText)
         : (colors.neutralSurface, colors.neutralBorder, colors.neutralText);
     final message = switch (phase) {
-      LocalConnectionRestartPhase.stopping =>
-        isZh ? '正在停止本机默认连接…' : 'Stopping the default local connection…',
-      LocalConnectionRestartPhase.starting =>
-        isZh
-            ? '停止步骤已完成，正在启动本机默认连接…'
-            : 'The stop step completed. Starting the default local connection…',
-      LocalConnectionRestartPhase.stopFailed =>
-        isZh ? '未能完成停止操作，尚未尝试重新启动本机默认连接。' : 'The default local connection could not be stopped. Starting it again has not been attempted.',
-      LocalConnectionRestartPhase.startFailed =>
-        isZh ? '停止步骤已完成，但未能确认本机默认连接已重新启动。' : 'The stop step completed, but the default local connection could not be confirmed as restarted.',
+      LocalConnectionRestartPhase.stopping => strings.restartStopping,
+      LocalConnectionRestartPhase.starting => strings.restartStarting,
+      LocalConnectionRestartPhase.stopFailed => strings.restartStopFailed,
+      LocalConnectionRestartPhase.startFailed => strings.restartStartFailed,
       LocalConnectionRestartPhase.complete =>
-        successMessage ??
-            (isZh
-                ? '本机默认连接已重新启动。'
-                : 'The default local connection has restarted.'),
+        successMessage ?? strings.restartComplete,
       LocalConnectionRestartPhase.idle => '',
     };
     if (phase == LocalConnectionRestartPhase.complete) {
       final summary = configurationPending
-          ? (isZh
-                ? '已重启，配置仍待确认应用。'
-                : 'Restarted; configuration is still pending confirmation.')
+          ? strings.restartCompletePendingConfig
           : !serviceReachable
-          ? (isZh
-                ? '重启步骤已完成，服务状态待确认。'
-                : 'Restart finished; service status is unconfirmed.')
+          ? strings.restartCompleteUnconfirmed
           : message;
       return Container(
         key: const ValueKey('local-connection-restart-feedback'),
@@ -153,17 +140,13 @@ class LocalConnectionRestartFeedback extends StatelessWidget {
                   const SizedBox(height: AppTokens.space6),
                   Text(
                     serviceReachable
-                        ? (isZh
-                              ? '最近一次检查显示本机服务可访问；业务连通性仍需验证。'
-                              : 'The last check found the local service reachable. Application connectivity still needs verification.')
-                        : (isZh
-                              ? '当前无法确认本机服务可访问。'
-                              : 'The local service is not currently confirmed as reachable.'),
+                        ? strings.restartServiceReachableNote
+                        : strings.restartServiceUnconfirmedNote,
                     style: TextStyle(color: tone.$3, fontSize: 12, height: 1.4),
                   ),
                   if (configurationPending)
                     Text(
-                      isZh ? '已保存的配置仍待确认应用。' : 'The saved configuration is still pending confirmation.',
+                      strings.restartConfigPendingNote,
                       style: TextStyle(
                         color: tone.$3,
                         fontSize: 12,
@@ -181,8 +164,8 @@ class LocalConnectionRestartFeedback extends StatelessWidget {
               icon: const Icon(Icons.refresh_rounded, size: 16),
               label: Text(
                 phase == LocalConnectionRestartPhase.startFailed
-                    ? (isZh ? '重试启动' : 'Retry starting')
-                    : (isZh ? '重试停止并重启' : 'Retry stopping and restarting'),
+                    ? strings.retryStarting
+                    : strings.retryStoppingAndRestarting,
               ),
             ),
           ],

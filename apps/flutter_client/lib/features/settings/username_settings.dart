@@ -206,11 +206,8 @@ class _UsernameSettingsState extends State<UsernameSettings> {
     final strings = AppStringsScope.of(context);
     final errorText = switch (_error) {
       _UsernameErrorKind.load => strings.settingsUsernameLoadError,
-      _UsernameErrorKind.invalid =>
-        strings.isZh
-            ? '用户名需为 1–32 个字符，且不能包含控制字符。'
-            : 'Use 1–32 characters without control characters.',
-      _UsernameErrorKind.save => strings.isZh ? '无法保存用户名。请检查连接，或换一个名字后重试。' : 'Could not save your username. Check your connection or try a different name.',
+      _UsernameErrorKind.invalid => strings.settingsUsernameInvalidError,
+      _UsernameErrorKind.save => strings.settingsUsernameSaveError,
       null => null,
     };
     return Padding(

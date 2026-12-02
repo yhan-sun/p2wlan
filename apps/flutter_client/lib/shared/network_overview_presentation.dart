@@ -3,7 +3,7 @@ import '../core/presentation/network_overview.dart';
 import 'widgets/status_badge.dart';
 
 String networkScopeLabel(AppStrings strings, NetworkScopeSnapshot scope) =>
-    scope.name ?? (strings.isZh ? '当前网络' : 'Current network');
+    scope.name ?? strings.homeCurrentNetwork;
 
 bool networkScopeNeedsAttention(NetworkScopeSnapshot scope) =>
     switch (scope.state) {
@@ -19,14 +19,13 @@ String networkDisplayStateLabel(
   NetworkDisplayState state,
 ) => switch (state) {
   NetworkDisplayState.stopped => strings.notRunning,
-  NetworkDisplayState.starting => strings.isZh ? '连接中' : 'Connecting',
-  NetworkDisplayState.running => strings.isZh ? '运行中' : 'Running',
+  NetworkDisplayState.starting => strings.componentStatusConnecting,
+  NetworkDisplayState.running => strings.scopeRunning,
   NetworkDisplayState.attention => strings.needsAttention,
   NetworkDisplayState.stale => strings.stale,
-  NetworkDisplayState.unavailable =>
-    strings.isZh ? '状态不可读' : 'Status unavailable',
-  NetworkDisplayState.stopping => strings.isZh ? '断开中' : 'Disconnecting',
-  NetworkDisplayState.failed => strings.isZh ? '连接失败' : 'Connection failed',
+  NetworkDisplayState.unavailable => strings.statusUnavailableShort,
+  NetworkDisplayState.stopping => strings.scopeDisconnecting,
+  NetworkDisplayState.failed => strings.scopeConnectionFailed,
 };
 
 StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
@@ -52,13 +51,9 @@ StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
       return (
         overview.needsAttention ? StatusTone.warn : StatusTone.good,
         attention > 0
-            ? (strings.isZh
-                  ? '$healthy 个房间正常，$attention 个需处理'
-                  : '$healthy ${healthy == 1 ? 'room' : 'rooms'} healthy, $attention ${attention == 1 ? 'needs' : 'need'} attention')
-            : (strings.isZh ? '房间已连接' : 'Rooms connected'),
-        strings.isZh
-            ? '${overview.runningRooms} 个房间运行中'
-            : '${overview.runningRooms} active rooms',
+            ? strings.scopeRoomsStatusMixed(healthy, attention)
+            : strings.shellStatusRoomsConnected,
+        strings.shellStatusActiveRooms(overview.runningRooms),
       );
     }
     if (overview.hasRunningNetwork) {
@@ -71,23 +66,17 @@ StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
             ? strings.shellStatusAttention
             : strings.shellStatusHealthy,
         stopping
-            ? (strings.isZh
-                  ? '本机网络运行中，房间正在断开'
-                  : 'Local network running; rooms disconnecting')
+            ? strings.scopeLocalRunningRoomsDisconnecting
             : overview.isStarting
-            ? (strings.isZh
-                  ? '本机网络运行中，正在连接房间'
-                  : 'Local network running; rooms connecting')
-            : (strings.isZh
-                  ? '本机网络运行中，请检查房间状态'
-                  : 'Local network running; check room status'),
+            ? strings.scopeLocalRunningRoomsConnecting
+            : strings.scopeLocalRunningCheckRooms,
       );
     }
     if (overview.isStarting) {
       return (
         StatusTone.neutral,
-        strings.isZh ? '连接中' : 'Connecting',
-        strings.isZh ? '正在准备房间网络' : 'Preparing room networks',
+        strings.componentStatusConnecting,
+        strings.scopePreparingRoomNetworks,
       );
     }
     if (overview.needsAttention) {
@@ -99,8 +88,8 @@ StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
     }
     return (
       StatusTone.neutral,
-      strings.isZh ? '断开中' : 'Disconnecting',
-      strings.isZh ? '正在关闭房间网络' : 'Stopping room networks',
+      strings.scopeDisconnecting,
+      strings.scopeStoppingRoomNetworks,
     );
   }
   final primary = overview.scopes.first;
@@ -117,8 +106,8 @@ StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
     ),
     NetworkDisplayState.starting => (
       StatusTone.neutral,
-      strings.isZh ? '连接中' : 'Connecting',
-      strings.isZh ? '正在准备本机网络' : 'Preparing the local network',
+      strings.componentStatusConnecting,
+      strings.scopePreparingLocalNetwork,
     ),
     NetworkDisplayState.stopped => (
       StatusTone.neutral,

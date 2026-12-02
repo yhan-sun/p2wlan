@@ -86,9 +86,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
           }
           if (preview.content.isEmpty) {
             return _LogMessage(
-              message: strings.isZh
-                  ? '尚未找到 daemon 日志文件：${preview.path}'
-                  : 'No daemon log file found yet: ${preview.path}',
+              message: strings.diagnosticsLogFileMissing(preview.path),
             );
           }
           final safeContent = presentDaemonLogs(
@@ -96,7 +94,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
             filter: _level,
             search: _search,
             collapseRepeats: _collapseRepeats,
-            isZh: strings.isZh,
+            strings: strings,
           );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -107,9 +105,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    strings.isZh
-                        ? '显示最后 ${preview.shownLineCount} 行（有界尾读，内存与文件大小无关）'
-                        : 'Showing last ${preview.shownLineCount} lines (bounded tail; memory independent of file size)',
+                    strings.diagnosticsLogTailShown(preview.shownLineCount),
                     style: TextStyle(
                       fontSize: 12,
                       color: themeTextSecondary(context),
@@ -137,19 +133,15 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                     items: [
                       DropdownMenuItem(
                         value: LogLevelFilter.information,
-                        child: Text(
-                          strings.isZh ? '信息及以上' : 'Information and above',
-                        ),
+                        child: Text(strings.diagnosticsLogInfoAndAbove),
                       ),
                       DropdownMenuItem(
                         value: LogLevelFilter.warnings,
-                        child: Text(
-                          strings.isZh ? '警告和错误' : 'Warnings and errors',
-                        ),
+                        child: Text(strings.diagnosticsLogWarningsAndErrors),
                       ),
                       DropdownMenuItem(
                         value: LogLevelFilter.all,
-                        child: Text(strings.isZh ? '全部级别' : 'All levels'),
+                        child: Text(strings.diagnosticsLogAllLevels),
                       ),
                     ],
                     onChanged: (value) {
@@ -157,9 +149,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                     },
                   ),
                   FilterChip(
-                    label: Text(
-                      strings.isZh ? '合并连续重复' : 'Collapse consecutive repeats',
-                    ),
+                    label: Text(strings.diagnosticsLogCollapseRepeats),
                     selected: _collapseRepeats,
                     onSelected: (value) =>
                         setState(() => _collapseRepeats = value),
@@ -173,9 +163,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                 decoration: InputDecoration(
                   isDense: true,
                   prefixIcon: const Icon(Icons.search, size: 18),
-                  hintText: strings.isZh
-                      ? '按模块、节点或原因筛选'
-                      : 'Filter by module, peer or reason',
+                  hintText: strings.diagnosticsLogFilterHint,
                   suffixIcon: _search.isEmpty
                       ? null
                       : IconButton(
@@ -191,7 +179,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
               ),
               const SizedBox(height: AppTokens.space8),
               Text(
-                strings.isZh ? '时间按系统本地时区显示，并保留时区偏移；原始日志未被改写。' : 'Times use the system local time zone with explicit offsets; original logs are unchanged.',
+                strings.diagnosticsLogTimeZoneNote,
                 style: TextStyle(
                   fontSize: 11,
                   color: themeTextSecondary(context),
@@ -212,9 +200,7 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
                     scrollDirection: Axis.horizontal,
                     child: Text(
                       safeContent.isEmpty
-                          ? (strings.isZh
-                                ? '没有匹配的日志'
-                                : 'No matching log entries')
+                          ? strings.diagnosticsLogNoMatches
                           : safeContent,
                       style: const TextStyle(
                         color: AppTokens.colorConsoleText,

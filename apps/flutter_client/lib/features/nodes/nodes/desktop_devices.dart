@@ -48,9 +48,7 @@ class _DesktopDevices extends StatelessWidget {
         if (state.widget.showHeader) ...[
           PageHeading(
             title: strings.devices,
-            subtitle: strings.isZh
-                ? '查看和管理当前网络中的本机与其他设备。'
-                : 'View and manage this device and others on your network.',
+            subtitle: strings.shellDevicesSubtitle,
             toolbar: scopePicker,
           ),
           const SizedBox(height: AppTokens.space16),
@@ -185,9 +183,7 @@ class _DesktopDevices extends StatelessWidget {
                                         index == visiblePeers.length - 1,
                                     scopeLabel: overview.hasRooms
                                         ? item.roomName ??
-                                              (strings.isZh
-                                                  ? '当前网络'
-                                                  : 'Current network')
+                                              strings.homeCurrentNetwork
                                         : null,
                                     selected:
                                         item.isPrimary &&
@@ -251,9 +247,11 @@ class _DesktopCatalogHeading extends StatelessWidget {
     final online = items.where((item) => item.online).length;
     final offline = items.where((item) => item.current && !item.online).length;
     final stale = items.length - online - offline;
-    final counts = strings.isZh
-        ? ['$online 台在线', '$offline 台离线', if (stale > 0) '$stale 台待更新']
-        : ['$online online', '$offline offline', if (stale > 0) '$stale stale'];
+    final counts = [
+      strings.nodesOnlineCountTag(online),
+      strings.nodesOfflineCountTag(offline),
+      if (stale > 0) strings.nodesStaleCountTag(stale),
+    ];
     return Wrap(
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -264,8 +262,8 @@ class _DesktopCatalogHeading extends StatelessWidget {
           header: true,
           child: Text(
             scopeConnections
-                ? (strings.isZh ? '设备连接' : 'Device connections')
-                : (strings.isZh ? '其他设备' : 'Other devices'),
+                ? strings.nodesDeviceConnectionsHeader
+                : strings.nodesOtherDevicesHeader,
             style: theme.textTheme.titleMedium!.copyWith(
               fontWeight: FontWeight.w600,
             ),
@@ -364,7 +362,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
                         vertical: AppTokens.space2,
                       ),
                       child: Text(
-                        strings.isZh ? '本机' : strings.thisDeviceTitle,
+                        strings.thisDeviceTitle,
                         style: theme.textTheme.labelSmall!.copyWith(
                           color: colors.successText,
                           fontWeight: FontWeight.w600,
@@ -392,7 +390,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
       spacing: AppTokens.space4,
       children: [
         Text(
-          strings.isZh ? '虚拟 IP' : 'Virtual IP',
+          strings.virtualIp,
           style: theme.textTheme.labelSmall!.copyWith(color: colors.textMuted),
         ),
         Text(
@@ -421,7 +419,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       icon: const DesktopIcon('pencil', size: 14),
-      label: Text(strings.isZh ? '编辑本机' : 'Edit device'),
+      label: Text(strings.editDeviceButton),
     );
     return DesktopCard(
       key: const Key('nodes-local-row'),

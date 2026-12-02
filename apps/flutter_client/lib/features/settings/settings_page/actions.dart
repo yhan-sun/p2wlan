@@ -233,9 +233,7 @@ extension _SettingsPageActions on _SettingsPageState {
             : strings.failedToSaveLocalSettings,
       );
     } on SettingsCredentialRestoreException {
-      final message = strings.isZh
-          ? '配置保存失败，登录凭据未能恢复，请重新登录后再连接。'
-          : 'Settings could not be saved and your sign-in credential could not be restored. Sign in again before reconnecting.';
+      final message = strings.credentialSaveRestoreFailed;
       _updateState(() {
         _formError = message;
         _formErrorCategory = category;

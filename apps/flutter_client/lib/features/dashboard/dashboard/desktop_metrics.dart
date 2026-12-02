@@ -45,7 +45,7 @@ class _DesktopLiveMetrics extends StatelessWidget {
                   Semantics(
                     header: true,
                     child: Text(
-                      strings.isZh ? '实时指标' : 'Live metrics',
+                      strings.homeLiveMetrics,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
@@ -73,33 +73,33 @@ class _DesktopLiveMetrics extends StatelessWidget {
               _DesktopMetric(
                 key: const Key('home-live-online'),
                 icon: 'users',
-                label: strings.isZh ? '在线设备' : 'Online devices',
+                label: strings.onlineDevices,
                 reading: _countLabel(counts.online),
-                unit: strings.isZh ? '台' : '',
-                detail: strings.isZh ? '当前范围内在线' : 'In the current scope',
+                unit: strings.homeDeviceUnit,
+                detail: strings.homeCurrentScopeOnline,
                 compact: compact,
               ),
               _DesktopMetric(
                 key: const Key('home-live-direct'),
                 icon: 'link',
-                label: strings.isZh ? 'P2P 直连' : 'P2P direct',
+                label: strings.homeP2pDirect,
                 reading: _countLabel(counts.direct),
-                unit: strings.isZh ? '台' : '',
-                detail: strings.isZh ? '设备间直接通信' : 'Peer-to-peer path',
+                unit: strings.homeDeviceUnit,
+                detail: strings.homePeerToPeerPath,
                 color: counts.direct > 0 ? colors.direct : null,
                 compact: compact,
               ),
               _DesktopMetric(
                 key: const Key('home-live-relay'),
                 icon: 'layers',
-                label: strings.isZh ? 'Relay 中继' : 'Relay',
+                label: strings.homeRelayLabel,
                 reading: !complete && counts.relay == 0
                     ? '—'
                     : _countLabel(counts.relay),
-                unit: strings.isZh ? '台' : '',
+                unit: strings.homeDeviceUnit,
                 detail: switch ((counts.relay, complete)) {
-                  (> 0, _) => strings.isZh ? '通过中继连接' : 'Using a relay path',
-                  (0, true) => strings.isZh ? '当前无中继连接' : 'No relay paths',
+                  (> 0, _) => strings.homeUsingRelayPath,
+                  (0, true) => strings.homeNoRelayPaths,
                   _ => strings.unavailable,
                 },
                 color: counts.relay > 0 ? colors.relay : null,
@@ -108,15 +108,15 @@ class _DesktopLiveMetrics extends StatelessWidget {
               _DesktopMetric(
                 key: const Key('home-live-rate'),
                 icon: 'activity',
-                label: strings.isZh ? '实时流量' : 'Live traffic',
+                label: strings.homeLiveTraffic,
                 reading: formatTransferRate(
                   measured == null
                       ? null
                       : measured.uploadBytesPerSecond +
                             measured.downloadBytesPerSecond,
                 ),
-                detail: strings.isZh ? '暂无速率样本' : 'Awaiting rate samples',
-                tooltip: strings.isZh ? '当前范围内已采样的上传与下载合计速率。' : 'Combined sampled upload and download rate for the current scope.',
+                detail: strings.homeAwaitingRateSamples,
+                tooltip: strings.homeLiveTrafficTooltip,
                 compact: compact,
                 extra: measured == null
                     ? null
@@ -125,14 +125,12 @@ class _DesktopLiveMetrics extends StatelessWidget {
               _DesktopMetric(
                 key: const Key('home-live-rtt'),
                 icon: 'clock',
-                label: strings.isZh ? 'RTT 中位数' : 'Median RTT',
+                label: strings.homeMedianRtt,
                 reading: rtt == null
                     ? '—'
                     : '${rtt.toStringAsFixed(rtt == rtt.round() ? 0 : 1)} ms',
-                detail: strings.isZh ? '近期有效延迟样本' : 'Recent verified samples',
-                tooltip: strings.isZh
-                    ? '${latency.length} 台设备有近期有效 RTT 样本。'
-                    : '${latency.length} devices have a recent RTT sample from a verified path.',
+                detail: strings.homeRecentVerifiedSamples,
+                tooltip: strings.homeRttSamplesTooltip(latency.length),
                 compact: compact,
               ),
             ];
@@ -280,22 +278,18 @@ class _DesktopTrafficSplit extends StatelessWidget {
       (
         upload,
         colors.successDot,
-        strings.isZh
-            ? '上传'
-            : compact
+        compact && strings.appLanguage == AppLanguage.english
             ? 'Up'
-            : 'Upload',
-        strings.isZh ? '上传' : 'Upload',
+            : strings.trafficUpload,
+        strings.trafficUpload,
       ),
       (
         download,
         colors.probing,
-        strings.isZh
-            ? '下载'
-            : compact
+        compact && strings.appLanguage == AppLanguage.english
             ? 'Down'
-            : 'Download',
-        strings.isZh ? '下载' : 'Download',
+            : strings.trafficDownload,
+        strings.trafficDownload,
       ),
     ];
     final description = directions
@@ -446,15 +440,13 @@ class _DesktopTrafficSummary extends StatelessWidget {
                       children: [
                         Text(
                           historical
-                              ? (strings.isZh
-                                    ? '上次记录的流量'
-                                    : 'Last recorded traffic')
-                              : (strings.isZh ? '流量统计' : 'Traffic usage'),
+                              ? strings.trafficLastRecorded
+                              : strings.trafficUsage,
                           style: theme.textTheme.titleSmall,
                         ),
                         if (!historical)
                           Text(
-                            strings.isZh ? '当前会话累计' : 'Current session total',
+                            strings.trafficCurrentSessionTotal,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontSize: 11,
                               color: colors.textMuted,
@@ -467,26 +459,26 @@ class _DesktopTrafficSummary extends StatelessWidget {
               ),
               _DesktopTrafficTotal(
                 id: 'upload',
-                label: strings.isZh ? '上传' : 'Upload',
+                label: strings.trafficUpload,
                 value: counters.uploadBytes,
                 icon: 'arrow-up',
                 color: colors.successDot,
               ),
               _DesktopTrafficTotal(
                 id: 'download',
-                label: strings.isZh ? '下载' : 'Download',
+                label: strings.trafficDownload,
                 value: counters.downloadBytes,
                 icon: 'arrow-down',
                 color: colors.probing,
               ),
               _DesktopTrafficTotal(
                 id: 'total',
-                label: strings.isZh ? '合计' : 'Total',
+                label: strings.trafficTotal,
                 value: counters.totalBytes,
               ),
               TextButton.icon(
                 key: const Key('home-traffic-details'),
-                label: Text(strings.isZh ? '流量详情' : 'Traffic details'),
+                label: Text(strings.trafficDetails),
                 icon: DesktopIcon(
                   'chevron-right',
                   size: AppTokens.iconSm,
@@ -510,7 +502,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: AppTokens.space4),
               child: Text(
-                '${strings.isZh ? '历史累计' : 'Saved total'}  ${formatOptionalBytes(saved?.counters.totalBytes)}',
+                '${strings.trafficSavedTotal}  ${formatOptionalBytes(saved?.counters.totalBytes)}',
                 key: const Key('home-traffic-history-total'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: history.store.error == null

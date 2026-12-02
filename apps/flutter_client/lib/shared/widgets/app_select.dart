@@ -24,7 +24,7 @@ class AppSelectOption<T> {
 /// desktop popover, and a touch-friendly mobile bottom sheet. The selection
 /// route closes before [onChanged] runs, which also makes immediate theme and
 /// language changes safe and visually deterministic.
-class AppSelect<T> extends StatelessWidget {
+class AppSelect<T> extends StatefulWidget {
   const AppSelect({
     super.key,
     required this.value,
@@ -34,6 +34,7 @@ class AppSelect<T> extends StatelessWidget {
     this.width = 208,
     this.tooltip,
     this.menuTitle,
+    this.leadingIcon,
   });
 
   final T value;
@@ -43,20 +44,34 @@ class AppSelect<T> extends StatelessWidget {
   final double width;
   final String? tooltip;
   final String? menuTitle;
+  final IconData? leadingIcon;
+
+  @override
+  State<AppSelect<T>> createState() => _AppSelectState<T>();
+}
+
+class _AppSelectState<T> extends State<AppSelect<T>> {
+  var _menuOpen = false;
 
   @override
   Widget build(BuildContext context) {
-    assert(options.isNotEmpty, 'AppSelect requires at least one option.');
     assert(
-      options.where((option) => option.value == value).length == 1,
+      widget.options.isNotEmpty,
+      'AppSelect requires at least one option.',
+    );
+    assert(
+      widget.options.where((option) => option.value == widget.value).length ==
+          1,
       'AppSelect value must match exactly one option.',
     );
 
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
     final desktop = AppTokens.isDesktopPlatform(theme.platform);
-    final selected = options.firstWhere((option) => option.value == value);
-    final enabled = onChanged != null;
+    final selected = widget.options.firstWhere(
+      (option) => option.value == widget.value,
+    );
+    final enabled = widget.onChanged != null;
 
     return Builder(
       builder: (anchorContext) {
@@ -85,7 +100,7 @@ class AppSelect<T> extends StatelessWidget {
               if (states.contains(WidgetState.disabled)) {
                 return colors.surfaceMuted;
               }
-              if (states.contains(WidgetState.hovered)) {
+              if (_menuOpen || states.contains(WidgetState.hovered)) {
                 return colors.hoverSurface;
               }
               return colors.surfaceElevated;
@@ -97,6 +112,7 @@ class AppSelect<T> extends StatelessWidget {
             }),
             side: WidgetStateProperty.resolveWith((states) {
               final focused =
+                  _menuOpen ||
                   states.contains(WidgetState.focused) ||
                   states.contains(WidgetState.pressed);
               return BorderSide(
@@ -118,6 +134,13 @@ class AppSelect<T> extends StatelessWidget {
               if (selected.icon != null) ...[
                 Icon(selected.icon, size: 18),
                 const SizedBox(width: AppTokens.space8),
+              ] else if (widget.leadingIcon != null) ...[
+                Icon(
+                  widget.leadingIcon,
+                  size: 16,
+                  color: enabled ? colors.textSecondary : colors.textMuted,
+                ),
+                const SizedBox(width: AppTokens.space6),
               ],
               Expanded(
                 child: Text(
@@ -132,27 +155,32 @@ class AppSelect<T> extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppTokens.space8),
-              Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 19,
-                color: enabled ? colors.textSecondary : colors.textMuted,
+              AnimatedRotation(
+                turns: _menuOpen ? 0.5 : 0,
+                duration: AppMotion.feedbackDurationOf(context),
+                curve: AppMotion.curve,
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 19,
+                  color: enabled ? colors.textSecondary : colors.textMuted,
+                ),
               ),
             ],
           ),
         );
         result = SizedBox(
-          width: expanded ? double.infinity : width,
+          width: widget.expanded ? double.infinity : widget.width,
           child: result,
         );
-        if (tooltip != null && tooltip!.isNotEmpty) {
-          result = Tooltip(message: tooltip!, child: result);
+        if (widget.tooltip != null && widget.tooltip!.isNotEmpty) {
+          result = Tooltip(message: widget.tooltip!, child: result);
         }
-        if (menuTitle != null && menuTitle!.trim().isNotEmpty) {
+        if (widget.menuTitle != null && widget.menuTitle!.trim().isNotEmpty) {
           result = Semantics(
             container: true,
             button: true,
             enabled: enabled,
-            label: menuTitle,
+            label: widget.menuTitle,
             value: selected.label,
             onTap: enabled ? openMenu : null,
             excludeSemantics: true,
@@ -169,14 +197,21 @@ class AppSelect<T> extends StatelessWidget {
     required BuildContext anchorContext,
     required P2WlanColors colors,
   }) async {
-    final nextValue = _usesMobileSheet(context)
-        ? await _openMobileSheet(context)
-        : await _openPopover(
-            context: context,
-            anchorContext: anchorContext,
-            colors: colors,
-          );
-    if (nextValue != null && nextValue != value) onChanged?.call(nextValue);
+    setState(() => _menuOpen = true);
+    try {
+      final nextValue = _usesMobileSheet(context)
+          ? await _openMobileSheet(context)
+          : await _openPopover(
+              context: context,
+              anchorContext: anchorContext,
+              colors: colors,
+            );
+      if (nextValue != null && nextValue != widget.value) {
+        widget.onChanged?.call(nextValue);
+      }
+    } finally {
+      if (mounted) setState(() => _menuOpen = false);
+    }
   }
 
   bool _usesMobileSheet(BuildContext context) {
@@ -205,8 +240,11 @@ class AppSelect<T> extends StatelessWidget {
       useSafeArea: true,
       backgroundColor: Colors.transparent,
       barrierColor: Colors.black.withValues(alpha: 0.52),
-      builder: (sheetContext) =>
-          _AppSelectSheet<T>(title: menuTitle, value: value, options: options),
+      builder: (sheetContext) => _AppSelectSheet<T>(
+        title: widget.menuTitle,
+        value: widget.value,
+        options: widget.options,
+      ),
     );
   }
 
@@ -255,16 +293,16 @@ class AppSelect<T> extends StatelessWidget {
         side: BorderSide(color: colors.border),
       ),
       items: [
-        for (final option in options)
+        for (final option in widget.options)
           _AppSelectPopoverItem<T>(
             minHeight: desktop
                 ? AppTokens.desktopControlHeight
                 : AppTokens.minTouchTarget,
             optionKey: ValueKey<Object>(('app-select-option', option.value)),
             value: option.value,
-            selected: option.value == value,
+            selected: option.value == widget.value,
             selectedColor: colors.selectedSurface,
-            borderColor: option.value == value
+            borderColor: option.value == widget.value
                 ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.22)
                 : Colors.transparent,
             hoverColor: colors.hoverSurface,
@@ -282,17 +320,17 @@ class AppSelect<T> extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: option.value == value
+                      color: option.value == widget.value
                           ? Theme.of(context).colorScheme.primary
                           : colors.textPrimary,
                       fontSize: 13,
-                      fontWeight: option.value == value
+                      fontWeight: option.value == widget.value
                           ? FontWeight.w600
                           : FontWeight.w500,
                     ),
                   ),
                 ),
-                if (option.value == value)
+                if (option.value == widget.value)
                   Icon(
                     Icons.check_rounded,
                     size: 18,

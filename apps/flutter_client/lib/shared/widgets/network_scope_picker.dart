@@ -22,12 +22,12 @@ class NetworkScopePicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final selected = overview.selected(selectedId);
-    final allLabel = strings.isZh ? '全部房间与网络' : 'All rooms and networks';
+    final allLabel = strings.scopeAllRoomsAndNetworks;
     return Align(
       alignment: Alignment.centerLeft,
       child: PopupMenuButton<String>(
         key: const Key('network-scope-picker'),
-        tooltip: strings.isZh ? '查看范围' : 'View scope',
+        tooltip: strings.scopeViewTooltip,
         onSelected: (value) => onChanged(value.isEmpty ? null : value),
         itemBuilder: (_) => [
           CheckedPopupMenuItem(

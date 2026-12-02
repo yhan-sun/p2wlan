@@ -989,6 +989,103 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'header language selector switches all supported locales and re-localizes errors',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(
+        error: const ControlApiException('无法连接控制服务器：无法连接'),
+      );
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'example-password',
+      );
+      await tester.tap(find.text(AppStrings.fromCode('en').signIn));
+      await _waitFor(
+        tester,
+        () => find
+            .text(AppStrings.fromCode('en').loginErrorNetworkTitle)
+            .evaluate()
+            .isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+
+      var currentCode = 'en';
+      for (final target in const [
+        AppLanguage.japanese,
+        AppLanguage.korean,
+        AppLanguage.traditionalChinese,
+        AppLanguage.simplifiedChinese,
+      ]) {
+        await tester.tap(find.byKey(const ValueKey('login-language-select')));
+        await tester.pumpAndSettle();
+        final optionLabel = AppStrings.fromCode(currentCode)
+            .languageLabel(target.code);
+        await tester.tap(find.text(optionLabel).last);
+        await tester.pumpAndSettle();
+
+        currentCode = target.code;
+        final localized = AppStrings(target);
+        await _waitFor(
+          tester,
+          () => stores.settingsStore.settings.languageCode == target.code,
+        );
+        expect(find.text(localized.signIn), findsOneWidget);
+        expect(find.text(localized.loginErrorNetworkTitle), findsOneWidget);
+        expect(find.text(localized.loginErrorNetworkBody), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'header theme toggle switches surfaces between light and dark modes',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      await _pumpLogin(tester, stores);
+
+      Iterable<Color> boxColors() => tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((decoration) => decoration.color)
+          .whereType<Color>();
+
+      expect(boxColors(), contains(AppTokens.colorSurface));
+      expect(boxColors(), isNot(contains(AppTokens.colorDarkSurface)));
+
+      await tester.tap(find.byKey(const ValueKey('login-theme-toggle')));
+      await _waitFor(
+        tester,
+        () => stores.settingsStore.settings.themeMode == AppThemeMode.dark.code,
+      );
+      await tester.pumpAndSettle();
+      expect(boxColors(), contains(AppTokens.colorDarkSurface));
+
+      await tester.tap(find.byKey(const ValueKey('login-theme-toggle')));
+      await _waitFor(
+        tester,
+        () =>
+            stores.settingsStore.settings.themeMode == AppThemeMode.light.code,
+      );
+      await tester.pumpAndSettle();
+      expect(boxColors(), contains(AppTokens.colorSurface));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Future<void> _pumpLogin(

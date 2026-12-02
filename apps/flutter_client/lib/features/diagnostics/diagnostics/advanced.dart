@@ -130,7 +130,7 @@ class _RuntimeDetailsPanel extends StatelessWidget {
       ),
       if (statusStore.lastHealthError != null)
         _KvRow(
-          label: strings.isZh ? '健康端点错误' : 'Health endpoint error',
+          label: strings.diagnosticsHealthEndpointError,
           value: redactSensitive(statusStore.lastHealthError!),
         ),
       _KvRow(
@@ -142,7 +142,7 @@ class _RuntimeDetailsPanel extends StatelessWidget {
       ),
       if (statusStore.lastStatusError != null)
         _KvRow(
-          label: strings.isZh ? '状态端点错误' : 'Status endpoint error',
+          label: strings.diagnosticsStatusEndpointError,
           value: redactSensitive(statusStore.lastStatusError!),
         ),
       _KvRow(

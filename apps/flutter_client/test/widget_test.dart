@@ -23,32 +23,32 @@ import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 
 void main() {
-  testWidgets('renders the P2WLAN client shell in Chinese by default', (
+  testWidgets('renders the P2WLAN client shell in English by default', (
     tester,
   ) async {
     await _pumpTestApp(tester);
 
-    expect(find.text('首页'), findsWidgets);
-    // Home section title renders in Chinese (the status badge is hidden on
+    expect(find.text('Home'), findsWidgets);
+    // Home section title renders in English (the status badge is hidden on
     // Home at this size, so the section copy itself is asserted).
-    expect(find.text('设备'), findsWidgets);
+    expect(find.text('Devices'), findsWidgets);
   });
 
   testWidgets('opens settings and shows diagnostics URL field', (tester) async {
     await _pumpTestApp(tester);
 
-    await tester.tap(find.text('设置').last);
+    await tester.tap(find.text('Settings').last);
     await tester.pump();
 
     // Diagnostics lives in the collapsed Developer section (progressive
     // disclosure), so it is revealed before asserting on the URL field.
-    expect(find.text('诊断与关于'), findsOneWidget);
-    await tester.ensureVisible(find.text('诊断与关于'));
+    expect(find.text('Diagnostics & About'), findsOneWidget);
+    await tester.ensureVisible(find.text('Diagnostics & About'));
     await tester.pump();
-    await tester.tap(find.text('诊断与关于'));
+    await tester.tap(find.text('Diagnostics & About'));
     await tester.pump(const Duration(milliseconds: 250));
 
-    expect(find.text('诊断 URL'), findsWidgets);
+    expect(find.text('Diagnostics URL'), findsWidgets);
   });
 
   testWidgets('switches the shell language from Chinese to English', (
@@ -59,7 +59,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    await _pumpTestApp(tester);
+    await _pumpTestApp(tester, languageCode: 'zh-Hans');
 
     await tester.tap(find.text('设置').last);
     await tester.pump(const Duration(milliseconds: 250));
@@ -123,12 +123,12 @@ void main() {
       ),
       findsNWidgets(4),
     );
-    expect(find.text('首页'), findsWidgets);
-    expect(find.text('设备'), findsWidgets);
-    expect(find.text('房间'), findsWidgets);
-    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('Home'), findsWidgets);
+    expect(find.text('Devices'), findsWidgets);
+    expect(find.text('Rooms'), findsWidgets);
+    expect(find.text('Settings'), findsOneWidget);
     // No permanent "More" destination.
-    expect(find.text('更多'), findsNothing);
+    expect(find.text('More'), findsNothing);
     // Mobile: no top-bar status badge; only the hero carries one.
     expect(find.byType(StatusBadge), findsOneWidget);
 
@@ -145,18 +145,18 @@ void main() {
       isFalse,
     );
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('首页'), findsOneWidget);
-    expect(find.text('设备'), findsOneWidget);
-    expect(find.text('房间'), findsOneWidget);
-    expect(find.text('故障排查'), findsNothing);
-    expect(find.text('设置'), findsOneWidget);
-    expect(find.text('隧道'), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Rooms'), findsOneWidget);
+    expect(find.text('Troubleshooting'), findsNothing);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Tunnel'), findsNothing);
     // Medium has no sidebar footer; Home itself carries the strong status, so
     // the top bar hides its duplicate badge: only the hero badge remains.
     expect(find.byType(StatusBadge), findsOneWidget);
     // Other sections keep the global badge in the top bar. Devices can
     // independently show a connection badge for the local device.
-    await tester.tap(find.text('设备'));
+    await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expect(
       find.descendant(
@@ -165,7 +165,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.text('首页'));
+    await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
     expect(find.byType(StatusBadge), findsOneWidget);
 
@@ -177,15 +177,15 @@ void main() {
     expect(find.byType(AppNavRail), findsNothing);
     expect(find.byType(DesktopSidebar), findsOneWidget);
     expect(find.text('P2WLAN'), findsWidgets);
-    expect(find.text('首页'), findsOneWidget);
-    expect(find.text('设备'), findsOneWidget);
-    expect(find.text('房间'), findsOneWidget);
-    expect(find.text('故障排查'), findsNothing);
-    expect(find.text('设置'), findsOneWidget);
-    expect(find.text('隧道'), findsNothing);
+    expect(find.text('Home'), findsOneWidget);
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Rooms'), findsOneWidget);
+    expect(find.text('Troubleshooting'), findsNothing);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Tunnel'), findsNothing);
     // Sidebar status footer renders (daemon is offline in this harness), and
     // the top bar no longer duplicates it: only the hero badge remains.
-    expect(find.text('本机网络尚未连接'), findsOneWidget);
+    expect(find.text('Local network not connected'), findsOneWidget);
     expect(find.byType(StatusBadge), findsOneWidget);
   });
 
@@ -218,7 +218,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    for (final label in const ['首页', '设备', '设置']) {
+    for (final label in const ['Home', 'Devices', 'Settings']) {
       expect(
         find.descendant(of: sidebar, matching: find.text(label)),
         findsOneWidget,
@@ -249,11 +249,11 @@ void main() {
       expect(find.byKey(const Key('compact-sidebar-brand')), findsOneWidget);
       expect(find.byKey(const Key('compact-sidebar-status')), findsOneWidget);
       expect(
-        find.descendant(of: rail, matching: find.text('首页')),
+        find.descendant(of: rail, matching: find.text('Home')),
         findsNothing,
       );
       expect(
-        find.descendant(of: rail, matching: find.text('故障排查')),
+        find.descendant(of: rail, matching: find.text('Troubleshooting')),
         findsNothing,
       );
       expect(tester.takeException(), isNull);
@@ -277,9 +277,9 @@ void main() {
       await tester.tap(find.byIcon(Icons.more_horiz_rounded));
       await tester.pumpAndSettle();
 
-      expect(find.text('故障排查'), findsOneWidget);
+      expect(find.text('Troubleshooting'), findsOneWidget);
 
-      await tester.tap(find.text('故障排查'));
+      await tester.tap(find.text('Troubleshooting'));
       await tester.pumpAndSettle();
 
       expect(find.byType(DiagnosticsPage), findsOneWidget);
@@ -293,7 +293,7 @@ void main() {
         ),
         findsNWidgets(4),
       );
-      expect(find.text('更多'), findsNothing);
+      expect(find.text('More'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
@@ -307,9 +307,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await _pumpTestApp(tester);
-    await tester.tap(find.text('设置'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('通用'));
+    await tester.tap(find.text('General'));
     await tester.pumpAndSettle();
 
     expect(find.byType(SettingsPage), findsOneWidget);
@@ -320,7 +320,7 @@ void main() {
 
     expect(find.byType(SettingsPage), findsOneWidget);
     expect(find.byKey(const Key('settings-category-back')), findsNothing);
-    expect(find.text('通用'), findsOneWidget);
+    expect(find.text('General'), findsOneWidget);
 
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
@@ -341,7 +341,7 @@ void main() {
     await _pumpTestApp(tester);
     await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('故障排查'));
+    await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
 
@@ -366,7 +366,7 @@ void main() {
     // Open troubleshooting from the mobile overflow menu.
     await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('故障排查'));
+    await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
 
@@ -385,7 +385,7 @@ void main() {
     await tester.pump();
     expect(find.byType(DesktopSidebar), findsOneWidget);
     expect(find.byType(DiagnosticsPage), findsOneWidget);
-    expect(find.text('本机网络尚未连接'), findsOneWidget);
+    expect(find.text('Local network not connected'), findsOneWidget);
 
     // Shrink back to Medium then Compact: section survives, bottom bar is
     // still exactly three destinations, and a primary destination can be
@@ -408,7 +408,7 @@ void main() {
       findsNWidgets(4),
     );
 
-    await tester.tap(find.text('首页').last);
+    await tester.tap(find.text('Home').last);
     await tester.pumpAndSettle();
     expect(find.byType(DashboardPage), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -424,7 +424,7 @@ void main() {
     expect(find.byType(DashboardPage), findsOneWidget);
 
     // 390 → 700: Devices stays open under the rail.
-    await tester.tap(find.text('设备'));
+    await tester.tap(find.text('Devices'));
     await tester.pumpAndSettle();
     expect(find.byType(NodesPage), findsOneWidget);
 
@@ -441,7 +441,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byIcon(Icons.more_horiz_rounded));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('故障排查'));
+    await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
 
@@ -451,12 +451,12 @@ void main() {
     expect(find.byType(DiagnosticsPage), findsOneWidget);
     expect(find.byType(DesktopSidebar), findsOneWidget);
 
-    await tester.tap(find.text('首页'));
+    await tester.tap(find.text('Home'));
     await tester.pumpAndSettle();
     expect(find.byType(DashboardPage), findsOneWidget);
 
     // 1280 → 700: Settings via the rail.
-    await tester.tap(find.text('设置'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.byType(SettingsPage), findsOneWidget);
 
@@ -510,7 +510,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await _pumpTestApp(tester);
-    await tester.tap(find.text('设置').last);
+    await tester.tap(find.text('Settings').last);
     await tester.pumpAndSettle();
     final settings = tester.widget<SettingsPage>(find.byType(SettingsPage));
     final original = settings.settingsStore.settings;
@@ -541,7 +541,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final daemon = await _pumpTestApp(tester);
-    await tester.tap(find.text('房间').last);
+    await tester.tap(find.text('Rooms').last);
     await tester.pumpAndSettle();
     final rooms = tester.widget<RoomsPage>(find.byType(RoomsPage));
     final oldState = tester.state(find.byType(RoomsPage));
@@ -567,7 +567,10 @@ void main() {
   });
 }
 
-Future<_FakeDaemonController> _pumpTestApp(WidgetTester tester) async {
+Future<_FakeDaemonController> _pumpTestApp(
+  WidgetTester tester, {
+  String? languageCode,
+}) async {
   final tempDir = await tester.runAsync(
     () => Directory.systemTemp.createTemp('p2wlan_app_widget_test_'),
   );
@@ -584,6 +587,7 @@ Future<_FakeDaemonController> _pumpTestApp(WidgetTester tester) async {
         deviceName: 'Widget test device',
         controlServer: 'https://control.example.com',
         authToken: 'test-account-token',
+        languageCode: languageCode,
         onboardingCompleted: true,
       ),
     );
@@ -681,7 +685,9 @@ Future<void> _waitForBootstrap(WidgetTester tester) async {
       await Future<void>.delayed(const Duration(milliseconds: 50));
     });
     await tester.pump();
-    if (find.text('首页').evaluate().isNotEmpty ||
+    if (find.text('Home').evaluate().isNotEmpty ||
+        find.text('首页').evaluate().isNotEmpty ||
+        find.text('Sign in to start local TUN').evaluate().isNotEmpty ||
         find.text('登录控制面后启动本机 TUN').evaluate().isNotEmpty) {
       return;
     }

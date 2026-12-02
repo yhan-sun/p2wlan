@@ -146,11 +146,11 @@ void main() {
       ),
     );
 
-    expect(labels, contains('打开控制台'));
-    expect(labels, contains('启动 P2WLAN'));
-    expect(labels, isNot(contains('停止 P2WLAN')));
-    expect(labels, contains('打开日志'));
-    expect(labels, contains('退出 P2WLAN'));
+    expect(labels, contains('Open console'));
+    expect(labels, contains('Start P2WLAN'));
+    expect(labels, isNot(contains('Stop P2WLAN')));
+    expect(labels, contains('Open logs'));
+    expect(labels, contains('Quit P2WLAN'));
   });
 
   test('desktop tray shows stop as the reachable primary control', () async {
@@ -169,12 +169,15 @@ void main() {
       ),
     );
 
-    expect(labels, contains('停止 P2WLAN'));
-    expect(labels, isNot(contains('启动 P2WLAN')));
-    expect(labels.first, '打开控制台');
-    expect(labels.any((label) => label.startsWith('状态:')), isFalse);
-    expect(labels.any((label) => label.contains('本端平均 RTT:')), isFalse);
-    expect(labels.any((label) => label.contains('传输速度:')), isFalse);
+    expect(labels, contains('Stop P2WLAN'));
+    expect(labels, isNot(contains('Start P2WLAN')));
+    expect(labels.first, 'Open console');
+    expect(labels.any((label) => label.startsWith('Status:')), isFalse);
+    expect(
+      labels.any((label) => label.contains('Local average RTT:')),
+      isFalse,
+    );
+    expect(labels.any((label) => label.contains('Transfer speed:')), isFalse);
   });
 
   test('desktop tray online-device submenu excludes offline peers', () async {
@@ -223,8 +226,43 @@ void main() {
       ),
     );
 
-    expect(labels.any((label) => label.contains('🟢 直连')), isTrue);
-    expect(labels.any((label) => label.contains('🟠 中继')), isTrue);
+    expect(labels.any((label) => label.contains('🟢 Direct')), isTrue);
+    expect(labels.any((label) => label.contains('🟠 Relay')), isTrue);
+  });
+
+  test('desktop tray renders Chinese labels when selected', () async {
+    final offlineStores = await _makeStores(
+      api: DiagnosticsApi(),
+      languageCode: AppLanguage.simplifiedChinese.code,
+    );
+    addTearDown(offlineStores.dispose);
+    final offlineLabels = _labels(
+      DesktopTrayController(
+        settingsStore: offlineStores.settingsStore,
+        statusStore: offlineStores.statusStore,
+      ),
+    );
+    expect(offlineLabels, contains('打开控制台'));
+    expect(offlineLabels, contains('启动 P2WLAN'));
+    expect(offlineLabels, contains('打开日志'));
+    expect(offlineLabels, contains('退出 P2WLAN'));
+
+    final snapshot = await _loadFixtureSnapshot();
+    final onlineStores = await _makeStores(
+      api: _FakeDiagnosticsApi(snapshot: snapshot),
+      languageCode: AppLanguage.simplifiedChinese.code,
+    );
+    addTearDown(onlineStores.dispose);
+    await onlineStores.statusStore.refresh();
+    final onlineLabels = _labels(
+      DesktopTrayController(
+        settingsStore: onlineStores.settingsStore,
+        statusStore: onlineStores.statusStore,
+      ),
+    );
+    expect(onlineLabels, contains('停止 P2WLAN'));
+    expect(onlineLabels.any((label) => label.contains('🟢 直连')), isTrue);
+    expect(onlineLabels.any((label) => label.contains('🟠 中继')), isTrue);
   });
 
   test(
@@ -581,6 +619,7 @@ Future<DiagnosticsSnapshot> _loadFixtureSnapshot({String? healthStatus}) async {
 Future<_Stores> _makeStores({
   required DiagnosticsApi api,
   DaemonController? daemonController,
+  String? languageCode,
 }) async {
   final tempDir = await Directory.systemTemp.createTemp('p2wlan_tray_test_');
   final settingsStore = SettingsStore(
@@ -588,6 +627,11 @@ Future<_Stores> _makeStores({
     tokenRepository: InMemorySecureTokenRepository(),
   );
   await settingsStore.load();
+  if (languageCode != null) {
+    await settingsStore.updateSettings(
+      settingsStore.settings.copyWith(languageCode: languageCode),
+    );
+  }
   final statusStore = StatusStore(
     settingsStore: settingsStore,
     diagnosticsApi: api,

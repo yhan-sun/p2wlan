@@ -45,11 +45,7 @@ class _AdvancedNetworkSection extends StatelessWidget {
                         state._mtuController.text = defaultMtu.toString();
                         state._clearFieldError(state._mtuController);
                       },
-                child: Text(
-                  strings.isZh
-                      ? '使用默认 MTU ($defaultMtu)'
-                      : 'Use default MTU ($defaultMtu)',
-                ),
+                child: Text(strings.settingsUseDefaultMtu(defaultMtu)),
               ),
             ),
             const SizedBox(height: 16),
