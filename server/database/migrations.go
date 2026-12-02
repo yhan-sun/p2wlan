@@ -182,6 +182,7 @@ func migrate(db *sql.DB) error {
 		{"devices", "hh2_pair_nomination", "INTEGER NOT NULL DEFAULT 0"},
 		{"devices", "hh2_plan_v2", "INTEGER NOT NULL DEFAULT 0"},
 		{"devices", "probe_opaque_ids_v1", "INTEGER NOT NULL DEFAULT 0"},
+		{"devices", "wake_proxy", "INTEGER NOT NULL DEFAULT 0"},
 		{"signals", "protocol_version", "INTEGER NOT NULL DEFAULT 1"},
 		{"signals", "nat_profile", "TEXT NOT NULL DEFAULT ''"},
 		{"signals", "candidate_sources", "TEXT NOT NULL DEFAULT '{}'"},

@@ -47,6 +47,7 @@ impl Config {
                 port_mappings: self.port_mappings.clone(),
                 dns: self.dns.clone(),
                 acl: self.acl.clone(),
+                wake: self.wake.clone(),
             };
             &protected
         } else {
@@ -67,6 +68,19 @@ impl Config {
                 Ok(file) => check_identity_protection_before_save(file, expected)?,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
+            }
+            #[cfg(windows)]
+            if let Ok(paths) = crate::windows_service_paths::ServicePaths::resolve() {
+                if path == paths.config() {
+                    return paths
+                        .check_profile_root()
+                        .and_then(|()| paths.write_new_private_file(path, content.as_bytes()))
+                        .map_err(|e| {
+                            DaemonError::Config(format!(
+                                "failed to save Windows machine profile: {e}"
+                            ))
+                        });
+                }
             }
             let tmp_path = path.with_file_name(format!(
                 ".p2wlan-config-{:032x}.tmp",
@@ -189,6 +203,7 @@ impl Config {
             port_mappings: Vec::new(),
             dns: DnsConfig::default(),
             acl: AclConfig::default(),
+            wake: WakeConfig::default(),
         })
     }
 }
