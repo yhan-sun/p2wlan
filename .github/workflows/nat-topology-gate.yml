@@ -157,7 +157,7 @@ jobs:
           # Do not let pull_request's synthetic merge ref become its source
           # identity.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
@@ -205,7 +205,7 @@ jobs:
           actual_head_sha="$(git rev-parse HEAD)"
           test "$actual_head_sha" = "$EXPECTED_HEAD_SHA"
           echo "relay_topology_head_sha=$actual_head_sha replica=${{ matrix.run }}/5"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
@@ -240,7 +240,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
