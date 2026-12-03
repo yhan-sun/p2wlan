@@ -1,81 +1,79 @@
 part of '../p15_widget_test.dart';
 
 void _registerDiagnosticsTests() {
-  testWidgets(
-    'healthy page: system status + checks, no redundant issues card',
-    (tester) async {
-      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
-      final clean = _mutateSnapshot(snapshot, _clearPeerErrors);
-      final stores = (await tester.runAsync(
-        () => _makeStores(
-          api: _FakeDiagnosticsApi(health: true, snapshot: clean),
+  testWidgets('healthy page: system status + checks, no redundant issues card', (
+    tester,
+  ) async {
+    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final clean = _mutateSnapshot(snapshot, _clearPeerErrors);
+    final stores = (await tester.runAsync(
+      () =>
+          _makeStores(api: _FakeDiagnosticsApi(health: true, snapshot: clean)),
+    ))!;
+    addTearDown(stores.dispose);
+    await stores.statusStore.refresh();
+
+    await tester.pumpWidget(
+      _TestApp(
+        child: DiagnosticsPage(
+          settingsStore: stores.settingsStore,
+          statusStore: stores.statusStore,
+          capabilities: PlatformCapabilities.fromPlatform('macos'),
         ),
-      ))!;
-      addTearDown(stores.dispose);
-      await stores.statusStore.refresh();
+      ),
+    );
 
-      await tester.pumpWidget(
-        _TestApp(
-          child: DiagnosticsPage(
-            settingsStore: stores.settingsStore,
-            statusStore: stores.statusStore,
-            capabilities: PlatformCapabilities.fromPlatform('macos'),
-          ),
-        ),
-      );
+    // Troubleshooting is the user-facing page name, not "Diagnostics".
+    expect(find.text('Troubleshooting'), findsOneWidget);
+    // System status is the first visual.
+    expect(find.text('System status'), findsOneWidget);
+    expect(find.text('Default local connection is healthy'), findsOneWidget);
+    expect(
+      find.text(
+        'Local service looks healthy. Try reaching a peer via its virtual IP.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Check again'), findsOneWidget);
 
-      // Troubleshooting is the user-facing page name, not "Diagnostics".
-      expect(find.text('Troubleshooting'), findsOneWidget);
-      // System status is the first visual.
-      expect(find.text('System status'), findsOneWidget);
-      expect(find.text('Default local connection is healthy'), findsOneWidget);
-      expect(
-        find.text(
-          'The default local service reports no issues. Verify application connectivity using the virtual IP.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Check again'), findsOneWidget);
+    // Basic checks are present and user-value only.
+    expect(find.text('Health checks'), findsOneWidget);
+    expect(find.text('P2WLAN service'), findsOneWidget);
+    expect(find.text('Running normally'), findsOneWidget);
+    expect(find.text('Control service'), findsOneWidget);
+    expect(find.text('connected'), findsOneWidget);
+    expect(find.text('Device connections'), findsOneWidget);
+    expect(find.text('2 online, no path anomalies'), findsOneWidget);
 
-      // Basic checks are present and user-value only.
-      expect(find.text('Health checks'), findsOneWidget);
-      expect(find.text('P2WLAN service'), findsOneWidget);
-      expect(find.text('Running normally'), findsOneWidget);
-      expect(find.text('Control service'), findsOneWidget);
-      expect(find.text('connected'), findsOneWidget);
-      expect(find.text('Device connections'), findsOneWidget);
-      expect(find.text('2 online, no path anomalies'), findsOneWidget);
+    // Healthy page must NOT re-render a redundant "no issues" panel.
+    expect(find.text('No action needed'), findsNothing);
+    expect(find.text('Needs attention'), findsNothing);
 
-      // Healthy page must NOT re-render a redundant "no issues" panel.
-      expect(find.text('No action needed'), findsNothing);
-      expect(find.text('Needs attention'), findsNothing);
+    // Advanced (and everything technical) stays collapsed by default.
+    expect(find.text('Advanced diagnostics'), findsOneWidget);
+    expect(find.text('Network & routes'), findsNothing);
+    expect(find.text('Platform permissions'), findsNothing);
+    expect(find.text('Protocol and MTU'), findsNothing);
+    expect(find.text('Critical tasks'), findsNothing);
+    expect(find.text('Recent daemon logs'), findsNothing);
+    expect(find.text('Raw /status JSON'), findsNothing);
+    expect(find.textContaining('GET /health'), findsNothing);
+    expect(find.textContaining('GET /status'), findsNothing);
 
-      // Advanced (and everything technical) stays collapsed by default.
-      expect(find.text('Advanced diagnostics'), findsOneWidget);
-      expect(find.text('Network & routes'), findsNothing);
-      expect(find.text('Platform permissions'), findsNothing);
-      expect(find.text('Protocol and MTU'), findsNothing);
-      expect(find.text('Critical tasks'), findsNothing);
-      expect(find.text('Recent daemon logs'), findsNothing);
-      expect(find.text('Raw /status JSON'), findsNothing);
-      expect(find.textContaining('GET /health'), findsNothing);
-      expect(find.textContaining('GET /status'), findsNothing);
-
-      // None of the technical surface leaks into the default view.
-      for (final technical in [
-        'UDP sockets',
-        'Virtual Adapter',
-        'Virtual IP',
-        'Check routes',
-        'Repair routes',
-        'Restart network service',
-        'Copy diagnostics summary',
-      ]) {
-        expect(find.text(technical), findsNothing);
-      }
-      expect(tester.takeException(), isNull);
-    },
-  );
+    // None of the technical surface leaks into the default view.
+    for (final technical in [
+      'UDP sockets',
+      'Virtual Adapter',
+      'Virtual IP',
+      'Check routes',
+      'Repair routes',
+      'Restart network service',
+      'Copy diagnostics summary',
+    ]) {
+      expect(find.text(technical), findsNothing);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('relay disconnected is not an issue when paths are healthy', (
     tester,

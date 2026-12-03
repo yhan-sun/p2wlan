@@ -1,26 +1,26 @@
 # P2WLAN 脚本目录
 
-这里的脚本按用途分层。真实双机验收、NAT-sim 回归和发布身份校验不能互相替代。
+按职责维护自托管部署、双机实测与 NAT 仿真测试脚本。
 
 ## 主要入口
 
 | 入口 | 用途 | 是否真实双机 | 说明 |
 |---|---|---:|---|
-| `dual-end/mini-air-smoke.sh` | Mini/Air 真实 daemon、真实 TUN、Direct/relay 证据 | 是 | 真实远端动作必须显式设置两个授权变量 |
+| `dual-end/mini-air-smoke.sh` | Mini/Air 真实 daemon、真实 TUN、Direct/relay 验收 | 是 | 需显式设置授权环境变量 |
 | `dual-end/dual-end-smoke.sh` | 本机 loopback 双 daemon 冷启动回归 | 否 | 使用本地 control/STUN，默认禁用 TUN |
-| `dual-end/field-gate-verify.sh` | 只读解析既有双机 artifact | 否 | 不启动 daemon，不修改远端 |
-| `dual-end/run-ab-sequence.sh` | compat 3 轮、strict preflight 3 轮、strict acceptance 10 轮 | 是 | 必须显式提供 control、network 和 legacy baseline |
-| `nat-sim/nat-sim-smoke.sh` | Direct、relay-only、慢 relay、failover、故障注入回归 | 否 | 不能代替 Mini/Air 实测 |
-| `outbound-liveness/live_check.sh` | UDP outbound liveness blocked/normal 检查 | 取决于参数 | 只用于 liveness 证据，不等同 Direct 成功 |
-| `release/verify_release_identity.py` | build-info、版本、commit、SHA 和 dirty gate | 否 | release workflow 的 fail-closed gate |
-| `staging/validate_staging_config.py` | staging catalog、TLS、audience/region 和 key 配置校验 | 否 | 默认只读，不部署、不重启 |
-| `bootstrap-server.sh` | 新服务器的一行远程部署入口 | 否 | 首屏选择直接安装或 Docker；默认选择最新完整正式版本，`--version` 固定版本；Docker 默认下载校验源码包并由 Compose 构建，`--docker-mode image` 显式选择可选发布镜像；无需源码 checkout |
-| `install-server-docker.sh` | Docker Compose 源码构建与部署向导 | 否 | 需 Docker Engine + Compose v2；`--source DIR` 校验发布源码并在容器中构建管理台和 Go 服务，以本地镜像 ID 部署，保留配置与数据；Relay/Control 或网页端口冲突时提示更换端口；`--edge-mode nginx` 可自动配置宿主机 nginx 80/443，`--edge-mode external` 复用现有反向代理；也支持固定摘要镜像；详见[自托管指南](../docs/guides/self-hosting.md) |
-| `install-server.sh` | Linux + systemd 本机交互安装或固定版本无人值守安装 | 否 | 无参数进入向导；校验同归档的程序并生成匹配配置，已有配置保留；公网 HTTPS/TLS 前提见[自托管指南](../docs/guides/self-hosting.md) |
-| `deploy-server.sh` | 从 Release/Actions 包上传服务端，或让服务器自行拉取版本 | 是 | SSH 密码由 OpenSSH 交互读取；`--start` 才启用服务并做健康检查 |
-| `p2wlan-server` | 固定归档的本机服务管理、初始化、诊断、备份与恢复 | 否 | `setup` 补齐部署初始化，`doctor` 分层检查本机运行条件，不替代真实公网/TUN 验收 |
+| `dual-end/field-gate-verify.sh` | 只读分析已有双机 artifact | 否 | 解析日志与状态快照 |
+| `dual-end/run-ab-sequence.sh` | compat 3 轮、strict preflight 3 轮、strict acceptance 10 轮 | 是 | 需显式提供 control、network 与 baseline |
+| `nat-sim/nat-sim-smoke.sh` | Direct、relay-only、慢 relay、failover、故障注入仿真回归 | 否 | 本机模拟器端到端回归 |
+| `outbound-liveness/live_check.sh` | UDP outbound liveness 检查工具 | 取决于参数 | 解析日志与状态中的 liveness 结果 |
+| `release/verify_release_identity.py` | build-info、版本、commit、SHA 校验 | 否 | 发布构建门禁 |
+| `staging/validate_staging_config.py` | staging catalog、TLS、audience/region 和 key 校验 | 否 | 默认只读检查 |
+| `bootstrap-server.sh` | 新服务器一键远程部署入口 | 否 | 支持原生 systemd 或 Docker，默认安装最新完整 `server-v*` 发布（可用 `--version` 固定） |
+| `install-server-docker.sh` | Docker Compose 源码构建与部署向导 | 否 | 自动校验源码包并在容器内构建部署，`--edge-mode nginx` 可自动配置宿主机 80/443；详见[自托管指南](../docs/guides/self-hosting.md) |
+| `install-server.sh` | Linux + systemd 安装/无人值守安装脚本 | 否 | 自动安装并初始化配置，保留已有数据库与凭据；详见[自托管指南](../docs/guides/self-hosting.md) |
+| `deploy-server.sh` | 将发布包部署至远端服务器并做健康检查 | 是 | SSH/sudo 密码交互读取，加 `--start` 启动并验收 |
+| `p2wlan-server` | 服务端本机运维工具（init / setup / check / doctor / backup / restore） | 否 | 日常服务与数据管理入口 |
 
-双机验收脚本旁的同名 Markdown 记录前提、用法、输出字段、结果解释和限制，例如 `mini-air-smoke.sh` 对应 `mini-air-smoke.md`。服务端安装和管理的操作说明见[自托管指南](../docs/guides/self-hosting.md)与[运维指南](../docs/guides/operations.md)。
+双机脚本使用示例与字段说明见 `dual-end/mini-air-smoke.md`，服务端安装管理说明见[自托管指南](../docs/guides/self-hosting.md)与[运维指南](../docs/guides/operations.md)。
 
 ## 双机脚本的共同安全规则
 

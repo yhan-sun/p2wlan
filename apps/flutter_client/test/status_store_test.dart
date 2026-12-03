@@ -45,11 +45,11 @@ void main() {
       expect(
         AppStrings.fromCode('zh-CN')
             .statusMessage(stores.statusStore.lastError),
-        contains('本地服务可以访问'),
+        contains('本地服务已启动'),
       );
       expect(
         AppStrings.fromCode('en').statusMessage(stores.statusStore.lastError),
-        contains('local service is reachable'),
+        contains('Local service is running'),
       );
 
       api.statusFailure = null;

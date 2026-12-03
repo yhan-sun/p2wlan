@@ -17,19 +17,9 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 发布者可额外提供预构建镜像模式，使用 `p2wlan-server-docker.tar.gz`、`SERVER-IMAGE.json` 及各自 checksum，绑定 GHCR 多架构固定摘要。引导入口只有显式指定 `--docker-mode image` 才使用该模式；默认源码部署不依赖这些可选资产或 GHCR 应用镜像。 新服务端标签默认尝试构建和验收这组资产，仓库变量 `SERVER_PUBLISH_IMAGE=false` 可关闭。
 
-## 支持与验证范围
+## 支持环境
 
-固定 `server-vX.Y.Z` 原生归档的公开部署契约是 Linux + systemd；Docker 部署使用 Linux Docker Engine 和 Compose v2。仓库 CI 对服务端做分层验证：
-
-| 运行形态 | 自动验证范围 | 边界 |
-| --- | --- | --- |
-| Linux 原生服务 | Ubuntu 22.04 上执行 Go vet、race/full tests、Control/Relay 双进程认证 smoke、IPv6 TLS/撤权验证和 manager contract | 这是固定服务端归档与 systemd manager 的主要验证路径 |
-| 管理台前端 | 固定 Node 版本安装依赖，执行 TypeScript typecheck、Vite production build，并校验构建后的静态产物；服务端发布和 Docker 构建均在 Go 编译前构建管理台 | Docker 的 Node 和 Go 工具链只进入构建阶段，不进入运行镜像 |
-| Linux 静态服务端二进制 | Ubuntu 20.04 容器验证 `CGO_ENABLED=0` 产物没有动态 loader，并能执行 `--version` | 只证明基础 loader 兼容，不等于 Ubuntu 20.04 上完整 systemd、网络和业务链路已验收 |
-| Docker Compose | Ubuntu 22.04 runner 构建实际 Debian bookworm 镜像、启动 Control/Relay、检查 readyz，并验证 SQLite 数据卷重启持久性；公开发布验收另从固定源码包执行交互安装和重装 | 源码构建与可选镜像验收分别记录结果；本机健康检查不能替代公网、TLS 和恢复演练 |
-| Windows 服务端代码 | `windows-latest` 执行 Go vet/tests 和真实 Control/Relay 双进程 smoke | 当前固定 `server-vX.Y.Z` 发布归档不是 Windows 安装包，因此 Windows 不属于公开的固定归档部署路径 |
-
-这表示 Ubuntu 20.04 会验证发布形态的静态 Control/Relay 二进制可以启动并报告版本，但当前 CI 不声明 Ubuntu 20.04 的完整 systemd 管理、真实网络、TLS、升级恢复和长期运行已经端到端验收。未列入完整验证矩阵的 Linux 发行版不能仅凭“能启动二进制”视为正式兼容；正式部署优先使用已验证的 Ubuntu 22.04 或固定镜像，并自行核对 systemd、文件权限、反向代理、TLS、数据库和内核网络能力。
+固定 `server-vX.Y.Z` 原生归档主要在 **Linux + systemd（Ubuntu 22.04）** 上完整验证；Docker 部署基于 Linux Docker Engine 与 Compose v2，使用内置非 root 运行容器，适合跨发行版部署。CI 另外在 Ubuntu 20.04 容器中验证静态服务端二进制兼容，在 Windows 上运行 Go 单元测试。正式部署优先选择受支持的 Linux 发行版或 Docker 方式，并提前核对端口放行、反向代理与 HTTPS/TLS 证书配置。
 
 ## 安装
 
@@ -294,17 +284,9 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 
 交互安装器复用发布包内的 `p2wlan-config` 生成匹配的 Control/Relay 配置，无需手工拼接密钥和 JSON。需要单独生成时，在新目录运行 `p2wlan-config`，参数和环境变量见[配置参考](../reference/configuration.md)。native 模式可用 `--config-dir` 和 `--data-dir` 指定配置中的最终运行路径，便于先在 staging 目录生成再安装；生成器仍只写入 `--output` 的新目录，不创建这些外部运行目录。配置文件和数据库由专用 p2wlan 用户拥有，权限限制为服务需要的最小范围。
 
-`p2wlan-config` 会和 JWT、Relay 凭据一起生成独立的 256-bit `CONTROL_ADMIN_TOKEN` 并写入受保护的 `control.env`，因此使用 `p2wlan-config` 的部署不需要手工制造管理台凭据。生成器不会把这些秘密打印到 stdout，也不会覆盖已有部署。
+`p2wlan-config` 与 `p2wlan-server init` 都会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。
 
-使用发布归档的 `install-server.sh` 安装时，`p2wlan-server init` 会为新部署分别生成 `JWT_SECRET` 和独立的 256-bit `CONTROL_ADMIN_TOKEN`，因此固定归档的标准安装路径默认具备管理台凭据，同时仍只在 Control 的受保护配置文件中保存秘密。对于早期已经存在、但缺少管理台凭据的部署，可以显式运行 `sudo p2wlan-server setup --role all` 补齐这一项；该命令不会轮换已有 JWT、Relay、TLS 或其他凭据。
-
-支持日志使用独立的私有持久目录。标准安装显式设置 `LOG_UPLOAD_DIR` 为数据目录下的 `log-uploads`，不依赖进程工作目录；受管理目录由 `p2wlan` 拥有并限制为 `0700`。自定义值由部署者创建并检查服务账户和 systemd 的访问权限；Compose 自定义路径还须位于可写的持久挂载内。不要把支持日志放进发布目录或公共下载目录。
-
-管理台入口为与 Control 同一可信 HTTPS origin 下的 `/admin/`；删除 `CONTROL_ADMIN_TOKEN` 并重启 Control 即可完全关闭管理面，此时 `/admin` 与 `/admin/*` 对任意 HTTP 方法都返回 404。当前管理台只读，不提供删除设备、修改房间或重启服务等写操作。
-
-管理台源码位于 `server/admin-ui/`，`src/features/` 按功能组织页面，`src/layout/` 管理外壳，`src/components/ui/` 与 `src/shared/` 复用界面和交互，`src/styles/app.css` 是应用样式入口；CI 按锁文件执行 `npm ci` 并重新构建，再与仓库中已提交的 `server/admin/web/` 逐字节比对，因此源码改动后忘记重新构建会被 CI 拦下。服务端 tag / staging 构建也会在 `go build` 前重新执行 typecheck 和 production build，再由 Go 将生成目录嵌入 Control。这保证发布归档和本地 `go build` 都不会携带过期 UI；管理台随 Control 二进制或同版本服务端镜像发布，不引入独立前端发布流程。
-
-管理员令牌不能与 `JWT_SECRET`、设备凭据、Relay ticket 或撤权 feed token 复用，也不要放入 URL、公开日志或反向代理访问日志字段。资源关系页面中的账号、membership、设备挂载、在线状态和 signaling 来自 Control 资源状态，不会据此推断数据面路径；连接排障页面（Connections）只读取 daemon 经 `path_telemetry_v1` 权威上报的路径快照与迁移历史；连接健康页面再基于这些已持久化事实和受限历史显示请求时 attention signals，不增加独立路径或告警状态。即使 observation 仍 fresh，也不等于目标 TUN 上的具体业务应用一定端到端可达。
+支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。只读运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；清除了 `CONTROL_ADMIN_TOKEN` 并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
 
 Docker 构建使用 `deploy/selfhost/compose.build.yml` 的独立 builder，生产服务使用 `deploy/selfhost/compose.production.yml`；生产模板只运行已核验的本地镜像 ID 或显式固定镜像摘要，不包含 build。`deploy/selfhost/compose.yml` 保留给 CI 和开发验证。默认 Control 只发布到 loopback；运行容器以非 root、只读根文件系统和无额外 capability 运行。源码部署只构建已校验、绑定固定 tag 和提交的发布快照。
 
@@ -316,16 +298,20 @@ Compose 镜像也包含 `p2wlan-db`。在部署目录中，可用运行中的 Co
 
 ## 验证
 
-Docker 部署在持久部署目录中检查容器与内部健康端点：
+Docker 部署在部署目录中检查容器与健康端点：
 
-    sudo docker compose ps
-    sudo docker compose exec -T control sh -c 'curl -fsS --connect-timeout 3 --max-time 10 "http://127.0.0.1:$PORT/health"'
-    sudo docker compose exec -T relay sh -c 'curl -fsS --connect-timeout 3 --max-time 10 "http://$RELAY_METRICS_BIND/readyz"'
+```bash
+sudo docker compose ps
+sudo docker compose exec -T control sh -c 'curl -fsS --connect-timeout 3 --max-time 10 "http://127.0.0.1:$PORT/health"'
+sudo docker compose exec -T relay sh -c 'curl -fsS --connect-timeout 3 --max-time 10 "http://$RELAY_METRICS_BIND/readyz"'
+```
 
-原生 systemd 部署使用 manager：
+原生 systemd 部署使用运维命令检查服务：
 
-    sudo p2wlan-server verify --service all
-    sudo p2wlan-server check --service all
-    sudo p2wlan-server doctor --service all
+```bash
+sudo p2wlan-server verify --service all
+sudo p2wlan-server check --service all
+sudo p2wlan-server doctor --service all
+```
 
-`verify` 检查发布归档和版本，`check` 检查本机 Control/Relay 健康端点，`doctor` 在此基础上继续检查 systemd、Admin 凭据、支持日志配置及服务账户的主机目录访问权限、SQLite 完整性、Relay TLS 文件、备份和数据盘空间。主机权限检查不进入运行服务的 mount namespace，也不写入支持包；完整上传仍需用户授权后实际验证。它们都不代替真实客户端、TUN、NAT、公网 TLS 入口或业务连通性验证。
+`verify` 核对程序版本与校验摘要，`check` 验证 Control/Relay 本机健康状态，`doctor` 巡检 systemd 单元、凭据、目录权限、SQLite 数据库与磁盘空间；完成服务端检查后，建议再用真实客户端实际登录并互访验证公网入口与 TLS 链路。

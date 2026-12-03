@@ -67,7 +67,23 @@ String daemonStartupFailurePresentation(
     DaemonStartupFailureCode.daemonNotElevated => strings.daemonNotElevated,
     DaemonStartupFailureCode.controlAuthFailed => strings.daemonAuthFailed,
     DaemonStartupFailureCode.startupTimeout => strings.daemonStartupTimeout,
-    _ => strings.onboardingStartFailed,
+    DaemonStartupFailureCode.wintunDllMissing => strings.daemonWintunDllMissing,
+    DaemonStartupFailureCode.wintunLoadFailed => strings.daemonWintunLoadFailed,
+    DaemonStartupFailureCode.wintunAdapterCreateFailed =>
+      strings.daemonWintunAdapterCreateFailed,
+    DaemonStartupFailureCode.wintunAdapterOpenFailed =>
+      strings.daemonWintunAdapterOpenFailed,
+    DaemonStartupFailureCode.ipConfigFailed => strings.daemonIpConfigFailed,
+    DaemonStartupFailureCode.mtuConfigFailed => strings.daemonMtuConfigFailed,
+    DaemonStartupFailureCode.wintunSessionFailed =>
+      strings.daemonWintunSessionFailed,
+    DaemonStartupFailureCode.routeConflict => strings.daemonRouteConflict,
+    DaemonStartupFailureCode.routeInstallFailed =>
+      strings.daemonRouteInstallFailed,
+    DaemonStartupFailureCode.diagnosticsBindFailed =>
+      strings.daemonDiagnosticsBindFailed,
+    DaemonStartupFailureCode.staleDaemonCleanupFailed =>
+      strings.daemonStaleCleanupFailed,
   };
 }
 

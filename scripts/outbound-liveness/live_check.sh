@@ -36,8 +36,7 @@
 #   live_check.sh normal  --log /tmp/node-b.log --status /tmp/b.json --peer air-mini
 #
 # Exit 0 = scenario's expectations met; 1 = not met (or artifacts missing).
-# Output: a Gate-format per-round table + PASS/FAIL, ready to paste into
-# RESULT_TEMPLATE.md.
+# Output: a per-round summary table + PASS/FAIL status.
 set -uo pipefail
 
 SCENARIO="${1:?usage: live_check.sh <blocked|normal> --log <f> [--status <f>] [--peer <id>]}"

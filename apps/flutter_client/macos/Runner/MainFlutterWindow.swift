@@ -39,13 +39,16 @@ private final class P2wlanMacosElevationBridge {
       // The password is passed only through this in-memory method call and
       // the sudo stdin pipe. It is never placed in a process argument, log,
       // or native persistent store.
+      let isChinese = isChineseLocale()
       DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-        let response = self?.runWithPassword(command, password) ?? [
+        let response = self?.runWithPassword(command, password, isChinese: isChinese) ?? [
           "ok": false,
           "timedOut": false,
           "exitCode": NSNull(),
           "errorCode": "bridge_unavailable",
-          "error": "macOS 提权桥接层不可用。",
+          "error": isChinese
+            ? "macOS 提权桥接层不可用。"
+            : "macOS administrator elevation bridge is unavailable.",
         ]
         DispatchQueue.main.async {
           result(response)
@@ -57,21 +60,25 @@ private final class P2wlanMacosElevationBridge {
     }
   }
 
+  private func isChineseLocale() -> Bool {
+    return Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+  }
+
   private func promptPassword() -> String? {
-    let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    let isChinese = isChineseLocale()
     let alert = NSAlert()
     alert.alertStyle = .informational
     alert.messageText = isChinese
-      ? "保存 P2WLAN 管理员密码"
-      : "Save the P2WLAN administrator password"
+      ? "输入管理员密码以启动 P2WLAN"
+      : "Enter administrator password to start P2WLAN"
     alert.informativeText = isChinese
-      ? "密码会加密保存在 P2WLAN 本地配置文件中，仅当前用户可读取；不会使用 macOS 钥匙串。以后启动不再询问。"
-      : "The password is encrypted in P2WLAN's local configuration file, readable only by this user. The macOS Keychain is not used."
+      ? "密码仅加密保存在本地配置中供本机读取，不会写入系统钥匙串，下次启动无需重复输入。"
+      : "The password is encrypted in your local settings for this account only and is not stored in the macOS Keychain."
 
     let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
     field.placeholderString = isChinese ? "管理员密码" : "Administrator password"
     alert.accessoryView = field
-    alert.addButton(withTitle: isChinese ? "保存并继续" : "Save and continue")
+    alert.addButton(withTitle: isChinese ? "确认并启动" : "Continue")
     alert.addButton(withTitle: isChinese ? "取消" : "Cancel")
 
     NSApp.activate(ignoringOtherApps: true)
@@ -83,11 +90,18 @@ private final class P2wlanMacosElevationBridge {
     return field.stringValue
   }
 
-  private func runWithPassword(_ command: String, _ password: String) -> [String: Any] {
+  private func runWithPassword(
+    _ command: String,
+    _ password: String,
+    isChinese: Bool
+  ) -> [String: Any] {
     let deadline = ProcessInfo.processInfo.systemUptime + 45
     let input = Data((password + "\n").utf8)
     guard input.count <= 4096 else {
-      return elevationFailure("invalid_password_length", "管理员凭据长度无效。")
+      return elevationFailure(
+        "invalid_password_length",
+        isChinese ? "管理员密码长度超出限制。" : "Administrator password length is invalid."
+      )
     }
     let task = Process()
     let standardInput = Pipe()
@@ -114,17 +128,26 @@ private final class P2wlanMacosElevationBridge {
       for fd in [inputFD, output.fd, errorOutput.fd] {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
-          return elevationFailure("pipe_setup_failed", "无法准备管理员授权通信。")
+          return elevationFailure(
+            "pipe_setup_failed",
+            isChinese ? "无法准备管理员授权通信。" : "Could not prepare administrator authorization pipe."
+          )
         }
       }
       // A cancelled sudo prompt may close stdin before the password write.
       // Do not let that pipe race deliver SIGPIPE to the GUI process.
       guard fcntl(inputFD, F_SETNOSIGPIPE, 1) == 0 else {
-        return elevationFailure("pipe_setup_failed", "无法准备管理员授权通信。")
+        return elevationFailure(
+          "pipe_setup_failed",
+          isChinese ? "无法准备管理员授权通信。" : "Could not prepare administrator authorization pipe."
+        )
       }
       try task.run()
     } catch {
-      return elevationFailure("launch_failed", "无法启动 macOS sudo 提权进程。")
+      return elevationFailure(
+        "launch_failed",
+        isChinese ? "无法启动 macOS sudo 提权进程。" : "Could not launch macOS sudo process."
+      )
     }
     try? standardInput.fileHandleForReading.close()
     try? standardOutput.fileHandleForWriting.close()
@@ -182,12 +205,16 @@ private final class P2wlanMacosElevationBridge {
     if let childPID = marker.pid { response["childPid"] = childPID }
     if timedOut {
       response["errorCode"] = "elevation_timeout"
-      response["error"] = "macOS 管理员授权执行超时。"
+      response["error"] = isChinese
+        ? "macOS 管理员授权超时。"
+        : "macOS administrator authorization timed out."
       return response
     }
     if pipeFailed {
       response["errorCode"] = "pipe_io_failed"
-      response["error"] = "macOS 管理员授权通信失败。"
+      response["error"] = isChinese
+        ? "macOS 管理员授权通信失败。"
+        : "macOS administrator authorization communication failed."
       return response
     }
     let stderr = String(decoding: errorOutput.data, as: UTF8.self).lowercased()
@@ -195,17 +222,23 @@ private final class P2wlanMacosElevationBridge {
         stderr.contains("authentication failure") {
       response["authenticationFailed"] = true
       response["errorCode"] = "authentication_failed"
-      response["error"] = "macOS 管理员密码无效。"
+      response["error"] = isChinese
+        ? "macOS 管理员密码无效。"
+        : "Incorrect macOS administrator password."
       return response
     }
     if task.terminationStatus != 0 {
       response["errorCode"] = "command_failed"
-      response["error"] = "macOS sudo 提权进程执行失败。"
+      response["error"] = isChinese
+        ? "macOS 管理员权限启动失败。"
+        : "macOS administrator elevation failed."
       return response
     }
     if marker.invalid || output.exceededLimit || errorOutput.exceededLimit {
       response["errorCode"] = "invalid_elevation_output"
-      response["error"] = "macOS 管理员授权返回了无效结果。"
+      response["error"] = isChinese
+        ? "macOS 管理员授权返回了无效结果。"
+        : "macOS administrator authorization returned an invalid response."
       return response
     }
     response["ok"] = true

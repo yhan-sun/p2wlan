@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../core/models/diagnostics_models.dart';
+import 'l10n/runtime_messages.dart';
 import 'l10n/strings_en.dart';
 import 'l10n/strings_ja.dart';
 import 'l10n/strings_ko.dart';
@@ -600,6 +601,19 @@ class AppStrings {
   String get daemonTokenAccessFailed => _t('daemonTokenAccessFailed');
   String get daemonNotElevated => _t('daemonNotElevated');
   String get daemonAuthFailed => _t('daemonAuthFailed');
+  String get daemonWintunDllMissing => _t('daemonWintunDllMissing');
+  String get daemonWintunLoadFailed => _t('daemonWintunLoadFailed');
+  String get daemonWintunAdapterCreateFailed =>
+      _t('daemonWintunAdapterCreateFailed');
+  String get daemonWintunAdapterOpenFailed =>
+      _t('daemonWintunAdapterOpenFailed');
+  String get daemonIpConfigFailed => _t('daemonIpConfigFailed');
+  String get daemonMtuConfigFailed => _t('daemonMtuConfigFailed');
+  String get daemonWintunSessionFailed => _t('daemonWintunSessionFailed');
+  String get daemonRouteConflict => _t('daemonRouteConflict');
+  String get daemonRouteInstallFailed => _t('daemonRouteInstallFailed');
+  String get daemonDiagnosticsBindFailed => _t('daemonDiagnosticsBindFailed');
+  String get daemonStaleCleanupFailed => _t('daemonStaleCleanupFailed');
   String get startupInterface => _t('startupInterface');
   String get startupMtu => _t('startupMtu');
   String get virtualAdapter => _t('virtualAdapter');
@@ -1351,28 +1365,47 @@ class AppStrings {
   }
 
   String localizeRuntimeError(String raw) {
-    return switch (raw) {
-      '网络操作尚未完成，请稍后再切换账号。' => sessionBusyAccountChange,
-      '旧账号的网络未能停止，账号没有切换。请先断开本机网络后重试。' => sessionStopFailedAccountUnchanged,
-      '请输入邮箱或用户名' => controlErrorEmailOrUsernameRequired,
-      '密码至少需要 6 个字符' => controlErrorPasswordTooShort,
-      '用户名需为 1–32 个字符，不能包含控制字符' => controlErrorInvalidUsername,
-      '设备名称或虚拟 IP 至少需要填写一项' => controlErrorDeviceRenameInvalid,
-      _ when raw.startsWith('Failed to synchronize local engine settings') =>
-        settingsSyncLocalEngineFailed,
-      _ when raw.startsWith('Failed to load local settings') =>
-        settingsLoadLocalFailed,
-      _ => statusMessage(raw) ?? raw,
-    };
+    final cleaned = stripRuntimeExceptionPrefix(raw);
+    if (cleaned.isEmpty) return raw;
+    if (cleaned.startsWith('Failed to synchronize local engine settings')) {
+      return settingsSyncLocalEngineFailed;
+    }
+    if (cleaned.startsWith('Failed to load local settings')) {
+      return settingsLoadLocalFailed;
+    }
+    if (cleaned.startsWith('Failed to save local settings')) {
+      return settingsSaveFailed;
+    }
+    return statusMessage(cleaned) ?? cleaned;
   }
 
   String? statusMessage(String? message) {
     if (message == null) return null;
-    if (message == 'daemon_operation_failed') return daemonOperationFailed;
-    if (message == 'local_diagnostics_auth_failed') {
+    final cleaned = stripRuntimeExceptionPrefix(message);
+    if (cleaned == 'daemon_operation_failed') return daemonOperationFailed;
+    if (cleaned == 'local_diagnostics_auth_failed') {
       return _t('localAuthCredentialsUnavailable');
     }
-    return switch (message) {
+    final exactKey = exactRuntimeMessageKeys[cleaned];
+    if (exactKey != null) return _t(exactKey);
+
+    final matched = matchRuntimeMessagePattern(cleaned);
+    if (matched != null) {
+      if (startupCodeMessageKeys.containsValue(matched.key) &&
+          matched.args.length == 1 &&
+          cleaned.contains('请查看日志：')) {
+        return _f('runtimeWithLogPath', [_t(matched.key), matched.args[0]]);
+      }
+      final args = [
+        for (var i = 0; i < matched.args.length; i++)
+          i == matched.recurseArgIndex
+              ? localizeRuntimeError(matched.args[i])
+              : matched.args[i],
+      ];
+      return args.isEmpty ? _t(matched.key) : _f(matched.key, args);
+    }
+
+    return switch (cleaned) {
       'GET /health is offline or unreadable' => _t(
         'healthEndpointOfflineUnreadable',
       ),
@@ -1382,20 +1415,13 @@ class AppStrings {
       'GET /status skipped because /health failed' => _t(
         'statusSkippedHealthFailed',
       ),
-      '本机已被远程断开或限制连接，请检查房间设备权限' => statusRemoteDeviceBlockedOrPaused,
-      '此账号已退出或被移出房间' => statusAccountLeftOrRemoved,
-      '无法发布 Harmony VPN 配置，已拒绝启动。' => harmonyPublishConfigFailed,
-      '启动期间配置已变化，请重试。' => startupConfigChangedRetry,
-      '请输入服务器地址并登录后才能使用 P2WLAN。' => settingsRequireServerAndSignIn,
-      '请先登录服务器后再连接 P2WLAN。' => settingsRequireSignIn,
-      '登录状态已过期，请重新登录后再连接 P2WLAN。' => settingsSessionExpiredReconnect,
-      _ when message.startsWith('GET /status failed: ') => _f(
+      _ when cleaned.startsWith('GET /status failed: ') => _f(
         'statusEndpointFailedPrefix',
-        [message.substring('GET /status failed: '.length)],
+        [cleaned.substring('GET /status failed: '.length)],
       ),
-      _ when message.startsWith('GET /health failed: ') => _f(
+      _ when cleaned.startsWith('GET /health failed: ') => _f(
         'healthEndpointFailedPrefix',
-        [message.substring('GET /health failed: '.length)],
+        [cleaned.substring('GET /health failed: '.length)],
       ),
       _ => message,
     };

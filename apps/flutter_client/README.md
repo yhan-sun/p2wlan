@@ -130,17 +130,3 @@ flutter build macos --release
 cd ../..
 cargo check -p p2wlan-daemon
 ```
-
-## Acceptance Checklist
-
-- [x] Flutter exposes `p2wlan-daemon` start from Dashboard.
-- [x] Flutter exposes daemon stop through `/shutdown` with PID fallback.
-- [x] Dashboard, Diagnostics, and Nodes update from `/status`.
-- [x] Flutter in-process tray is enabled by default in packaged desktop apps;
-  `P2WLAN_ENABLE_FLUTTER_TRAY=0` selects the separate native tray experiment.
-- [x] Rust `p2wlan-tray` builds as a lightweight idle tray companion.
-- [ ] macOS release app bundles `p2wlan-daemon` in Resources and passes local
-  notarization/signing smoke.
-- [ ] Windows UAC, Linux elevation, and packaged tray behavior pass live smoke.
-- [ ] Flutter UI RSS is measured separately from daemon RSS.
-- [x] Flutter is the primary desktop client path.

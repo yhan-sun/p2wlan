@@ -6,7 +6,7 @@
 // mutually-admitted endpoint pair to knock on: the ordinary wide scatter can
 // exhaust its window with zero matches, yet outbound UDP is healthy (liveness
 // reports `Ok`).  The C=0 path reuses the existing synchronized rendezvous
-// machinery (see `docs/superpowers/plans/2026-08-17-c0-design.md`) to knock
+// machinery to knock
 // with the two sides' FRESH sockets at the SAME `punch_at_ms`, and must do so
 // under a bounded "attempted (local_fresh, remote_fresh) pair" budget so it
 // can never turn into an unbounded scatter (the paper's explicit anti-pattern,
