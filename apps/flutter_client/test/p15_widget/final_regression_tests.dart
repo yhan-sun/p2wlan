@@ -340,9 +340,7 @@ void _registerFinalRegressionTests() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text(
-        'The default local connection could not be stopped. Starting it again has not been attempted.',
-      ),
+      find.text('Could not stop the current connection before restarting.'),
       findsOneWidget,
     );
     expect(find.textContaining('SocketException'), findsNothing);

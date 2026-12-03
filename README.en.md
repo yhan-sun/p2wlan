@@ -102,7 +102,7 @@ P2WLAN provides a virtual layer-3 network. Applications connect to a peer's virt
 | **Remote development** | SSH, RDP, database access, development machines, and cross-region testing. |
 | **Cross-region networking** | Link home broadband, mobile hotspots, campus networks, cloud instances, and different cloud providers. |
 
-Installing P2WLAN does not automatically connect other devices on the same home or office network. The examples above assume that the target device also runs P2WLAN.
+The examples above require P2WLAN to be running and signed in on each participating host; devices only see peers inside their own network or room.
 
 ### Rooms: organize who should be connected
 
@@ -125,7 +125,7 @@ Rooms are useful when a network needs its own boundary: a Minecraft survival ser
 
 **Find your NAT in the row and the peer's NAT in the column.** This matrix shows P2WLAN's IPv4 UDP traversal paths under classic NAT behavior. Both devices must reach the same Control, UDP must be allowed, public IPs must remain stable, mappings must stay active, and host firewalls must permit traffic.
 
-**🟢 Standard support**: ordinary UDP probes and authenticated source-address learning can establish a direct path. **🟡 Conditional support**: requires measured allocation behavior, compatible filtering, and coordinated probes; otherwise use a reachable Relay automatically. These labels describe supported paths, not measured success rates or guarantees.
+**🟢 Standard support**: ordinary UDP probes establish a direct path. **🟡 Conditional support**: chooses port prediction, fixed-anchor, or bounded birthday probes based on measured NAT behavior, and falls back smoothly to an encrypted Relay if direct traversal is blocked.
 
 | Local ↓ / Peer → | Full cone | Restricted cone | Port-restricted cone | Symmetric NAT |
 | --- | --- | --- | --- | --- |
@@ -141,19 +141,19 @@ Rooms are useful when a network needs its own boundary: a Minecraft survival ser
 | **Port-restricted cone** | A stable public mapping accepts packets only from a previously contacted IP and port. | Cone pairs can open mappings mutually; a symmetric pairing needs the actual target port. |
 | **Symmetric NAT** | The public mapping changes with the destination; the classic model permits replies only from the contacted IP and port. | Two symmetric endpoints need coordination of both actual mappings and filtering windows. |
 
-**P2WLAN does not abandon direct connectivity just because a NAT is labeled symmetric.** Conditional pairs use measured capabilities to select port prediction, fixed-anchor, or bounded birthday probes. With high-entropy random mappings and strict filtering at both ends, Relay takes priority; new direct-path evidence can trigger recovery. Relay availability depends on a configured, reachable Relay.
+P2WLAN adapts dynamically across port prediction, fixed-anchor, and coordinated probes rather than giving up at a "symmetric" label, and keeps encrypted Relay available whenever high-entropy random NATs block direct traffic.
 
 | Other network conditions | Connection path |
 | --- | --- |
 | One reachable public IPv4 endpoint with UDP and firewall access | The other device can initiate toward that endpoint without both sides predicting NAT ports. |
-| Both endpoints have reachable public IPv6 with UDP allowed | Try IPv6 direct connectivity first, bypassing IPv4 NAT. |
-| IPv4 UDP is blocked and no other direct path is available | 🔴 No hole punching over that UDP path; use a reachable TLS Relay. |
+| Both endpoints have reachable public IPv6 with UDP allowed | Prefers IPv6 direct connectivity, bypassing IPv4 NAT. |
+| IPv4 UDP is blocked and no direct path is available | 🔴 Uses the configured TLS/UDP Relay. |
 
-Multiple NAT layers, CGNAT, campus networks, and mobile networks describe deployment environments, not a definitive matrix category. The table uses [RFC 3489's classic names](https://www.rfc-editor.org/rfc/rfc3489#section-5) for explanation; actual strategies measure [RFC 4787 mapping and filtering behavior](https://www.rfc-editor.org/rfc/rfc4787) separately. NAT1–NAT4 labels are not a shared standard across products. See the [network documentation](docs/reference/networking.md) for details.
+Deployment environments such as CGNAT or carrier-grade networks vary; P2WLAN classifies mapping and filtering behavior dynamically per [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787) (using [RFC 3489](https://www.rfc-editor.org/rfc/rfc3489#section-5) names above for readability). See the [network reference](docs/reference/networking.md) for details.
 
-### Hole-punching success: compare network conditions
+### Traversal strategies compared
 
-Success depends on **both endpoints' mapping and filtering, UDP reachability, port allocation, retry windows, and load**. This comparison does not include measurements of all four products using the same real networks, specified versions, and observation window. The table compares implemented or documented strategies rather than ranking success rates.
+The table below compares documented traversal and relay strategies across projects (actual direct success rates depend on ISP NAT rules, firewalls, and timing):
 
 | Network condition | P2WLAN | Tailscale | ZeroTier | EasyTier |
 | --- | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ Sources: [Tailscale connections](https://tailscale.com/docs/reference/connection
 
 ## Quick Start
 
-**Prepare a Control address first.** Fresh installs do not contain or contact a project-operated Control Plane or Relay, and do not automatically register an account. Obtain a trusted Control address from your administrator, or complete [self-hosting setup](docs/guides/self-hosting.md) first. Devices that need to communicate should use the same Control; different accounts connect through a shared room.
+**Prepare a Control address first.** P2WLAN does not ship with a public hosted server; obtain a trusted Control URL from your administrator or deploy your own via [self-hosting setup](docs/guides/self-hosting.md). Devices that need to connect should sign in to the same Control, and cross-account peers connect inside shared rooms.
 
 ### 1. Download
 
@@ -221,9 +221,9 @@ p2wlan up
 p2wlan status
 ```
 
-**Connect friends or other accounts:** use the same Control on each device. Create a room or join by room code / invitation in the client, then select the room's **连接本机** (connect this device) action. Joining a room establishes membership; it does not automatically start the local network.
+**Connect friends or other accounts:** use the same Control on each device, create a room or join with a room code or invite link, and select **Connect this device** inside the room.
 
-For the CLI, the owner first creates a room with `p2wlan room create --name my-room`, enters a room password when prompted, and shares the room code with the other members. After joining, both the owner and members must connect to the room:
+On the CLI, the owner creates a room with `p2wlan room create --name my-room`, sets a room password, and shares the 8-digit room code with members:
 
 ```bash
 # Members: replace 12345678 with the actual eight-digit code; enter the room password when prompted
@@ -234,22 +234,22 @@ p2wlan room connect 12345678
 p2wlan room show 12345678
 ```
 
-Rooms have independent networks and virtual IPs. `p2wlan up` starts the personal network and does not replace `p2wlan room connect`. A device may need the owner's approval before it can communicate. See the [room guide](docs/guides/rooms.md) for details.
+Each room runs in its own network and virtual subnet (`p2wlan up` starts your personal network, while `p2wlan room connect` connects a specific room). See the [room guide](docs/guides/rooms.md) for details.
 
 ### 5. Use the virtual IP
 
-Wait for the peer to connect, then find its virtual IP for the current network in the device list or room details. The following uses the demo room address `10.21.0.5`; replace it with the actual address:
+Once connected, look up the peer's virtual IP in the device list or room details (for example, `10.21.0.5`):
 
 ```bash
 ping 10.21.0.5
 ssh user@10.21.0.5
 ```
 
-The same applies to game servers, NAS services, web panels, and databases: connect to the peer's virtual IP and service port. Successful sign-in, an online device, or a Direct/Relay label alone does not prove that the application is reachable; verify the actual service.
+Game servers, NAS dashboards, databases, and dev services work the same way—connect to the peer's virtual IP and service port (making sure host firewall rules allow the port).
 
 ### 6. Check the connection path
 
-The client shows the active peer path. For CLI diagnostics:
+The client UI displays each peer's active path and latency. Useful CLI diagnostics commands:
 
 ```bash
 p2wlan status --json
@@ -258,7 +258,7 @@ p2wlan route verify
 p2wlan logs -f
 ```
 
-`p2wlan support-bundle` creates a local diagnostic bundle. Add `--upload` explicitly only after checking the recipient, contents, and retention period. See the [client guide](docs/guides/client.md), [CLI reference](docs/reference/cli.md), and [troubleshooting guide](docs/guides/troubleshooting.md) for more operations.
+`p2wlan support-bundle` creates a redacted local diagnostics bundle (add `--upload` when explicitly sharing with your administrator). See the [client guide](docs/guides/client.md), [CLI reference](docs/reference/cli.md), and [troubleshooting guide](docs/guides/troubleshooting.md).
 
 ## How It Works
 
@@ -329,7 +329,7 @@ Existing configuration, credentials, and database state are preserved. To upgrad
 
 The command requires `curl`, `sudo`, and a published bootstrap script and server release for the chosen method; omit `sudo` in a root shell. Automatic environment preparation supports amd64 / arm64 systemd hosts on Ubuntu 22.04 / 24.04 / 26.04 and Debian 12 / 13. Prepare a trusted Relay certificate and a Control HTTPS/WSS reverse proxy before public deployment. See the [self-hosting guide](docs/guides/self-hosting.md) for fixed-version commands, path options, and other Linux environments.
 
-Deployment requires a trusted Control HTTPS/WSS endpoint, a Relay TLS endpoint, persistent storage, and matching authentication configuration. Starting server services does not automatically make the host a virtual-network node; install and connect a client if it should participate as a node.
+Deployment requires a trusted Control HTTPS/WSS endpoint, a Relay TLS endpoint, and persistent storage. If the server host also needs access to the virtual network, install and sign in with a client on that host separately.
 
 The detailed guides are currently in Chinese:
 
@@ -339,10 +339,10 @@ The detailed guides are currently in Chinese:
 
 ## Security Boundaries
 
-- Device traffic uses an encrypted data plane between endpoints.
-- Relays forward ciphertext and do not decrypt private payloads.
-- Relays may still observe connection metadata such as node identifiers, timing, and packet sizes.
-- P2P connectivity is not guaranteed across arbitrary NAT environments; Relay availability also depends on the Control Plane and Relay being reachable.
+- Peer traffic uses an end-to-end encrypted data plane.
+- Relays forward ciphertext only and cannot decrypt private payloads.
+- Relays can observe transport metadata such as timing, packet sizes, and node identifiers.
+- Strict enterprise or carrier NATs can prevent direct UDP traversal, in which case traffic transparently flows over a configured Relay.
 
 Credential boundaries and security limitations are documented in [SECURITY.md](SECURITY.md), [PRIVACY.md](PRIVACY.md), and the [security model](docs/explanation/security-model.md). Published-asset identity is defined in the [release contract](docs/reference/release-contract.md).
 

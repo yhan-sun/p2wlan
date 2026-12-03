@@ -1,8 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
+import 'package:p2wlan_flutter_client/app/l10n/runtime_messages.dart';
+import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_strings.dart';
+import 'package:p2wlan_flutter_client/shared/permission_copy.dart';
 
 void main() {
   group('supported languages', () {
@@ -221,6 +224,81 @@ void main() {
         expect(appStrings.signIn.trim().isNotEmpty, isTrue);
         expect(wakeStrings.title.trim().isNotEmpty, isTrue);
         expect(roomStrings.text('房间号 {0}', ['12345678']), isNotEmpty);
+      }
+    });
+
+    test('runtime message tables reference valid AppStrings keys', () {
+      final enTable = AppStrings.localeTables[AppLanguage.english]!;
+      for (final key in exactRuntimeMessageKeys.values) {
+        expect(enTable.containsKey(key), isTrue, reason: 'Missing key: $key');
+      }
+      for (final key in startupCodeMessageKeys.values) {
+        expect(
+          enTable.containsKey(key),
+          isTrue,
+          reason: 'Missing code key: $key',
+        );
+      }
+    });
+
+    test('runtime and startup errors localize cleanly without leaking CJK in en', () {
+      final en = AppStrings.fromCode('en');
+      final zh = AppStrings.fromCode('zh-Hans');
+      final cjk = RegExp(r'[\u4e00-\u9fff]');
+
+      const samples = [
+        'ControlApiException: 无法连接控制服务器：https://control.example.com。请确认服务端已启动。',
+        'ControlApiException: 控制服务器 TLS 握手失败：https://control.example.com',
+        'ControlApiException: 日志文件过大，请缩短本次启动时间后再试',
+        'ControlApiException: 本次最多可上传 8 个房间实例的日志',
+        'SecureTokenStorageException: 无法限制本地凭据目录权限，未能保存 P2WLAN 登录凭据。',
+        'FormatException: 管理员密码不能为空。',
+        '[WINTUN_DLL_MISSING] 找不到 wintun.dll 请查看日志：/tmp/p2wlan.log',
+        '[CLIENT_DAEMON_BUILD_MISMATCH] Flutter client 与 daemon build identity 不一致（tag mismatch），已阻止 TUN 启动。',
+        '检测到旧 p2wlan-daemon，但启动新实例前无法停止它：已取消管理员授权，p2wlan-daemon 未启动。',
+        'pkexec 启动失败（exitCode=126）。',
+        'Android VPN 启动失败：Android VPN 服务拒绝启动请求。',
+        'Harmony VPN 启动失败（101）。',
+        'Failed to save local settings: disk full',
+      ];
+
+      for (final sample in samples) {
+        final renderedEn = en.localizeRuntimeError(sample);
+        expect(renderedEn.trim(), isNotEmpty);
+        expect(
+          cjk.hasMatch(renderedEn),
+          isFalse,
+          reason: 'CJK leaked for: $sample -> $renderedEn',
+        );
+        expect(zh.localizeRuntimeError(sample).trim(), isNotEmpty);
+      }
+
+      for (final code in DaemonStartupFailureCode.values) {
+        final msgEn = daemonStartupFailurePresentation(
+          en,
+          DaemonCommandResult(ok: false, message: '', failureCode: code),
+        );
+        expect(msgEn.trim(), isNotEmpty);
+        expect(
+          cjk.hasMatch(msgEn),
+          isFalse,
+          reason: 'CJK in startup code $code',
+        );
+      }
+
+      final roomEn = RoomStrings.fromCode('en');
+      for (final msg in const [
+        '当前平台无法检查本机路由冲突',
+        '无法读取本机 IPv4 路由，未启动房间',
+        '无法确认本机路由无冲突，未启动房间',
+      ]) {
+        final localized = roomEn.runtimeText(msg);
+        expect(
+          cjk.hasMatch(localized),
+          isFalse,
+          reason: 'Room CJK leaked: $msg',
+        );
+        expect(localized, isNot(roomEn.text('房间操作失败，请刷新后确认状态')));
       }
     });
   });

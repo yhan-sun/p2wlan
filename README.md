@@ -102,7 +102,7 @@ P2WLAN 提供一张跨地域的虚拟三层网络。应用通过对端的虚拟 
 | **远程开发** | SSH、RDP、数据库连接、开发测试机互联，以及跨地区设备调试。 |
 | **跨地域组网** | 家庭宽带、移动热点、校园网、云主机和不同云厂商之间互联。 |
 
-安装 P2WLAN 不会自动把所在家庭或办公网络中的其他设备接入虚拟网络。上面的访问示例以目标设备也运行 P2WLAN 为前提。
+上述场景的前提是互访设备都运行并登录了 P2WLAN；只有已加入同一网络的设备会互相可见，本地局域网内的其他主机不会被自动暴露。
 
 ### 房间：把“我要和谁互联”单独组织起来
 
@@ -125,7 +125,7 @@ P2WLAN 提供一张跨地域的虚拟三层网络。应用通过对端的虚拟 
 
 **按行找本端、按列找对端，看交叉格即可。** 下表展示 P2WLAN 在经典 NAT 行为下的 IPv4 UDP 打洞路径，前提是两端可联系同一 Control、UDP 未被阻断、公网 IP 稳定、映射仍有效，且主机防火墙允许通信。
 
-**🟢 常规支持**：常规 UDP 探测与经认证的源地址学习可建立直连路径。**🟡 条件支持**：需要结合实测端口规律、过滤规则与协调探测；条件不满足时自动使用可达的 Relay。标记表示支持路径，不是成功率或成功保证。
+**🟢 常规支持**：常规 UDP 探测即可建立直连路径。**🟡 条件支持**：结合端口规律、过滤规则与协调探测尝试直连；若环境受限，则自动切换加密 Relay 保持连通。
 
 | 本端 ↓ / 对端 → | 全锥形 | 受限锥形 | 端口受限锥形 | 对称 NAT |
 | --- | --- | --- | --- | --- |
@@ -141,19 +141,19 @@ P2WLAN 提供一张跨地域的虚拟三层网络。应用通过对端的虚拟 
 | **端口受限锥形（Port Restricted Cone）** | 公网映射稳定；入站源 IP 和端口必须与本端已发包的目标一致。 | 与锥形 NAT 可互相开放映射；与对称 NAT 组合时需要找到实际目标端口。 |
 | **对称 NAT（Symmetric）** | 公网映射随目标变化；经典模型只允许已访问的目标 IP 和端口回包。 | 两端均为此类时，需要协调两端的实际映射与过滤窗口。 |
 
-**P2WLAN 不会仅凭“对称 NAT”标签放弃直连。** 对条件组合，客户端按实测能力选择端口预测、固定锚或有界生日探测；双端高熵随机映射叠加严格过滤时优先保障 Relay 通信，并在出现新的直连证据时尝试恢复直连。中继可用性取决于 Relay 是否配置且可达。
+P2WLAN 会根据实测能力在端口预测、固定锚与协调探测间自适应选择；即使处于高熵随机 NAT 环境，也可通过可达的加密 Relay 稳定互通。
 
 | 其他网络条件 | 连接路径 |
 | --- | --- |
 | 一端有可达公网 IPv4，UDP 与防火墙放行 | 另一端可主动连接该公网入口，无需两端同时预测 NAT 端口。 |
 | 两端公网 IPv6 可达，UDP 与防火墙放行 | 优先尝试 IPv6 直连，绕过 IPv4 NAT。 |
-| IPv4 UDP 被阻断，且无其他可用直连路径 | 🔴 无法通过该 UDP 路径打洞，使用可达的 TLS Relay。 |
+| IPv4 UDP 被阻断，且无其他可用直连路径 | 🔴 无法通过 UDP 打洞，自动走 TLS Relay。 |
 
-多层 NAT、CGNAT、校园网和移动网络描述的是部署环境，不能单独决定矩阵中的类型。上表使用 [RFC 3489 的经典名称](https://www.rfc-editor.org/rfc/rfc3489#section-5)帮助理解；实际策略按 [RFC 4787 的映射与过滤行为](https://www.rfc-editor.org/rfc/rfc4787)分别测量，不把各软件的 NAT1–NAT4 编号当作统一标准。详细规则见[网络文档](docs/reference/networking.md)。
+多层 NAT、CGNAT 等属于常见部署场景，具体分类依据 [RFC 4787](https://www.rfc-editor.org/rfc/rfc4787) 对映射与过滤行为的实测结果（矩阵中用 [RFC 3489](https://www.rfc-editor.org/rfc/rfc3489#section-5) 的经典名称辅助理解），详细策略见[网络参考](docs/reference/networking.md)。
 
-### 打洞成功率：按网络条件比较
+### 打洞策略对比
 
-打洞成功率取决于**两端的映射与过滤规则、UDP 可达性、端口分配、重试时间和网络负载**。本对比未提供四款软件在同一组真实网络、明确版本和同一观测窗口下的横向实测数据，因此下表比较已实现或官方说明的连接策略，不作为成功率排名。
+各项目在不同网络条件下的连接能力与官方策略对照如下（实际直连率取决于具体运营商 NAT、防火墙与时间窗）：
 
 | 网络条件 | P2WLAN | Tailscale | ZeroTier | EasyTier |
 | --- | --- | --- | --- | --- |
@@ -170,7 +170,7 @@ P2WLAN 提供一张跨地域的虚拟三层网络。应用通过对端的虚拟 
 
 ## 快速开始
 
-**先准备 Control 地址。** 新安装不预填项目运营的 Control 或 Relay，也不会自动注册账号。请向管理员获取可信的 Control 地址，或先完成[自托管部署](docs/guides/self-hosting.md)。需要互联的设备应使用同一个 Control；不同账号之间通过同一房间互联。
+**先准备 Control 地址。** P2WLAN 不包含默认公共服务器，需要向管理员获取可信的 Control 地址，或自行部署一套[自托管服务端](docs/guides/self-hosting.md)。需要互联的设备使用同一个 Control，跨账号通过房间互联。
 
 ### 1. 下载
 
@@ -222,35 +222,35 @@ p2wlan up
 p2wlan status
 ```
 
-**与朋友或其他账号互联：** 各设备使用同一个 Control，在客户端创建房间或通过房间号／邀请加入，再点击房间中的“连接本机”。加入房间只建立成员关系，不会自动启动本机网络。
+**与朋友或其他账号互联：** 各设备连接同一个 Control，在客户端创建房间或通过房间号／邀请链接加入，再点击房间内的 **“连接本机”** 即可建立通道。
 
-CLI 房主先用 `p2wlan room create --name my-room` 创建房间，按提示设置房间密码，并将房间号交给其他成员。其他成员加入后，房主和成员都需要连接该房间：
+CLI 房主先用 `p2wlan room create --name my-room` 创建房间，按提示设置房间密码，并将房间号分享给其他成员；成员加入后执行连接：
 
 ```bash
 # 成员加入：将 12345678 替换为实际的 8 位房间号，按提示输入房间密码
 p2wlan room join --code 12345678
-# 房主和成员：查看房间，并连接本机
+# 房主和成员：查看房间并连接本机
 p2wlan room list
 p2wlan room connect 12345678
 p2wlan room show 12345678
 ```
 
-房间使用独立的网络和虚拟 IP。`p2wlan up` 启动个人网络，不能代替 `p2wlan room connect`。设备可能需要房主批准后才能通信；详细操作见[房间指南](docs/guides/rooms.md)。
+每个房间使用独立网段与虚拟 IP（`p2wlan up` 启动个人网络，`p2wlan room connect` 连接指定房间）；开启入房审批时需由房主确认，详情见[房间指南](docs/guides/rooms.md)。
 
 ### 5. 使用虚拟 IP
 
-等待对端连接后，从设备列表或房间详情获取对端在当前网络中的虚拟 IP。下面以房间内的演示地址 `10.21.0.5` 为例，请替换为实际地址：
+等待对端连接后，可在设备列表或房间详情中查看对端虚拟 IP（下面以 `10.21.0.5` 为例）：
 
 ```bash
 ping 10.21.0.5
 ssh user@10.21.0.5
 ```
 
-游戏服务器、NAS、Web 面板或数据库同理：连接对端虚拟 IP 和对应业务端口。登录成功、设备在线或出现 Direct/Relay 标签都不能单独证明业务可达，应实际验证目标服务。
+游戏服务器、NAS、Web 面板或数据库同理，直接连接对端虚拟 IP 与对应业务端口即可（注意放行目标本机防火墙端口）。
 
 ### 6. 查看连接路径
 
-客户端会显示对端当前使用的路径。遇到问题时，可先运行：
+客户端界面会直观展示当前连接路径与延迟。使用 CLI 排查问题时，常用命令：
 
 ```bash
 p2wlan status --json
@@ -259,7 +259,7 @@ p2wlan route verify
 p2wlan logs -f
 ```
 
-`p2wlan support-bundle` 可生成本地诊断包；只有确认接收方、内容和保存期限后，才显式添加 `--upload` 上传。更多操作见[客户端指南](docs/guides/client.md)、[CLI 参考](docs/reference/cli.md)和[排障指南](docs/guides/troubleshooting.md)。
+`p2wlan support-bundle` 可导出脱敏后的本地排障包（确认后可通过 `--upload` 上传）。更多命令见[客户端指南](docs/guides/client.md)、[CLI 参考](docs/reference/cli.md)与[排障指南](docs/guides/troubleshooting.md)。
 
 ## 工作方式
 
@@ -330,7 +330,7 @@ curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootst
 
 入口需要 `curl`、`sudo`，以及已发布的引导脚本和所选方式的服务端 Release；root 终端可去掉 `sudo`。自动准备环境支持 Ubuntu 22.04 / 24.04 / 26.04、Debian 12 / 13 的 amd64 / arm64 systemd 主机。公网部署前准备好 Relay 可信证书和 Control HTTPS/WSS 反向代理；固定版本命令、路径选项和其他 Linux 环境见[自托管指南](docs/guides/self-hosting.md)。
 
-部署需要可信的 Control HTTPS/WSS 入口、Relay TLS 入口、持久化数据库和匹配的认证配置。仅启动服务端不会使服务器自动成为虚拟网络节点；需要作为节点时，还应安装并连接客户端。
+部署需要可信的 Control HTTPS/WSS 入口、Relay TLS 入口与持久化存储。如果服务端主机自身也需要作为节点接入虚拟网络，另行安装并连接客户端即可。
 
 - [自托管指南](docs/guides/self-hosting.md)：固定版本安装、配置、TLS、管理台与 Docker Compose 边界。
 - [升级与恢复](docs/guides/upgrade-and-recovery.md)：备份、升级、恢复与回滚。
@@ -338,10 +338,10 @@ curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootst
 
 ## 安全边界
 
-- 设备业务流量通过端点间的加密数据面传输。
-- Relay 转发密文，不负责解密业务载荷。
-- Relay 仍可能观察连接相关元数据，例如节点标识、时间和数据包大小。
-- 不保证任意 NAT 环境都能建立 P2P 直连；Relay 可用性同样依赖 Control Plane 和 Relay 可达。
+- 终端设备间使用端到端加密的数据面；
+- Relay 只负责转发密文，不解密业务载荷；
+- Relay 可感知连接时间、包大小等元数据；
+- 复杂受限 NAT 环境下直连可能受阻，此时自动通过已部署的 Relay 保持连通。
 
 凭据边界和安全限制见 [SECURITY.md](SECURITY.md)、[隐私说明](PRIVACY.md) 与[安全模型](docs/explanation/security-model.md)；发布资产对应关系见[发布契约](docs/reference/release-contract.md)。
 

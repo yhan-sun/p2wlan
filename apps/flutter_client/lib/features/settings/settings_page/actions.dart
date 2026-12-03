@@ -459,7 +459,14 @@ extension _SettingsPageActions on _SettingsPageState {
       }
     } catch (error) {
       if (mounted) {
-        _updateState(() => _logUploadError = error.toString());
+        final rawError = error is ControlApiException
+            ? error.message
+            : error is FormatException
+            ? error.message
+            : error.toString();
+        _updateState(
+          () => _logUploadError = strings.localizeRuntimeError(rawError),
+        );
         _showSnackBar(strings.logsUploadFailed);
       }
     } finally {

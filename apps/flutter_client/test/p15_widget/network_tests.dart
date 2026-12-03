@@ -142,13 +142,13 @@ void _registerNetworkTests() {
       expect(find.text('No fix needed'), findsNothing);
       expect(find.text(checkedAt), findsOneWidget);
       expect(
-        find.textContaining('Previous results do not confirm'),
+        find.text('The route check did not finish. Please check again.'),
         findsOneWidget,
       );
       expect(find.textContaining('SECRET'), findsNothing);
       await tester.pump(const Duration(seconds: 6));
       expect(
-        find.textContaining('Previous results do not confirm'),
+        find.text('The route check did not finish. Please check again.'),
         findsOneWidget,
       );
       api.verifyRoutesError = null;
@@ -156,7 +156,7 @@ void _registerNetworkTests() {
       await _tapVisible(tester, find.text('Check routes'));
       expect(find.text('Missing'), findsOneWidget);
       expect(
-        find.textContaining('Previous results do not confirm'),
+        find.text('The route check did not finish. Please check again.'),
         findsNothing,
       );
     },
@@ -314,9 +314,7 @@ void _registerNetworkTests() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text(
-        'The default local connection could not be stopped. Starting it again has not been attempted.',
-      ),
+      find.text('Could not stop the current connection before restarting.'),
       findsOneWidget,
     );
     expect(find.textContaining('SocketException'), findsNothing);
@@ -341,7 +339,7 @@ void _registerNetworkTests() {
     expect(controller.starts, 1);
     expect(
       find.text(
-        'The stop step completed, but the default local connection could not be confirmed as restarted.',
+        'Disconnected cleanly, but failed to start again. Retry manually.',
       ),
       findsOneWidget,
     );

@@ -107,7 +107,7 @@ const Map<String, String> appStringsEn = {
   'requestDuration': 'Request duration',
   'lastError': 'Last error',
   'snapshot': 'Snapshot',
-  'staleSnapshotMessage': 'Runtime status has not updated for over 90 seconds. Check the local daemon, then refresh.',
+  'staleSnapshotMessage': 'Status has not updated for over 90 seconds. Check that the local service is still running, then refresh.',
   'snapshotExpired': 'Snapshot expired',
   'runtimeSnapshot': 'Runtime snapshot',
   'nodeId': 'Node ID',
@@ -184,7 +184,8 @@ const Map<String, String> appStringsEn = {
   'healthEndpointReachable': 'Health endpoint reachable',
   'healthEndpointOffline': 'Health endpoint offline',
   'overviewHealthyTitle': 'Default local connection is healthy',
-  'overviewHealthyDetail': 'The default local service reports no issues. Verify application connectivity using the virtual IP.',
+  'overviewHealthyDetail':
+      'Local service looks healthy. Try reaching a peer via its virtual IP.',
   'overviewAttentionTitle': 'Default local connection needs attention',
   'overviewAttentionDetail': 'Some network features may be affected.',
   'overviewUnavailableTitle': 'Diagnostics unavailable',
@@ -231,8 +232,7 @@ const Map<String, String> appStringsEn = {
   'rawStatusJson': 'Raw /status JSON',
   'showRawJson': 'Show JSON',
   'hideRawJson': 'Hide JSON',
-  'rawJsonCollapsed':
-      'Full JSON is not rendered by default to keep this debug page light.',
+  'rawJsonCollapsed': 'Collapsed by default; expand when needed.',
   'copy': 'Copy',
   'copied': 'Copied',
   'copiedDiagnosticsJson': 'Diagnostics JSON copied to clipboard',
@@ -321,8 +321,8 @@ const Map<String, String> appStringsEn = {
   'deviceName': 'Device name',
   'save': 'Save',
   'restoreDefaultUrl': 'Restore default URL',
-  'daemonControl': 'Daemon control',
-  'daemonControlText': 'Flutter owns the cross-platform UI; Rust p2wlan-daemon owns the virtual adapter, routes, crypto, NAT traversal, and relay path.',
+  'daemonControl': 'Local network service',
+  'daemonControlText': 'Flutter powers the interface; Rust p2wlan-daemon handles the virtual adapter, routes, encryption, NAT traversal, and relay paths.',
   'diagnosticsUrlSaved': 'Connection settings saved locally',
   'diagnosticsUrlNotSaved': 'Diagnostics URL was not saved',
   'failedToSaveLocalSettings': 'Failed to save local settings',
@@ -350,7 +350,8 @@ const Map<String, String> appStringsEn = {
   'updateNotChecked': 'Not checked',
   'updateUpToDate': 'You are up to date',
   'updateCheckFailed': 'Could not check for updates',
-  'updateDevelopmentBuild': 'This development build has no release identity, so it cannot be compared reliably.',
+  'updateDevelopmentBuild':
+      'Development build — release version comparison is skipped.',
   'updateInvalidRelease': 'The latest client release is invalid',
   'currentVersionLabel': 'Current version',
   'latestVersionLabel': 'Latest version',
@@ -428,7 +429,7 @@ const Map<String, String> appStringsEn = {
   'uploadCurrentSessionLogs': 'Upload current startup logs',
   'uploadingLogs': 'Uploading...',
   'uploadLogsTitle': 'Upload startup logs?',
-  'uploadLogsBody': 'Only the daemon log and startup trace from this launch will be uploaded. Logs are redacted first, but may contain the device name, network addresses, and connection diagnostics.',
+  'uploadLogsBody': 'Only diagnostic logs from this launch are uploaded. Secrets are redacted first, though device names and network addresses may be included.',
   'uploadLogsConfirm': 'Upload',
   'logsUploadFailed': 'Log upload failed. Try again later.',
   'logsUploadRequiresLogin': 'Sign in before uploading logs.',
@@ -489,9 +490,9 @@ const Map<String, String> appStringsEn = {
   'onboardingAuthSubtitle': 'Use your account to join your network.',
   'onboardingPermissionTitle': 'Grant local permissions',
   'onboardingPermissionSubtitle': 'P2WLAN creates a virtual adapter and installs routes; this may need admin rights.',
-  'onboardingDaemonTitle': 'Start the local daemon',
+  'onboardingDaemonTitle': 'Start the local service',
   'onboardingDaemonSubtitle':
-      'Start p2wlan-daemon to create the virtual adapter and secure sessions.',
+      'Start p2wlan-daemon to create the virtual adapter and encrypted tunnel.',
   'onboardingVirtualIpTitle': 'Waiting for a virtual IP',
   'onboardingVirtualIpSubtitle':
       'Joining the network and getting a 10.20.x.x address…',
@@ -520,15 +521,17 @@ const Map<String, String> appStringsEn = {
   'administratorAuthorizationCancelled':
       'Administrator authorization was cancelled. Start P2WLAN again to retry.',
   'administratorLaunchFailed': 'Could not start with administrator permissions. Check permissions and try again.',
-  'clientDaemonBuildMismatch': 'The client and daemon are from different builds, so startup was blocked. Reinstall one clean Windows package.',
-  'windowsPidMarkerFailed': 'The elevated daemon process identity could not be verified, so startup stopped.',
-  'daemonExitedDuringStartup': 'The daemon exited during startup. Check the startup log for its stage and failure code.',
-  'daemonStartupConfigInvalid': 'The startup configuration is invalid. Check the server, virtual IP, bind addresses, MTU, and relay settings; the startup log identifies the invalid option.',
-  'daemonBinaryLoadFailed': 'p2wlan-daemon or one of its runtimes could not load. Reinstall the complete package.',
-  'daemonAclFailure': 'The daemon runtime directory could not be prepared. Check its local permissions and try again.',
-  'daemonTokenAccessFailed': 'A secure Windows launch identity could not be established. Try again or reinstall.',
-  'daemonNotElevated': 'The daemon is not running with a Windows administrator token. Authorize it again.',
-  'daemonAuthFailed': 'The login credential has expired. Sign in again before starting the daemon.',
+  'clientDaemonBuildMismatch': 'The client and local service versions do not match. Reinstall a matching package.',
+  'windowsPidMarkerFailed': 'Could not verify whether the background service started. Check the startup log.',
+  'daemonExitedDuringStartup': 'The local service exited before finishing startup. Check the startup log for details.',
+  'daemonStartupConfigInvalid': 'Invalid startup settings. Check your server URL, virtual IP, listen address, MTU, and relay options.',
+  'daemonBinaryLoadFailed': 'p2wlan-daemon or one of its libraries could not load. Reinstall the complete package.',
+  'daemonAclFailure': 'Could not prepare local runtime folder permissions. Check permissions and try again.',
+  'daemonTokenAccessFailed':
+      'Could not prepare a secure launch credential. Try again or reinstall.',
+  'daemonNotElevated': 'Administrator permissions are required to set up the virtual network. Authorize and try again.',
+  'daemonAuthFailed':
+      'Your session has expired. Sign in again before starting the service.',
   'startupInterface': 'Startup interface',
   'startupMtu': 'Startup MTU',
   'virtualAdapter': 'Virtual Adapter',
@@ -796,7 +799,7 @@ const Map<String, String> appStringsEn = {
   'settingsControlServerSchemeModel':
       'Control server URL must use http or https',
   'settingsControlServerHostModel': 'Control server URL must include a host',
-  'localAuthCredentialsUnavailable': 'The local service is reachable, but its authentication credentials are unavailable. Refresh to retry; if this continues, check access to the local runtime directory.',
+  'localAuthCredentialsUnavailable': 'Local service is running, but access credentials cannot be read right now. Refresh to retry, or check runtime folder permissions.',
   'healthEndpointOfflineUnreadable': 'GET /health is offline or unreadable',
   'statusSkippedHealthOffline':
       'GET /status skipped because /health is offline',
@@ -975,7 +978,7 @@ const Map<String, String> appStringsEn = {
   'copyFailedRetry': 'Copy failed. Try again.',
   'disconnectAction': 'Disconnect',
   'confirmedPaths': 'Confirmed paths',
-  'confirmedPathsTooltip': 'Direct or relay paths confirmed by this device. An online device may still be establishing a path.',
+  'confirmedPathsTooltip': 'Devices with an active direct or relay path. Newly online devices may still be connecting.',
   'homeViewRooms': 'View rooms',
   'homeNetworksNeedAttention_one': '1 network needs attention',
   'homeNetworksNeedAttention': '{0} networks need attention',
@@ -989,10 +992,11 @@ const Map<String, String> appStringsEn = {
   'trafficLastRecordedShort': 'Last recorded values',
   'trafficCurrentDeviceRecords': 'Current device records',
   'trafficCurrentRecords': 'Current records',
-  'trafficResetNotice': 'Traffic recorded between this device and peers. Current counters reset when the service restarts or a peer is removed; saved history stays.',
+  'trafficResetNotice': 'Traffic measured with connected peers. Current counters reset on service restart while saved history stays.',
   'trafficByNetwork': 'By network',
   'trafficConnectionInfo': 'Connection info',
-  'trafficHistoryDisclaimer': 'History records only traffic observed on this device and may be incomplete when offline or after unexpected exit.',
+  'trafficHistoryDisclaimer':
+      'Records traffic only while the app is running on this device.',
   'trafficUploadRate': 'Upload rate',
   'trafficDownloadRate': 'Download rate',
   'trafficServiceUptime': 'Service uptime',
@@ -1023,39 +1027,40 @@ const Map<String, String> appStringsEn = {
   'trafficHistoryWaiting': 'Recording begins once traffic is observed.',
   'trafficHistorySince':
       'Recorded locally since {0}; persists across restarts.',
-  'trafficHistoryFull': 'History storage limit reached; new samples paused while existing history stays.',
+  'trafficHistoryFull': 'Local history is full; existing history stays saved while new entries are paused.',
   'trafficHistoryWriteFailed':
-      'Latest samples could not be saved; existing history file is unchanged.',
+      'Could not save the latest traffic; existing history is untouched.',
   'trafficHistoryReadFailed':
-      'History temporarily unavailable; existing file preserved.',
+      'Could not read traffic history; existing data is intact.',
   'retrySaving': 'Retry saving',
   'retryLoading': 'Retry loading',
-  'restartStopping': 'Stopping the default local connection…',
-  'restartStarting':
-      'The stop step completed. Starting the default local connection…',
-  'restartStopFailed': 'The default local connection could not be stopped. Starting it again has not been attempted.',
-  'restartStartFailed': 'The stop step completed, but the default local connection could not be confirmed as restarted.',
-  'restartComplete': 'The default local connection has restarted.',
+  'restartStopping': 'Disconnecting…',
+  'restartStarting': 'Reconnecting…',
+  'restartStopFailed':
+      'Could not stop the current connection before restarting.',
+  'restartStartFailed':
+      'Disconnected cleanly, but failed to start again. Retry manually.',
+  'restartComplete': 'Reconnected.',
   'restartCompletePendingConfig':
-      'Restarted; configuration is still pending confirmation.',
+      'Restarted; waiting for the new settings to apply.',
   'restartCompleteUnconfirmed':
-      'Restart finished; service status is unconfirmed.',
-  'restartServiceReachableNote': 'Last check showed the local service is reachable; verify app traffic separately.',
-  'restartServiceUnconfirmedNote':
-      'Cannot confirm local service reachability right now.',
-  'restartConfigPendingNote':
-      'The saved configuration is still pending confirmation.',
+      'Restart triggered; waiting for the service to respond.',
+  'restartServiceReachableNote':
+      'Local service is ready; test your apps over the virtual IP.',
+  'restartServiceUnconfirmedNote': 'Local service is not responding yet.',
+  'restartConfigPendingNote': 'Saved settings are waiting to take effect.',
   'retryStarting': 'Retry starting',
   'retryStoppingAndRestarting': 'Retry stopping and restarting',
   'diagnosticsHealthEndpointError': 'Health endpoint error',
   'diagnosticsStatusEndpointError': 'Status endpoint error',
   'diagnosticsViewDetails': 'View details',
   'diagnosticsRouteRepairRecheckFailed':
-      'Repair completed, but re-checking failed. Check routes again.',
+      'Route repair finished, but re-checking failed. Check routes again.',
   'diagnosticsRouteCheckFailed':
       'The route check failed; route status needs confirmation.',
   'diagnosticsLastSuccessfulCheck': 'Last successful check',
-  'diagnosticsRouteCheckIncomplete': 'The latest route check could not be completed. Previous results do not confirm the current state. Check again.',
+  'diagnosticsRouteCheckIncomplete':
+      'The route check did not finish. Please check again.',
   'diagnosticsPermChecking': 'Checking',
   'diagnosticsPermActionNeeded': 'Action needed',
   'diagnosticsPermReview': 'Review',
@@ -1063,13 +1068,14 @@ const Map<String, String> appStringsEn = {
   'diagnosticsCreateTun': 'Create TUN',
   'diagnosticsModifyRoutes': 'Modify routes',
   'diagnosticsLogFileMissing': 'Daemon log file not found: {0}',
-  'diagnosticsLogTailShown': 'Showing last {0} lines (bounded tail read)',
+  'diagnosticsLogTailShown': 'Last {0} lines',
   'diagnosticsLogInfoAndAbove': 'Information and above',
   'diagnosticsLogWarningsAndErrors': 'Warnings and errors',
   'diagnosticsLogAllLevels': 'All levels',
   'diagnosticsLogCollapseRepeats': 'Collapse consecutive repeats',
   'diagnosticsLogFilterHint': 'Filter by module, peer, or reason',
-  'diagnosticsLogTimeZoneNote': 'Times use the system local time zone with explicit offsets; original logs are unchanged.',
+  'diagnosticsLogTimeZoneNote':
+      'Shown in your local time zone (original log unchanged).',
   'diagnosticsLogNoMatches': 'No matching logs',
   'diagnosticsRoomsAttentionSummary': '{0} rooms · {1} need attention',
   'diagnosticsRoomsRunningSummary': '{0} rooms · {1} running',
@@ -1139,4 +1145,134 @@ const Map<String, String> appStringsEn = {
   'controlErrorInvalidUsername':
       'Use 1–32 characters without control characters',
   'controlErrorDeviceRenameInvalid': 'Enter a device name or virtual IP',
+  'daemonWintunDllMissing':
+      'wintun.dll was not found. Make sure it is next to p2wlan-daemon.exe.',
+  'daemonWintunLoadFailed':
+      'wintun.dll could not be loaded. Check its dependencies or reinstall.',
+  'daemonWintunAdapterCreateFailed': 'Could not create the virtual adapter. Check administrator permissions and the Wintun driver.',
+  'daemonWintunAdapterOpenFailed': 'Could not open the existing Wintun adapter. Check permissions or remove stale adapters.',
+  'daemonIpConfigFailed':
+      'Failed to assign the virtual IPv4 address. Check your network settings.',
+  'daemonMtuConfigFailed':
+      'Failed to set the virtual adapter MTU. Check your MTU settings.',
+  'daemonWintunSessionFailed': 'Could not start the Wintun data session. Try again or reinstall the driver.',
+  'daemonRouteConflict': 'The virtual subnet conflicts with an existing route. Disconnect overlapping VPNs and retry.',
+  'daemonRouteInstallFailed': 'Failed to add overlay routes. Check administrator rights and route conflicts.',
+  'daemonDiagnosticsBindFailed':
+      'The local diagnostics port is already in use by another process.',
+  'daemonStaleCleanupFailed': 'A previous background service is still running and could not be stopped.',
+  'runtimeWithLogPath': '{0}\nSee log: {1}',
+  'runtimeControlDnsFailed': 'Could not resolve the control server host: {0}. Check your network or URL.',
+  'runtimeControlWindowsConnectFailed': 'Windows could not connect to the control server at {0}. Check proxy or firewall settings.',
+  'runtimeControlUnreachableOrigin': 'Could not reach the control server at {0}. Make sure the server is running.',
+  'runtimeControlTlsFailed': 'TLS handshake failed for {0}.',
+  'runtimeControlTimeoutOrigin': 'Timed out connecting to {0}.',
+  'runtimeControlNetworkError': 'Control server request failed: {0}',
+  'runtimeControlBadResponse':
+      'The control server returned an unreadable response.',
+  'runtimeControlRequestFailed': 'Control server request failed.',
+  'runtimeControlUnsupported': 'Your control server does not support this feature yet. Upgrade the server.',
+  'runtimeControlPermissionDenied':
+      'This account does not have permission for this action.',
+  'runtimeControlInvalidCredentials': 'Incorrect email or password.',
+  'runtimeControlInvalidEmailOrUsername': 'Invalid email or username format.',
+  'runtimeControlInvalidEmail': 'Invalid email format.',
+  'runtimeLogUploadTooLarge':
+      'Log file is too large. Shorten the current session and try again.',
+  'runtimeLogUploadNoLogs': 'No logs were found for this launch.',
+  'runtimeLogUploadMissingUploadId': 'The server did not return an upload ID.',
+  'runtimeLogUploadTimeoutOrigin': 'Log upload timed out for {0}.',
+  'runtimeLogUploadUnauthorized':
+      'Your session has expired. Sign in again before uploading logs.',
+  'runtimeLogUploadForbidden':
+      'This account does not have permission to upload logs.',
+  'runtimeLogUploadServerStorage':
+      'The server could not save logs. Contact your server administrator.',
+  'runtimeLogUploadSchemaUnsupported':
+      'The server does not support multi-room logs (v2). Upgrade the server.',
+  'runtimeLogUploadBundleInvalid':
+      'Log bundle manifest does not match the files. Try again.',
+  'runtimeLogUploadHttpError': 'Log upload failed (HTTP {0}). Try again later.',
+  'runtimeLogUploadRoomLimit':
+      'You can upload logs for at most {0} room instances at once.',
+  'runtimeLogUploadFileLimit': 'Too many log files for one upload (limit {0}).',
+  'runtimeLogUploadOmittedLimit':
+      'Too many omitted rooms were recorded for this upload.',
+  'runtimeLogUploadDuplicateFile':
+      'A log file name is empty or duplicated. Try again.',
+  'runtimeLogUploadInvalidRoomFile': 'Invalid room log file name. Try again.',
+  'runtimeLogUploadDuplicateRoomFile':
+      'Only one daemon log per room can be included.',
+  'runtimeLogUploadOmittedIdentityInvalid':
+      'An omitted room log identity is invalid. Try again.',
+  'runtimeDeviceIdRequired': 'Device ID cannot be empty.',
+  'runtimeDeviceNameTooLong': 'Device name cannot exceed 128 characters.',
+  'runtimeVirtualIpTooLong': 'Virtual IP cannot exceed 64 characters.',
+  'runtimeServerRequired': 'Control server address cannot be empty.',
+  'runtimeStoragePermission': 'Could not restrict permissions on the local settings or credentials folder.',
+  'runtimeStorageUnavailable': 'Local credentials or settings could not be accessed. Check permissions and retry.',
+  'runtimeLocalSecretInvalid': 'Could not read the saved administrator password. Re-enter it when starting.',
+  'runtimeAdminPasswordRequired': 'Administrator password is required.',
+  'runtimeMacosAdminBuildUnsupported': 'This macOS build cannot store the administrator password locally. Reinstall P2WLAN.',
+  'runtimeMacosAdminInvalidPassword': 'Incorrect macOS administrator password. Start again and enter your current password.',
+  'runtimeMacosSandboxBlocked': 'macOS blocked launching the background service; use a non-sandboxed build or run the sudo command manually. ({0})',
+  'runtimeMacosElevationFailed':
+      'macOS administrator authorization failed. Please try again.',
+  'runtimeLinuxPkexecMissing': 'pkexec was not found on this Linux desktop. Copy the sudo command or grant CAP_NET_ADMIN to p2wlan-daemon.',
+  'runtimeLinuxPkexecTimeout':
+      'System authorization timed out. Approve the prompt and try again.',
+  'runtimeLinuxPkexecFailed': 'Administrator launch failed (exit code {0}).',
+  'runtimeDaemonStartFailed': 'Could not start p2wlan-daemon: {0}',
+  'runtimeDaemonBuildMismatchWithDetail': 'Client and local service versions do not match ({0}). Reinstall matching binaries.',
+  'runtimeDaemonBinaryLoadWithDetail':
+      'Could not load p2wlan-daemon or its libraries: {0}',
+  'runtimeDaemonStaleStopWithReason':
+      'An older service is still running and could not be stopped: {0}',
+  'runtimeDaemonIdentityMismatch': 'Room configuration does not match the current platform or runtime identity.',
+  'runtimeDaemonGracefulStopUnconfirmed': 'The background service is no longer reachable, though graceful exit was not confirmed in time.',
+  'runtimePlatformNoDaemonControl':
+      'This platform does not support direct local service control.',
+  'runtimeAndroidRoomRegisterTimeout':
+      'Android room registration did not respond.',
+  'runtimeAndroidVpnRunning': 'Android P2WLAN VPN started.',
+  'runtimeAndroidVpnStopped': 'Android P2WLAN VPN stopped.',
+  'runtimeAndroidVpnStateUnknown': 'Could not confirm Android VPN state.',
+  'runtimeAndroidVpnPermissionDenied': 'Android VPN permission was denied. Allow the VPN connection in the system prompt.',
+  'runtimeAndroidVpnStartRejected':
+      'Android VPN service declined the start request.',
+  'runtimeAndroidVpnStopRejected':
+      'Android VPN service did not accept the stop request.',
+  'runtimeAndroidVpnStartTimeout': 'Android VPN started, but the local engine did not respond within 30 seconds. Check the logs.',
+  'runtimeAndroidVpnStartFailed': 'Android VPN failed to start: {0}',
+  'runtimeAndroidVpnStopFailed': 'Android VPN failed to stop: {0}',
+  'runtimeAndroidVpnStaleStopFailed':
+      'Could not stop the previous Android VPN session: {0}',
+  'runtimeAndroidVpnAccountSwitchBlocked': 'Could not stop the previous Android VPN session, so the account was not switched.',
+  'runtimeAndroidVpnStoppingStale': 'Android VPN is stopping, though the previous session has not exited yet.',
+  'runtimeHarmonyVpnReady': 'Harmony P2WLAN VPN is ready.',
+  'runtimeHarmonyVpnStopped': 'Harmony P2WLAN VPN stopped.',
+  'runtimeHarmonyVpnInvalidConfig':
+      'Invalid Harmony VPN configuration revision.',
+  'runtimeHarmonyVpnAuthExpired':
+      'Session expired. Sign in again before starting Harmony VPN.',
+  'runtimeHarmonyVpnPreviousStopFailed':
+      'Could not stop the previous Harmony VPN session: {0}',
+  'runtimeHarmonyVpnStartFailed': 'Harmony VPN failed to start ({0}).',
+  'runtimeHarmonyVpnStartTimeout':
+      'Harmony VPN start request timed out; state is unknown.',
+  'runtimeHarmonyVpnStoppedEarly': 'Harmony VPN stopped before becoming ready.',
+  'runtimeHarmonyVpnDraining': 'Harmony VPN is still cleaning up the previous session. Try again shortly.',
+  'runtimeHarmonyVpnNoReadyReceipt':
+      'Harmony VPN did not become ready in time and has been stopped.',
+  'runtimeHarmonyVpnNoReadyReceiptCleanupFailed':
+      'Harmony VPN did not become ready and cleanup failed: {0}',
+  'runtimeHarmonyVpnStatusFailed': 'Could not read Harmony VPN status ({0}).',
+  'runtimeHarmonyVpnNoSession': 'No active Harmony VPN session to verify.',
+  'runtimeHarmonyVpnStopFailed': 'Harmony VPN failed to stop ({0}).',
+  'runtimeHarmonyVpnStopTimeout':
+      'Harmony VPN stop request timed out; state is unknown.',
+  'runtimeHarmonyVpnStopIncomplete':
+      'Harmony VPN did not finish stopping ({0}).',
+  'runtimeHarmonyVpnNoStopReceipt':
+      'Stop requested, but no completion confirmation was received.',
 };

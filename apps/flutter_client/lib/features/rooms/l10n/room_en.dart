@@ -390,4 +390,8 @@ const Map<String, String> roomStringsEn = {
   '房间网段 {0} 与{1}的 {2} 重叠。房间已加入，但尚未连接；请先断开使用该网段的其他 VPN，或检查旧连接是否已退出。不会自动删除现有路由。': 'Room subnet {0} overlaps {2} on {1}. The room is joined but not connected; disconnect any other VPN using that subnet first. Existing routes are never removed automatically.',
   '未标明接口的路由': 'an unattributed interface route',
   '接口 {0}': 'interface {0}',
+  '当前平台无法检查本机路由冲突': 'Cannot check local route conflicts on this platform',
+  '无法读取本机 IPv4 路由，未启动房间':
+      'Could not read local IPv4 routes, so the room did not start',
+  '无法确认本机路由无冲突，未启动房间': 'Could not verify local routes before starting the room',
 };

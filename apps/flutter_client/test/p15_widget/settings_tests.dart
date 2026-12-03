@@ -866,7 +866,7 @@ void _registerSettingsTests() {
         expect(controller.starts, stopFails ? 0 : 1);
         expect(stores.statusStore.primaryConfigurationPending, isTrue);
         expect(
-          find.text('The saved configuration is still pending confirmation.'),
+          find.text('Saved settings are waiting to take effect.'),
           findsOneWidget,
         );
         await tester.pump(const Duration(seconds: 6));
