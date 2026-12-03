@@ -1153,9 +1153,8 @@ const Map<String, String> appStringsKo = {
   'runtimeDeviceNameTooLong': '기기 이름은 128자를 초과할 수 없습니다.',
   'runtimeVirtualIpTooLong': '가상 IP는 64자를 초과할 수 없습니다.',
   'runtimeServerRequired': '컨트롤 서버 주소를 입력하세요.',
-  'runtimeLocalStoragePermission': '로컬 설정 또는 자격 증명 폴더의 권한을 제한할 수 없습니다.',
-  'runtimeLocalStorageUnavailable':
-      '로컬 자격 증명 또는 설정에 접근할 수 없습니다. 권한을 확인하고 다시 시도하세요.',
+  'runtimeStoragePermission': '로컬 설정 또는 자격 증명 폴더의 권한을 제한할 수 없습니다.',
+  'runtimeStorageUnavailable': '로컬 자격 증명 또는 설정에 접근할 수 없습니다. 권한을 확인하고 다시 시도하세요.',
   'runtimeLocalSecretInvalid': '저장된 관리자 비밀번호를 읽을 수 없습니다. 시작 시 다시 입력하세요.',
   'runtimeAdminPasswordRequired': '관리자 비밀번호가 필요합니다.',
   'runtimeMacosAdminBuildUnsupported':

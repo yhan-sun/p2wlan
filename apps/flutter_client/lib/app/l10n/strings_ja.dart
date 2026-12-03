@@ -1148,8 +1148,8 @@ const Map<String, String> appStringsJa = {
   'runtimeDeviceNameTooLong': 'デバイス名は 128 文字以内で入力してください。',
   'runtimeVirtualIpTooLong': '仮想 IP は 64 文字以内で入力してください。',
   'runtimeServerRequired': 'コントロールサーバーの URL を入力してください。',
-  'runtimeLocalStoragePermission': 'ローカル設定または資格情報ディレクトリの権限を設定できませんでした。',
-  'runtimeLocalStorageUnavailable': 'ローカルの資格情報または設定ファイルにアクセスできません。権限を確認してください。',
+  'runtimeStoragePermission': 'ローカル設定または資格情報ディレクトリの権限を設定できませんでした。',
+  'runtimeStorageUnavailable': 'ローカルの資格情報または設定ファイルにアクセスできません。権限を確認してください。',
   'runtimeLocalSecretInvalid': '保存済みの管理者パスワードを読み込めませんでした。再入力してください。',
   'runtimeAdminPasswordRequired': '管理者パスワードを入力してください。',
   'runtimeMacosAdminBuildUnsupported':
