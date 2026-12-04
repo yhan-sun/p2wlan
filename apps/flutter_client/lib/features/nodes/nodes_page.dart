@@ -55,6 +55,7 @@ part 'nodes/speed_test.dart';
 part 'nodes/speed_test_telemetry.dart';
 part 'nodes/speed_test_desktop.dart';
 part 'nodes/speed_test_desktop_chart.dart';
+part 'nodes/speed_test_curve.dart';
 part 'nodes/speed_test_mobile.dart';
 part 'nodes/remote_only.dart';
 part 'nodes/network_scope.dart';

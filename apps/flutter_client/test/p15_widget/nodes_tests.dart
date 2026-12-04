@@ -504,12 +504,12 @@ void _registerNodesTests() {
     expect(find.byKey(const Key('node-speedtest-dialog')), findsOneWidget);
     final speedDialog = find.byKey(const Key('node-speedtest-dialog'));
     expect(
-      find.descendant(of: speedDialog, matching: find.text('Virtual IP')),
+      find.descendant(of: speedDialog, matching: find.byTooltip('Virtual IP')),
       findsOneWidget,
     );
     expect(
       find.descendant(of: speedDialog, matching: find.text('Path')),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.descendant(of: speedDialog, matching: find.text('Download speed')),
@@ -534,29 +534,22 @@ void _registerNodesTests() {
       ),
       findsOneWidget,
     );
-    expect(find.text('123.4 Mbps'), findsOneWidget);
-    expect(find.text('56.7 Mbps'), findsOneWidget);
+    expect(find.text('123.4 Mbps', findRichText: true), findsOneWidget);
+    expect(find.text('56.7 Mbps', findRichText: true), findsOneWidget);
     expect(find.byKey(const Key('node-speedtest-chart')), findsOneWidget);
     expect(
       tester.getSize(find.byKey(const Key('node-speedtest-chart'))).height,
-      214,
+      greaterThan(115),
     );
     expect(find.text('Average download'), findsOneWidget);
     expect(find.text('Average upload'), findsOneWidget);
     expect(find.text('147.1 MB / 67.6 MB'), findsOneWidget);
-    expect(find.text('Connection measurements'), findsOneWidget);
-    expect(
-      find.text('TCP setup · download  13 ms', findRichText: true),
-      findsOneWidget,
-    );
-    expect(
-      find.text('TCP setup · upload  19 ms', findRichText: true),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Total wall time  10.32 s', findRichText: true),
-      findsOneWidget,
-    );
+    expect(find.text('TCP setup · download'), findsOneWidget);
+    expect(find.text('13 ms'), findsOneWidget);
+    expect(find.text('TCP setup · upload'), findsOneWidget);
+    expect(find.text('19 ms'), findsOneWidget);
+    expect(find.text('Total wall time'), findsOneWidget);
+    expect(find.text('10.32 s'), findsOneWidget);
     expect(
       find.text(
         'No live samples were captured. The final averages are still available.',
@@ -570,6 +563,7 @@ void _registerNodesTests() {
     // test below, so this matrix stays focused on desktop sizing.
     for (final size in const [
       Size(800, 600),
+      Size(1024, 791),
       Size(1024, 768),
       Size(1280, 800),
       Size(1440, 900),
@@ -579,7 +573,23 @@ void _registerNodesTests() {
       final dialogRect = tester.getRect(speedDialog);
       expect(dialogRect.width, lessThanOrEqualTo(size.width));
       expect(dialogRect.height, lessThanOrEqualTo(size.height));
-      expect(find.byKey(const Key('node-speedtest-start')), findsOneWidget);
+      final footer = tester.getRect(
+        find.byKey(const Key('node-speedtest-footer')),
+      );
+      expect(footer.bottom, lessThanOrEqualTo(dialogRect.bottom));
+      expect(
+        tester.getRect(find.byKey(const Key('node-speedtest-start'))).bottom,
+        lessThanOrEqualTo(footer.bottom),
+      );
+      final scopedScroll = find.descendant(
+        of: find.byKey(const Key('node-speedtest-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(scopedScroll).position.maxScrollExtent,
+        lessThanOrEqualTo(0.5),
+        reason: 'Main measurements should fit at $size',
+      );
       expect(tester.takeException(), isNull);
     }
   });
@@ -680,7 +690,7 @@ void _registerNodesTests() {
     );
     await tester.pumpAndSettle();
     expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
-    expect(find.text('42.0 Mbps'), findsOneWidget);
+    expect(find.text('42.0 Mbps', findRichText: true), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

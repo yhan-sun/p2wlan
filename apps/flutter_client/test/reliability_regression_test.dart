@@ -284,6 +284,39 @@ void main() {
     expect(timed.wallElapsedMs, 10160);
   });
 
+  test('smooth speed curves preserve measured peaks and break at gaps', () {
+    SpeedTestPoint sample(int ms, double rate) =>
+        SpeedTestPoint(elapsedMs: ms, downloadMbps: rate, uploadMbps: rate);
+    final curve = SpeedTestCurve.segments([
+      sample(200, 10),
+      sample(400, 100),
+      sample(850, 20),
+      const SpeedTestPoint.gap(1000),
+      sample(1200, 0),
+      sample(1400, 50),
+    ], (point) => point.downloadMbps).toList();
+    expect(curve, hasLength(2));
+    expect(curve.first.points.map((point) => point.dx), [200, 400, 850]);
+    expect(curve.last.points.map((point) => point.dx), [1200, 1400]);
+    for (final segment in curve) {
+      for (var i = 0; i < segment.spans.length; i++) {
+        final from = segment.points[i];
+        final (first, second, end) = segment.spans[i];
+        expect(end, segment.points[i + 1]);
+        if (from.dy <= end.dy) {
+          expect(first.dy, inInclusiveRange(from.dy, end.dy));
+          expect(second.dy, inInclusiveRange(first.dy, end.dy));
+        } else {
+          expect(first.dy, inInclusiveRange(end.dy, from.dy));
+          expect(second.dy, inInclusiveRange(end.dy, first.dy));
+        }
+      }
+    }
+    // A local peak is reached and left horizontally, not rounded below 100.
+    expect(curve.first.spans.first.$2.dy, 100);
+    expect(curve.first.spans.last.$1.dy, 100);
+  });
+
   test('disposed chart rejects all late async writes', () {
     final telemetry = SpeedTestTelemetry(maxSamples: 50);
     telemetry.reset(runId: 1, peer: _peer());

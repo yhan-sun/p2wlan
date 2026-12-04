@@ -139,8 +139,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final desktopPlatform =
         Platform.isMacOS || Platform.isWindows || Platform.isLinux;
     return desktopPlatform &&
-        MediaQuery.sizeOf(context).width >=
-            AppBreakpoints.desktopSidebarMinWidth;
+        MediaQuery.sizeOf(context).width >= AppBreakpoints.compactMaxWidth;
   }
 
   Future<void> _captureSample() async {
@@ -345,7 +344,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                   maxSpeed: _telemetry.chartMaxMbps,
                   duration: _testDuration,
                   downloadColor: colorScheme.primary,
-                  uploadColor: colorScheme.tertiary,
+                  uploadColor: P2WlanColors.of(context).probing,
                   strings: strings,
                 ),
                 const SizedBox(height: AppTokens.space8),
@@ -486,214 +485,212 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
 
   Widget _buildDesktopDialog(BuildContext context) {
     final strings = widget.strings;
-    final colorScheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final colors = P2WlanColors.of(context);
     final result = widget.statusStore.speedTestResultFor(widget.peer);
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
     final eligible = _canRunCurrentPeer;
     final size = MediaQuery.sizeOf(context);
-    final maxWidth = math.min(900.0, math.max(0.0, size.width - 32));
-    final maxDialogHeight = math.min(720.0, math.max(0.0, size.height - 48));
+    final width = math.min(880.0, math.max(0.0, size.width - 32));
+    final height = math.min(730.0, math.max(0.0, size.height - 36));
     final chartHeight = _desktopChartHeight(
-      maxWidth: maxWidth,
-      maxDialogHeight: maxDialogHeight,
+      width: width,
+      dialogHeight: height,
+      scale: MediaQuery.textScalerOf(context).scale(13) / 13,
     );
     final peer = _currentPeer;
-    final pathLabel = _rowPathLabel(strings, peer);
-    final pathValue = _connectionLabel(strings, peer);
-    final pathColor = _rowStatusColor(context, peer);
+    final active = _runningForPeer;
+    final downloadColor = scheme.primary;
+    final uploadColor = colors.probing;
+    final horizontal = width < 780 ? AppTokens.space16 : AppTokens.space20;
+    void close() => Navigator.of(context).pop();
 
     return Dialog(
       key: const Key('node-speedtest-dialog'),
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space16,
-        vertical: AppTokens.space24,
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxWidth: maxWidth,
-          maxHeight: maxDialogHeight,
-        ),
-        child: SingleChildScrollView(
-          primary: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      child: SizedBox(
+        width: width,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                key: const Key('node-speedtest-header'),
+                padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 7),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: AppTokens.space8,
                   children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: AppTokens.space4,
                         children: [
-                          Text(
-                            strings.speedTestTitle,
-                            style: TextStyle(
-                              color: colorScheme.onSurface,
-                              fontSize: 21,
-                              fontWeight: FontWeight.w700,
-                              height: 1.1,
+                          Semantics(
+                            header: true,
+                            child: Text(
+                              strings.speedTestTitle,
+                              style: theme.textTheme.titleLarge,
                             ),
                           ),
-                          const SizedBox(height: 5),
-                          Text(
-                            strings.speedTestPeer(widget.peer.displayName),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: colorScheme.onSurfaceVariant,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          Wrap(
+                            key: const Key('node-speedtest-link-info'),
+                            spacing: AppTokens.space12,
+                            runSpacing: AppTokens.space4,
+                            children: [
+                              Text(
+                                peer.displayName,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              Tooltip(
+                                message: strings.virtualIp,
+                                child: Text(
+                                  dash(peer.virtualIp),
+                                  semanticsLabel:
+                                      '${strings.virtualIp}: ${dash(peer.virtualIp)}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: colors.textSecondary,
+                                    fontFeatures: AppTokens.tabularFontFeatures,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: AppTokens.space12),
-                    _DesktopPathBadge(label: pathLabel, color: pathColor),
-                    const SizedBox(width: AppTokens.space4),
+                    _DesktopPathBadge(
+                      label: _rowPathLabel(strings, peer),
+                      color: _rowStatusColor(context, peer),
+                    ),
                     IconButton(
                       tooltip: strings.close,
-                      onPressed: () => Navigator.of(context).pop(),
-                      padding: EdgeInsets.zero,
+                      onPressed: close,
                       visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 24,
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      icon: const Icon(Icons.close_rounded, size: 20),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                _DesktopSpeedLinkInfo(
-                  peer: peer,
-                  path: pathValue,
-                  pathColor: pathColor,
-                  strings: strings,
-                ),
-                const SizedBox(height: 12),
-                AnimatedBuilder(
-                  animation: _telemetry,
-                  builder: (context, _) => _DesktopSpeedRateCards(
-                    downloadMbps:
-                        result?.downloadMbps ??
-                        (_runningForPeer && _telemetry.hasCurrentEstimate
-                            ? _telemetry.currentDownloadMbps
-                            : null),
-                    uploadMbps:
-                        result?.uploadMbps ??
-                        (_runningForPeer && _telemetry.hasCurrentEstimate
-                            ? _telemetry.currentUploadMbps
-                            : null),
-                    strings: strings,
-                    downloadColor: colorScheme.primary,
-                    uploadColor: colorScheme.tertiary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                RepaintBoundary(
-                  child: AnimatedBuilder(
-                    animation: _telemetry,
-                    builder: (context, _) => _DesktopSpeedTestChart(
-                      samples: _telemetry.samples,
-                      maxSpeed: _telemetry.chartMaxMbps,
-                      duration: _testDuration,
-                      height: chartHeight,
-                      downloadColor: colorScheme.primary,
-                      uploadColor: colorScheme.tertiary,
-                      axisColor: colorScheme.onSurfaceVariant,
-                      gridColor: colorScheme.outlineVariant,
-                      strings: strings,
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  key: const Key('node-speedtest-scroll'),
+                  primary: false,
+                  padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 7),
+                  child: ListenableBuilder(
+                    listenable: _telemetry,
+                    builder: (context, _) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppTokens.space8,
+                      children: [
+                        _DesktopSpeedRateCards(
+                          downloadMbps:
+                              result?.downloadMbps ??
+                              (active && _telemetry.hasCurrentEstimate
+                                  ? _telemetry.currentDownloadMbps
+                                  : null),
+                          uploadMbps:
+                              result?.uploadMbps ??
+                              (active && _telemetry.hasCurrentEstimate
+                                  ? _telemetry.currentUploadMbps
+                                  : null),
+                          completed: result != null,
+                          strings: strings,
+                          downloadColor: downloadColor,
+                          uploadColor: uploadColor,
+                        ),
+                        _DesktopSpeedTestChart(
+                          samples: _telemetry.samples,
+                          maxSpeed: _telemetry.chartMaxMbps,
+                          duration: _testDuration,
+                          height: chartHeight,
+                          downloadColor: downloadColor,
+                          uploadColor: uploadColor,
+                          axisColor: colors.textSecondary,
+                          gridColor: scheme.outlineVariant,
+                          strings: strings,
+                        ),
+                        if (active ||
+                            result != null ||
+                            _telemetry.measuredIntervals > 0)
+                          _SpeedSampleDetails(
+                            telemetry: _telemetry,
+                            strings: strings,
+                            running: active,
+                            complete: result != null,
+                            compact: true,
+                          ),
+                        _DesktopSpeedSummary(
+                          telemetry: _telemetry,
+                          result: result,
+                          rttMs: _freshDirectPeer?.latencyMs,
+                          jitterMs: _freshDirectPeer?.jitterMs,
+                          strings: strings,
+                        ),
+                        if (_runningElsewhere)
+                          _DesktopSpeedNotice(
+                            icon: Icons.hourglass_top_rounded,
+                            message: strings.speedTestRunningOn(
+                              widget.statusStore.speedTestPeerVirtualIp ?? '',
+                            ),
+                            color: colors.textSecondary,
+                          )
+                        else if (error != null && error.isNotEmpty)
+                          _DesktopSpeedNotice(
+                            icon: Icons.error_outline_rounded,
+                            message: strings.speedTestFailed(error),
+                            color: scheme.error,
+                          )
+                        else if (!eligible && result == null)
+                          _DesktopSpeedNotice(
+                            icon: Icons.info_outline_rounded,
+                            message: _speedTestUnavailableMessage(strings),
+                            color: colors.textSecondary,
+                          ),
+                      ],
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                AnimatedBuilder(
-                  animation: _telemetry,
-                  builder: (context, _) => _DesktopSpeedSummary(
-                    telemetry: _telemetry,
-                    result: result,
-                    fallbackRttMs: _freshDirectPeer?.latencyMs,
-                    strings: strings,
-                    downloadColor: colorScheme.primary,
-                    uploadColor: colorScheme.tertiary,
-                  ),
+              ),
+              DecoratedBox(
+                key: const Key('node-speedtest-footer'),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: colors.divider)),
                 ),
-                const SizedBox(height: AppTokens.space8),
-                ListenableBuilder(
-                  listenable: _telemetry,
-                  builder: (context, _) => _SpeedSampleDetails(
-                    telemetry: _telemetry,
-                    strings: strings,
-                    running: _runningForPeer,
-                    complete: result != null,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: horizontal,
+                    vertical: 7,
                   ),
-                ),
-                _SpeedExtraMeasurements(
-                  result: result,
-                  jitterMs: _freshDirectPeer?.jitterMs,
-                  strings: strings,
-                ),
-                if (_runningElsewhere) ...[
-                  const SizedBox(height: 10),
-                  _DesktopSpeedNotice(
-                    icon: Icons.hourglass_top_rounded,
-                    message: strings.speedTestRunningOn(
-                      widget.statusStore.speedTestPeerVirtualIp ?? '',
-                    ),
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ] else if (error != null && error.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  _DesktopSpeedNotice(
-                    icon: Icons.error_outline_rounded,
-                    message: strings.speedTestFailed(error),
-                    color: colorScheme.error,
-                  ),
-                ] else if (!eligible) ...[
-                  const SizedBox(height: 10),
-                  _DesktopSpeedNotice(
-                    icon: Icons.info_outline_rounded,
-                    message: _speedTestUnavailableMessage(strings),
-                    color: colorScheme.onSurfaceVariant,
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    OutlinedButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text(strings.close),
-                    ),
-                    const SizedBox(width: AppTokens.space8),
-                    FilledButton.icon(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: FilledButton.icon(
                       key: const Key('node-speedtest-start'),
                       onPressed:
                           eligible && !widget.statusStore.speedTestRunning
                           ? _run
                           : null,
                       icon: Icon(
-                        _runningForPeer
+                        active
                             ? Icons.hourglass_top_rounded
                             : Icons.speed_rounded,
-                        size: 18,
+                        size: 17,
                       ),
                       label: Text(
-                        _runningForPeer || _runningElsewhere
+                        active || _runningElsewhere
                             ? strings.speedTesting
                             : result != null || error != null
                             ? strings.retrySpeedTest
                             : strings.startSpeedTest,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -701,14 +698,14 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   }
 
   static double _desktopChartHeight({
-    required double maxWidth,
-    required double maxDialogHeight,
+    required double width,
+    required double dialogHeight,
+    required double scale,
   }) {
-    final preferred = maxWidth < 820 ? 214.0 : 248.0;
-    if (maxDialogHeight >= 640) return preferred;
-    // The default macOS window can be close to 800×600. Keep the graph
-    // readable there while reserving enough room for the summary and actions.
-    return math.max(128.0, math.min(preferred, maxDialogHeight - 462));
+    final preferred = width < 820 ? 210.0 : 236.0;
+    // Reserve the header, paired rates, two rows of measurements and footer.
+    final reserve = 430.0 + math.max(0.0, scale - 1) * 92;
+    return (dialogHeight - reserve).clamp(116.0, preferred).toDouble();
   }
 }
 

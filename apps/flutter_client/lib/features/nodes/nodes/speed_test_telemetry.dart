@@ -156,8 +156,8 @@ class SpeedTestTelemetry extends ChangeNotifier {
       ),
     );
     final peak = math.max(_peakDownloadMbps, _peakUploadMbps);
-    if (peak >= _chartMaxMbps * .9) {
-      _chartMaxMbps = math.max(_chartMaxMbps, _niceScale(peak * 1.12));
+    if (peak > _chartMaxMbps) {
+      _chartMaxMbps = math.max(_chartMaxMbps, _niceScale(peak * 1.08));
     }
     _publish();
   }
@@ -217,13 +217,19 @@ class SpeedTestTelemetry extends ChangeNotifier {
         .pow(10, (math.log(value) / math.ln10).floor())
         .toDouble();
     final normalized = value / magnitude;
-    final step = normalized <= 1
-        ? 1
-        : normalized <= 2
-        ? 2
-        : normalized <= 5
-        ? 5
-        : 10;
+    final step = const <double>[
+      1,
+      1.25,
+      1.5,
+      2,
+      2.5,
+      3,
+      4,
+      5,
+      6,
+      8,
+      10,
+    ].firstWhere((candidate) => candidate >= normalized, orElse: () => 10);
     return step * magnitude;
   }
 

@@ -842,44 +842,43 @@ class _CatalogDeviceStatus extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     final relative = _relativeLastSeen(strings, elapsed);
     final error = item.peer.lastError?.trim();
-    return Column(
+    final lastSeenLabel = elapsed == null || elapsed.isNegative
+        ? '${strings.lastSeen}: ${strings.unavailable}'
+        : '${strings.lastSeen}: $relative';
+    // Keep the status and its timestamp together even if the row's other
+    // metadata wraps. Ellipsis leaves the full timestamp in the tooltip.
+    return Row(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppTokens.space4,
       children: [
-        if (error == null || error.isEmpty)
-          badge
-        else
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: AppTokens.space4,
-            children: [
-              Flexible(child: badge),
-              Tooltip(
-                message: error,
-                child: Icon(
-                  Icons.warning_amber_rounded,
-                  size: 13,
-                  color: colors.warningText,
-                ),
+        Flexible(flex: 3, child: badge),
+        Flexible(
+          flex: 2,
+          child: Tooltip(
+            message: lastSeenLabel,
+            excludeFromSemantics: true,
+            child: Text(
+              relative,
+              key: Key('node-last-seen-${item.peer.nodeId}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              semanticsLabel: lastSeenLabel,
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                color: colors.textMuted,
+                fontFeatures: AppTokens.tabularFontFeatures,
               ),
-            ],
-          ),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: AppTokens.space12),
-          child: Text(
-            relative,
-            key: Key('node-last-seen-${item.peer.nodeId}'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            semanticsLabel: elapsed == null || elapsed.isNegative
-                ? '${strings.lastSeen}: ${strings.unavailable}'
-                : '${strings.lastSeen}: $relative',
-            style: Theme.of(context).textTheme.labelSmall!.copyWith(
-              color: colors.textMuted,
-              fontFeatures: AppTokens.tabularFontFeatures,
             ),
           ),
         ),
+        if (error != null && error.isNotEmpty)
+          Tooltip(
+            message: error,
+            child: Icon(
+              Icons.warning_amber_rounded,
+              size: 13,
+              color: colors.warningText,
+            ),
+          ),
       ],
     );
   }
