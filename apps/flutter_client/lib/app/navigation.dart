@@ -179,7 +179,10 @@ class _P2WlanShellState extends State<P2WlanShell> {
             ? _buildDesktopWorkspace(
                 strings,
                 useDesktopSidebar,
-                shortWindow: constraints.maxHeight < 540,
+                shortWindow:
+                    constraints.maxHeight < 540 ||
+                    (constraints.maxHeight < 680 &&
+                        MediaQuery.textScalerOf(context).scale(14) > 18),
               )
             : useBottomNav
             ? _buildBody(showPageHeader: false)

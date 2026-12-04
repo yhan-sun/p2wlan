@@ -104,14 +104,19 @@ class _SidebarBrandHeader extends StatelessWidget {
           const SidebarBrandMark(size: 34),
           const SizedBox(width: AppTokens.space10),
           Expanded(
-            child: Text(
-              strings.appName,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.primary,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
+            // The wordmark is an identifier, not a navigation label. Keep
+            // its complete spelling at large text without stealing rail space.
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Text(
+                strings.appName,
+                maxLines: 1,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),

@@ -240,6 +240,7 @@ class _PeerDetailsContent extends StatelessWidget {
     this.onDelete,
     this.onSpeedTest,
     this.inspector = false,
+    this.speedTestInHeader = false,
     this.showDiagnostics = false,
   });
 
@@ -257,6 +258,7 @@ class _PeerDetailsContent extends StatelessWidget {
   final Future<bool> Function(PeerSnapshot peer)? onDelete;
   final Future<void> Function(PeerSnapshot peer)? onSpeedTest;
   final bool inspector;
+  final bool speedTestInHeader;
   final bool showDiagnostics;
 
   @override
@@ -345,6 +347,7 @@ class _PeerDetailsContent extends StatelessWidget {
             onEdit: onEdit,
             onDelete: onDelete,
             onSpeedTest: current ? onSpeedTest : null,
+            speedTestInHeader: speedTestInHeader,
             inspector: inspector,
           ),
         ],
@@ -882,6 +885,7 @@ class _DetailActions extends StatelessWidget {
     this.onDelete,
     this.onSpeedTest,
     this.inspector = false,
+    this.speedTestInHeader = false,
   });
 
   final PeerSnapshot peer;
@@ -893,6 +897,7 @@ class _DetailActions extends StatelessWidget {
   final Future<bool> Function(PeerSnapshot peer)? onDelete;
   final Future<void> Function(PeerSnapshot peer)? onSpeedTest;
   final bool inspector;
+  final bool speedTestInHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -924,7 +929,9 @@ class _DetailActions extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final buttons = <Widget>[
-            if (_canRunSpeedTest(peer) && onSpeedTest != null)
+            if (!speedTestInHeader &&
+                _canRunSpeedTest(peer) &&
+                onSpeedTest != null)
               FilledButton.icon(
                 key: Key('node-detail-speedtest-${peer.nodeId}'),
                 onPressed: () => onSpeedTest!(peer),
@@ -1101,8 +1108,59 @@ class DeviceDetailsDialog extends StatelessWidget {
                 _closeDetailOnRemoved(context, () => onDelete!(selected)),
       onSpeedTest: onSpeedTest,
       inspector: desktopInspector,
+      speedTestInHeader: desktopInspector && !fullScreen,
       showDiagnostics: showDiagnostics,
     );
+
+    Widget speedShortcut() {
+      final initialPeer = peer;
+      final startSpeedTest = onSpeedTest;
+      if (!desktopInspector ||
+          initialPeer == null ||
+          startSpeedTest == null ||
+          content != null) {
+        return const SizedBox.shrink();
+      }
+      Widget button(BuildContext context) {
+        final candidate = statusStore == null
+            ? initialPeer
+            : _latestPeer(statusStore, initialPeer, networkId: networkId);
+        final isCurrent =
+            current ??
+            _primaryPeerCurrent(
+              statusStore,
+              candidate.nodeId,
+              networkId: networkId,
+            );
+        if (!isCurrent || !_canRunSpeedTest(candidate)) {
+          return const SizedBox.shrink();
+        }
+        final actionKey = Key('node-detail-speedtest-${candidate.nodeId}');
+        final compact =
+            size.width < 450 || MediaQuery.textScalerOf(context).scale(14) > 24;
+        if (compact) {
+          return IconButton.filledTonal(
+            key: actionKey,
+            tooltip: strings.speedTest,
+            onPressed: () => startSpeedTest(candidate),
+            icon: const Icon(Icons.speed_rounded, size: 18),
+          );
+        }
+        return FilledButton.tonalIcon(
+          key: actionKey,
+          onPressed: () => startSpeedTest(candidate),
+          icon: const Icon(Icons.speed_rounded, size: 18),
+          label: Text(strings.speedTest),
+        );
+      }
+
+      return statusStore == null
+          ? Builder(builder: button)
+          : AnimatedBuilder(
+              animation: statusStore!,
+              builder: (context, _) => button(context),
+            );
+    }
 
     final scrollContent = SingleChildScrollView(
       padding: const EdgeInsets.all(AppTokens.space20),
@@ -1225,6 +1283,10 @@ class DeviceDetailsDialog extends StatelessWidget {
                             style: theme.textTheme.titleMedium,
                           ),
                         ),
+                        if (desktopInspector) ...[
+                          speedShortcut(),
+                          const SizedBox(width: AppTokens.space4),
+                        ],
                         IconButton(
                           key: const Key('nodes-detail-close'),
                           tooltip: strings.close,

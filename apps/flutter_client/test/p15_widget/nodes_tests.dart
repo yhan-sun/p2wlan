@@ -584,6 +584,11 @@ void _registerNodesTests() {
     );
     expect(find.text('direct-laptop'), findsWidgets);
 
+    expect(find.byKey(const Key('node-speedtest-chart')), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const Key('node-speedtest-chart'))).height,
+      greaterThan(115),
+    );
     await tester.tap(find.byKey(const Key('node-speedtest-start')));
     await tester.pump();
     await tester.runAsync(() async {});
@@ -599,11 +604,8 @@ void _registerNodesTests() {
     );
     expect(find.text('123.4 Mbps', findRichText: true), findsOneWidget);
     expect(find.text('56.7 Mbps', findRichText: true), findsOneWidget);
-    expect(find.byKey(const Key('node-speedtest-chart')), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const Key('node-speedtest-chart'))).height,
-      greaterThan(115),
-    );
+    expect(find.byKey(const Key('node-speedtest-chart')), findsNothing);
+    expect(find.byKey(const Key('node-speedtest-no-samples')), findsOneWidget);
     expect(find.text('Average download'), findsOneWidget);
     expect(find.text('Average upload'), findsOneWidget);
     expect(find.text('147.1 MB / 67.6 MB'), findsOneWidget);
@@ -779,6 +781,20 @@ void _registerNodesTests() {
       find.descendant(of: noLossReading, matching: find.text('—')),
       findsOneWidget,
     );
+    for (final size in const [Size(800, 600), Size(964, 713)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+      final scroll = find.descendant(
+        of: find.byKey(const Key('node-speedtest-scroll')),
+        matching: find.byType(Scrollable),
+      );
+      expect(
+        tester.state<ScrollableState>(scroll).position.maxScrollExtent,
+        lessThanOrEqualTo(0.5),
+        reason: 'A completed measured trace should fit at $size',
+      );
+    }
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -1965,7 +1981,25 @@ void _registerNodesTests() {
       final speedTestAction = find.byKey(
         const Key('node-detail-speedtest-peer-direct-001'),
       );
-      await tester.ensureVisible(speedTestAction);
+      expect(speedTestAction.hitTestable(), findsOneWidget);
+      final quickAction = tester.getRect(speedTestAction);
+      expect(
+        quickAction.center.dy,
+        closeTo(
+          tester.getCenter(find.byKey(const Key('nodes-detail-close'))).dy,
+          1,
+        ),
+      );
+      final detailScroll = find
+          .descendant(
+            of: find.byType(DeviceDetailsDialog),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      await tester.drag(detailScroll, const Offset(0, -350));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(speedTestAction), quickAction);
+      expect(speedTestAction.hitTestable(), findsOneWidget);
       await tester.pumpAndSettle();
       await tester.tap(speedTestAction);
       await tester.pumpAndSettle();

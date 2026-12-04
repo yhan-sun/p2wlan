@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind, Tristate;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -101,6 +102,61 @@ Future<void> _activateWithKeyboard(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  testWidgets('short desktop at large text keeps title and brand intact', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final (status, dispose) = await _stores(tester);
+    addTearDown(dispose);
+    await tester.runAsync(() => status.settingsStore.updateLanguageCode('en'));
+    final strings = AppStrings.fromCode('en');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme.copyWith(platform: TargetPlatform.macOS),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(1.5)),
+          child: child!,
+        ),
+        home: AppStringsScope(
+          strings: strings,
+          child: P2WlanShell(
+            settingsStore: status.settingsStore,
+            statusStore: status,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
+    await tester.pumpAndSettle();
+    final header = find.byKey(const Key('desktop-page-heading'));
+    expect(tester.getRect(header).bottom, lessThan(80));
+    expect(
+      find.descendant(
+        of: header,
+        matching: find.text(strings.shellSettingsSubtitle),
+      ),
+      findsNothing,
+    );
+    final brand = find.descendant(
+      of: find.byKey(const Key('desktop-sidebar-brand')),
+      matching: find.text(strings.appName),
+    );
+    expect(brand, findsOneWidget);
+    expect(
+      tester.renderObject<RenderParagraph>(brand).didExceedMaxLines,
+      isFalse,
+    );
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   for (final dark in [false, true]) {
     testWidgets('sidebar mouse hover stays within its palette dark=$dark', (
       tester,

@@ -127,12 +127,19 @@ class _RailBrand extends StatelessWidget {
           children: [
             mark,
             const SizedBox(width: AppTokens.space8),
-            Text(
-              strings.appName,
-              style: TextStyle(
-                color: theme.colorScheme.onSurface,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  strings.appName,
+                  maxLines: 1,
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
             ),
           ],

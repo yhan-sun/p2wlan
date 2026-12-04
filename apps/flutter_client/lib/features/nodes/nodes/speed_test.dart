@@ -636,24 +636,37 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                                     color: colors.divider,
                                   ),
                                 ),
-                                _DesktopSpeedTestChart(
-                                  samples: _telemetry.samples,
-                                  maxSpeed: _telemetry.chartMaxMbps,
-                                  duration: _testDuration,
-                                  height: chartHeight,
-                                  downloadColor: downloadColor,
-                                  uploadColor: uploadColor,
-                                  axisColor: colors.textSecondary,
-                                  gridColor: scheme.outlineVariant,
-                                  strings: strings,
-                                ),
+                                if (result != null &&
+                                    !active &&
+                                    _telemetry.measuredIntervals == 0)
+                                  Padding(
+                                    key: const Key('node-speedtest-no-samples'),
+                                    padding: const EdgeInsets.only(
+                                      bottom: AppTokens.space8,
+                                    ),
+                                    child: _DesktopSpeedNotice(
+                                      icon: Icons.info_outline_rounded,
+                                      message: strings.speedTestNoLiveSamples,
+                                      color: colors.textSecondary,
+                                    ),
+                                  )
+                                else
+                                  _DesktopSpeedTestChart(
+                                    samples: _telemetry.samples,
+                                    maxSpeed: _telemetry.chartMaxMbps,
+                                    duration: _testDuration,
+                                    height: chartHeight,
+                                    downloadColor: downloadColor,
+                                    uploadColor: uploadColor,
+                                    axisColor: colors.textSecondary,
+                                    gridColor: scheme.outlineVariant,
+                                    strings: strings,
+                                  ),
                               ],
                             ),
                           ),
                         ),
-                        if (active ||
-                            result != null ||
-                            _telemetry.measuredIntervals > 0)
+                        if (active || _telemetry.measuredIntervals > 0)
                           _SpeedSampleDetails(
                             telemetry: _telemetry,
                             strings: strings,

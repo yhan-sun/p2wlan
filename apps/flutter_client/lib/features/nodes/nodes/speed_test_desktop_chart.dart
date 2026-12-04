@@ -500,6 +500,8 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
         text: text,
         style: TextStyle(
           color: axisColor,
+          fontFamily: AppTokens.primaryFontFamily,
+          fontFamilyFallback: AppTokens.fontFamilyFallback,
           fontSize: 10,
           fontWeight: FontWeight.w500,
           fontFeatures: AppTokens.tabularFontFeatures,
