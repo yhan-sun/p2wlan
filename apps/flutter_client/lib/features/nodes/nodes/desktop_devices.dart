@@ -77,7 +77,7 @@ class _DesktopDevices extends StatelessWidget {
           ),
         ],
         if (showLocal) ...[
-          const SizedBox(height: AppTokens.space24),
+          const SizedBox(height: AppTokens.space16),
           _DesktopLocalDeviceCard(
             snapshot: snapshot,
             settings: settings,
@@ -92,7 +92,7 @@ class _DesktopDevices extends StatelessWidget {
             selectedId: selectedScopeId,
             onOpenRoom: state.widget.onOpenRoom,
           ),
-        const SizedBox(height: AppTokens.space24),
+        const SizedBox(height: AppTokens.space16),
         _DesktopCatalogHeading(
           items: allPeers,
           scopeConnections: overview.hasRooms && selectedScopeId == null,
@@ -179,6 +179,7 @@ class _DesktopDevices extends StatelessWidget {
                                     ),
                                     item: item,
                                     catalog: true,
+                                    firstInCatalog: index == 0,
                                     lastInCatalog:
                                         index == visiblePeers.length - 1,
                                     scopeLabel: overview.hasRooms
@@ -317,18 +318,19 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
       'linux' => 'Linux',
       _ => '',
     };
+    final virtualIp = dash(snapshot?.virtualIp ?? '');
     final identity = Row(
-      spacing: AppTokens.space16,
+      spacing: AppTokens.space12,
       children: [
         Container(
-          width: 48,
-          height: 48,
+          width: 40,
+          height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: colors.selectedSurface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
           ),
-          child: DesktopIcon('monitor', size: 23, color: primary),
+          child: DesktopIcon('monitor', size: 20, color: primary),
         ),
         Expanded(
           child: Column(
@@ -336,70 +338,51 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: AppTokens.space4,
             children: [
+              Text(
+                dash(settings.deviceName),
+                maxLines: largeText ? null : 2,
+                overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium!.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
               Wrap(
                 spacing: AppTokens.space8,
-                runSpacing: AppTokens.space4,
+                runSpacing: AppTokens.space2,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
-                    dash(settings.deviceName),
-                    maxLines: largeText ? null : 1,
-                    overflow: largeText
-                        ? TextOverflow.clip
-                        : TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium!.copyWith(
+                    strings.thisDeviceTitle,
+                    style: theme.textTheme.labelSmall!.copyWith(
+                      color: primary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.selectedSurface,
-                      borderRadius: BorderRadius.circular(100),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.space8,
-                        vertical: AppTokens.space2,
+                  if (platform.isNotEmpty)
+                    Text(
+                      platform,
+                      style: theme.textTheme.bodySmall!.copyWith(
+                        color: colors.textMuted,
                       ),
-                      child: Text(
-                        strings.thisDeviceTitle,
-                        style: theme.textTheme.labelSmall!.copyWith(
-                          color: colors.successText,
-                          fontWeight: FontWeight.w600,
-                        ),
+                    ),
+                  Semantics(
+                    label: '${strings.virtualIp}: $virtualIp',
+                    excludeSemantics: true,
+                    child: Text(
+                      virtualIp,
+                      maxLines: largeText ? null : 1,
+                      overflow: largeText
+                          ? TextOverflow.clip
+                          : TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall!.copyWith(
+                        color: colors.textSecondary,
+                        fontFeatures: AppTokens.tabularFontFeatures,
                       ),
                     ),
                   ),
                 ],
               ),
-              if (platform.isNotEmpty)
-                Text(
-                  platform,
-                  style: theme.textTheme.bodySmall!.copyWith(
-                    color: colors.textMuted,
-                  ),
-                ),
             ],
-          ),
-        ),
-      ],
-    );
-    final address = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: AppTokens.space4,
-      children: [
-        Text(
-          strings.virtualIp,
-          style: theme.textTheme.labelSmall!.copyWith(color: colors.textMuted),
-        ),
-        Text(
-          dash(snapshot?.virtualIp ?? ''),
-          maxLines: largeText ? null : 1,
-          overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-          style: theme.textTheme.bodyMedium!.copyWith(
-            fontFeatures: AppTokens.tabularFontFeatures,
-            fontWeight: FontWeight.w500,
           ),
         ),
       ],
@@ -425,20 +408,19 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
       key: const Key('nodes-local-row'),
       borderColor: tone == StatusTone.good ? colors.successBorder : null,
       padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space20,
-        vertical: AppTokens.space16,
+        horizontal: AppTokens.space16,
+        vertical: AppTokens.space12,
       ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 64),
+        constraints: const BoxConstraints(minHeight: 44),
         child: LayoutBuilder(
           builder: (context, constraints) {
-            if (constraints.maxWidth >= 540 && !largeText) {
+            if (constraints.maxWidth >= 430 && !largeText) {
               return Row(
-                spacing: AppTokens.space24,
+                spacing: AppTokens.space16,
                 children: [
                   Expanded(child: identity),
-                  SizedBox(width: 136, child: address),
-                  SizedBox(width: 80, child: badge),
+                  badge,
                   edit,
                 ],
               );
@@ -453,7 +435,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: AppTokens.space16,
                   runSpacing: AppTokens.space8,
-                  children: [address, badge, edit],
+                  children: [badge, edit],
                 ),
               ],
             );

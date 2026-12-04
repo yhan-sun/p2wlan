@@ -186,6 +186,67 @@ void _registerNodesTests() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Desktop device list aligns columns and exposes row actions', (
+    tester,
+  ) async {
+    // 632 logical pixels matches the list area in an 889px window with
+    // the full desktop sidebar. Account for the Nodes page's outer gutters.
+    tester.view.physicalSize = const Size(696, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final snapshot = _snapshotWithPeers(base, _searchPeerFixtures());
+    final stores = (await tester.runAsync(
+      () => _makeStores(
+        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+      ),
+    ))!;
+    addTearDown(stores.dispose);
+    await stores.statusStore.refresh();
+    await tester.pumpWidget(
+      _TestApp(
+        child: NodesPage(
+          settingsStore: stores.settingsStore,
+          statusStore: stores.statusStore,
+          capabilities: PlatformCapabilities.fromPlatform('macos'),
+        ),
+      ),
+    );
+
+    final first = find.byKey(const Key('node-row-node-laptop'));
+    final second = find.byKey(const Key('node-row-node-nas'));
+    Finder within(Finder row, String text) =>
+        find.descendant(of: row, matching: find.text(text));
+    final name = within(first, 'Laptop');
+    final ip = within(first, '10.20.0.31');
+    final otherIp = within(second, '10.20.0.33');
+    expect(first, findsOneWidget);
+    expect(name, findsOneWidget);
+    expect(ip, findsOneWidget);
+    expect(otherIp, findsOneWidget);
+    expect(find.text('RTT'), findsOneWidget);
+    expect(tester.getTopLeft(ip).dx, closeTo(tester.getTopLeft(otherIp).dx, 1));
+    expect(tester.getCenter(name).dy, closeTo(tester.getCenter(ip).dy, 12));
+    final button = find.byKey(const Key('node-actions-node-laptop'));
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Copy virtual IP'), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(460, 690);
+    await tester.pumpAndSettle();
+    expect(find.text('RTT'), findsNothing);
+    expect(name, findsOneWidget);
+    expect(ip, findsOneWidget);
+    expect(tester.getCenter(name).dy, lessThan(tester.getCenter(ip).dy));
+    expect(button, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Nodes offline peers show offline and never a stale path', (
     tester,
   ) async {

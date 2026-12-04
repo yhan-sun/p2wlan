@@ -23,8 +23,9 @@ const _previewActionWidth = 28.0;
 const _previewCopyWidth = 40.0;
 const _previewQuickMenuWidth = 40.0;
 const _copyFeedbackDuration = Duration(seconds: 2);
-const _catalogColumnBreakpoint = 660.0;
-const _catalogPadding = AppTokens.space20;
+const _catalogColumnBreakpoint = 590.0;
+const _catalogPadding = AppTokens.space16;
+const _catalogMenuSize = 32.0;
 const _catalogActionSize = 24.0;
 
 bool _showPreviewColumns(
@@ -66,10 +67,16 @@ class DesktopDeviceListHeader extends StatelessWidget {
     if (catalog) {
       return LayoutBuilder(
         builder: (context, constraints) {
-          final wide = _showCatalogColumns(context, constraints.maxWidth);
+          if (!_showCatalogColumns(context, constraints.maxWidth)) {
+            return const SizedBox.shrink();
+          }
           return Container(
-            constraints: const BoxConstraints(minHeight: 38),
+            constraints: const BoxConstraints(minHeight: 34),
             decoration: BoxDecoration(
+              color: colors.surfaceMuted.withValues(alpha: 0.56),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppTokens.radiusLg - 1),
+              ),
               border: Border(bottom: BorderSide(color: colors.divider)),
             ),
             padding: const EdgeInsets.symmetric(
@@ -87,7 +94,7 @@ class DesktopDeviceListHeader extends StatelessWidget {
                 status: Text(strings.trayStatus),
                 path: Text(strings.connectionMethod),
                 latency: const Text('RTT'),
-                wide: wide,
+                wide: true,
               ),
             ),
           );
@@ -147,6 +154,7 @@ class DesktopDeviceRow extends StatefulWidget {
     this.rowKey,
     this.showCopy = false,
     this.catalog = false,
+    this.firstInCatalog = false,
     this.lastInCatalog = false,
   });
 
@@ -161,6 +169,7 @@ class DesktopDeviceRow extends StatefulWidget {
   final Key? rowKey;
   final bool showCopy;
   final bool catalog;
+  final bool firstInCatalog;
   final bool lastInCatalog;
 
   @override
@@ -339,12 +348,11 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
           ),
       ],
       builder: (context, controller, _) {
+        const catalogRadius = Radius.circular(AppTokens.radiusLg - 1);
         final radius = widget.catalog
-            ? widget.lastInCatalog
-                  ? const BorderRadius.vertical(
-                      bottom: Radius.circular(AppTokens.radiusLg - 1),
-                    )
-                  : BorderRadius.zero
+            ? BorderRadius.vertical(
+                bottom: widget.lastInCatalog ? catalogRadius : Radius.zero,
+              )
             : BorderRadius.circular(AppTokens.radiusSm);
         Widget row = Material(
           type: MaterialType.transparency,
@@ -366,20 +374,45 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               onSecondaryTapDown: hasMenu
                   ? (details) => _openMenu(details.localPosition)
                   : null,
-              hoverColor: colors.hoverSurface,
-              focusColor: colors.selectedSurface,
+              hoverColor: widget.catalog
+                  ? Colors.transparent
+                  : colors.hoverSurface,
+              focusColor: widget.catalog
+                  ? Colors.transparent
+                  : colors.selectedSurface,
               borderRadius: radius,
               child: widget.catalog
                   ? _CatalogDeviceRow(
                       item: item,
                       scopeLabel: widget.scopeLabel,
                       borderRadius: radius,
+                      first: widget.firstInCatalog,
                       last: widget.lastInCatalog,
                       highlighted: selected || _rowFocused,
+                      hovered: _hovered,
                       showActions: _hovered || _rowFocused || _menuOpen,
                       onCopy: hasAddress ? _copyAddress : null,
                       onRename: widget.onRename,
-                      canOpen: widget.onOpen != null,
+                      menu: hasMenu
+                          ? IconButton(
+                              key: Key('node-actions-${peer.nodeId}'),
+                              tooltip: menuLabel,
+                              onPressed: () => controller.isOpen
+                                  ? controller.close()
+                                  : _openMenu(),
+                              visualDensity: VisualDensity.standard,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints.tightFor(
+                                width: _catalogMenuSize,
+                                height: _catalogMenuSize,
+                              ),
+                              style: IconButton.styleFrom(
+                                foregroundColor: colors.textSecondary,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const DesktopIcon('more', size: 16),
+                            )
+                          : null,
                     )
                   : _buildPreview(
                       context,
@@ -575,19 +608,19 @@ class _CatalogColumns extends StatelessWidget {
       return Row(
         children: [
           Expanded(child: identity),
-          SizedBox(width: _catalogActionSize, child: tail),
+          SizedBox(width: _catalogMenuSize, child: tail),
         ],
       );
     }
     return Row(
-      spacing: AppTokens.space12,
+      spacing: AppTokens.space8,
       children: [
         Expanded(child: identity),
-        SizedBox(width: 144, child: address),
-        SizedBox(width: 124, child: status),
-        SizedBox(width: 103, child: path),
-        SizedBox(width: 62, child: latency),
-        SizedBox(width: _catalogActionSize, child: tail),
+        SizedBox(width: 116, child: address),
+        SizedBox(width: 126, child: status),
+        SizedBox(width: 84, child: path),
+        SizedBox(width: 50, child: latency),
+        SizedBox(width: _catalogMenuSize, child: tail),
       ],
     );
   }
@@ -598,23 +631,27 @@ class _CatalogDeviceRow extends StatelessWidget {
     required this.item,
     required this.scopeLabel,
     required this.borderRadius,
+    required this.first,
     required this.last,
     required this.highlighted,
+    required this.hovered,
     required this.showActions,
     required this.onCopy,
     required this.onRename,
-    required this.canOpen,
+    required this.menu,
   });
 
   final NetworkPeerSnapshot item;
   final String? scopeLabel;
   final BorderRadius borderRadius;
+  final bool first;
   final bool last;
   final bool highlighted;
+  final bool hovered;
   final bool showActions;
   final VoidCallback? onCopy;
   final VoidCallback? onRename;
-  final bool canOpen;
+  final Widget? menu;
 
   @override
   Widget build(BuildContext context) {
@@ -627,73 +664,57 @@ class _CatalogDeviceRow extends StatelessWidget {
       if (peer.platform.trim().isNotEmpty) peer.platform.trim(),
       ?scopeLabel,
     ].join(' · ');
-    final name = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            dash(peer.displayName),
-            maxLines: largeText ? null : 1,
-            overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-            style: theme.textTheme.bodyMedium!.copyWith(
-              color: colors.textPrimary,
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        const SizedBox(width: AppTokens.space6),
-        _QuickDeviceAction(
-          key: Key('node-quick-rename-${peer.nodeId}'),
-          tooltip: strings.renameDevice,
-          icon: 'pencil',
-          onPressed: showActions ? onRename : null,
-        ),
-      ],
+    final name = Text(
+      dash(peer.displayName),
+      maxLines: largeText ? null : 2,
+      overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+      style: theme.textTheme.bodyMedium!.copyWith(
+        color: colors.textPrimary,
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
     );
-    final address = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            dash(peer.virtualIp),
-            maxLines: largeText ? null : 1,
-            overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-            style: _metricStyle(theme, colors),
-          ),
-        ),
-        const SizedBox(width: AppTokens.space4),
-        _QuickDeviceAction(
-          key: Key('node-quick-copy-${peer.nodeId}'),
-          tooltip: strings.copyVirtualIp,
-          icon: 'copy',
-          onPressed: showActions ? onCopy : null,
-        ),
-      ],
+    final address = Text(
+      dash(peer.virtualIp),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _metricStyle(theme, colors),
     );
     final status = _CatalogDeviceStatus(item: item);
     final path = _CatalogDevicePath(item: item);
     final latency = _DeviceValue(
       value: item.online ? formatLatency(peer.latencyMs) : '—',
     );
-    return Container(
-      constraints: const BoxConstraints(minHeight: 60),
-      decoration: BoxDecoration(
-        color: highlighted ? colors.selectedSurface : null,
-        border: last ? null : Border(bottom: BorderSide(color: colors.divider)),
-        borderRadius: last ? borderRadius : null,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: _catalogPadding,
-        vertical: AppTokens.space8,
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = _showCatalogColumns(
-            context,
-            constraints.maxWidth + 2 * _catalogPadding,
-          );
-          return _CatalogColumns(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = _showCatalogColumns(context, constraints.maxWidth);
+        return AnimatedContainer(
+          duration: AppMotion.feedbackDurationOf(context),
+          curve: AppMotion.curve,
+          constraints: const BoxConstraints(minHeight: 54),
+          decoration: BoxDecoration(
+            color: highlighted
+                ? colors.selectedSurface
+                : hovered
+                ? colors.hoverSurface
+                : Colors.transparent,
+            border: last
+                ? null
+                : Border(bottom: BorderSide(color: colors.divider)),
+            borderRadius: borderRadius.copyWith(
+              topLeft: first && !wide
+                  ? const Radius.circular(AppTokens.radiusLg - 1)
+                  : Radius.zero,
+              topRight: first && !wide
+                  ? const Radius.circular(AppTokens.radiusLg - 1)
+                  : Radius.zero,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: _catalogPadding,
+            vertical: AppTokens.space8,
+          ),
+          child: _CatalogColumns(
             wide: wide,
             identity: Row(
               spacing: AppTokens.space10,
@@ -704,8 +725,25 @@ class _CatalogDeviceRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      name,
-                      if (caption.isNotEmpty)
+                      if (wide &&
+                          constraints.maxWidth >= 700 &&
+                          onRename != null)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: AppTokens.space4,
+                          children: [
+                            Flexible(child: name),
+                            _QuickDeviceAction(
+                              key: Key('node-quick-rename-${peer.nodeId}'),
+                              tooltip: strings.renameDevice,
+                              icon: 'pencil',
+                              onPressed: showActions ? onRename : null,
+                            ),
+                          ],
+                        )
+                      else
+                        name,
+                      if (caption.isNotEmpty && (wide || scopeLabel != null))
                         Text(
                           caption,
                           maxLines: 1,
@@ -730,20 +768,24 @@ class _CatalogDeviceRow extends StatelessWidget {
                 ),
               ],
             ),
-            address: address,
+            address: Row(
+              children: [
+                Expanded(child: address),
+                _QuickDeviceAction(
+                  key: Key('node-quick-copy-${peer.nodeId}'),
+                  tooltip: strings.copyVirtualIp,
+                  icon: 'copy',
+                  onPressed: showActions ? onCopy : null,
+                ),
+              ],
+            ),
             status: status,
             path: path,
             latency: latency,
-            tail: canOpen
-                ? DesktopIcon(
-                    'chevron-right',
-                    size: 15,
-                    color: colors.textMuted,
-                  )
-                : null,
-          );
-        },
-      ),
+            tail: menu,
+          ),
+        );
+      },
     );
   }
 }
@@ -851,9 +893,8 @@ class _CatalogDeviceStatus extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       spacing: AppTokens.space4,
       children: [
-        Flexible(flex: 3, child: badge),
+        badge,
         Flexible(
-          flex: 2,
           child: Tooltip(
             message: lastSeenLabel,
             excludeFromSemantics: true,
