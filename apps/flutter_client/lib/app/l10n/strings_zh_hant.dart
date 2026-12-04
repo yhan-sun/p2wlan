@@ -1,5 +1,8 @@
 // Traditional Chinese translations for AppStrings.
 const Map<String, String> appStringsZhHant = {
+  'registrationPendingTitle': '申請已提交',
+  'registrationPendingHint': '請儲存下方的申請編號和審核碼，透過可信管道交給管理員，核准後再登入。',
+  'registrationPendingDone': '完成',
   'nodes': '節點',
   'diagnostics': '診斷',
   'settings': '設定',

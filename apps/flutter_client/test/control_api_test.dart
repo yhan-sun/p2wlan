@@ -11,6 +11,45 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 
 void main() {
   test(
+    'accepted registration returns a receipt, not a login session',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final api = ControlApi();
+      addTearDown(api.close);
+      addTearDown(() => server.close(force: true));
+      const id = 'req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const code = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      server.listen((request) async {
+        expect(request.uri.path, '/api/v1/register');
+        await request.drain<void>();
+        request.response.statusCode = HttpStatus.accepted;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'status': 'pending_approval',
+            'application_id': id,
+            'approval_code': code,
+          }),
+        );
+        await request.response.close();
+      });
+      await expectLater(
+        api.authenticate(
+          mode: AuthMode.register,
+          controlServer: 'http://127.0.0.1:${server.port}',
+          email: 'applicant@example.test',
+          password: 'test-password',
+        ),
+        throwsA(
+          isA<RegistrationPending>()
+              .having((result) => result.applicationId, 'application ID', id)
+              .having((result) => result.approvalCode, 'approval code', code),
+        ),
+      );
+    },
+  );
+
+  test(
     'profile username reads and writes authenticated account data',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

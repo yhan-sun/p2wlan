@@ -45,7 +45,7 @@ struct Cli {
 enum Commands {
     /// Log in to the control server and save the session
     Login(AuthArgs),
-    /// Create an account and save the session
+    /// Register or submit an application if approval is required
     Register(AuthArgs),
     /// Remove the saved control-server session
     Logout,
@@ -195,6 +195,9 @@ struct AuthResponse {
     success: Option<bool>,
     token: Option<String>,
     error: Option<String>,
+    status: Option<String>,
+    application_id: Option<String>,
+    approval_code: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

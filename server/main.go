@@ -83,15 +83,17 @@ func main() {
 		log.Fatalf("Invalid control configuration: %v", err)
 	}
 
-	// Initialize the optional, read-only administration console. The console
-	// uses an independent bearer token rather than extending user JWT privileges.
+	// Initialize the optional administration console with separate read and review credentials.
 	adminServer, err := admin.New(db, admin.Config{
-		Token:        getEnv("CONTROL_ADMIN_TOKEN", ""),
-		Username:     os.Getenv("CONTROL_ADMIN_USERNAME"),
-		PasswordHash: os.Getenv("CONTROL_ADMIN_PASSWORD_HASH"),
-		BuildVersion: buildVersion,
-		BuildCommit:  buildCommit,
-		StartedAt:    startedAt,
+		RegistrationToken:    os.Getenv("CONTROL_REGISTRATION_ADMIN_TOKEN"),
+		RegistrationActor:    os.Getenv("CONTROL_REGISTRATION_ADMIN_NAME"),
+		RegistrationRequired: apiServer.RegistrationApprovalRequired(),
+		Token:                getEnv("CONTROL_ADMIN_TOKEN", ""),
+		Username:             os.Getenv("CONTROL_ADMIN_USERNAME"),
+		PasswordHash:         os.Getenv("CONTROL_ADMIN_PASSWORD_HASH"),
+		BuildVersion:         buildVersion,
+		BuildCommit:          buildCommit,
+		StartedAt:            startedAt,
 	})
 	if err != nil {
 		log.Fatalf("Invalid admin console configuration: %v", err)
@@ -105,7 +107,7 @@ func main() {
 	}
 	apiServer.RegisterRoomRoutes(mux)
 	if adminServer.Enabled() {
-		log.Println("Admin console enabled at /admin/ (read-only)")
+		log.Println("Admin console enabled at /admin/")
 	}
 
 	// Public / auth-free routes

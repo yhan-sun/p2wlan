@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -32,6 +33,23 @@ type Network struct {
 
 // CreateUser inserts a new user.
 func (db *DB) CreateUser(email, passwordHash string) (*User, error) {
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	user, err := insertUser(ctx, tx, email, passwordHash, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func insertUser(ctx context.Context, tx *sql.Tx, email, passwordHash string, now int64) (*User, error) {
 	id, err := roomRandomID("user-", 16)
 	if err != nil {
 		return nil, fmt.Errorf("generate user ID: %w", err)
@@ -40,14 +58,7 @@ func (db *DB) CreateUser(email, passwordHash string) (*User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("generate membership ID: %w", err)
 	}
-	tx, err := db.Begin()
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	now := time.Now().Unix()
-
-	_, err = tx.Exec(`INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO users (id, email, password_hash, created_at) VALUES (?, ?, ?, ?)`,
 		id, email, passwordHash, now)
 	if err != nil {
 		return nil, err
@@ -57,12 +68,9 @@ func (db *DB) CreateUser(email, passwordHash string) (*User, error) {
 	// register without a migration. Membership grants network registration
 	// access; it does not grant visibility or management rights over another
 	// account's devices.
-	if _, err := tx.Exec(`INSERT INTO network_memberships (id, user_id, network_id, role, created_at)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO network_memberships (id, user_id, network_id, role, created_at)
 		VALUES (?, ?, 'default', 'member', ?)`, membershipID, id, now); err != nil {
 		return nil, fmt.Errorf("create default membership: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
 	}
 	return &User{ID: id, Email: email, PasswordHash: passwordHash, CreatedAt: now}, nil
 }

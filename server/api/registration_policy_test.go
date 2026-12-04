@@ -22,10 +22,10 @@ func TestPublicRegistrationPolicyValidatesAtStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := NewServerFromEnv(nil, nil, nil)
-	if err != nil || s.registrationClosed {
+	if err != nil || s.registrationMode != registrationOpen {
 		t.Fatalf("unset mode must preserve open registration; err=%v", err)
 	}
-	for _, setting := range []string{"", " ", "clsoed", "approval"} {
+	for _, setting := range []string{"", " ", "clsoed", "approved"} {
 		t.Setenv(env, setting)
 		if s, err := NewServerFromEnv(nil, nil, nil); s != nil || err == nil || !strings.Contains(err.Error(), env) {
 			t.Fatalf("invalid setting %q did not prevent startup: server=%v err=%v", setting, s, err)

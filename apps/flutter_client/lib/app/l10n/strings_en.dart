@@ -1,5 +1,8 @@
 // English translations for AppStrings.
 const Map<String, String> appStringsEn = {
+  'registrationPendingTitle': 'Application submitted',
+  'registrationPendingHint': 'Save the application ID and approval code below. Share them with your administrator through a trusted channel, then sign in once approved.',
+  'registrationPendingDone': 'Done',
   'nodes': 'Nodes',
   'diagnostics': 'Diagnostics',
   'settings': 'Settings',

@@ -1,0 +1,40 @@
+.registration-review .registration-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+}
+.registration-review input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 20rem;
+  min-height: 36px;
+  padding: .4rem .65rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: .5rem;
+}
+.registration-review .registration-list {
+  display: grid;
+  gap: .75rem;
+  margin: .65rem 0;
+  padding: 0;
+  list-style: none;
+}
+.registration-review .registration-list li {
+  display: grid;
+  justify-items: start;
+  gap: .3rem;
+  overflow-wrap: anywhere;
+}
+.registration-review summary { cursor: pointer; }
+
+.registration-review .registration-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .45rem;
+  min-width: 0;
+}

@@ -90,6 +90,10 @@ class AppStrings {
   String get overlayCidrHelper => defaultOverlayCidr;
   String get udpBindHelper => '0.0.0.0:0';
 
+  String get registrationPendingTitle => _t('registrationPendingTitle');
+  String get registrationPendingHint => _t('registrationPendingHint');
+  String get registrationPendingDone => _t('registrationPendingDone');
+
   String get nodes => _t('nodes');
   String get diagnostics => _t('diagnostics');
   String get settings => _t('settings');

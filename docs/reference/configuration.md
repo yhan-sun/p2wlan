@@ -7,7 +7,9 @@
 | CONTROL_BIND / PORT | CONTROL_BIND 优先；内部监听使用 host:port。 |
 | DB_PATH | SQLite 文件路径，不是目录；相对路径相对于服务工作目录。 |
 | JWT_SECRET | 每个部署独立随机值，持续保存；改变会使现有账号会话失效。 |
-| CONTROL_REGISTRATION_MODE | 未设置时默认 `open`，允许公开注册；设为 `closed` 时拒绝新账号注册，现有账号仍可登录。显式设置为空或其他值会阻止 Control 启动。 |
+| CONTROL_REGISTRATION_MODE | 未设置时默认 `open`，允许公开注册；设为 `approval` 时提交审核申请，设为 `closed` 时拒绝新申请；现有账号仍可登录。显式设置为空或其他值会阻止 Control 启动。 |
+| CONTROL_REGISTRATION_ADMIN_TOKEN | 独立审批 Bearer 令牌，32–256 个字符（建议 `openssl rand -hex 32`），必须与 `CONTROL_ADMIN_TOKEN` 不同。启用 `approval` 时必填。 |
+| CONTROL_REGISTRATION_ADMIN_NAME | 审批操作的审计身份标签（1–32 个字符）；配置审批令牌时必填。标签对应令牌，勿多人共用同一身份。 |
 | CONTROL_ADMIN_TOKEN | 管理控制台凭据；`p2wlan-config` 默认生成独立 256-bit 随机值。为空时 `/admin` 与 `/admin/*` 返回 404；手工配置时至少 32 个字符，只用于 `/admin/api/v1/*` 的 Bearer 认证，不能复用 JWT_SECRET 或 Relay 凭据。 |
 | CONTROL_ADMIN_USERNAME | 可选的管理台登录名，1–64 个 ASCII 字母、数字、点、下划线或短横线，首字符为字母或数字。与密码哈希成对配置。 |
 | CONTROL_ADMIN_PASSWORD_HASH | `p2wlan-config --admin-user` 从标准输入读取密码后写入的 bcrypt 哈希，使用无填充 Base64URL 编码。管理台启用时生效。 |
@@ -19,11 +21,14 @@
 
 原生部署和 Docker Compose 均从私有 `control.env` 读取 `CONTROL_REGISTRATION_MODE`。修改后，原生部署重启 Control，Docker Compose 重新创建 Control 容器以重新读取环境变量。关闭注册后，`POST /api/v1/register` 返回 HTTP 403 与 `registration_closed`；不会停用现有账号、撤销已签发凭据或受理审批申请。
 
+审批模式下，使用支持审批的 Flutter 客户端或 CLI 注册。HTTP 202 返回申请编号和一次显示的审批码，不发放登录凭据。容量为 100 个待审申请，申请 7 天过期。申请人通过可信渠道向管理员提供编号和审批码，管理员确认身份后在管理台「账号」页使用独立审批令牌批准或拒绝。批准后用原有账号密码登录；服务不会发送验证邮件。审计界面显示最近 100 条结果，数据库保留最近 10,000 条，不包含邮箱、密码或审批码。审批令牌仍配置时，可处理切换模式前提交的申请。若申请人遗失审批码，管理员可拒绝该申请，申请人再重新提交。
+
 未配置或留空 `LOG_UPLOAD_DIR` 时，Control 在 `DB_PATH` 为绝对路径的情况下使用数据库父目录下的 `log-uploads`；`DB_PATH` 缺失或为相对路径时，兼容默认仍为进程工作目录下的 `data/log-uploads`。固定归档的 manager 使用显式绝对路径，避免旧服务缺少工作目录配置时把支持包存到其他位置。该回退不接管不可写目录，也不改变已配置的日志路径。
 
-`CONTROL_ADMIN_TOKEN` 用于开启同一 Control 地址下的只读运维管理台及 Admin API（如 `/admin/api/v1/connections` 等）；生产公网环境建议配合 HTTPS 反向代理启用。`p2wlan-config` 与 `p2wlan-server init` 默认会为新部署生成独立的随机令牌并写入受保护的 `control.env`；早期升级而来的部署也可通过 `p2wlan-server setup` 自动补齐，清空该变量并重启 Control 即可关闭管理台。
+`CONTROL_ADMIN_TOKEN` 用于开启同一 Control 地址下的运维管理台的只读访问及 Admin API（如 `/admin/api/v1/connections` 等）；生产公网环境建议配合 HTTPS 反向代理启用。`p2wlan-config` 与 `p2wlan-server init` 默认会为新部署生成独立的随机令牌并写入受保护的 `control.env`；早期升级而来的部署也可通过 `p2wlan-server setup` 自动补齐，不使用审批模式时，清空管理台和审批令牌并重启 Control 即可关闭管理台。
 
 Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemetry_v1` 能力；客户端同样支持该能力时，启用基于信令长连接的路径遥测通道（并在不可用时自动降级为 HTTP POST `/api/v1/telemetry/paths`）。
+
 
 ## Relay
 

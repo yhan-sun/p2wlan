@@ -14,6 +14,21 @@ func migrate(db *sql.DB) error {
 		created_at  INTEGER NOT NULL
 	);
 
+	CREATE TABLE IF NOT EXISTS registration_applications (
+		id TEXT PRIMARY KEY,
+		email TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		code_hash BLOB NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE TABLE IF NOT EXISTS registration_decisions (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		id TEXT NOT NULL,
+		actor TEXT NOT NULL,
+		result TEXT NOT NULL,
+		decided_at INTEGER NOT NULL
+	);
+
 	CREATE TABLE IF NOT EXISTS networks (
 		id          TEXT PRIMARY KEY,
 		name        TEXT NOT NULL,

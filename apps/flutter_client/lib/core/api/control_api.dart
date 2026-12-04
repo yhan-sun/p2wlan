@@ -13,6 +13,13 @@ import '../state/settings_store.dart';
 
 enum AuthMode { login, register }
 
+/// Registration succeeded as an application, not as an authenticated session.
+class RegistrationPending implements Exception {
+  const RegistrationPending(this.applicationId, this.approvalCode);
+  final String applicationId;
+  final String approvalCode;
+}
+
 class AuthSession {
   const AuthSession({
     required this.token,
@@ -122,6 +129,21 @@ class ControlApi {
             '控制服务器请求失败',
             code: ControlApiErrorCode.requestFailed,
           );
+    }
+    if (mode == AuthMode.register &&
+        responseBody['status'] == 'pending_approval') {
+      final id = responseBody['application_id'];
+      final code = responseBody['approval_code'];
+      if (id is String &&
+          code is String &&
+          RegExp(r'^req-[a-f0-9]{32}$').hasMatch(id) &&
+          RegExp(r'^[a-f0-9]{32}$').hasMatch(code)) {
+        throw RegistrationPending(id, code);
+      }
+      throw const ControlApiException(
+        '控制服务器返回了不完整的注册申请',
+        code: ControlApiErrorCode.requestFailed,
+      );
     }
     final token = responseBody['token']?.toString() ?? '';
     if (token.isEmpty || responseBody['success'] == false) {

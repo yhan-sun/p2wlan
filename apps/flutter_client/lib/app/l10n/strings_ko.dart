@@ -1,5 +1,9 @@
 // Korean translations for AppStrings.
 const Map<String, String> appStringsKo = {
+  'registrationPendingTitle': '신청을 제출했습니다',
+  'registrationPendingHint':
+      '아래의 신청 번호와 승인 코드를 저장하고 신뢰할 수 있는 경로로 관리자에게 전달하세요. 승인 후 로그인할 수 있습니다.',
+  'registrationPendingDone': '완료',
   'nodes': '노드',
   'diagnostics': '진단',
   'settings': '설정',

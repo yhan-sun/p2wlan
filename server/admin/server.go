@@ -45,15 +45,19 @@ type Store interface {
 }
 
 type Config struct {
-	Token        string
-	Username     string
-	PasswordHash string
-	BuildVersion string
-	BuildCommit  string
-	StartedAt    time.Time
+	RegistrationToken    string
+	RegistrationActor    string
+	RegistrationRequired bool
+	Token                string
+	Username             string
+	PasswordHash         string
+	BuildVersion         string
+	BuildCommit          string
+	StartedAt            time.Time
 }
 
 type Server struct {
+	registration *registrationReviewer
 	store        Store
 	tokenHash    [sha256.Size]byte
 	password     *passwordLogin
@@ -80,6 +84,10 @@ func New(store Store, config Config) (*Server, error) {
 			return nil, err
 		}
 	}
+	reviewer, err := newRegistrationReviewer(store, config)
+	if err != nil {
+		return nil, err
+	}
 	webRoot, err := fs.Sub(embeddedWeb, "web")
 	if err != nil {
 		return nil, fmt.Errorf("prepare embedded admin console: %w", err)
@@ -89,6 +97,7 @@ func New(store Store, config Config) (*Server, error) {
 		startedAt = time.Now()
 	}
 	return &Server{
+		registration: reviewer,
 		store:        store,
 		tokenHash:    sha256.Sum256([]byte(token)),
 		password:     password,
@@ -132,6 +141,15 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/v1/connection-health", s.requireAdmin(s.connectionHealth))
 	mux.HandleFunc("GET /admin/api/v1/connection-trends", s.requireAdmin(s.connectionTrends))
 	mux.HandleFunc("GET /admin/api/v1/runtime", s.requireAdmin(s.runtime))
+	mux.HandleFunc("GET /admin/api/v1/registration-options", s.requireAdmin(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"review_enabled": s.registration != nil})
+	}))
+	if review := s.registration; review != nil {
+		mux.HandleFunc("GET /admin/api/v1/registration-applications", review.requireReviewer(review.queue))
+		mux.HandleFunc("POST /admin/api/v1/registration-applications/{id}", review.requireReviewer(review.decide))
+	} else {
+		mux.HandleFunc("GET /admin/api/v1/registration-applications", http.NotFound)
+	}
 	mux.HandleFunc("GET /admin/", s.serveConsole)
 }
 

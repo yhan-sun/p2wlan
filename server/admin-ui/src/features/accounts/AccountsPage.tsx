@@ -12,6 +12,7 @@ import { useAutoRefresh } from '../../refresh'
 import { AccountMark, CursorPagination, DataTable, Panel, ResourceEmptyState, formatAgo, formatDate, useDebouncedValue } from '../../shared/console'
 import type { AdminAccount } from '../../types'
 import { ResourceListFallback, ResourceListStatus, resourceListPhase, resourceListRefresh, useResourcePageReset } from '../resources/ResourceListState'
+import { RegistrationReview } from './RegistrationReview'
 const PAGE_SIZE = 25
 
 export function AccountsPage() {
@@ -46,6 +47,7 @@ export function AccountsPage() {
 
   return <div className="page-stack resource-page">
     <PageHeader title={tr('所有账号')} description={tr('查看账号的设备、网络和最近活动。')} />
+    <RegistrationReview />
     <Panel className="resource-results-panel resource-accounts-panel">
       <div className="resource-list-toolbar" role="search" aria-label={tr('账号筛选')}>
         <div className="resource-toolbar-fields">

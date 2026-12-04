@@ -56,7 +56,7 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 
 // Register handles POST /api/v1/register.
 func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
-	if s.registrationClosed {
+	if s.registrationMode == registrationClosed {
 		writeJSON(w, http.StatusForbidden, map[string]string{
 			"error":      "public account registration is closed",
 			"error_code": "registration_closed",
@@ -67,7 +67,7 @@ func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 		http.Error(w, `{"error":"invalid request"}`, http.StatusBadRequest)
 		return
 	}
@@ -80,6 +80,11 @@ func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	if !isValidPassword(req.Password) {
 		http.Error(w, `{"error":"invalid password (6–72 UTF-8 bytes)"}`, http.StatusBadRequest)
+		return
+	}
+
+	if s.RegistrationApprovalRequired() {
+		s.applyForRegistration(w, r, req.Email, req.Password)
 		return
 	}
 

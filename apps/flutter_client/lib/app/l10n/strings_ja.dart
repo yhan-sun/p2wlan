@@ -1,5 +1,9 @@
 // Japanese translations for AppStrings.
 const Map<String, String> appStringsJa = {
+  'registrationPendingTitle': '申請を送信しました',
+  'registrationPendingHint':
+      '下の申請番号と承認コードを控え、信頼できる手段で管理者に渡してください。承認後にログインできます。',
+  'registrationPendingDone': '完了',
   'nodes': 'ノード',
   'diagnostics': '診断',
   'settings': '設定',

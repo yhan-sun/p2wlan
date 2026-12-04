@@ -6,18 +6,29 @@ import (
 	"strings"
 )
 
-func registrationClosedFromEnv() (bool, error) {
+type registrationMode string
+
+const (
+	registrationOpen     registrationMode = "open"
+	registrationClosed   registrationMode = "closed"
+	registrationApproval registrationMode = "approval"
+)
+
+func registrationModeFromEnv() (registrationMode, error) {
 	const env = "CONTROL_REGISTRATION_MODE"
 	raw, configured := os.LookupEnv(env)
 	if !configured {
-		return false, nil // Preserve behavior for deployments predating the setting.
+		return registrationOpen, nil
 	}
-	switch strings.TrimSpace(raw) {
-	case "open":
-		return false, nil
-	case "closed":
-		return true, nil
+	mode := registrationMode(strings.TrimSpace(raw))
+	switch mode {
+	case registrationOpen, registrationClosed, registrationApproval:
+		return mode, nil
 	default:
-		return false, fmt.Errorf("%s must be open or closed", env)
+		return "", fmt.Errorf("%s must be open, approval or closed", env)
 	}
+}
+
+func (s *Server) RegistrationApprovalRequired() bool {
+	return s.registrationMode == registrationApproval
 }

@@ -173,6 +173,61 @@ void main() {
     );
   });
 
+  testWidgets('pending registration shows the receipt without signing in', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    const receipt = RegistrationPending(
+      'req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    );
+    final api = _FakeControlApi(error: receipt);
+    addTearDown(api.close);
+    var authenticated = false;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await _pumpLogin(
+      tester,
+      stores,
+      controlApi: api,
+      controlServer: 'https://control.example.test',
+      onAuthenticated: () => authenticated = true,
+      textScale: 1.5,
+    );
+    final switchMode = find.text("Don't have an account? Create one");
+    await tester.ensureVisible(switchMode);
+    await tester.pumpAndSettle();
+    await tester.tap(switchMode);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('login-identifier')),
+      'new@example.test',
+    );
+    final password = find.byKey(const ValueKey('login-password'));
+    await tester.enterText(password, 'fixture-password');
+    final create = find.text('Create account');
+    await tester.ensureVisible(create);
+    await tester.pumpAndSettle();
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+
+    expect(api.lastMode, AuthMode.register);
+    expect(find.text('Application submitted'), findsOneWidget);
+    expect(find.text(receipt.applicationId), findsOneWidget);
+    expect(find.text(receipt.approvalCode), findsOneWidget);
+    expect(stores.settingsStore.settings.authToken, isEmpty);
+    expect(authenticated, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('password visibility toggles with tooltip', (tester) async {
     final stores = (await tester.runAsync(_makeStores))!;
     addTearDown(stores.dispose);

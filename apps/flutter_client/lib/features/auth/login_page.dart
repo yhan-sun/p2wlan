@@ -660,6 +660,14 @@ class _LoginPageState extends State<LoginPage> {
       if (!authenticatedSessionIsCurrent()) return;
       await widget.statusStore.refresh();
       if (authenticatedSessionIsCurrent()) widget.onAuthenticated();
+    } on RegistrationPending catch (pending) {
+      if (!sessionIsCurrent()) return;
+      _passwordController.clear();
+      setState(() {
+        _register = false;
+        _submitting = false;
+      });
+      await _showPendingRegistration(pending);
     } catch (error) {
       if (mounted) {
         _presentError(
@@ -677,6 +685,35 @@ class _LoginPageState extends State<LoginPage> {
         setState(() => _submitting = false);
       }
     }
+  }
+
+  Future<void> _showPendingRegistration(RegistrationPending pending) {
+    final strings = AppStringsScope.of(context);
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        scrollable: true,
+        title: Text(strings.registrationPendingTitle),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(strings.registrationPendingHint),
+            const SizedBox(height: 16),
+            SelectableText(pending.applicationId),
+            const SizedBox(height: 8),
+            SelectableText(pending.approvalCode),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(strings.registrationPendingDone),
+          ),
+        ],
+      ),
+    );
   }
 
   void _presentError(_SubmissionFailure failure) {

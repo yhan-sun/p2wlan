@@ -286,7 +286,7 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 
 `p2wlan-config` 与 `p2wlan-server init` 都会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。
 
-支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。只读运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；清除了 `CONTROL_ADMIN_TOKEN` 并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
+支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；关闭审批模式、清除管理台和审批令牌并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
 
 Docker 构建使用 `deploy/selfhost/compose.build.yml` 的独立 builder，生产服务使用 `deploy/selfhost/compose.production.yml`；生产模板只运行已核验的本地镜像 ID 或显式固定镜像摘要，不包含 build。`deploy/selfhost/compose.yml` 保留给 CI 和开发验证。默认 Control 只发布到 loopback；运行容器以非 root、只读根文件系统和无额外 capability 运行。源码部署只构建已校验、绑定固定 tag 和提交的发布快照。
 

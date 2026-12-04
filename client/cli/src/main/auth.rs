@@ -81,6 +81,20 @@ async fn authenticate(path: &Path, args: AuthArgs, register: bool) -> Result<(),
         .map_err(|error| format!("无法读取控制服务器响应：{error}"))?;
     let body: AuthResponse = serde_json::from_str(&body_text)
         .map_err(|_| format!("控制服务器返回了无效响应（HTTP {status}）"))?;
+    if register
+        && status == reqwest::StatusCode::ACCEPTED
+        && body.status.as_deref() == Some("pending_approval")
+    {
+        let (Some(id), Some(code)) = (body.application_id, body.approval_code) else {
+            return Err("控制服务器未返回完整的审批信息".to_string());
+        };
+        if !id.strip_prefix("req-").is_some_and(valid_approval_code) || !valid_approval_code(&code)
+        {
+            return Err("控制服务器返回了无效的审批信息".to_string());
+        }
+        println!("申请已提交，尚未登录。请通过可信渠道将申请编号和审批码交给管理员，获批后再登录。\n申请编号：{id}\n审批码：{code}");
+        return Ok(());
+    }
     if !status.is_success() || body.success != Some(true) {
         return Err(auth_error(
             body.error.as_deref().unwrap_or(&body_text),
@@ -381,4 +395,8 @@ async fn revoke_current_device_credential(config: &Config) -> Result<(), String>
     let status = response.status();
     let body = response.text().await.unwrap_or_default();
     Err(format!("HTTP {status}: {body}"))
+}
+
+fn valid_approval_code(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
 }

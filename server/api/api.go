@@ -15,7 +15,7 @@ import (
 // Server handles API requests.
 type Server struct {
 	auth                     *auth.Service
-	registrationClosed       bool
+	registrationMode         registrationMode
 	hub                      *signaling.Hub
 	db                       *database.DB
 	supportLogDir            string
@@ -41,7 +41,7 @@ func NewServer(authService *auth.Service, hub *signaling.Hub, db *database.DB) *
 
 // NewServerFromEnv validates explicit configuration before serving any request.
 func NewServerFromEnv(authService *auth.Service, hub *signaling.Hub, db *database.DB) (*Server, error) {
-	registrationClosed, err := registrationClosedFromEnv()
+	mode, err := registrationModeFromEnv()
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func NewServerFromEnv(authService *auth.Service, hub *signaling.Hub, db *databas
 
 	s := &Server{
 		auth:                     authService,
-		registrationClosed:       registrationClosed,
+		registrationMode:         mode,
 		hub:                      hub,
 		db:                       db,
 		supportLogDir:            supportLogDirFromEnv(),
