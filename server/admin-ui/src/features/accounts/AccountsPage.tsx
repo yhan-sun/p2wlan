@@ -4,13 +4,14 @@ import { Search } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { SnapshotExport } from '../../SnapshotExport'
-import { ApiError, adminApi } from '../../api'
+import { adminApi } from '../../api'
 import { PageHeader } from '../../components/ui/console'
 import { getLocale, tr } from '../../i18n'
 import { accountReturnState, useCursorPage, usePageState } from '../../pageState'
-import { QueryStatus, useAutoRefresh } from '../../refresh'
-import { AccountMark, CursorPagination, DataTable, ErrorBlock, Panel, PendingBlock, ResourceEmptyState, formatAgo, formatDate, useDebouncedValue } from '../../shared/console'
+import { useAutoRefresh } from '../../refresh'
+import { AccountMark, CursorPagination, DataTable, Panel, ResourceEmptyState, formatAgo, formatDate, useDebouncedValue } from '../../shared/console'
 import type { AdminAccount } from '../../types'
+import { ResourceListFallback, ResourceListStatus, resourceListPhase, resourceListRefresh, useResourcePageReset } from '../resources/ResourceListState'
 const PAGE_SIZE = 25
 
 export function AccountsPage() {
@@ -20,10 +21,11 @@ export function AccountsPage() {
   const paging = useCursorPage()
   const query = params.get('q') || ''
   const debounced = useDebouncedValue(query)
+  const queryKey = ['accounts', 'cursor', debounced, paging.cursor]
   const result = useQuery({
-    queryKey: ['accounts', 'cursor', debounced, paging.cursor],
+    queryKey,
     queryFn: ({ signal }) => adminApi.accountsSnapshot(debounced, paging.cursor, PAGE_SIZE, signal),
-    refetchInterval: refreshInterval,
+    ...resourceListRefresh(refreshInterval),
     enabled: debounced === query,
   })
 
@@ -38,8 +40,9 @@ export function AccountsPage() {
 
   const hasFilters = Boolean(query.trim())
   const clearFilters = () => update({ q: '', cursor: '', page: '' })
-  const resetPage = () => update({ cursor: '', page: '' }, true)
-  const resultCount = result.data && debounced === query ? new Intl.NumberFormat(getLocale()).format(result.data.total) : null
+  const resetPage = useResourcePageReset(queryKey, () => update({ cursor: '', page: '' }, true))
+  const phase = resourceListPhase(result, debounced !== query)
+  const resultCount = phase === 'ready' && result.data ? new Intl.NumberFormat(getLocale()).format(result.data.total) : null
 
   return <div className="page-stack resource-page">
     <PageHeader title={tr('所有账号')} description={tr('查看账号的设备、网络和最近活动。')} />
@@ -52,11 +55,10 @@ export function AccountsPage() {
       </div>
       <div className="resource-list-meta">
         {resultCount !== null && <span className="resource-result-count"><strong>{resultCount}</strong>{tr('条记录')}</span>}
-        <QueryStatus queries={[result]} />
-        {result.data && result.data.items.length > 0 && debounced === query && <SnapshotExport items={result.data.items} filename="accounts" total={result.data.total} scope={{ q: query, cursor: paging.cursor }} />}
+        <ResourceListStatus query={result} phase={phase} />
+        {result.data && result.data.items.length > 0 && phase === 'ready' && <SnapshotExport items={result.data.items} filename="accounts" total={result.data.total} scope={{ q: query, cursor: paging.cursor }} />}
       </div>
-      {debounced === query && paging.cursor && result.error instanceof ApiError && result.error.status === 400 && <div className="resource-query-recovery"><button type="button" className="button secondary" onClick={resetPage}>{tr('重新从首页加载')}</button></div>}
-      {result.isPending || debounced !== query ? <PendingBlock queries={[result]} /> : result.error && !result.data ? <ErrorBlock error={result.error} onRetry={() => { void result.refetch() }} /> : result.data ? <>
+      {phase === 'ready' && result.data ? <>
         {result.data.items.length ? <DataTable<AdminAccount> columns={columns} data={result.data.items} /> : <ResourceEmptyState
           message={paging.cursor ? '当前页没有记录' : hasFilters ? '没有符合条件的账号' : '暂无账号'}
           description={paging.cursor ? '返回首页，重新读取列表。' : hasFilters ? '换个关键词，或清除筛选。' : '用户注册后，账号会显示在这里。'}
@@ -75,7 +77,7 @@ export function AccountsPage() {
           onPrev={paging.prev}
           onNext={() => paging.next(result.data?.next_cursor || '')}
         />}
-      </> : <ErrorBlock error={new Error('控制面未返回账号列表。')} />}
+      </> : <ResourceListFallback query={result} phase={phase} resetPage={resetPage} missingMessage="控制面未返回账号列表。" />}
     </Panel>
   </div>
 }

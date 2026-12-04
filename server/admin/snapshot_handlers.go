@@ -25,7 +25,13 @@ func writeSnapshotError(w http.ResponseWriter, err error) bool {
 	}
 	status, message := http.StatusInternalServerError, "unable to load admin snapshot"
 	switch {
-	case errors.Is(err, database.ErrInvalidAdminCursor), errors.Is(err, database.ErrInvalidAdminTopologyView), errors.Is(err, database.ErrInvalidAdminDeviceStatus):
+	case errors.Is(err, database.ErrInvalidAdminCursor):
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "invalid snapshot cursor or filter; restart pagination",
+			"code":  "invalid_cursor",
+		})
+		return true
+	case errors.Is(err, database.ErrInvalidAdminTopologyView), errors.Is(err, database.ErrInvalidAdminDeviceStatus):
 		status, message = http.StatusBadRequest, "invalid snapshot cursor or filter; restart pagination"
 	case errors.Is(err, database.ErrAdminAccountNotFound):
 		status, message = http.StatusNotFound, "account not found"
@@ -47,8 +53,12 @@ func (s *Server) snapshot(w http.ResponseWriter, r *http.Request, kind, accountI
 		return
 	}
 	cursor := r.URL.Query().Get("cursor")
-	if len(cursor) > 4096 || len(accountID) > 128 || (kind == "topology" && r.URL.Query().Get("network_id") != "") {
+	if len(cursor) > 4096 {
 		writeSnapshotError(w, database.ErrInvalidAdminCursor)
+		return
+	}
+	if len(accountID) > 128 || (kind == "topology" && r.URL.Query().Get("network_id") != "") {
+		writeSnapshotError(w, database.ErrInvalidAdminTopologyView)
 		return
 	}
 	store, ok := s.store.(SnapshotStore)

@@ -20,7 +20,12 @@
 .resource-page .resource-empty-state > p { max-width: 440px; margin: 0 0 8px; color: var(--text-3); line-height: 1.7; }
 .resource-page .resource-results-panel > .pagination-v2,
 .resource-page .resource-results-panel > div > .pagination-v2 { border-radius: 0 0 var(--radius) var(--radius); }
-.resource-page .resource-query-recovery { padding: 12px 20px; }
+.resource-page .resource-list-meta:empty { min-height: 0; padding: 0; }
+.resource-list-feedback { padding: 16px 20px; }
+.resource-list-feedback .error-block { min-height: 0; align-items: center; flex-wrap: wrap; }
+.resource-list-feedback .error-block > svg { flex: 0 0 auto; align-self: flex-start; }
+.resource-list-feedback .error-block > div { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.resource-list-feedback .error-block > .button { margin-left: auto; max-width: 100%; white-space: normal; }
 
 .resource-account-identity { min-width: 0; gap: 12px; }
 .resource-account-identity > .account-mark { flex: 0 0 auto; margin: 0; }
@@ -86,6 +91,7 @@
   .resource-page .resource-list-meta > .snapshot-export { grid-column: 2; grid-row: 1; }
   .resource-page .resource-list-meta > .query-status { grid-column: 1 / -1; grid-row: 2; }
   .resource-page .resource-list-tabs { padding: 0 16px; }
+  .resource-list-feedback { padding: 12px 16px; }
   .resource-page .resource-empty-state { min-height: 220px; padding: 30px 20px; }
   .resource-account-identity .resource-name, .resource-account-identity .resource-secondary { max-width: 100%; }
   .resource-table .resource-identity { max-width: none; }

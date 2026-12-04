@@ -214,3 +214,11 @@ test('snapshot queries preserve scope, opaque cursors, and cancellation while le
   assert.equal(calls[4][0].pathname, '/admin/api/v1/accounts/owner%2Fa/topology')
   assert.equal(calls[4][0].searchParams.get('view'), 'full')
 })
+
+test('snapshot errors keep a stable optional recovery code separate from the message', async (t) => {
+  setup(t)
+  globalThis.fetch = async () => Response.json({ error: 'localized error', code: 'invalid_cursor' }, { status: 400 })
+  await assert.rejects(adminApi.devicesSnapshot('', 'all', 'old'), { status: 400, code: 'invalid_cursor', message: 'localized error' })
+  globalThis.fetch = async () => Response.json({ error: 'resource filter is too long', code: 12 }, { status: 400 })
+  await assert.rejects(adminApi.devicesSnapshot(), { status: 400, code: undefined, message: 'resource filter is too long' })
+})

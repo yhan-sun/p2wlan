@@ -10,7 +10,7 @@ const { MemoryRouter } = require('react-router-dom')
 const { QueryClient, QueryClientProvider } = require('@tanstack/react-query')
 const output = await build({
   stdin: {
-    contents: "export { AccountsPage } from './features/accounts/AccountsPage'; export { DevicesPage } from './features/devices/DevicesPage'; export { NetworksPage } from './features/networks/NetworksPage'",
+    contents: "export { ApiError } from './api'; export { resourceListPhase, resourceListRefresh } from './features/resources/ResourceListState'; export { AccountsPage } from './features/accounts/AccountsPage'; export { DevicesPage } from './features/devices/DevicesPage'; export { NetworksPage } from './features/networks/NetworksPage'",
     resolveDir: new URL('../src', import.meta.url).pathname,
     loader: 'tsx',
   },
@@ -20,19 +20,20 @@ const output = await build({
 const exported = { exports: {} }
 new Function('module', 'exports', 'require', output.outputFiles[0].text)(exported, exported.exports, require)
 
-function renderResource(t, kind, url, data, props = {}) {
+function renderResource(t, kind, url, data, props = {}, error) {
   const location = new URL(url, 'https://example.test')
   const p = location.searchParams
   const q = p.get('q') || ''
   const cursor = p.get('cursor') || ''
   const account = props.accountScope?.id || p.get('account_id') || ''
   const tab = props.fixedTab || (p.get('tab') === 'rooms' ? 'rooms' : 'networks')
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity } } })
   t.after(() => client.clear())
   const key = kind === 'accounts' ? ['accounts', 'cursor', q, cursor]
     : kind === 'devices' ? ['devices', 'cursor', account, q, p.get('status') || 'all', cursor]
       : [tab, 'snapshot', tab, account, q, cursor]
-  client.setQueryData(key, { generated_at: 1700000000, total: data.items.length, ...data })
+  if (data) client.setQueryData(key, { generated_at: 1700000000, total: data.items.length, ...data })
+  if (error) client.getQueryCache().build(client, { queryKey: key }).setState({ error, status: 'error' })
   const component = exported.exports[`${kind[0].toUpperCase()}${kind.slice(1)}Page`]
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: [location.pathname + location.search] }, createElement(component, props))))
 }
@@ -99,4 +100,40 @@ test('room tab keeps its tabpanel identity and distinguishes missing rooms from 
   assert.match(html, /暂无房间/)
   assert.match(html, /在客户端创建或加入房间后，即可在这里查看/)
   assert.match(html, /role="tabpanel" id="network-resources-panel" aria-labelledby="network-resources-rooms"/)
+})
+
+test('a rejected cursor overrides retained rows and offers only filter-preserving recovery', (t) => {
+  const error = new exported.exports.ApiError(400, 'server detail', 'invalid_cursor')
+  for (const [kind, item] of [['accounts', account], ['devices', device], ['networks', network]]) {
+    const html = renderResource(t, kind, `/${kind}?q=office&cursor=old&page=1`, { items: [item] }, {}, error)
+    assert.match(html, /role="alert"[\s\S]*分页已失效/)
+    assert.equal((html.match(/重新从首页加载/g) || []).length, 1)
+    assert.doesNotMatch(html, /class="data-table|导出已加载记录|class="query-status|>重试<|server detail/)
+  }
+})
+
+test('transient failures preserve valid cached rows; hard failures have only the appropriate action', (t) => {
+  const { ApiError } = exported.exports
+  const cached = renderResource(t, 'devices', '/devices', { items: [device] }, {}, new ApiError(503, 'unavailable'))
+  assert.match(cached, /Workstation/)
+  assert.match(cached, /以下为缓存快照/)
+  const failed = renderResource(t, 'devices', '/devices', undefined, {}, new ApiError(503, 'unavailable'))
+  assert.equal((failed.match(/>重试</g) || []).length, 1)
+  const filter = renderResource(t, 'devices', '/devices?q=long&cursor=old', undefined, {}, new ApiError(400, 'filter limit'))
+  assert.match(filter, /filter limit/)
+  assert.doesNotMatch(filter, /分页已失效|重新从首页加载|>重试</)
+})
+
+test('changing a search hides old status; rejected queries do not poll or retry', () => {
+  const { ApiError, resourceListPhase, resourceListRefresh } = exported.exports
+  const error = new ApiError(400, 'invalid cursor', 'invalid_cursor')
+  assert.equal(resourceListPhase({ data: {}, isPending: false, error }, true), 'editing')
+  const policy = resourceListRefresh(15000)
+  assert.equal(policy.retry(0, error), false)
+  assert.equal(policy.refetchInterval({ state: { error } }), false)
+  assert.equal(policy.refetchOnReconnect({ state: { error } }), false)
+  const transient = new ApiError(503, 'unavailable')
+  assert.equal(policy.retry(0, transient), true)
+  assert.equal(policy.retry(1, transient), false)
+  assert.equal(policy.refetchInterval({ state: { error: transient } }), 15000)
 })

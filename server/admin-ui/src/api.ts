@@ -26,10 +26,12 @@ let sessionCleared = false
 
 export class ApiError extends Error {
   status: number
+  code?: string
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
@@ -53,12 +55,12 @@ export function clearAdminToken(): void {
   try { sessionStorage.removeItem(TOKEN_KEY) } catch { /* The current session stays revoked. */ }
 }
 
-async function parseError(response: Response): Promise<string> {
+async function parseError(response: Response) {
   try {
-    const payload = await response.json() as { error?: string }
-    return payload.error || `HTTP ${response.status}`
+    const payload = await response.json() as { error?: string; code?: string }
+    return new ApiError(response.status, payload.error || `HTTP ${response.status}`, typeof payload.code === 'string' ? payload.code : undefined)
   } catch {
-    return `HTTP ${response.status}`
+    return new ApiError(response.status, `HTTP ${response.status}`)
   }
 }
 
@@ -68,7 +70,7 @@ export async function verifyAdminToken(token: string, signal?: AbortSignal): Pro
     cache: 'no-store',
     signal,
   })
-  if (!response.ok) throw new ApiError(response.status, await parseError(response))
+  if (!response.ok) throw await parseError(response)
 }
 
 export async function supportsPasswordLogin(signal: AbortSignal): Promise<boolean> {
@@ -83,7 +85,7 @@ export async function openAdminSession(username: string, password: string, signa
     method: 'POST', headers: { Authorization: 'Basic ' + credentials, Accept: 'application/json' },
     cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
   })
-  if (!response.ok) throw new ApiError(response.status, await parseError(response))
+  if (!response.ok) throw await parseError(response)
   const { access_token } = await response.json()
   if (typeof access_token !== 'string' || !access_token) throw new Error('登录响应无效。')
   return access_token
@@ -105,7 +107,7 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   })
   assertCurrentSession()
   if (!response.ok) {
-    const message = await parseError(response)
+    const error = await parseError(response)
     // Parsing the error body is asynchronous too: a user may have signed in
     // again before an old 401 finishes, even with the same token value.
     assertCurrentSession()
@@ -113,7 +115,7 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
       clearAdminToken()
       window.dispatchEvent(new Event('p2wlan:unauthorized'))
     }
-    throw new ApiError(response.status, message)
+    throw error
   }
   const payload = await response.json() as T
   assertCurrentSession()
