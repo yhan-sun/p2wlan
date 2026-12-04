@@ -137,8 +137,16 @@ class _SidebarFooter extends StatefulWidget {
 }
 
 class _SidebarFooterState extends State<_SidebarFooter> {
-  bool _hovered = false;
+  late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
   bool _focused = false;
+
+  void _onHoverChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -162,7 +170,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
         final radius = BorderRadius.circular(AppTokens.radiusMd);
         final border = _focused
             ? theme.colorScheme.primary
-            : _hovered
+            : _hover.value
             ? colors.successBorder
             : DesktopCard.borderOf(context);
         return Padding(
@@ -176,7 +184,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
               duration: AppMotion.feedbackDurationOf(context),
               curve: AppMotion.revealCurve,
               decoration: BoxDecoration(
-                color: _hovered
+                color: _hover.value
                     ? colors.selectedSurface
                     : colors.surfaceElevated,
                 border: Border.all(color: border),
@@ -185,11 +193,13 @@ class _SidebarFooterState extends State<_SidebarFooter> {
               child: Tooltip(
                 message: '$label\n$detail\n${strings.openTroubleshooting}',
                 excludeFromSemantics: true,
+                waitDuration: SidebarItem.tooltipDelay,
+                ignorePointer: true,
                 child: Material(
                   type: MaterialType.transparency,
                   child: InkWell(
                     onTap: widget.onTap,
-                    onHover: (hovered) => setState(() => _hovered = hovered),
+                    onHover: _hover.update,
                     onFocusChange: (focused) =>
                         setState(() => _focused = focused),
                     mouseCursor: SystemMouseCursors.click,

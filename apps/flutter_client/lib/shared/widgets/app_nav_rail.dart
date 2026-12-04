@@ -7,6 +7,7 @@ import '../../app/p2wlan_colors.dart';
 import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
+import 'app_motion.dart';
 import 'sidebar_item.dart';
 import 'status_badge.dart';
 
@@ -141,7 +142,7 @@ class _RailBrand extends StatelessWidget {
   }
 }
 
-class _CompactRailStatus extends StatelessWidget {
+class _CompactRailStatus extends StatefulWidget {
   const _CompactRailStatus({
     required this.strings,
     required this.statusStore,
@@ -153,12 +154,31 @@ class _CompactRailStatus extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_CompactRailStatus> createState() => _CompactRailStatusState();
+}
+
+class _CompactRailStatusState extends State<_CompactRailStatus> {
+  late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
+
+  void _onHoverChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final strings = widget.strings;
     return AnimatedBuilder(
-      animation: Listenable.merge([statusStore, statusStore.parallelRooms]),
+      animation: Listenable.merge([
+        widget.statusStore,
+        widget.statusStore.parallelRooms,
+      ]),
       builder: (context, _) {
-        final (tone, label, detail) = _status(strings, statusStore);
+        final (tone, label, detail) = _status(strings, widget.statusStore);
         final colors = P2WlanColors.of(context);
         final dotColor = switch (tone) {
           StatusTone.good => colors.successDot,
@@ -177,17 +197,24 @@ class _CompactRailStatus extends StatelessWidget {
               '$label · $detail',
             ].join(': '),
             excludeFromSemantics: true,
+            waitDuration: SidebarItem.tooltipDelay,
+            ignorePointer: true,
             child: Semantics(
               label: '$label, $detail',
               hint: strings.openTroubleshooting,
               button: true,
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  onTap: onTap,
-                  hoverColor: colors.hoverSurface,
-                  child: SizedBox(
-                    height: 48,
+              child: AnimatedContainer(
+                duration: AppMotion.feedbackDurationOf(context),
+                curve: AppMotion.curve,
+                color: _hover.value ? colors.hoverSurface : colors.surfaceMuted,
+                height: 48,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    onTap: widget.onTap,
+                    hoverColor: Colors.transparent,
+                    mouseCursor: SystemMouseCursors.click,
+                    onHover: _hover.update,
                     child: Center(child: _StatusDot(color: dotColor)),
                   ),
                 ),

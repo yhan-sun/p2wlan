@@ -1,9 +1,40 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
+
+/// Delays only hover paint. Presses, focus and activation are never delayed.
+class SidebarHoverIntent extends ValueNotifier<bool> {
+  SidebarHoverIntent() : super(false);
+
+  static const _enterDelay = Duration(milliseconds: 60);
+  static const _exitDelay = Duration(milliseconds: 36);
+
+  Timer? _pending;
+  bool _inside = false;
+
+  void update(bool inside) {
+    if (_inside == inside) return;
+    _inside = inside;
+    _pending?.cancel();
+    _pending = null;
+    if (value == inside) return;
+    _pending = Timer(inside ? _enterDelay : _exitDelay, () {
+      _pending = null;
+      value = inside;
+    });
+  }
+
+  @override
+  void dispose() {
+    _pending?.cancel();
+    super.dispose();
+  }
+}
 
 /// The navigation interaction used by the labeled sidebar and the compact rail.
 class SidebarItem extends StatefulWidget {
@@ -33,9 +64,17 @@ class SidebarItem extends StatefulWidget {
 }
 
 class _SidebarItemState extends State<SidebarItem> {
+  late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
   var _focused = false;
-  var _hovered = false;
   var _pressed = false;
+
+  void _onHoverChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,7 +87,7 @@ class _SidebarItemState extends State<SidebarItem> {
     final radius = BorderRadius.circular(AppTokens.radiusMd);
     final background = widget.selected
         ? colors.selectedSurface
-        : _hovered
+        : _hover.value
         ? colors.hoverSurface
         // Both sidebar variants paint this same base below the row. Keeping
         // the endpoints opaque avoids lerping RGB through transparent black.
@@ -78,7 +117,7 @@ class _SidebarItemState extends State<SidebarItem> {
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           splashFactory: NoSplash.splashFactory,
           onFocusChange: (value) => setState(() => _focused = value),
-          onHover: (value) => setState(() => _hovered = value),
+          onHover: _hover.update,
           onHighlightChanged: (value) => setState(() => _pressed = value),
           onTap: widget.onTap,
           child: ExcludeSemantics(

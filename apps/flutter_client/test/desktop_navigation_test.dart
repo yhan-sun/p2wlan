@@ -109,13 +109,14 @@ void main() {
       addTearDown(dispose);
       final theme = dark ? AppTheme.darkTheme : AppTheme.lightTheme;
       final colors = theme.extension<P2WlanColors>()!;
+      final activations = <P2WlanSection>[];
       await tester.pumpWidget(
         _host(
           DesktopSidebar(
             selected: P2WlanSection.home,
             strings: AppStrings.fromCode('en'),
             statusStore: store,
-            onSelect: (_) {},
+            onSelect: activations.add,
             onFooterTap: () {},
           ),
           theme: theme,
@@ -148,14 +149,42 @@ void main() {
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(250, 65));
+      // A fast pass produces real enter/exit events, but no visible frame
+      // should light up when the pointer spends only 32 ms on each item.
+      for (final row in [devices, rooms, devices, rooms]) {
+        await mouse.moveTo(tester.getCenter(row));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(visibleFill(devices), colors.surfaceMuted);
+        expect(visibleFill(rooms), colors.surfaceMuted);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(visibleFill(row), colors.surfaceMuted);
+      }
+      await mouse.moveTo(const Offset(250, 65));
+      await tester.pump(const Duration(milliseconds: 80));
       await mouse.moveTo(tester.getCenter(devices));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
       expectPalette(devices);
       await tester.pump(const Duration(milliseconds: 32));
+      expect(visibleFill(devices), colors.surfaceMuted);
+      await tester.pump(const Duration(milliseconds: 14));
+      await tester.pump(const Duration(milliseconds: 16));
       expectPalette(devices);
+      expect(visibleFill(devices), isNot(colors.surfaceMuted));
       await tester.pumpAndSettle();
       expect(visibleFill(devices), colors.hoverSurface);
+
+      final edgeLeft = tester.getTopLeft(devices).dx;
+      final edgeY = tester.getCenter(devices).dy;
+      for (var pass = 0; pass < 3; pass++) {
+        await mouse.moveTo(Offset(edgeLeft - 1, edgeY));
+        await tester.pump(const Duration(milliseconds: 22));
+        expect(visibleFill(devices), colors.hoverSurface);
+        await mouse.moveTo(Offset(edgeLeft + 3, edgeY));
+        await tester.pump(const Duration(milliseconds: 12));
+        expect(visibleFill(devices), colors.hoverSurface);
+      }
 
       // Sweep directly into the next item, then reverse before either
       // transition finishes. A stationary pointer must then stay hovered.
@@ -178,8 +207,14 @@ void main() {
       expect(find.text('Devices'), findsOneWidget);
 
       await mouse.removePointer();
+      await tester.pump(const Duration(milliseconds: 48));
       await tester.pumpAndSettle();
       expect(visibleFill(devices), colors.surfaceMuted);
+
+      // A click activates immediately, before the 60 ms hover threshold.
+      await tester.tap(rooms, kind: PointerDeviceKind.mouse);
+      expect(activations, [P2WlanSection.interconnect]);
+      await tester.pumpWidget(const SizedBox.shrink());
     });
   }
 
