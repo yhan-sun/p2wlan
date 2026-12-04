@@ -10,7 +10,7 @@ import { ConnectionHealthPage } from '../health/ConnectionHealthPage'
 import { ConnectionTrends } from './ConnectionTrends'
 import { ConnectionsPage } from './ConnectionsPage'
 import { healthSignalLabel } from './connectionLabels'
-import { connectionWorkspaceSearch, connectionWorkspaceTab, readDirectionOnlySearch, selectConnectionSearch, type ConnectionWorkspaceTab } from './connectionNavigation'
+import { connectionWorkspaceSearch, connectionWorkspaceTab, readDirectionOnlySearch, selectConnectionSearch, updateConnectionSearch, type ConnectionWorkspaceTab } from './connectionNavigation'
 import { readHealthSearch } from './trends'
 import { useConnectionSearchParams } from './useConnectionSearch'
 
@@ -32,17 +32,9 @@ function NetworkTrends() {
     staleTime: 60_000,
   })
   const items = networks.data?.pages.flatMap((page) => page.items) ?? []
-  const update = (key: string, value: string) => setParams((current) => {
-    const next = key === 'network_id' ? selectConnectionSearch(current, null) : new URLSearchParams(current)
-    if (value) next.set(key, value)
-    else next.delete(key)
-    if (key === 'network_id') {
-      next.delete('trend_hour')
-      next.delete('page')
-      next.delete('alert_page')
-    }
-    return next
-  })
+  const update = (key: string, value: string) => setParams((current) => updateConnectionSearch(
+    key === 'network_id' ? selectConnectionSearch(current, null) : current, { [key]: value },
+  ))
   return <div className="page-stack connection-trends-page">
     <h3 className="sr-only">{tr('历史趋势')}</h3>
     <p className="connection-view-scope">{tr('按网络汇总观测；下方图表不应用账号或设备筛选。')}</p>

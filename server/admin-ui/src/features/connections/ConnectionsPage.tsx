@@ -26,6 +26,8 @@ export function ConnectionsPage() {
   const directionOnly = readDirectionOnlySearch(searchParams)
   const directionQueryKey = directionOnly ? ['direction', directionOnly.reporting_device_id, directionOnly.remote_device_id] : []
   const [query, setQuery] = useState(committedQuery)
+  const [composing, setComposing] = useState(false)
+  const searchPending = composing || query.trim() !== committedQuery
   const offset = (page - 1) * PAGE_SIZE
   const tableRefreshInterval = useAutoRefresh()
   const topologyRefreshInterval = useAutoRefresh(10_000)
@@ -35,12 +37,12 @@ export function ConnectionsPage() {
   useEffect(() => setQuery(committedQuery), [committedQuery, searchParams])
 
   useEffect(() => {
-    if (query.trim() === committedQuery) return
+    if (composing || query.trim() === committedQuery) return
     const timer = window.setTimeout(() => {
       setSearchParams((current) => selectConnectionSearch(updateConnectionSearch(current, { q: query.trim(), page: null }), null), { replace: true })
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [query, committedQuery, setSearchParams])
+  }, [composing, query, committedQuery, setSearchParams])
 
   const changeFilter = (changes: Record<string, string | null>) => {
     const scopeChanged = ['network_id', 'account_id', 'user_id', 'device_id'].some((key) => key in changes)
@@ -84,7 +86,7 @@ export function ConnectionsPage() {
       reportingDeviceId: directionOnly?.reporting_device_id,
       remoteDeviceId: directionOnly?.remote_device_id,
     }, directionOnly ? 1 : PAGE_SIZE, offset, signal),
-    enabled: view === 'table',
+    enabled: view === 'table' && !searchPending,
     refetchInterval: tableRefreshInterval,
   })
 
@@ -100,12 +102,12 @@ export function ConnectionsPage() {
       reportingDeviceId: directionOnly?.reporting_device_id,
       remoteDeviceId: directionOnly?.remote_device_id,
     }, directionOnly ? 1 : TOPOLOGY_LIMIT, 0, signal),
-    enabled: view === 'topology' && Boolean(networkId),
+    enabled: view === 'topology' && Boolean(networkId) && !searchPending,
     refetchInterval: topologyRefreshInterval,
   })
 
   const availablePage = result.data ? lastAvailableConnectionPage(page, result.data.total) : page
-  const correctingPage = view === 'table' && result.isSuccess && availablePage !== page
+  const correctingPage = view === 'table' && !searchPending && result.isSuccess && availablePage !== page
   useEffect(() => {
     if (correctingPage) setSearchParams((current) => updateConnectionSearch(current, { page: String(availablePage) }), { replace: true })
   }, [correctingPage, availablePage, setSearchParams])
@@ -113,7 +115,7 @@ export function ConnectionsPage() {
   const selectedNetwork = networkItems.find((network) => network.id === networkId)
   const activeItems = (view === 'table' ? result.data?.items : topology.data?.items) ?? []
   const hasConnectionFilters = Boolean(committedQuery || networkId || accountId || deviceId || path || freshness || directionOnly)
-  const emptySnapshot = tableRefreshInterval === false || result.fetchStatus === 'paused' || result.isFetching || Boolean(result.error) || query.trim() !== committedQuery
+  const emptySnapshot = tableRefreshInterval === false || result.fetchStatus === 'paused' || result.isFetching || Boolean(result.error)
   const accountConnection = activeItems.find((connection) => connection.reporting_user_id === accountId || connection.remote_user_id === accountId)
   const accountName = accountConnection?.reporting_user_id === accountId ? accountConnection.reporting_username : accountConnection?.remote_username
   const deviceConnection = activeItems.find((connection) => connection.reporting_device_id === deviceId || connection.remote_device_id === deviceId)
@@ -139,7 +141,10 @@ export function ConnectionsPage() {
   return <div className="page-stack connections-page">
     <h3 className="sr-only">{tr(view === 'topology' ? '连接拓扑' : '全部观测')}</h3>
     <div className="connections-toolbar">
-      <label className="search-field connections-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={tr("搜索设备、账号或网络")} aria-label={tr("搜索连接")} /></label>
+      <label className="search-field connections-search"><Search size={16} /><input value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={(event) => { setQuery(event.currentTarget.value); setComposing(false) }} placeholder={tr("搜索设备、账号或网络")} aria-label={tr("搜索连接")} /></label>
       <label className="connection-filter"><span>{tr('Network')}</span><select className="select-field" value={networkId} onChange={(event) => changeFilter({ network_id: event.target.value })} aria-label={tr("按网络过滤")}>
         <option value="">{tr("全部网络")}</option>
         {networkId && !selectedNetwork && <option value={networkId}>{networkId}</option>}
@@ -169,17 +174,17 @@ export function ConnectionsPage() {
     </div>}
     {directionOnly && <div className="connection-focus-note"><span>{tr('仅显示所选方向')}：{directionOnly.reporting_device_id} → {directionOnly.remote_device_id}</span><button type="button" className="button secondary compact" onClick={() => selectConnection(null)}>{tr('清除方向范围')}</button></div>}
     {(networks.error || networks.fetchStatus === 'paused') && <div className="connection-context-note"><span>{tr('网络目录')}</span><QueryStatus queries={[networks]} /></div>}
-    {(view === 'table' || networkId) && <div className="connections-result-bar">
+    {!searchPending && (view === 'table' || networkId) && <div className="connections-result-bar">
       <QueryStatus queries={[view === 'table' ? result : topology]} />
       <details className="connection-observation-help">
         <summary aria-label={tr('观测说明')}><Info size={14} aria-hidden /><span>{tr('观测说明')}</span></summary>
         <p>{tr("路径只来自守护进程已提交的权威单向观测。“新鲜”表示观测仍在有效租约内，不代表目标应用一定可达。")}</p>
       </details>
-      {activeItems.length > 0 && <SnapshotExport items={query.trim() === committedQuery ? activeItems : []} filename="connections" total={view === 'table' ? result.data?.total : topology.data?.total} scope={{ network_id: networkId, account_id: accountId, device_id: deviceId, q: committedQuery, path, freshness, view, page: view === 'table' ? page : 1, ...(directionOnly ? { reporting_device_id: directionOnly.reporting_device_id, remote_device_id: directionOnly.remote_device_id } : {}) }} />}
+      {activeItems.length > 0 && <SnapshotExport items={activeItems} filename="connections" total={view === 'table' ? result.data?.total : topology.data?.total} scope={{ network_id: networkId, account_id: accountId, device_id: deviceId, q: committedQuery, path, freshness, view, page: view === 'table' ? page : 1, ...(directionOnly ? { reporting_device_id: directionOnly.reporting_device_id, remote_device_id: directionOnly.remote_device_id } : {}) }} />}
     </div>}
 
     {view === 'table' ? <section className="panel-v2 connections-panel">
-      {correctingPage ? <LoadingBlock label={tr('正在调整分页…')} /> : result.data ? result.data.items.length === 0 ? <div className="connections-empty-state">
+      {searchPending ? <LoadingBlock label={tr('正在应用筛选…')} /> : correctingPage ? <LoadingBlock label={tr('正在调整分页…')} /> : result.data ? result.data.items.length === 0 ? <div className="connections-empty-state">
         <Network size={24} aria-hidden />
         <h3>{tr(emptySnapshot ? '上次快照中没有连接观测' : hasConnectionFilters ? '没有匹配的连接观测' : '尚无连接观测')}</h3>
         <p>{tr(emptySnapshot ? '以下为缓存快照，不能确认当前状态。' : hasConnectionFilters ? '请调整筛选条件，或清除筛选查看全部连接观测。' : '设备上报连接后，这里会显示路径、延迟与最近变化。')}</p>
@@ -211,8 +216,8 @@ export function ConnectionsPage() {
           />)}
         </div>
         <div className="pagination-v2"><span>{result.data.items.length === 0 ? 0 : offset + 1}{tr("–")}{result.data.items.length === 0 ? 0 : Math.min(result.data.total, offset + result.data.items.length)} {tr("/ ")}{result.data.total}</span><div>
-          <button className="button secondary compact" disabled={offset === 0 || query.trim() !== committedQuery} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page - 1) }))}><ChevronLeft size={15} />{tr("上一页")}</button>
-          <button className="button secondary compact" disabled={offset + PAGE_SIZE >= result.data.total || query.trim() !== committedQuery} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page + 1) }))}>{tr("下一页")}<ChevronRight size={15} /></button>
+          <button className="button secondary compact" disabled={offset === 0} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page - 1) }))}><ChevronLeft size={15} />{tr("上一页")}</button>
+          <button className="button secondary compact" disabled={offset + PAGE_SIZE >= result.data.total} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page + 1) }))}>{tr("下一页")}<ChevronRight size={15} /></button>
         </div></div>
       </> : result.fetchStatus === 'paused' ? null : result.isPending ? <LoadingBlock label={tr("正在读取连接观测…")} /> : result.error ? <ErrorBlock error={result.error} /> : <ErrorBlock error={new Error('控制面未返回连接列表。')} />}
     </section> : <section className="panel-v2 connections-panel topology-mode">
@@ -220,20 +225,21 @@ export function ConnectionsPage() {
         <Network size={20} />
         <div><strong>{tr("选择一个网络查看实时拓扑")}</strong><span>{tr('使用上方网络筛选，查看设备和已上报的连接路径。')}</span></div>
       </div> : <>
-        {topology.data && topology.data.total > topology.data.items.length && <div className="connection-partial-warning"><CircleAlert size={15} />{tr("当前网络共有 ")}{topology.data.total} {tr("条匹配观测，拓扑仅展示前 ")}{topology.data.items.length} {tr("条；请收紧搜索或路径过滤。")}</div>}
+        {!searchPending && topology.data && topology.data.total > topology.data.items.length && <div className="connection-partial-warning"><CircleAlert size={15} />{tr("当前网络共有 ")}{topology.data.total} {tr("条匹配观测，拓扑仅展示前 ")}{topology.data.items.length} {tr("条；请收紧搜索或路径过滤。")}</div>}
         <AsyncView><ConnectionTopology
-          connections={topology.data?.items ?? []}
+          connections={searchPending ? [] : topology.data?.items ?? []}
           networkName={selectedNetwork?.name ?? networkId}
           showStale={showStaleTopology}
-          partial={Boolean(topology.data && topology.data.total > topology.data.items.length)}
-          loading={!topology.data && topology.isPending}
-          offline={!topology.data && topology.fetchStatus === 'paused'}
-          error={!topology.data ? topology.error : undefined}
+          partial={Boolean(!searchPending && topology.data && topology.data.total > topology.data.items.length)}
+          loading={searchPending || (!topology.data && topology.isPending)}
+          loadingLabel={searchPending ? '正在应用筛选…' : undefined}
+          offline={!searchPending && !topology.data && topology.fetchStatus === 'paused'}
+          error={!searchPending && !topology.data ? topology.error : undefined}
           onRetry={() => { void topology.refetch() }}
-          fullscreenStatus={<QueryStatus queries={[topology]} />}
+          fullscreenStatus={!searchPending && <QueryStatus queries={[topology]} />}
           selected={selected}
           directionOnly={Boolean(directionOnly)}
-          onClearSelection={() => selectConnection(null)}
+          onClearSelection={searchPending ? undefined : () => selectConnection(null)}
           onIsolateSelected={selected && !directionOnly ? () => setSearchParams((current) => isolateConnectionSearch(current, selected)) : undefined}
           onShowStaleChange={(value) => changeFilter({ freshness: value ? '' : 'fresh', tab: 'topology', view: null, show_stale: null })}
           onSelect={selectConnection}

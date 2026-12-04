@@ -323,3 +323,33 @@ test('a shrinking result never renders an inverted page range or false empty res
   assert.doesNotMatch(html, /26.*–.*24/)
   assert.doesNotMatch(html, /当前筛选条件下没有符合条件/)
 })
+
+test('switching network resets positions across views but keeps their configured windows', () => {
+  const original = new URLSearchParams('network_id=a&page=2&alert_page=3&trend_hour=1764000000&window_hours=168&window_seconds=3600&q=lab')
+  const switched = updateConnectionSearch(original, { network_id: 'b' })
+  for (const key of ['page', 'alert_page', 'trend_hour']) {
+    assert.equal(switched.has(key), false)
+    assert.equal(original.has(key), true)
+  }
+  assert.equal(switched.get('network_id'), 'b')
+  assert.equal(switched.get('window_hours'), '168')
+  assert.equal(switched.get('window_seconds'), '3600')
+  assert.equal(switched.get('q'), 'lab')
+  assert.equal(updateConnectionSearch(original, { network_id: 'a' }).get('trend_hour'), '1764000000')
+  assert.equal(updateConnectionSearch(original, { network_id: '' }).has('trend_hour'), false)
+  assert.equal(updateConnectionSearch(original, { network_id: 'b', trend_hour: '1764003600' }).get('trend_hour'), '1764003600')
+})
+
+test('the topology does not declare a selected direction missing until it has data', () => {
+  const props = {
+    connections: [], networkName: 'Test network', showStale: true,
+    selected: { network_id: 'n', reporting_device_id: 'a', remote_device_id: 'b' },
+    directionOnly: true, onShowStaleChange() {}, onSelect() {},
+  }
+  for (const state of [{ loading: true }, { offline: true }, { error: new Error('Unavailable') }]) {
+    const html = renderToStaticMarkup(createElement(ConnectionTopology, { ...props, ...state }))
+    assert.doesNotMatch(html, /此方向已无可用观测/)
+  }
+  const empty = renderToStaticMarkup(createElement(ConnectionTopology, props))
+  assert.match(empty, /此方向已无可用观测/)
+})

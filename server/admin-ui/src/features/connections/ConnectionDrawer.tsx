@@ -11,7 +11,7 @@ import { QueryStatus, useAutoRefresh } from '../../refresh'
 import type { AdminConnectionTransition } from '../../types'
 import { useOverlay } from '../../useOverlay'
 import { lifecycleLabel } from './connectionLabels'
-import { connectionWorkspaceSearch, selectConnectionSearch, type ConnectionIdentity } from './connectionNavigation'
+import { connectionWorkspaceSearch, selectConnectionSearch, updateConnectionSearch, type ConnectionIdentity } from './connectionNavigation'
 import { ErrorBlock, FreshnessBadge, LoadingBlock, PathBadge, formatAgo, formatDate, formatMilliseconds, pathLabel, reasonLabel } from './connectionPresentation'
 import { trendWindowForTimestamp } from './trends'
 import { useConnectionSearchParams } from './useConnectionSearch'
@@ -21,8 +21,7 @@ const HISTORY_LIMIT = 50
 function TransitionRow({ transition }: { transition: AdminConnectionTransition }) {
   const [params] = useConnectionSearchParams()
   const { state: resourceOrigin } = useLocation()
-  const trendScope = connectionWorkspaceSearch(params, 'trends')
-  trendScope.set('network_id', transition.network_id)
+  const trendScope = updateConnectionSearch(connectionWorkspaceSearch(params, 'trends'), { network_id: transition.network_id })
   trendScope.set('trend_hour', String(Math.floor(transition.created_at / 3600) * 3600))
   trendScope.set('window_hours', String(trendWindowForTimestamp(transition.created_at)))
   return <div className="connection-transition-row">
@@ -88,9 +87,7 @@ export function ConnectionDrawer({
     reporting_device_id: connection.remote_device_id,
     remote_device_id: connection.reporting_device_id,
   }))
-  const graphScope = connectionWorkspaceSearch(drawerParams, 'topology')
-  graphScope.set('network_id', connection.network_id)
-  graphScope.set('detail', 'closed')
+  const graphScope = updateConnectionSearch(connectionWorkspaceSearch(drawerParams, 'topology'), { network_id: connection.network_id, detail: 'closed' })
   const identity = current ?? connection
   const history = useQuery({
     queryKey: ['connection-transitions', connection.network_id, connection.reporting_device_id, connection.remote_device_id],

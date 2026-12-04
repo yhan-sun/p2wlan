@@ -114,7 +114,7 @@ export function ConnectionMobileCard({ connection, onSelect }: {
 }
 
 export function LoadingBlock({ label = '加载中…' }: { label?: string }) {
-  return <div className="loading-block"><div className="spinner" />{tr(label)}</div>
+  return <div className="loading-block" role="status"><div className="spinner" />{tr(label)}</div>
 }
 
 export function ErrorBlock({ error }: { error: unknown }) {

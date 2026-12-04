@@ -33,6 +33,7 @@ interface ConnectionTopologyProps {
   selected?: ConnectionIdentity | null
   directionOnly?: boolean
   loading?: boolean
+  loadingLabel?: string
   offline?: boolean
   error?: unknown
   onRetry?: () => void
@@ -206,6 +207,7 @@ export function ConnectionTopology({
   selected,
   directionOnly = false,
   loading = false,
+  loadingLabel = '正在读取权威连接拓扑…',
   offline = false,
   error,
   onRetry,
@@ -254,8 +256,8 @@ export function ConnectionTopology({
 
   return <div className="connection-topology-workspace">
     {selected && onClearSelection && <div className="connection-focus-note"><span>{tr('当前定位')}：{devices.find((device) => device.id === selected.reporting_device_id)?.name || selected.reporting_device_id} → {devices.find((device) => device.id === selected.remote_device_id)?.name || selected.remote_device_id}</span><button type="button" className="button secondary compact" onClick={onClearSelection}>{tr('清除定位')}</button></div>}
-    {!selectedVisible && <div className="connection-context-note" role="status"><span>{tr(directionOnly ? '此方向已无可用观测；可清除方向范围查看其他连接。' : '所选方向不在当前已加载范围内；调整筛选后再定位。')}</span>{onIsolateSelected && <button type="button" className="button secondary compact" onClick={onIsolateSelected}>{tr('仅查看此方向（清除其他筛选）')}</button>}</div>}
-    {narrow && !fullscreen && <div className="connection-local-controls">
+    {!loading && !offline && !error && !selectedVisible && <div className="connection-context-note" role="status"><span>{tr(directionOnly ? '此方向已无可用观测；可清除方向范围查看其他连接。' : '所选方向不在当前已加载范围内；调整筛选后再定位。')}</span>{onIsolateSelected && <button type="button" className="button secondary compact" onClick={onIsolateSelected}>{tr('仅查看此方向（清除其他筛选）')}</button>}</div>}
+    {narrow && !fullscreen && devices.length > 0 && <div className="connection-local-controls">
       <label>{tr('设备一跳视图')}<select className="select-field" value={activeDevice} onChange={(event) => { setFocusDevice(event.target.value); onClearSelection?.(); }}>{activeDevice && !devices.some((device) => device.id === activeDevice) && <option value={activeDevice}>{activeDevice}</option>}{devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
       <button className="button secondary compact" onClick={() => setShowCanvas((value) => !value)}>{tr(showCanvas ? '查看方向清单' : '打开连接图')}</button>
     </div>}
@@ -273,7 +275,7 @@ export function ConnectionTopology({
     </div>
     {fullscreen && fullscreenStatus && <div className="connection-topology-status">{fullscreenStatus}</div>}
     {offline ? <div className="connection-topology-empty" role="status">{tr('浏览器当前离线，无法访问控制面。网络恢复后会自动重新请求。')}</div>
-      : loading ? <LoadingBlock label={tr('正在读取权威连接拓扑…')} />
+      : loading ? <LoadingBlock label={tr(loadingLabel)} />
       : error ? <div className="connection-topology-empty"><ErrorBlock error={error} />{onRetry && <button type="button" className="button secondary compact" onClick={onRetry}>{tr('重试')}</button>}</div>
       : connections.length === 0 ? <div className="connection-topology-empty">
       <CircleAlert size={18} />

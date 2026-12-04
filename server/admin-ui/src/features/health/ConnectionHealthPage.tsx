@@ -20,7 +20,7 @@ import { QueryStatus, useAutoRefresh } from '../../refresh'
 import type { AdminConnectionHealthAlert } from '../../types'
 import { ConnectionDrawer } from '../connections/ConnectionDrawer'
 import { healthSignalLabel } from '../connections/connectionLabels'
-import { closeConnectionDetailSearch, connectionDetailIsOpen, connectionWorkspaceSearch } from '../connections/connectionNavigation'
+import { closeConnectionDetailSearch, connectionDetailIsOpen, connectionWorkspaceSearch, updateConnectionSearch } from '../connections/connectionNavigation'
 import { HEALTH_PAGE_SIZE, HEALTH_SIGNALS, clearHealthScope, readHealthSearch, selectHealthDirection, type HealthDirection } from '../connections/trends'
 import { useConnectionSearchParams } from '../connections/useConnectionSearch'
 
@@ -128,11 +128,8 @@ export function ConnectionHealthPage() {
   const setSelectedAlert = (direction: HealthDirection | null) => setSearchParams((current) => selectHealthDirection(current, direction))
   const clearScope = (scope: 'account_id' | 'device_id' | 'all' = 'all') => setSearchParams((current) => clearHealthScope(current, scope))
   const updateFilter = (name: string, value: string, clearSelection = false) => setSearchParams((current) => {
-    const next = clearSelection ? selectHealthDirection(current, null) : new URLSearchParams(current)
-    if (value) next.set(name, value)
-    else next.delete(name)
+    const next = updateConnectionSearch(clearSelection ? selectHealthDirection(current, null) : current, { [name]: value })
     if (name !== 'alert_page') next.delete('alert_page')
-    if (name === 'network_id') next.delete('page')
     return next
   })
 

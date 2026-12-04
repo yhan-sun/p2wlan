@@ -58,6 +58,12 @@ export function connectionWorkspaceSearch(params: URLSearchParams, tab: Connecti
 /** Preserve unrelated scope and list state when opening or closing a direction. */
 export function updateConnectionSearch(params: URLSearchParams, changes: Record<string, string | null>): URLSearchParams {
   const next = new URLSearchParams(params)
+  if ('network_id' in changes && (params.get('network_id') || '') !== (changes.network_id || '')) {
+    // These positions belong to the old network, not just the current tab.
+    next.delete('page')
+    next.delete('alert_page')
+    next.delete('trend_hour')
+  }
   for (const [key, value] of Object.entries(changes)) {
     if (!value || (key === 'page' && value === '1') || (key === 'view' && value === 'table')) next.delete(key)
     else next.set(key, value)
@@ -85,10 +91,7 @@ export function readDirectionOnlySearch(params: URLSearchParams): ConnectionIden
 export function isolateConnectionSearch(params: URLSearchParams, connection: ConnectionIdentity): URLSearchParams {
   const next = selectConnectionSearch(connectionWorkspaceSearch(params, 'topology'), connection)
   for (const key of ['q', 'account_id', 'user_id', 'device_id', 'path', 'freshness', 'page', 'alert_page']) next.delete(key)
-  next.set('network_id', connection.network_id)
-  next.set('direction_only', '1')
-  next.set('detail', 'closed')
-  return next
+  return updateConnectionSearch(next, { network_id: connection.network_id, direction_only: '1', detail: 'closed' })
 }
 
 /** Keep the selected row or graph highlight when dismissing the evidence panel. */
