@@ -870,7 +870,7 @@ const Map<String, String> appStringsZhHans = {
   'homeLiveTraffic': '实时流量',
   'homeAwaitingRateSamples': '暂无速率样本',
   'homeLiveTrafficTooltip': '当前范围内已采样的上传与下载合计速率。',
-  'homeMedianRtt': 'RTT 中位数',
+  'homeMedianRtt': '延迟中位数',
   'homeRecentVerifiedSamples': '近期有效延迟样本',
   'homeRttSamplesTooltip': '{0} 台设备有近期有效 RTT 样本。',
   'trafficUpload': '上传',

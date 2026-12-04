@@ -110,6 +110,14 @@ class _DesktopHomeState extends State<_DesktopHome> {
                   ? AppTokens.space12
                   : AppTokens.space20,
             ),
+            if (overview.hasRooms)
+              NetworkScopePicker(
+                overview: overview,
+                selectedId: selectedId,
+                onChanged: widget.onScopeChanged,
+              ),
+            devicePreview,
+            const SizedBox(height: AppTokens.space20),
             _DesktopLiveMetrics(
               counts: counts,
               peers: peers,
@@ -117,50 +125,11 @@ class _DesktopHomeState extends State<_DesktopHome> {
                   running.isNotEmpty &&
                   trafficScopes.every((scope) => scope.isRunning),
               rate: rate,
-              scopePicker: overview.hasRooms
-                  ? NetworkScopePicker(
-                      overview: overview,
-                      selectedId: selectedId,
-                      onChanged: widget.onScopeChanged,
-                    )
-                  : null,
             ),
-            SizedBox(
-              height: MediaQuery.sizeOf(context).width < 900
-                  ? AppTokens.space8
-                  : AppTokens.space16,
-            ),
-            if (components == null)
-              devicePreview
-            else
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-                  if (constraints.maxWidth < 720 * scale) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        devicePreview,
-                        const SizedBox(height: AppTokens.space16),
-                        components,
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: devicePreview),
-                      const SizedBox(width: AppTokens.space14),
-                      SizedBox(
-                        width: (constraints.maxWidth / 3)
-                            .clamp(250, 346)
-                            .toDouble(),
-                        child: components,
-                      ),
-                    ],
-                  );
-                },
-              ),
+            if (components != null) ...[
+              const SizedBox(height: AppTokens.space16),
+              components,
+            ],
             const SizedBox(height: AppTokens.space16),
             if (trafficScopes.any((scope) => scope.snapshot != null))
               _DesktopTrafficSummary(
@@ -943,7 +912,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
               ),
             )
           else ...[
-            const DesktopDeviceListHeader(),
+            const DesktopDeviceListHeader(showCopy: true),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -958,6 +927,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
                     child: DesktopDeviceRow(
                       item: item,
                       rowKey: Key('home-device-row-${item.identity}'),
+                      showCopy: true,
                       scopeLabel: scopeLabels
                           ? item.roomName ?? strings.homeCurrentNetwork
                           : null,

@@ -2749,18 +2749,30 @@ class RoomsPageState extends State<RoomsPage> {
         widget.settingsStore.settings.networkId == room.id;
     final palette = P2WlanColors.of(context);
     final expansionMotion = AppMotion.expansionStyleOf(context);
+    final desktopReady =
+        desktop &&
+        snapshot != null &&
+        !_snapshotStale(snapshot) &&
+        (connection == null || connection.phase == RoomConnectionPhase.running);
+    final inviteLabel = Text(compact ? _s("邀请") : _s("生成邀请"));
+    final inviteEnabled = !_serverActionsBusy && !room.locked;
+    final inviteIcon = const Icon(Icons.person_add_alt_1_outlined, size: 18);
     final actions = Wrap(
       spacing: 8,
       runSpacing: 8,
       children: [
+        if (desktopReady && room.isOwner)
+          FilledButton.icon(
+            onPressed: inviteEnabled ? () => _issueInvite(room) : null,
+            icon: inviteIcon,
+            label: inviteLabel,
+          ),
         if (_canConnect) _connectionButton(room),
-        if (room.isOwner)
+        if (room.isOwner && !desktopReady)
           OutlinedButton.icon(
-            onPressed: _serverActionsBusy || room.locked
-                ? null
-                : () => _issueInvite(room),
-            icon: const Icon(Icons.person_add_alt_1_outlined, size: 18),
-            label: Text(compact ? _s("邀请") : _s("生成邀请")),
+            onPressed: inviteEnabled ? () => _issueInvite(room) : null,
+            icon: inviteIcon,
+            label: inviteLabel,
           ),
       ],
     );
@@ -2773,9 +2785,20 @@ class RoomsPageState extends State<RoomsPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(room.name, style: Theme.of(context).textTheme.headlineSmall),
-            _connectionBadge(room, compact: desktop),
+            Semantics(
+              liveRegion: true,
+              child: _connectionBadge(room, compact: desktop),
+            ),
           ],
         ),
+        if (desktop && _canConnect && connection == null && !active) ...[
+          const SizedBox(height: 6),
+          Text(
+            _s("已加入，连接后即可访问房间内的设备。"),
+            key: const Key('room-joined-awaiting-local-connection'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
         const SizedBox(height: 6),
         Wrap(
           spacing: 16,
@@ -2858,7 +2881,9 @@ class RoomsPageState extends State<RoomsPage> {
                   ),
                 ),
               ],
-              if (connection == null && !primaryConnected) ...[
+              if (connection == null &&
+                  !primaryConnected &&
+                  (!desktop || active)) ...[
                 const SizedBox(height: 10),
                 Text(
                   active

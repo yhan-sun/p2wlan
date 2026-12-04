@@ -43,6 +43,13 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   final _formKey = GlobalKey<FormState>();
   late final _room = TextEditingController(text: widget.initial);
   final _password = TextEditingController();
+  final _passwordFocus = FocusNode();
+
+  // Shared room codes are often grouped for readability. Invitation URLs
+  // stay untouched except for the outer trim in their existing parsing path.
+  static final _codeSeparators = RegExp(r'\s+');
+  static final _roomCode = RegExp(r'^[0-9]{8}$');
+  String _normalizedCode(String input) => input.replaceAll(_codeSeparators, '');
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _error;
@@ -53,13 +60,17 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   void dispose() {
     _room.dispose();
     _password.dispose();
+    _passwordFocus.dispose();
     super.dispose();
   }
 
   String? _validateRoom(String? value) {
     final input = value?.trim() ?? '';
-    if (RegExp(r'^[0-9]{8}$').hasMatch(input)) return null;
-    if (!_isInvitation) return _s("请输入 8 位房间号或完整的邀请链接");
+    if (!_isInvitation) {
+      return _roomCode.hasMatch(_normalizedCode(input))
+          ? null
+          : _s("请输入 8 位房间号或完整的邀请链接");
+    }
     try {
       RoomInvitation.parse(input, widget.server);
       return null;
@@ -82,7 +93,10 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
       final invite = RoomInvitation.parse(input, widget.server);
       request = RoomJoinRequest(invite.code, invitation: invite.token);
     } else {
-      request = RoomJoinRequest(input, password: _password.text);
+      request = RoomJoinRequest(
+        _normalizedCode(input),
+        password: _password.text,
+      );
     }
     FocusScope.of(context).unfocus();
     setState(() {
@@ -160,6 +174,16 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                   maxLength: 4096,
                   minLines: 1,
                   maxLines: 4,
+                  textInputAction: _isInvitation
+                      ? TextInputAction.go
+                      : TextInputAction.next,
+                  onFieldSubmitted: (_) {
+                    if (_isInvitation) {
+                      _submit();
+                    } else {
+                      _passwordFocus.requestFocus();
+                    }
+                  },
                   decoration: InputDecoration(
                     labelText: _s("房间号或邀请链接"),
                     hintText: _s("8 位房间号，或 p2wlan://join…"),
@@ -199,6 +223,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                   TextFormField(
                     key: const ValueKey('房间密码'),
                     controller: _password,
+                    focusNode: _passwordFocus,
                     enabled: !_submitting,
                     obscureText: _obscurePassword,
                     autocorrect: false,

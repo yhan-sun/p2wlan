@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -18,12 +20,25 @@ const _previewAddressWidth = 106.0;
 const _previewPathWidth = 88.0;
 const _previewRttWidth = 56.0;
 const _previewActionWidth = 28.0;
+const _previewCopyWidth = 40.0;
+const _previewQuickMenuWidth = 40.0;
+const _copyFeedbackDuration = Duration(seconds: 2);
 const _catalogColumnBreakpoint = 660.0;
 const _catalogPadding = AppTokens.space20;
 const _catalogActionSize = 24.0;
 
-bool _showPreviewColumns(BuildContext context, double width) =>
-    width >= _previewBreakpoint &&
+bool _showPreviewColumns(
+  BuildContext context,
+  double width, {
+  required bool showCopy,
+}) =>
+    width >=
+        _previewBreakpoint +
+            (showCopy
+                ? _previewCopyWidth +
+                      _previewQuickMenuWidth -
+                      _previewActionWidth
+                : 0) &&
     MediaQuery.textScalerOf(context).scale(13) <= 17;
 
 bool _showCatalogColumns(BuildContext context, double width) =>
@@ -37,10 +52,12 @@ class DesktopDeviceListHeader extends StatelessWidget {
     super.key,
     this.identityLabel,
     this.catalog = false,
+    this.showCopy = false,
   });
 
   final String? identityLabel;
   final bool catalog;
+  final bool showCopy;
 
   @override
   Widget build(BuildContext context) {
@@ -92,13 +109,20 @@ class DesktopDeviceListHeader extends StatelessWidget {
           child: Row(
             children: [
               Expanded(child: Text(identityLabel ?? strings.deviceName)),
-              if (_showPreviewColumns(context, constraints.maxWidth))
+              if (_showPreviewColumns(
+                context,
+                constraints.maxWidth,
+                showCopy: showCopy,
+              ))
                 _PreviewMetrics(
                   address: Text(strings.virtualIp),
                   path: Text(strings.path),
                   latency: const Text('RTT'),
                 ),
-              const SizedBox(width: _previewActionWidth),
+              if (showCopy) const SizedBox(width: _previewCopyWidth),
+              SizedBox(
+                width: showCopy ? _previewQuickMenuWidth : _previewActionWidth,
+              ),
             ],
           ),
         ),
@@ -121,6 +145,7 @@ class DesktopDeviceRow extends StatefulWidget {
     this.scopeLabel,
     this.selected = false,
     this.rowKey,
+    this.showCopy = false,
     this.catalog = false,
     this.lastInCatalog = false,
   });
@@ -134,6 +159,7 @@ class DesktopDeviceRow extends StatefulWidget {
   final String? scopeLabel;
   final bool selected;
   final Key? rowKey;
+  final bool showCopy;
   final bool catalog;
   final bool lastInCatalog;
 
@@ -147,9 +173,23 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   var _menuOpen = false;
   var _hovered = false;
   var _rowFocused = false;
+  Timer? _copyFeedback;
+  String? _copiedAddress;
+
+  @override
+  void didUpdateWidget(covariant DesktopDeviceRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.item.identity != oldWidget.item.identity ||
+        widget.item.peer.virtualIp != oldWidget.item.peer.virtualIp ||
+        widget.showCopy != oldWidget.showCopy) {
+      _copyFeedback?.cancel();
+      _copiedAddress = null;
+    }
+  }
 
   @override
   void dispose() {
+    _copyFeedback?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
@@ -157,15 +197,63 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   Future<void> _copyAddress() async {
     final address = widget.item.peer.virtualIp.trim();
     if (address.isEmpty) return;
-    final strings = AppStringsScope.of(context);
+    final identity = widget.item.identity;
+    bool isCurrent() =>
+        widget.item.identity == identity &&
+        widget.item.peer.virtualIp.trim() == address;
     try {
       await Clipboard.setData(ClipboardData(text: address));
-      if (!mounted) return;
-      showAppNotice(context, content: Text(strings.copied));
+      if (!mounted || !isCurrent()) return;
+      if (!widget.showCopy || widget.catalog) {
+        showAppNotice(
+          context,
+          content: Text(AppStringsScope.of(context).copied),
+        );
+        return;
+      }
+      _copyFeedback?.cancel();
+      setState(() => _copiedAddress = address);
+      _copyFeedback = Timer(_copyFeedbackDuration, () {
+        if (mounted) setState(() => _copiedAddress = null);
+      });
     } on PlatformException {
-      if (!mounted) return;
-      showAppNotice(context, content: Text(strings.copyIpFailed));
+      if (!mounted || !isCurrent()) return;
+      _copyFeedback?.cancel();
+      if (_copiedAddress != null) setState(() => _copiedAddress = null);
+      showAppNotice(
+        context,
+        content: Text(AppStringsScope.of(context).copyIpFailed),
+      );
     }
+  }
+
+  Widget _previewCopyButton(BuildContext context, P2WlanColors colors) {
+    final strings = AppStringsScope.of(context);
+    final item = widget.item;
+    final address = item.peer.virtualIp.trim();
+    final copied = address.isNotEmpty && _copiedAddress == address;
+    return SizedBox.square(
+      dimension: _previewCopyWidth,
+      child: address.isEmpty
+          ? null
+          : Semantics(
+              liveRegion: true,
+              child: IconButton(
+                key: Key('device-copy-${item.identity}'),
+                tooltip: copied ? strings.copied : strings.copyVirtualIp,
+                onPressed: _copyAddress,
+                icon: AnimatedSwitcher(
+                  duration: AppMotion.feedbackDurationOf(context),
+                  child: Icon(
+                    copied ? Icons.check_rounded : Icons.copy_outlined,
+                    key: ValueKey(copied),
+                    color: copied ? colors.direct : colors.textSecondary,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ),
+    );
   }
 
   void _openMenu([Offset? position]) {
@@ -364,6 +452,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
           final columns = _showPreviewColumns(
             context,
             constraints.maxWidth + AppTokens.space16,
+            showCopy: widget.showCopy,
           );
           final address = Text(
             dash(peer.virtualIp),
@@ -378,6 +467,9 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             style: metricStyle,
           );
           final path = _CatalogDevicePath(item: item);
+          final menuWidth = widget.showCopy
+              ? _previewQuickMenuWidth
+              : _previewActionWidth;
           return Row(
             children: [
               _CatalogDeviceIcon(item: item),
@@ -421,8 +513,9 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               ),
               if (columns)
                 _PreviewMetrics(address: address, path: path, latency: latency),
+              if (widget.showCopy) _previewCopyButton(context, colors),
               SizedBox(
-                width: _previewActionWidth,
+                width: menuWidth,
                 child: hasMenu
                     ? IconButton(
                         tooltip: menuLabel,
@@ -434,9 +527,9 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                           }
                         },
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: _previewActionWidth,
-                          height: _previewActionWidth,
+                        constraints: BoxConstraints.tightFor(
+                          width: menuWidth,
+                          height: menuWidth,
                         ),
                         icon: DesktopIcon(
                           'more',

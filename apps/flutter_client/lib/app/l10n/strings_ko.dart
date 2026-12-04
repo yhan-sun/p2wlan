@@ -914,7 +914,7 @@ const Map<String, String> appStringsKo = {
   'homeLiveTraffic': '실시간 트래픽',
   'homeAwaitingRateSamples': '속도 샘플 대기 중',
   'homeLiveTrafficTooltip': '현재 범위에서 샘플링된 업로드 및 다운로드 합계 속도입니다.',
-  'homeMedianRtt': '중앙 RTT',
+  'homeMedianRtt': '지연 시간 중앙값',
   'homeRecentVerifiedSamples': '최근 유효 지연 샘플',
   'homeRttSamplesTooltip': '{0}대 기기에 최근 유효 RTT 샘플이 있습니다.',
   'trafficUpload': '업로드',

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
@@ -302,6 +303,30 @@ void main() {
     expect(find.text('Jitter'), findsNothing);
     final peer = NetworkOverview.read(fixture.status).peers.first;
     final row = find.byKey(Key('home-device-row-${peer.identity}'));
+    expect(
+      tester.getBottomLeft(row).dy,
+      lessThan(tester.getTopLeft(median).dy),
+    );
+    final clipboard = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await tester.tap(find.byKey(Key('device-copy-${peer.identity}')));
+    await tester.pump();
+    expect(clipboard, [peer.peer.virtualIp]);
+    final copy = find.byKey(Key('device-copy-${peer.identity}'));
+    expect(tester.getSize(copy).width, greaterThanOrEqualTo(40));
+    expect(tester.widget<IconButton>(copy).tooltip, 'Copied');
+    await tester.pump(const Duration(seconds: 2));
+    expect(tester.widget<IconButton>(copy).tooltip, 'Copy virtual IP');
     await tester.tap(row, buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Diagnostics'));

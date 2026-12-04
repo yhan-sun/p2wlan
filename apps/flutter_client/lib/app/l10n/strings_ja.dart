@@ -912,7 +912,7 @@ const Map<String, String> appStringsJa = {
   'homeLiveTraffic': 'リアルタイムトラフィック',
   'homeAwaitingRateSamples': '速度サンプル待機中',
   'homeLiveTrafficTooltip': '現在の範囲で計測されたアップロード・ダウンロード合計速度です。',
-  'homeMedianRtt': '中央値 RTT',
+  'homeMedianRtt': '遅延の中央値',
   'homeRecentVerifiedSamples': '最近の有効な遅延サンプル',
   'homeRttSamplesTooltip': '{0} 台のデバイスに最近の有効な RTT サンプルがあります。',
   'trafficUpload': 'アップロード',

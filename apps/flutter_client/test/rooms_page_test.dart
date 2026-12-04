@@ -899,8 +899,17 @@ void main() {
     final api = await pump(tester, empty: true);
     await tester.tap(find.text('加入房间'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byKey(const ValueKey('房间号')), '12345678');
-    await tester.enterText(find.byKey(const ValueKey('房间密码')), 'password123');
+    final roomCode = find.byKey(const ValueKey('房间号'));
+    await tester.enterText(roomCode, '1234 5678');
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await tester.pump();
+    final password = find.byKey(const ValueKey('房间密码'));
+    final input = find.descendant(
+      of: password,
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+    await tester.enterText(password, 'password123');
     final field = find.descendant(
       of: find.byKey(const ValueKey('房间密码')),
       matching: find.byType(TextField),
@@ -1729,7 +1738,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('房间密码')), findsNothing);
       expect(api.calls.where((call) => call.startsWith('join:')), isEmpty);
-      await tester.tap(find.text('确认'));
+      await tester.testTextInput.receiveAction(TextInputAction.go);
       await tester.pumpAndSettle();
       expect(api.calls, contains('join:12345678:null:${'a' * 64}'));
       expect(find.text('设备与连接 · 1'), findsOneWidget);
@@ -1819,6 +1828,29 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('desktop room explains membership until this device connects', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1024, 768));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await pump(tester, canConnect: true, platform: TargetPlatform.macOS);
+    final hint = find.byKey(const Key('room-joined-awaiting-local-connection'));
+    final connection = find.byKey(
+      const ValueKey('room-detail-connection-$_roomId'),
+    );
+    expect(hint, findsOneWidget);
+    expect(find.text('连接本机'), findsOneWidget);
+    await tester.tap(connection);
+    await tester.pumpAndSettle();
+    expect(hint, findsNothing);
+    expect(find.text('断开本机'), findsOneWidget);
+    expect(
+      find.ancestor(of: find.text('生成邀请'), matching: find.byType(FilledButton)),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'cards connect and disconnect the local room without opening details',

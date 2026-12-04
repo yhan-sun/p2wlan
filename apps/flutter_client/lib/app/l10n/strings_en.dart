@@ -939,7 +939,7 @@ const Map<String, String> appStringsEn = {
   'homeAwaitingRateSamples': 'Awaiting rate samples',
   'homeLiveTrafficTooltip':
       'Combined sampled upload and download rate for the current scope.',
-  'homeMedianRtt': 'Median RTT',
+  'homeMedianRtt': 'Median latency',
   'homeRecentVerifiedSamples': 'Recent verified samples',
   'homeRttSamplesTooltip': '{0} device(s) have recent valid RTT samples.',
   'trafficUpload': 'Upload',

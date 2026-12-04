@@ -6,14 +6,12 @@ class _DesktopLiveMetrics extends StatelessWidget {
     required this.peers,
     required this.complete,
     required this.rate,
-    this.scopePicker,
   });
 
   final _PeerCounts counts;
   final List<NetworkPeerSnapshot> peers;
   final bool complete;
   final PeerTransferRate? rate;
-  final Widget? scopePicker;
 
   @override
   Widget build(BuildContext context) {
@@ -28,31 +26,11 @@ class _DesktopLiveMetrics extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: MediaQuery.sizeOf(context).width >= 900 ? 32 : 0,
-          ),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: AppTokens.space12,
-                runSpacing: AppTokens.space2,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      strings.homeLiveMetrics,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  ?scopePicker,
-                ],
-              ),
-            ),
+        Semantics(
+          header: true,
+          child: Text(
+            strings.homeLiveMetrics,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
         ),
         const SizedBox(height: AppTokens.space8),
@@ -61,38 +39,32 @@ class _DesktopLiveMetrics extends StatelessWidget {
             const gap = AppTokens.space12;
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
             final width = constraints.maxWidth;
-            final compact = width / scale < 720;
             final columns = switch (width / scale) {
               >= 520 => 5,
               >= 320 => 3,
               >= 200 => 2,
               _ => 1,
             };
-            final cardWidth = (width - gap * (columns - 1)) / columns;
+            final metricWidth = (width - gap * (columns - 1)) / columns;
             final fields = [
               _DesktopMetric(
                 key: const Key('home-live-online'),
-                icon: 'users',
                 label: strings.onlineDevices,
                 reading: _countLabel(counts.online),
                 unit: strings.homeDeviceUnit,
                 detail: strings.homeCurrentScopeOnline,
-                compact: compact,
               ),
               _DesktopMetric(
                 key: const Key('home-live-direct'),
-                icon: 'link',
-                label: strings.homeP2pDirect,
+                label: strings.direct,
                 reading: _countLabel(counts.direct),
                 unit: strings.homeDeviceUnit,
                 detail: strings.homePeerToPeerPath,
                 color: counts.direct > 0 ? colors.direct : null,
-                compact: compact,
               ),
               _DesktopMetric(
                 key: const Key('home-live-relay'),
-                icon: 'layers',
-                label: strings.homeRelayLabel,
+                label: strings.relay,
                 reading: !complete && counts.relay == 0
                     ? '—'
                     : _countLabel(counts.relay),
@@ -103,11 +75,9 @@ class _DesktopLiveMetrics extends StatelessWidget {
                   _ => strings.unavailable,
                 },
                 color: counts.relay > 0 ? colors.relay : null,
-                compact: compact,
               ),
               _DesktopMetric(
                 key: const Key('home-live-rate'),
-                icon: 'activity',
                 label: strings.homeLiveTraffic,
                 reading: formatTransferRate(
                   measured == null
@@ -117,30 +87,33 @@ class _DesktopLiveMetrics extends StatelessWidget {
                 ),
                 detail: strings.homeAwaitingRateSamples,
                 tooltip: strings.homeLiveTrafficTooltip,
-                compact: compact,
                 extra: measured == null
                     ? null
-                    : _DesktopTrafficSplit(rate: measured, compact: compact),
+                    : _DesktopTrafficSplit(rate: measured),
               ),
               _DesktopMetric(
                 key: const Key('home-live-rtt'),
-                icon: 'clock',
                 label: strings.homeMedianRtt,
                 reading: rtt == null
                     ? '—'
                     : '${rtt.toStringAsFixed(rtt == rtt.round() ? 0 : 1)} ms',
                 detail: strings.homeRecentVerifiedSamples,
                 tooltip: strings.homeRttSamplesTooltip(latency.length),
-                compact: compact,
               ),
             ];
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (final field in fields)
-                  SizedBox(width: cardWidth, child: field),
-              ],
+            return DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceMuted,
+                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+              ),
+              child: Wrap(
+                spacing: gap,
+                runSpacing: AppTokens.space4,
+                children: [
+                  for (final field in fields)
+                    SizedBox(width: metricWidth, child: field),
+                ],
+              ),
             );
           },
         ),
@@ -158,22 +131,18 @@ class _DesktopLiveMetrics extends StatelessWidget {
 class _DesktopMetric extends StatelessWidget {
   const _DesktopMetric({
     super.key,
-    required this.icon,
     required this.label,
     required this.reading,
     required this.detail,
-    required this.compact,
     this.color,
     this.unit = '',
     this.tooltip,
     this.extra,
   });
 
-  final String icon;
   final String label;
   final String reading;
   final String detail;
-  final bool compact;
   final Color? color;
   final String unit;
   final String? tooltip;
@@ -194,30 +163,15 @@ class _DesktopMetric extends StatelessWidget {
     final labelStyle = theme.textTheme.bodySmall?.copyWith(
       color: colors.textSecondary,
     );
-    final metric = DesktopCard(
-      padding: EdgeInsets.all(compact ? AppTokens.space8 : AppTokens.space14),
+    final metric = Padding(
+      padding: const EdgeInsets.all(AppTokens.space8),
       child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: compact ? 58 : 92),
+        constraints: const BoxConstraints(minHeight: 44),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: labelStyle,
-                  ),
-                ),
-                if (!compact) ...[
-                  const SizedBox(width: AppTokens.space4),
-                  DesktopIcon(icon, size: 15, color: colors.textMuted),
-                ],
-              ],
-            ),
+            Text(label, style: labelStyle),
             const SizedBox(height: AppTokens.space4),
             Text.rich(
               TextSpan(
@@ -233,39 +187,28 @@ class _DesktopMetric extends StatelessWidget {
                 ],
               ),
               style: theme.textTheme.titleLarge?.copyWith(
-                fontSize: compact ? 19 : 26,
+                fontSize: 19,
                 height: 1.1,
                 color: blank ? colors.textMuted : color ?? colors.textPrimary,
                 fontFeatures: AppTokens.tabularFontFeatures,
               ),
             ),
-            if (extra != null || !compact) ...[
+            if (extra case final child?) ...[
               const SizedBox(height: AppTokens.space6),
-              extra ??
-                  Text(
-                    detail,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontSize: 11,
-                      color: colors.textMuted,
-                    ),
-                  ),
+              child,
             ],
           ],
         ),
       ),
     );
-    return Tooltip(
-      message: tooltip ?? (compact ? '$label · $detail' : detail),
-      child: metric,
-    );
+    return Tooltip(message: tooltip ?? '$label · $detail', child: metric);
   }
 }
 
 class _DesktopTrafficSplit extends StatelessWidget {
-  const _DesktopTrafficSplit({required this.rate, required this.compact});
+  const _DesktopTrafficSplit({required this.rate});
 
   final PeerTransferRate rate;
-  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -275,26 +218,12 @@ class _DesktopTrafficSplit extends StatelessWidget {
     final download = rate.downloadBytesPerSecond;
     final total = upload + download;
     final directions = [
-      (
-        upload,
-        colors.successDot,
-        compact && strings.appLanguage == AppLanguage.english
-            ? 'Up'
-            : strings.trafficUpload,
-        strings.trafficUpload,
-      ),
-      (
-        download,
-        colors.probing,
-        compact && strings.appLanguage == AppLanguage.english
-            ? 'Down'
-            : strings.trafficDownload,
-        strings.trafficDownload,
-      ),
+      (upload, colors.successDot, strings.trafficUpload),
+      (download, colors.probing, strings.trafficDownload),
     ];
     final description = directions
         .map(
-          (direction) => '${direction.$4} ${formatTransferRate(direction.$1)}',
+          (direction) => '${direction.$3} ${formatTransferRate(direction.$1)}',
         )
         .join(' · ');
     return Tooltip(
@@ -347,28 +276,6 @@ class _DesktopTrafficSplit extends StatelessWidget {
                       ],
                     ),
             ),
-            if (!compact) ...[
-              const SizedBox(height: AppTokens.space4),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                spacing: AppTokens.space4,
-                children: [
-                  for (final direction in directions)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.circle, size: 5, color: direction.$2),
-                        const SizedBox(width: AppTokens.space4),
-                        Text(
-                          direction.$3,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(fontSize: 10, color: colors.textMuted),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
-            ],
           ],
         ),
       ),
@@ -461,14 +368,12 @@ class _DesktopTrafficSummary extends StatelessWidget {
                 id: 'upload',
                 label: strings.trafficUpload,
                 value: counters.uploadBytes,
-                icon: 'arrow-up',
                 color: colors.successDot,
               ),
               _DesktopTrafficTotal(
                 id: 'download',
                 label: strings.trafficDownload,
                 value: counters.downloadBytes,
-                icon: 'arrow-down',
                 color: colors.probing,
               ),
               _DesktopTrafficTotal(
