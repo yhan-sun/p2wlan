@@ -48,7 +48,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
           : Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: radius,
-        side: BorderSide(color: border, width: _focused ? 1.5 : 1),
+        side: BorderSide(color: border, width: 1.5),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

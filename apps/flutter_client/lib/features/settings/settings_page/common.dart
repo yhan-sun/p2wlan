@@ -222,7 +222,7 @@ class _SettingsSurface extends StatelessWidget {
 
 /// A category page title ("← General" on root/detail, plain on desktop).
 class _DetailHeader extends StatelessWidget {
-  const _DetailHeader({required this.title, this.onBack});
+  const _DetailHeader({required this.title, this.onBack, this.trailing});
 
   static double leadingExtent({required bool desktop}) =>
       _backSize(desktop) + _backGap(desktop);
@@ -235,6 +235,7 @@ class _DetailHeader extends StatelessWidget {
 
   final String title;
   final VoidCallback? onBack;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -263,6 +264,10 @@ class _DetailHeader extends StatelessWidget {
             ),
           ),
         ),
+        if (trailing != null) ...[
+          const SizedBox(width: AppTokens.space6),
+          trailing!,
+        ],
       ],
     );
   }
@@ -632,7 +637,8 @@ class _SaveBar extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             children: [undo, const SizedBox(width: 8), save],
           );
-          if (constraints.maxWidth < 620) {
+          if (constraints.maxWidth <
+              (_usesDesktopSettings(context) ? 560 : 620)) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

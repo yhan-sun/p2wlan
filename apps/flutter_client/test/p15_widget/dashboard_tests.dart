@@ -128,6 +128,58 @@ void _registerDashboardTests() {
     expect(formatTransferRate(1024 * 1024 * 1024), '1 GB/s');
   });
 
+  testWidgets('Home narrow device preview hides orphaned table labels', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(460, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final stores = (await tester.runAsync(
+      () => _makeStores(
+        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+      ),
+    ))!;
+    addTearDown(stores.dispose);
+    await stores.statusStore.refresh();
+    await tester.pumpWidget(
+      _TestApp(
+        child: DashboardPage(
+          settingsStore: stores.settingsStore,
+          statusStore: stores.statusStore,
+          capabilities: PlatformCapabilities.fromPlatform('macos'),
+        ),
+      ),
+    );
+    final panel = find.byKey(const Key('home-devices-panel'));
+    final header = find.descendant(of: panel, matching: find.text('RTT'));
+    final address = find.descendant(
+      of: panel,
+      matching: find.text('10.20.0.11'),
+    );
+    final copy = find.descendant(
+      of: panel,
+      matching: find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton &&
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith('device-copy-'),
+      ),
+    );
+    expect(header, findsNothing);
+    expect(address, findsOneWidget);
+    expect(copy, findsWidgets);
+    tester.view.physicalSize = const Size(840, 720);
+    await tester.pumpAndSettle();
+    expect(header, findsOneWidget);
+    expect(address, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   for (final probing in [false, true]) {
     testWidgets(
       'Home only warns for unconfirmed online paths (probing: $probing)',

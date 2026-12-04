@@ -820,6 +820,7 @@ const Map<String, String> appStringsZhHant = {
   'settingsSavingEllipsis': '儲存中…',
   'settingsReconnectInterruptsBriefly': '重新連線會短暫中斷本機預設連線。',
   'settingsSwitchPages': '切換頁面',
+  'settingsSwitchCategory': '切換設定分類',
   'settingsNavSubtitleGeneral': '外觀、語言與啟動行為',
   'settingsNavSubtitleAccount': '登入帳戶、裝置名稱與連線偏好',
   'settingsNavSubtitleAdvanced': '虛擬網段、UDP 與中繼設定',

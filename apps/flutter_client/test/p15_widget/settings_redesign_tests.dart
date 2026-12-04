@@ -181,6 +181,86 @@ void _registerSettingsRedesignTests() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets(
+    'Settings compact desktop switches directly and preserves drafts',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final stores = await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('macos'),
+        physicalSize: const Size(690, 600),
+      );
+      final general = find.byKey(
+        const ValueKey('settings-category-card-general'),
+      );
+      expect(
+        find.descendant(
+          of: general,
+          matching: find.textContaining(AppStrings.fromCode('en').themeSystem),
+        ),
+        findsOneWidget,
+      );
+      final account = find.byKey(
+        const ValueKey('settings-category-card-accountNetwork'),
+      );
+      final generalRect = tester.getRect(general);
+      final accountRect = tester.getRect(account);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      for (final target in [
+        generalRect,
+        accountRect,
+        generalRect,
+        accountRect,
+      ]) {
+        await mouse.moveTo(target.center);
+        await tester.pump(const Duration(milliseconds: 12));
+      }
+      expect(tester.getRect(general), generalRect);
+      expect(tester.getRect(account), accountRect);
+      await mouse.removePointer();
+      final originalName = stores.settingsStore.settings.deviceName;
+      await _openCategory(tester, 'General');
+      final device = _settingsTextField('Device name');
+      await tester.ensureVisible(device);
+      await tester.enterText(device, 'Kept as a draft');
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const Key('settings-category-picker'));
+      expect(picker, findsOneWidget);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      expect(find.text('General · Unsaved changes'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('settings-picker-accountNetwork')),
+      );
+      await tester.pumpAndSettle();
+      expect(device, findsNothing);
+      expect(find.byKey(const Key('settings-save-button')), findsNothing);
+      expect(stores.settingsStore.settings.deviceName, originalName);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings-picker-general')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(device).controller!.text,
+        'Kept as a draft',
+      );
+      final save = find.byKey(const Key('settings-save-button'));
+      expect(save, findsOneWidget);
+      expect(tester.getRect(save).bottom, lessThan(600));
+      await tester.tap(find.byKey(const Key('settings-category-back')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: general, matching: find.text('Unsaved changes')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      debugDefaultTargetPlatformOverride = null;
+    },
+  );
+
   for (final spec in [
     (const Size(800, 800), false, 1.0, 'settings-shell-800'),
     (const Size(390, 844), true, 1.5, 'settings-shell-mobile-dark-large'),

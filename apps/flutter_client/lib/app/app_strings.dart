@@ -852,6 +852,7 @@ class AppStrings {
   String get settingsReconnectInterruptsBriefly =>
       _t('settingsReconnectInterruptsBriefly');
   String get settingsSwitchPages => _t('settingsSwitchPages');
+  String get settingsSwitchCategory => _t('settingsSwitchCategory');
   String get settingsNavSubtitleGeneral => _t('settingsNavSubtitleGeneral');
   String get settingsNavSubtitleAccount => _t('settingsNavSubtitleAccount');
   String get settingsNavSubtitleAdvanced => _t('settingsNavSubtitleAdvanced');

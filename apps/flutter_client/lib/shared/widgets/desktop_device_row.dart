@@ -102,38 +102,44 @@ class DesktopDeviceListHeader extends StatelessWidget {
       );
     }
     return LayoutBuilder(
-      builder: (context, constraints) => DefaultTextStyle(
-        style: Theme.of(context).textTheme.labelSmall!
-            .copyWith(color: colors.textMuted, fontWeight: FontWeight.w500),
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: colors.divider)),
-          ),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppTokens.space8,
-            vertical: AppTokens.space6,
-          ),
-          child: Row(
-            children: [
-              Expanded(child: Text(identityLabel ?? strings.deviceName)),
-              if (_showPreviewColumns(
-                context,
-                constraints.maxWidth,
-                showCopy: showCopy,
-              ))
+      builder: (context, constraints) {
+        if (!_showPreviewColumns(
+          context,
+          constraints.maxWidth,
+          showCopy: showCopy,
+        )) {
+          return const SizedBox.shrink();
+        }
+        return DefaultTextStyle(
+          style: Theme.of(context).textTheme.labelSmall!
+              .copyWith(color: colors.textMuted, fontWeight: FontWeight.w500),
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: colors.divider)),
+            ),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppTokens.space8,
+              vertical: AppTokens.space6,
+            ),
+            child: Row(
+              children: [
+                Expanded(child: Text(identityLabel ?? strings.deviceName)),
                 _PreviewMetrics(
                   address: Text(strings.virtualIp),
                   path: Text(strings.path),
                   latency: const Text('RTT'),
                 ),
-              if (showCopy) const SizedBox(width: _previewCopyWidth),
-              SizedBox(
-                width: showCopy ? _previewQuickMenuWidth : _previewActionWidth,
-              ),
-            ],
+                if (showCopy) const SizedBox(width: _previewCopyWidth),
+                SizedBox(
+                  width: showCopy
+                      ? _previewQuickMenuWidth
+                      : _previewActionWidth,
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

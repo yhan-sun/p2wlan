@@ -2255,6 +2255,49 @@ void main() {
     expect(api.calls.where((call) => call.contains('/leave')), isEmpty);
   });
 
+  testWidgets('desktop room keeps Back available while details scroll', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await pump(
+      tester,
+      platform: TargetPlatform.macOS,
+      canConnect: true,
+      controls: true,
+      embedded: true,
+    );
+    final toolbar = find.byKey(const Key('rooms-detail-toolbar'));
+    final back = find.byKey(const ValueKey('rooms-detail-back'));
+    final detail = find
+        .descendant(
+          of: find.byKey(const Key('rooms-scroll-host')),
+          matching: find.byType(ListView),
+        )
+        .first;
+    expect(toolbar, findsOneWidget);
+    expect(back, findsOneWidget);
+    final before = tester.getRect(back);
+    await tester.drag(detail, const Offset(0, -460));
+    await tester.pumpAndSettle();
+    final scroller = find.descendant(
+      of: detail,
+      matching: find.byType(Scrollable),
+    );
+    expect(
+      tester.state<ScrollableState>(scroller.first).position.pixels,
+      greaterThan(0),
+    );
+    expect(tester.getRect(back), before);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(toolbar, findsNothing);
+    expect(find.byKey(const ValueKey('room-card-$_roomId')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'overview cards show people counts and open a separate detail view',
     (tester) async {

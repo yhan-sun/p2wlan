@@ -468,6 +468,25 @@ class _SettingsPageState extends State<SettingsPage> {
     };
   }
 
+  String? _desktopCategoryStatus(
+    SettingsCategory category,
+    AppStrings strings,
+  ) => switch (category) {
+    SettingsCategory.general => _categorySummary(category, strings),
+    SettingsCategory.accountNetwork =>
+      widget.settingsStore.settings.hasAuthenticatedConnection
+          ? strings.settingsSignedIn
+          : strings.settingsNotSignedIn,
+    SettingsCategory.advancedNetwork => _categorySummary(category, strings),
+    SettingsCategory.developer => null,
+  };
+
+  bool _categoryHasDraft(SettingsCategory category) =>
+      _categoryDirty(category) ||
+      _savingCategory == category ||
+      (category == SettingsCategory.accountNetwork &&
+          _usernameController.isDirty);
+
   String _accountSummary(AppStrings strings) {
     final settings = widget.settingsStore.settings;
     final account = settings.accountUsername.trim().isNotEmpty
@@ -600,10 +619,16 @@ class _SettingsPageState extends State<SettingsPage> {
                               selected == null)) ...[
                     PageHeading(
                       title: strings.settings,
-                      subtitle: strings.settingsSubtitle,
-                      compact: isNarrow,
+                      subtitle: selected == null
+                          ? strings.settingsSubtitle
+                          : '',
+                      compact: isNarrow || desktop && selected != null,
                     ),
-                    const SizedBox(height: AppTokens.space16),
+                    SizedBox(
+                      height: desktop && selected != null
+                          ? AppTokens.space8
+                          : AppTokens.space16,
+                    ),
                   ],
                   Expanded(
                     child: _SettingsShell(
@@ -615,7 +640,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             !_capabilities.canUseSystemTray) {
                           _openMobileCategory(category);
                         } else {
-                          _updateState(() => _selectedCategory = category);
+                          if (_selectedCategory != category) {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            _updateState(() => _selectedCategory = category);
+                          }
                         }
                       },
                       onBack: () =>

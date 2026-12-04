@@ -5,12 +5,16 @@ class _SettingsRoot extends StatelessWidget {
   const _SettingsRoot({
     required this.categories,
     required this.summaryFor,
+    required this.statusFor,
+    required this.hasDraft,
     required this.onSelect,
     required this.version,
   });
 
   final List<SettingsCategory> categories;
   final String Function(SettingsCategory category) summaryFor;
+  final String? Function(SettingsCategory category) statusFor;
+  final bool Function(SettingsCategory category) hasDraft;
   final ValueChanged<SettingsCategory> onSelect;
   final String version;
 
@@ -30,6 +34,8 @@ class _SettingsRoot extends StatelessWidget {
           _SettingsCategoryCard(
             category: categories[index],
             summary: summaryFor(categories[index]),
+            status: desktop ? statusFor(categories[index]) : null,
+            hasDraft: desktop && hasDraft(categories[index]),
             onTap: () => onSelect(categories[index]),
           ),
         ],
@@ -55,10 +61,14 @@ class _SettingsCategoryCard extends StatelessWidget {
   const _SettingsCategoryCard({
     required this.category,
     required this.summary,
+    required this.status,
+    required this.hasDraft,
     required this.onTap,
   });
   final SettingsCategory category;
   final String summary;
+  final String? status;
+  final bool hasDraft;
   final VoidCallback onTap;
 
   @override
@@ -67,6 +77,25 @@ class _SettingsCategoryCard extends StatelessWidget {
     final theme = Theme.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
     final desktop = _usesDesktopSettings(context);
+    final colors = P2WlanColors.of(context);
+    final statusLabel = hasDraft ? strings.unsavedChanges : status;
+    final badge = statusLabel == null
+        ? null
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: hasDraft ? colors.warningSurface : colors.surfaceMuted,
+              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              child: Text(
+                statusLabel,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: hasDraft ? colors.warningText : colors.textSecondary,
+                ),
+              ),
+            ),
+          );
     return Semantics(
       container: true,
       button: true,
@@ -76,56 +105,71 @@ class _SettingsCategoryCard extends StatelessWidget {
         onTap: onTap,
         overviewRow: desktop,
         radius: desktop ? 0 : AppTokens.radiusLg,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 76),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: desktop ? AppTokens.space20 : AppTokens.space12,
-              vertical: desktop ? AppTokens.space12 : AppTokens.space14,
-            ),
-            child: Row(
-              children: [
-                if (desktop)
-                  _SettingsOverviewIcon(category)
-                else
-                  _SettingsCategoryIcon(category),
-                SizedBox(width: desktop ? 14 : 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        category.label(strings),
-                        style: theme.textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        summary,
-                        maxLines: desktop
-                            ? null
-                            : largeText
-                            ? 2
-                            : 1,
-                        overflow: desktop ? null : TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final inlineBadge =
+                badge != null && constraints.maxWidth >= 520 && !largeText;
+            return ConstrainedBox(
+              constraints: BoxConstraints(minHeight: desktop ? 64 : 76),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: desktop ? AppTokens.space16 : AppTokens.space12,
+                  vertical: desktop ? AppTokens.space10 : AppTokens.space14,
                 ),
-                const SizedBox(width: 12),
-                if (desktop)
-                  const DesktopIcon('chevron-right', size: 17)
-                else
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 20,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-              ],
-            ),
-          ),
+                child: Row(
+                  spacing: AppTokens.space12,
+                  children: [
+                    if (desktop)
+                      _SettingsOverviewIcon(category)
+                    else
+                      _SettingsCategoryIcon(category),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: AppTokens.space4,
+                        children: [
+                          Text(
+                            category.label(strings),
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          Text(
+                            summary,
+                            maxLines: desktop
+                                ? null
+                                : largeText
+                                ? 2
+                                : 1,
+                            overflow: desktop ? null : TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (badge != null && !inlineBadge) badge,
+                        ],
+                      ),
+                    ),
+                    if (inlineBadge)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 164),
+                        child: badge,
+                      ),
+                    if (desktop)
+                      DesktopIcon(
+                        'chevron-right',
+                        size: 15,
+                        color: colors.textMuted,
+                      )
+                    else
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -170,8 +214,8 @@ class _SettingsOverviewIcon extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
       ),
       child: SizedBox.square(
-        dimension: 40,
-        child: Center(child: DesktopIcon(name, color: foreground)),
+        dimension: 36,
+        child: Center(child: DesktopIcon(name, size: 17, color: foreground)),
       ),
     );
   }
@@ -201,9 +245,9 @@ class _SettingsOverviewFooter extends StatelessWidget {
       ),
     );
 
-    return DesktopCard(
+    return Padding(
       key: const Key('desktop-settings-shortcuts'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         runSpacing: AppTokens.space8,
@@ -264,11 +308,13 @@ class _SettingsCategoryRail extends StatelessWidget {
   const _SettingsCategoryRail({
     required this.categories,
     required this.selected,
+    required this.hasDraft,
     required this.onSelect,
   });
 
   final List<SettingsCategory> categories;
   final SettingsCategory selected;
+  final bool Function(SettingsCategory) hasDraft;
   final ValueChanged<SettingsCategory> onSelect;
 
   @override
@@ -285,6 +331,7 @@ class _SettingsCategoryRail extends StatelessWidget {
               label: category.label(strings),
               icon: category.icon,
               selected: category == selected,
+              dirty: hasDraft(category),
               onTap: () => onSelect(category),
             ),
         ],
@@ -298,12 +345,14 @@ class _CategoryRailItem extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.selected,
+    required this.dirty,
     required this.onTap,
   });
 
   final String label;
   final IconData icon;
   final bool selected;
+  final bool dirty;
   final VoidCallback onTap;
 
   @override
@@ -344,6 +393,19 @@ class _CategoryRailItem extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (dirty) ...[
+                  const SizedBox(width: AppTokens.space6),
+                  Tooltip(
+                    message: AppStringsScope.of(context).unsavedChanges,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.warningText,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const SizedBox.square(dimension: 6),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -362,6 +424,7 @@ class _CategoryDetailView extends StatelessWidget {
     required this.strings,
     required this.credentialState,
     this.onBack,
+    this.headerAction,
     this.showHeader = true,
   });
 
@@ -370,6 +433,7 @@ class _CategoryDetailView extends StatelessWidget {
   final AppStrings strings;
   final String credentialState;
   final VoidCallback? onBack;
+  final Widget? headerAction;
   final bool showHeader;
 
   @override
@@ -407,6 +471,7 @@ class _CategoryDetailView extends StatelessWidget {
             child: _DetailHeader(
               title: category.label(strings),
               onBack: onBack,
+              trailing: headerAction,
             ),
           ),
         Expanded(
@@ -655,6 +720,7 @@ class _SettingsShell extends StatelessWidget {
           _SettingsCategoryRail(
             categories: categories,
             selected: current,
+            hasDraft: state._categoryHasDraft,
             onSelect: onSelect,
           ),
           VerticalDivider(
@@ -686,6 +752,9 @@ class _SettingsShell extends StatelessWidget {
           summaryFor: (category) => desktop
               ? _desktopSettingsDescription(category, strings)
               : state._categorySummary(category, strings),
+          statusFor: (category) =>
+              state._desktopCategoryStatus(category, strings),
+          hasDraft: state._categoryHasDraft,
           onSelect: onSelect,
           version: state._clientVersionLabel(strings),
         ),
@@ -699,7 +768,57 @@ class _SettingsShell extends StatelessWidget {
         strings: strings,
         credentialState: credentialState,
         onBack: onBack,
+        headerAction: desktop
+            ? _SettingsCategoryPicker(
+                categories: categories,
+                selected: current,
+                onSelect: onSelect,
+                hasDraft: state._categoryHasDraft,
+              )
+            : null,
       ),
+    );
+  }
+}
+
+/// Compact desktop details keep a direct path to the other categories without
+/// taking over the available form width with a permanent second sidebar.
+class _SettingsCategoryPicker extends StatelessWidget {
+  const _SettingsCategoryPicker({
+    required this.categories,
+    required this.selected,
+    required this.onSelect,
+    required this.hasDraft,
+  });
+
+  final List<SettingsCategory> categories;
+  final SettingsCategory selected;
+  final ValueChanged<SettingsCategory> onSelect;
+  final bool Function(SettingsCategory) hasDraft;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStringsScope.of(context);
+    return PopupMenuButton<SettingsCategory>(
+      key: const Key('settings-category-picker'),
+      tooltip: strings.settingsSwitchCategory,
+      icon: const Icon(Icons.view_list_outlined, size: 19),
+      initialValue: selected,
+      onSelected: onSelect,
+      constraints: const BoxConstraints(minWidth: 180, maxWidth: 330),
+      itemBuilder: (context) => [
+        for (final category in categories)
+          CheckedPopupMenuItem(
+            key: ValueKey('settings-picker-${category.name}'),
+            value: category,
+            checked: category == selected,
+            child: Text(
+              hasDraft(category)
+                  ? '${category.label(strings)} · ${strings.unsavedChanges}'
+                  : category.label(strings),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -3441,6 +3441,23 @@ class RoomsPageState extends State<RoomsPage> {
   bool _desktopLayout(BuildContext context) =>
       _isDesktop(context) || MediaQuery.sizeOf(context).width >= 900;
 
+  Widget _roomBackButton() => TextButton.icon(
+    key: const ValueKey('rooms-detail-back'),
+    onPressed: _busy
+        ? null
+        : () {
+            setState(() {
+              _selectedId = null;
+              _roster = null;
+              _loading = false;
+            });
+            _generation++;
+            widget.onRoomSelected?.call(null);
+          },
+    icon: const Icon(Icons.arrow_back_rounded, size: 18),
+    label: Text(_s("返回房间")),
+  );
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.settingsStore,
@@ -3464,6 +3481,7 @@ class RoomsPageState extends State<RoomsPage> {
           child: LayoutBuilder(
             builder: (context, viewport) {
               final desktop = _isDesktop(context);
+              final pinnedBack = desktop && _selectedId != null;
               final padding = desktop
                   ? widget.embedded
                         ? AppTokens.desktopPageGutter(viewport.maxWidth)
@@ -3479,7 +3497,9 @@ class RoomsPageState extends State<RoomsPage> {
                       : null,
                   padding: EdgeInsets.fromLTRB(
                     padding,
-                    _desktopLayout(context)
+                    pinnedBack
+                        ? AppTokens.space4
+                        : _desktopLayout(context)
                         ? AppTokens.space24
                         : AppTokens.space16,
                     padding,
@@ -3498,31 +3518,10 @@ class RoomsPageState extends State<RoomsPage> {
                           children: [
                             if (_selectedId == null) _overviewHeader(),
                             const SizedBox(height: 12),
-                            if (_selectedId != null)
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Flexible(
-                                    child: TextButton.icon(
-                                      onPressed: _busy
-                                          ? null
-                                          : () {
-                                              setState(() {
-                                                _selectedId = null;
-                                                _roster = null;
-                                                _loading = false;
-                                              });
-                                              _generation++;
-                                              widget.onRoomSelected?.call(null);
-                                            },
-                                      icon: const Icon(
-                                        Icons.arrow_back_rounded,
-                                      ),
-                                      label: Text(_s("返回房间")),
-                                    ),
-                                  ),
-                                ],
+                            if (_selectedId != null && !pinnedBack)
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: _roomBackButton(),
                               ),
                             SizedBox(
                               key: const Key('room-progress-slot'),
@@ -3656,10 +3655,41 @@ class RoomsPageState extends State<RoomsPage> {
                   ],
                 ),
               );
-              return AppEntrance(
+              final content = AppEntrance(
                 key: const Key('room-page-entrance'),
                 identity: _selectedId ?? 'room-list',
                 child: scroll,
+              );
+              // Keep the return action available while a long roster scrolls.
+              // Always keep the same scroll host so PageStorage can restore
+              // the overview's position without retaining a second roster.
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (pinnedBack)
+                    Padding(
+                      key: const Key('rooms-detail-toolbar'),
+                      padding: EdgeInsets.fromLTRB(
+                        padding,
+                        AppTokens.space6,
+                        padding,
+                        AppTokens.space4,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: AppTokens.desktopPageMaxWidth,
+                          ),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: _roomBackButton(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  Expanded(key: const Key('rooms-scroll-host'), child: content),
+                ],
               );
             },
           ),

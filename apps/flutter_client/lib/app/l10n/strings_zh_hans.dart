@@ -818,6 +818,7 @@ const Map<String, String> appStringsZhHans = {
   'settingsSavingEllipsis': '保存中…',
   'settingsReconnectInterruptsBriefly': '重新连接会短暂中断本机默认连接。',
   'settingsSwitchPages': '切换页面',
+  'settingsSwitchCategory': '切换设置分类',
   'settingsNavSubtitleGeneral': '应用外观、语言和启动行为',
   'settingsNavSubtitleAccount': '登录账户、设备名称和连接偏好',
   'settingsNavSubtitleAdvanced': '虚拟网段、UDP 和中继设置',

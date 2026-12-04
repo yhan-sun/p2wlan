@@ -861,6 +861,7 @@ const Map<String, String> appStringsKo = {
   'settingsSavingEllipsis': '저장 중…',
   'settingsReconnectInterruptsBriefly': '다시 연결하면 기본 로컬 연결이 잠시 중단됩니다.',
   'settingsSwitchPages': '페이지 전환',
+  'settingsSwitchCategory': '설정 카테고리 전환',
   'settingsNavSubtitleGeneral': '테마, 언어 및 시작 동작',
   'settingsNavSubtitleAccount': '계정, 기기 이름 및 연결 설정',
   'settingsNavSubtitleAdvanced': '오버레이 CIDR, UDP 및 릴레이 설정',
