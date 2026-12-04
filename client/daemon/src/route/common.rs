@@ -440,11 +440,9 @@ mod ohos_route_authority_tests {
             authority.state_for("2001:db8:1234:5678::/64"),
             (RouteState::Installed, true)
         );
-        assert!(
-            authority
-                .ensure_configured("2001:db8:1234:5678::abcd/64")
-                .is_ok()
-        );
+        assert!(authority
+            .ensure_configured("2001:db8:1234:5678::abcd/64")
+            .is_ok());
         assert_eq!(
             authority.state_for("2001:db8:1234:5679::1/64"),
             (RouteState::Missing, false)
