@@ -25,27 +25,33 @@ class _SettingsTapSurface extends StatefulWidget {
 
 class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
   var _focused = false;
-  var _hovered = false;
+  late final _hover = SidebarHoverIntent()..addListener(_hoverChanged);
+
+  void _hoverChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _hover.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
     final radius = BorderRadius.circular(widget.radius);
+    final hoverFill = colors.hoverSurface;
     final border = _focused
         ? Theme.of(context).colorScheme.primary
-        : _hovered && !widget.overviewRow
+        : _hover.value && !widget.overviewRow
         ? colors.borderStrong
-        : Colors.transparent;
+        : colors.borderStrong.withValues(alpha: 0);
     return Material(
       animationDuration: AppMotion.feedbackDurationOf(context),
       color: widget.selected
           ? colors.selectedSurface
-          : _hovered
-          ? (widget.overviewRow &&
-                    Theme.of(context).brightness == Brightness.light
-                ? AppTokens.colorDesktopHover
-                : colors.hoverSurface)
-          : Colors.transparent,
+          : _hover.value
+          ? hoverFill
+          : hoverFill.withValues(alpha: 0),
       shape: RoundedRectangleBorder(
         borderRadius: radius,
         side: BorderSide(color: border, width: 1.5),
@@ -55,7 +61,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
         key: widget.interactionKey,
         excludeFromSemantics: true,
         onTap: widget.onTap,
-        onHover: (value) => setState(() => _hovered = value),
+        onHover: _hover.update,
         onFocusChange: (value) => setState(() => _focused = value),
         mouseCursor: SystemMouseCursors.click,
         splashFactory: MediaQuery.disableAnimationsOf(context)

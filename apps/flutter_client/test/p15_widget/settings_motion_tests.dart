@@ -158,6 +158,7 @@ void _registerSettingsMotionTests() {
         addTearDown(mouse.removePointer);
         await mouse.addPointer(location: Offset.zero);
         await mouse.moveTo(tester.getCenter(card));
+        await tester.pump(const Duration(milliseconds: 65));
         await tester.pumpAndSettle();
         Material surface() => tester.widget<Material>(
           find.ancestor(of: card, matching: find.byType(Material)).first,

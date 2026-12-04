@@ -3517,7 +3517,7 @@ class RoomsPageState extends State<RoomsPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             if (_selectedId == null) _overviewHeader(),
-                            const SizedBox(height: 12),
+                            if (!pinnedBack) const SizedBox(height: 12),
                             if (_selectedId != null && !pinnedBack)
                               Align(
                                 alignment: AlignmentDirectional.centerStart,

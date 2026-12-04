@@ -33,6 +33,7 @@ import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_heading.dart';
+import '../../shared/widgets/sidebar_item.dart' show SidebarHoverIntent;
 import '../../shared/widgets/windows_window_controls.dart';
 
 part 'settings_page/categories.dart';

@@ -859,6 +859,7 @@ const Map<String, String> appStringsJa = {
   'settingsSavingEllipsis': '保存中…',
   'settingsReconnectInterruptsBriefly': '再接続すると既定のローカル接続が一時的に中断されます。',
   'settingsSwitchPages': 'ページ切り替え',
+  'settingsCategories': 'カテゴリ',
   'settingsSwitchCategory': '設定カテゴリを切り替える',
   'settingsNavSubtitleGeneral': '外観、言語、起動動作',
   'settingsNavSubtitleAccount': 'アカウント、デバイス名、接続設定',

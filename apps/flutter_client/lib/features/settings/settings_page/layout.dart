@@ -761,72 +761,224 @@ class _SettingsShell extends StatelessWidget {
         ),
       );
     }
-    return AppEntrance(
-      identity: current,
-      child: _CategoryDetailView(
-        category: current,
-        state: state,
-        strings: strings,
-        credentialState: credentialState,
-        onBack: onBack,
-        headerAction: desktop
-            ? Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: AppTokens.space4,
-                children: [
-                  _SettingsCategoryPicker(
-                    categories: categories,
-                    selected: current,
-                    onSelect: onSelect,
-                    hasDraft: state._categoryHasDraft,
-                  ),
-                  ?state.widget.desktopDetailAction,
-                ],
-              )
-            : null,
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showLabels =
+            constraints.maxWidth >= 460 &&
+            MediaQuery.textScalerOf(context).scale(14) <= 18;
+        return AppEntrance(
+          identity: current,
+          child: _CategoryDetailView(
+            category: current,
+            state: state,
+            strings: strings,
+            credentialState: credentialState,
+            onBack: onBack,
+            headerAction: desktop
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: AppTokens.space6,
+                    children: [
+                      _SettingsCategoryPicker(
+                        categories: categories,
+                        selected: current,
+                        onSelect: onSelect,
+                        hasDraft: state._categoryHasDraft,
+                        showLabel: showLabels,
+                      ),
+                      ?state.widget.desktopDetailAction,
+                    ],
+                  )
+                : null,
+          ),
+        );
+      },
     );
   }
 }
 
 /// Compact desktop details keep a direct path to the other categories without
 /// taking over the available form width with a permanent second sidebar.
-class _SettingsCategoryPicker extends StatelessWidget {
+class _SettingsCategoryPicker extends StatefulWidget {
   const _SettingsCategoryPicker({
     required this.categories,
     required this.selected,
     required this.onSelect,
     required this.hasDraft,
+    required this.showLabel,
   });
 
   final List<SettingsCategory> categories;
   final SettingsCategory selected;
   final ValueChanged<SettingsCategory> onSelect;
   final bool Function(SettingsCategory) hasDraft;
+  final bool showLabel;
+
+  @override
+  State<_SettingsCategoryPicker> createState() =>
+      _SettingsCategoryPickerState();
+}
+
+class _SettingsCategoryPickerState extends State<_SettingsCategoryPicker> {
+  final _focus = FocusNode(debugLabel: 'Settings category switch');
+  final _anchor = GlobalKey();
+  var _open = false;
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
-    return PopupMenuButton<SettingsCategory>(
-      key: const Key('settings-category-picker'),
-      tooltip: strings.settingsSwitchCategory,
-      icon: const Icon(Icons.view_list_outlined, size: 19),
-      initialValue: selected,
-      onSelected: onSelect,
-      constraints: const BoxConstraints(minWidth: 180, maxWidth: 330),
-      itemBuilder: (context) => [
-        for (final category in categories)
-          CheckedPopupMenuItem(
-            key: ValueKey('settings-picker-${category.name}'),
-            value: category,
-            checked: category == selected,
-            child: Text(
-              hasDraft(category)
-                  ? '${category.label(strings)} · ${strings.unsavedChanges}'
-                  : category.label(strings),
+    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
+    const controlKey = Key('settings-category-picker');
+    const controlHeight = 34.0;
+    const radius = BorderRadius.all(Radius.circular(8));
+    final availableWidth = MediaQuery.sizeOf(context).width - AppTokens.space32;
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final menuWidth = (238 + (textScale - 1).clamp(0, 1) * 100)
+        .clamp(0.0, availableWidth.clamp(0.0, 338.0))
+        .toDouble();
+    return MenuAnchor(
+      childFocusNode: _focus,
+      reservedPadding: const EdgeInsets.all(AppTokens.space8),
+      crossAxisUnconstrained: false,
+      onOpen: () => setState(() => _open = true),
+      onClose: () {
+        if (mounted) setState(() => _open = false);
+      },
+      style: MenuStyle(
+        alignment: AlignmentDirectional.bottomEnd,
+        backgroundColor: WidgetStatePropertyAll(colors.surfaceElevated),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(3),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(
+            alpha: theme.brightness == Brightness.dark ? .24 : .14,
+          ),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(AppTokens.space4)),
+        side: WidgetStatePropertyAll(BorderSide(color: colors.border)),
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: radius),
+        ),
+        fixedSize: WidgetStatePropertyAll(Size(menuWidth, double.infinity)),
+      ),
+      menuChildren: [
+        for (final category in widget.categories)
+          Semantics(
+            selected: widget.selected == category,
+            child: MenuItemButton(
+              key: ValueKey('settings-picker-${category.name}'),
+              autofocus: widget.selected == category,
+              leadingIcon: Icon(
+                widget.selected == category
+                    ? Icons.check_rounded
+                    : category.icon,
+                size: 17,
+                color: widget.selected == category
+                    ? theme.colorScheme.primary
+                    : colors.textMuted,
+              ),
+              style: MenuItemButton.styleFrom(
+                backgroundColor: widget.selected == category
+                    ? colors.selectedSurface
+                    : null,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(5),
+                ),
+              ),
+              onPressed: () => widget.onSelect(category),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(category.label(strings)),
+                  if (widget.hasDraft(category))
+                    Text(
+                      strings.unsavedChanges,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: colors.warningText,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
       ],
+      builder: (context, controller, _) {
+        void toggle() {
+          if (controller.isOpen) {
+            controller.close();
+            return;
+          }
+          final renderBox = _anchor.currentContext?.findRenderObject();
+          if (renderBox is! RenderBox || !renderBox.hasSize) {
+            controller.open();
+            return;
+          }
+          final ltr = Directionality.of(context) == TextDirection.ltr;
+          controller.open(
+            position: Offset(
+              ltr ? renderBox.size.width - menuWidth : 0,
+              renderBox.size.height + 5,
+            ),
+          );
+        }
+
+        final chevron = AnimatedRotation(
+          turns: _open ? 0.5 : 0,
+          duration: AppMotion.feedbackDurationOf(context),
+          curve: AppMotion.curve,
+          child: const DesktopIcon('chevron-down', size: 13),
+        );
+        return Tooltip(
+          key: _anchor,
+          message: strings.settingsSwitchCategory,
+          excludeFromSemantics: true,
+          waitDuration: const Duration(milliseconds: 400),
+          child: Semantics(
+            label: strings.settingsSwitchCategory,
+            expanded: _open,
+            child: widget.showLabel
+                ? OutlinedButton(
+                    key: controlKey,
+                    focusNode: _focus,
+                    onPressed: toggle,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, controlHeight),
+                      padding: const EdgeInsets.symmetric(horizontal: 9),
+                      backgroundColor: colors.surfaceElevated,
+                      shape: const RoundedRectangleBorder(borderRadius: radius),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: AppTokens.space6,
+                      children: [Text(strings.settingsCategories), chevron],
+                    ),
+                  )
+                : IconButton(
+                    key: controlKey,
+                    focusNode: _focus,
+                    onPressed: toggle,
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(controlHeight),
+                      minimumSize: const Size.square(controlHeight),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: colors.surfaceElevated,
+                      side: BorderSide(color: colors.border),
+                      shape: const RoundedRectangleBorder(borderRadius: radius),
+                    ),
+                    icon: chevron,
+                  ),
+          ),
+        );
+      },
     );
   }
 }

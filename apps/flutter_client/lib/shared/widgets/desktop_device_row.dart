@@ -13,6 +13,7 @@ import 'app_motion.dart';
 import 'app_notice.dart';
 import 'desktop_icon.dart';
 import 'device_type_icon.dart';
+import 'sidebar_item.dart' show SidebarHoverIntent;
 import 'status_badge.dart';
 
 const _previewBreakpoint = 390.0;
@@ -186,7 +187,9 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   final _menu = MenuController();
   final _focusNode = FocusNode(debugLabel: 'Device row');
   var _menuOpen = false;
-  var _hovered = false;
+  late final _hover = SidebarHoverIntent()..addListener(_onHoverChange);
+
+  void _onHoverChange() => setState(() {});
   var _rowFocused = false;
   Timer? _copyFeedback;
   String? _copiedAddress;
@@ -205,6 +208,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   @override
   void dispose() {
     _copyFeedback?.cancel();
+    _hover.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -395,8 +399,8 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                       first: widget.firstInCatalog,
                       last: widget.lastInCatalog,
                       highlighted: selected || _rowFocused,
-                      hovered: _hovered,
-                      showActions: _hovered || _rowFocused || _menuOpen,
+                      hovered: _hover.value,
+                      showActions: _hover.value || _rowFocused || _menuOpen,
                       onCopy: hasAddress ? _copyAddress : null,
                       onRename: widget.onRename,
                       menu: hasMenu
@@ -433,8 +437,8 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         );
         if (widget.catalog) {
           row = MouseRegion(
-            onEnter: (_) => setState(() => _hovered = true),
-            onExit: (_) => setState(() => _hovered = false),
+            onEnter: (_) => _hover.update(true),
+            onExit: (_) => _hover.update(false),
             child: Focus(
               canRequestFocus: false,
               skipTraversal: true,
@@ -703,7 +707,7 @@ class _CatalogDeviceRow extends StatelessWidget {
                 ? colors.selectedSurface
                 : hovered
                 ? colors.hoverSurface
-                : Colors.transparent,
+                : colors.hoverSurface.withValues(alpha: 0),
             border: last
                 ? null
                 : Border(bottom: BorderSide(color: colors.divider)),

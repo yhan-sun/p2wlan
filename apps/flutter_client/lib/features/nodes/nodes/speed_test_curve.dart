@@ -4,6 +4,34 @@ part of '../nodes_page.dart';
 /// includes every measured point, never overshoots adjacent readings, and
 /// never draws a bridge across missing or invalid samples.
 abstract final class SpeedTestCurve {
+  /// Use at most five divisions labeled with readable round numbers.
+  static List<double> axisTicks(double ceiling) {
+    if (!ceiling.isFinite || ceiling <= 0) return const [0];
+    final target = ceiling / 5;
+    if (target <= 0) return const [0];
+    final magnitude = math
+        .pow(10, (math.log(target) / math.ln10).floor())
+        .toDouble();
+    if (magnitude <= 0) return const [0];
+    final base = target / magnitude;
+    final multiple = const [
+      1.0,
+      2.0,
+      2.5,
+      5.0,
+      10.0,
+    ].firstWhere((candidate) => candidate >= base - 1e-10, orElse: () => 10);
+    final step = magnitude * multiple;
+    return [
+      for (
+        var line = 0;
+        line <= 5 && step * line <= ceiling * (1 + 1e-10);
+        line++
+      )
+        step * line,
+    ];
+  }
+
   static Iterable<({List<Offset> points, List<(Offset, Offset, Offset)> spans})>
   segments(
     List<SpeedTestPoint> samples,

@@ -882,6 +882,7 @@ const Map<String, String> appStringsEn = {
   'settingsReconnectInterruptsBriefly':
       'Reconnecting briefly interrupts the default local connection.',
   'settingsSwitchPages': 'Switch pages',
+  'settingsCategories': 'Categories',
   'settingsSwitchCategory': 'Switch category',
   'settingsNavSubtitleGeneral': 'Appearance, language, and startup',
   'settingsNavSubtitleAccount':

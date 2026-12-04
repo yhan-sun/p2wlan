@@ -143,7 +143,16 @@ void _registerNodesDetailTests() {
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     addTearDown(mouse.removePointer);
     await mouse.addPointer(location: Offset.zero);
+    final otherRow = find.byKey(const Key('node-row-peer-relay-002'));
+    for (final target in [row, otherRow, row, otherRow]) {
+      await mouse.moveTo(tester.getCenter(target));
+      await tester.pump(const Duration(milliseconds: 12));
+      expect(copy, findsNothing);
+      expect(rename, findsNothing);
+      expect(tester.getRect(row), initialRow);
+    }
     await mouse.moveTo(initialRow.center);
+    await tester.pump(const Duration(milliseconds: 65));
     await tester.pumpAndSettle();
     expect(copy, findsOneWidget);
     expect(rename, findsOneWidget);
@@ -158,6 +167,7 @@ void _registerNodesDetailTests() {
 
     FocusManager.instance.primaryFocus?.unfocus();
     await mouse.moveTo(Offset.zero);
+    await tester.pump(const Duration(milliseconds: 40));
     await tester.pumpAndSettle();
     expect(copy, findsNothing);
     expect(rename, findsNothing);

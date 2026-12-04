@@ -484,6 +484,18 @@ void main() {
       await tester.tap(refresh);
       await tester.pumpAndSettle();
       expect(status.refreshCalls, calls + 1);
+      expect(find.text(strings.settingsCategories), findsOneWidget);
+      final trigger = tester.widget<OutlinedButton>(picker);
+      trigger.focusNode!.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final currentItem = find.byKey(const ValueKey('settings-picker-general'));
+      expect(currentItem, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(currentItem, findsNothing);
+      expect(trigger.focusNode!.hasFocus, isTrue);
       await tester.tap(picker);
       await tester.pumpAndSettle();
       await tester.tap(

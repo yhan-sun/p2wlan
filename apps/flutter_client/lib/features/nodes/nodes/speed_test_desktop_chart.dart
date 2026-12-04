@@ -233,6 +233,7 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
                                 throughMs: _revealMs,
                               ),
                             ),
+                            tickCeiling: widget.maxSpeed,
                             revealMs: _revealMs,
                             duration: widget.duration,
                             downloadColor: widget.downloadColor,
@@ -371,6 +372,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
   _DesktopSpeedTestChartPainter({
     required this.samples,
     required this.maxSpeed,
+    required this.tickCeiling,
     required this.duration,
     required this.downloadColor,
     required this.uploadColor,
@@ -382,6 +384,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
 
   final List<SpeedTestPoint> samples;
   final double maxSpeed;
+  final double tickCeiling;
   final Duration duration;
   final Color downloadColor;
   final Color uploadColor;
@@ -401,13 +404,15 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
       ..color = axisColor.withValues(alpha: 0.58)
       ..strokeWidth = 1.1;
 
-    for (var index = 0; index <= 4; index++) {
-      final fraction = index / 4;
-      final y = chart.bottom - chart.height * fraction;
+    for (final tick in SpeedTestCurve.axisTicks(tickCeiling)) {
+      // Keep the labels steady as the visible domain animates. A new tick
+      // joins only when its actual value has entered the visible plot.
+      if (tick > safeMax * (1 + 1e-10)) continue;
+      final y = chart.bottom - chart.height * (tick / safeMax).clamp(0, 1);
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
       _drawText(
         canvas,
-        _desktopTick(safeMax * fraction),
+        _desktopTick(tick),
         Offset(0, y - 7),
         width: chart.left - 8,
         align: TextAlign.right,
@@ -518,6 +523,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
   bool shouldRepaint(covariant _DesktopSpeedTestChartPainter old) =>
       !identical(old.samples, samples) ||
       old.maxSpeed != maxSpeed ||
+      old.tickCeiling != tickCeiling ||
       old.duration != duration ||
       old.downloadColor != downloadColor ||
       old.uploadColor != uploadColor ||

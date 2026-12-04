@@ -303,6 +303,14 @@ void main() {
     },
   );
 
+  test('chart axis uses round labels without hiding the measured domain', () {
+    expect(SpeedTestCurve.axisTicks(125), [0, 25, 50, 75, 100, 125]);
+    expect(SpeedTestCurve.axisTicks(200), [0, 50, 100, 150, 200]);
+    expect(SpeedTestCurve.axisTicks(91), [0, 20, 40, 60, 80]);
+    expect(SpeedTestCurve.axisTicks(7.5), [0, 2, 4, 6]);
+    expect(SpeedTestCurve.axisTicks(double.nan), [0]);
+  });
+
   test('smooth speed curves preserve measured peaks and break at gaps', () {
     SpeedTestPoint sample(int ms, double rate) =>
         SpeedTestPoint(elapsedMs: ms, downloadMbps: rate, uploadMbps: rate);

@@ -207,6 +207,13 @@ void _registerSettingsRedesignTests() {
       );
       final generalRect = tester.getRect(general);
       final accountRect = tester.getRect(account);
+      Color? rowFill(Finder row) => tester
+          .widget<Material>(
+            find.ancestor(of: row, matching: find.byType(Material)).first,
+          )
+          .color;
+      final initialGeneral = rowFill(general);
+      final initialAccount = rowFill(account);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer();
       for (final target in [
@@ -217,10 +224,15 @@ void _registerSettingsRedesignTests() {
       ]) {
         await mouse.moveTo(target.center);
         await tester.pump(const Duration(milliseconds: 12));
+        expect(rowFill(general), initialGeneral);
+        expect(rowFill(account), initialAccount);
       }
+      await tester.pump(const Duration(milliseconds: 65));
+      expect(rowFill(account), isNot(initialAccount));
       expect(tester.getRect(general), generalRect);
       expect(tester.getRect(account), accountRect);
       await mouse.removePointer();
+      await tester.pumpAndSettle();
       final originalName = stores.settingsStore.settings.deviceName;
       await _openCategory(tester, 'General');
       final device = _settingsTextField('Device name');
@@ -231,7 +243,14 @@ void _registerSettingsRedesignTests() {
       expect(picker, findsOneWidget);
       await tester.tap(picker);
       await tester.pumpAndSettle();
-      expect(find.text('General · Unsaved changes'), findsOneWidget);
+      final generalItem = find.byKey(const ValueKey('settings-picker-general'));
+      expect(
+        find.descendant(
+          of: generalItem,
+          matching: find.text('Unsaved changes'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(
         find.byKey(const ValueKey('settings-picker-accountNetwork')),
       );
