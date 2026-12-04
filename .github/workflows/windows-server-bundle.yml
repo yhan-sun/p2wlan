@@ -1,0 +1,83 @@
+name: Windows Server Candidate
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-server-bundle.yml'
+      - 'server/**'
+      - 'scripts/selfhost/**'
+      - 'LICENSE'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-server-bundle.yml'
+      - 'server/**'
+      - 'scripts/selfhost/package_windows_server.py'
+      - 'scripts/selfhost/test_windows_server_package.py'
+      - 'LICENSE'
+      - 'scripts/selfhost/run-native.ps1'
+      - 'scripts/selfhost/smoke.go'
+      - 'docs/guides/windows-server.md'
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Test archive boundaries
+        run: python -m unittest scripts.selfhost.test_windows_server_package
+      - name: Build and package the Windows binaries
+        id: package
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          source_sha=$(git rev-parse HEAD)
+          test "$source_sha" = "$GITHUB_SHA"
+          echo "source_sha=$source_sha" >> "$GITHUB_OUTPUT"
+          version="server-dev-$source_sha"
+          bin_dir="$RUNNER_TEMP/p2wlan-windows-bin"
+          mkdir -p "$bin_dir"
+          export CGO_ENABLED=0 GOOS=windows GOARCH=amd64
+          flags="-s -w -X main.buildVersion=$version -X main.buildCommit=$source_sha"
+          go build -trimpath -ldflags="$flags" -o "$bin_dir/p2wlan-control.exe" .
+          go build -trimpath -ldflags="$flags" -o "$bin_dir/p2wlan-relay.exe" ./relay
+          go build -trimpath -o "$bin_dir/p2wlan-config.exe" ./cmd/p2wlan-config
+          go build -trimpath -o "$bin_dir/p2wlan-db.exe" ./cmd/p2wlan-db
+          python ../scripts/selfhost/package_windows_server.py --bin-dir "$bin_dir" \
+            --output-dir "$RUNNER_TEMP/p2wlan-windows-bundle" --source-sha "$source_sha" --version "$version"
+      - name: Verify archive hashes, runtime identity and two-process TLS smoke
+        shell: bash
+        working-directory: server
+        run: |
+          set -euo pipefail
+          bundle_dir="$RUNNER_TEMP/p2wlan-windows-bundle"
+          smoke_dir="$RUNNER_TEMP/p2wlan-windows-smoke"
+          (cd "$bundle_dir" && sha256sum --check p2wlan-server-windows-amd64.zip.sha256)
+          python -m zipfile -e "$bundle_dir/p2wlan-server-windows-amd64.zip" "$smoke_dir"
+          (
+            cd "$smoke_dir"
+            sha256sum --check SHA256SUMS
+            test "$(./p2wlan-control.exe --version | tr -d '\r')" = "p2wlan-control server-dev-$GITHUB_SHA ($GITHUB_SHA)"
+            test "$(./p2wlan-relay.exe --version | tr -d '\r')" = "p2wlan-relay server-dev-$GITHUB_SHA ($GITHUB_SHA)"
+          )
+          go run ../scripts/selfhost/smoke.go --bin-dir "$smoke_dir"
+      - name: Upload verified candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: p2wlan-server-windows-amd64-${{ steps.package.outputs.source_sha }}
+          path: ${{ runner.temp }}/p2wlan-windows-bundle/
+          if-no-files-found: error
+          retention-days: 14

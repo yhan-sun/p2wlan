@@ -10,6 +10,8 @@
 - [OpenWrt](guides/openwrt.md)：在 ARM64 / x86_64 路由器上运行节点。
 - [房间指南](guides/rooms.md)：创建或加入好友房间，管理成员权限与多房间连接。
 - [自托管指南](guides/self-hosting.md)：使用 Docker Compose 或原生 systemd 部署 Control 与 Relay。
+- [飞牛 fnOS 自托管](guides/fnos.md)：在 NAS 上使用现有 Docker 部署 Control 与 Relay。
+- [Windows x64 服务端候选包](guides/windows-server.md)：原生开发验证与本机运行。
 - [升级与恢复](guides/upgrade-and-recovery.md)：版本升级、备份恢复与回滚操作。
 - [运维指南](guides/operations.md)：日常服务管理、管理台排查、日志与证书维护。
 - [排障指南](guides/troubleshooting.md)：按 Control、Relay、Direct 与本机路由定位常见故障。
