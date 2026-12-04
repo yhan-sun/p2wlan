@@ -9,7 +9,7 @@ pub trait RouteCommandRunner: std::fmt::Debug + Send + Sync {
     /// Run `ip route add <cidr> dev <interface>` and return whether it succeeded.
     fn route_add(&self, cidr: &str, interface: &str) -> Result<bool, crate::DaemonError>;
     /// Run `ip route del <cidr> dev <interface>`.
-    fn route_del(&self, cidr: &str, interface: &str);
+    fn route_del(&self, cidr: &str, interface: &str) -> Result<bool, crate::DaemonError>;
 }
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -25,6 +25,12 @@ impl RouteCommandRunner for RealCommandRunner {
             .map_err(|e| {
                 crate::DaemonError::Network(format!("failed to run ip route show: {e}"))
             })?;
+        if !output.status.success() {
+            return Err(crate::DaemonError::Network(format!(
+                "ip route show failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
@@ -36,10 +42,12 @@ impl RouteCommandRunner for RealCommandRunner {
         Ok(status.success())
     }
 
-    fn route_del(&self, cidr: &str, interface: &str) {
-        let _ = Command::new("ip")
+    fn route_del(&self, cidr: &str, interface: &str) -> Result<bool, crate::DaemonError> {
+        let status = Command::new("ip")
             .args(["route", "del", cidr, "dev", interface])
-            .status();
+            .status()
+            .map_err(|e| crate::DaemonError::Network(format!("failed to run ip route del: {e}")))?;
+        Ok(status.success())
     }
 }
 
@@ -432,9 +440,11 @@ mod ohos_route_authority_tests {
             authority.state_for("2001:db8:1234:5678::/64"),
             (RouteState::Installed, true)
         );
-        assert!(authority
-            .ensure_configured("2001:db8:1234:5678::abcd/64")
-            .is_ok());
+        assert!(
+            authority
+                .ensure_configured("2001:db8:1234:5678::abcd/64")
+                .is_ok()
+        );
         assert_eq!(
             authority.state_for("2001:db8:1234:5679::1/64"),
             (RouteState::Missing, false)

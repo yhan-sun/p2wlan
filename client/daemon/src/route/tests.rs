@@ -17,6 +17,9 @@ mod tests {
         conflicting: Arc<Mutex<Vec<String>>>,
         owned_added: Mutex<Vec<String>>,
         add_fail: Mutex<Vec<String>>,
+        show_fail: Arc<Mutex<bool>>,
+        del_fail: Arc<Mutex<bool>>,
+        delete_calls: Arc<Mutex<Vec<String>>>,
         last_show: Mutex<Option<String>>,
     }
 
@@ -56,6 +59,9 @@ mod tests {
 
     impl RouteCommandRunner for MockRunner {
         fn route_show(&self, cidr: &str) -> Result<String, crate::DaemonError> {
+            if *self.show_fail.lock().unwrap() {
+                return Err(crate::DaemonError::Network("route query failed".into()));
+            }
             let mut last = self.last_show.lock().unwrap();
             *last = Some(cidr.to_string());
             Ok(self.route_line(cidr).unwrap_or_default())
@@ -75,10 +81,13 @@ mod tests {
             }
         }
 
-        fn route_del(&self, cidr: &str, _interface: &str) {
-            // Simulate successful delete
-            let mut owned = self.owned_added.lock().unwrap();
-            owned.retain(|o| o != cidr);
+        fn route_del(&self, cidr: &str, _interface: &str) -> Result<bool, crate::DaemonError> {
+            self.delete_calls.lock().unwrap().push(cidr.to_string());
+            if *self.del_fail.lock().unwrap() {
+                return Ok(false);
+            }
+            self.owned_added.lock().unwrap().retain(|o| o != cidr);
+            Ok(true)
         }
     }
 
@@ -119,6 +128,71 @@ mod tests {
         assert!(result.is_err(), "conflicting route should return error");
         let err = result.unwrap_err().to_string();
         assert!(err.contains("conflict"), "error should mention conflict");
+    }
+
+    #[test]
+    fn interface_prefix_is_not_an_exact_match() {
+        let cidr = "10.20.0.0/16";
+        let runner = MockRunner::with_conflict(cidr);
+        let rm = RouteManager::new_with_runner("p2pnet".into(), Box::new(runner));
+
+        assert!(rm.add_cidr_route(cidr).is_err());
+        assert_eq!(rm.describe_overlay_route(cidr).state, RouteState::Conflict);
+        assert!(rm.owned_routes().is_empty());
+    }
+
+    #[test]
+    fn route_parser_rejects_non_direct_or_ambiguous_outputs() {
+        assert_eq!(linux_route_state("10.20.0.0/16", ""), LinuxRoute::Missing);
+        assert_eq!(
+            linux_route_state(
+                "10.20.0.0/16",
+                "unicast 10.20.0.0/16 dev p2pnet0 proto kernel scope link"
+            ),
+            LinuxRoute::Direct("p2pnet0")
+        );
+        for line in [
+            "blackhole 10.20.0.0/16",
+            "10.20.2.0/24 dev p2pnet0",
+            "10.20.0.0/16 via 10.0.0.1 dev p2pnet0",
+            "10.20.0.0/16 nhid 1 dev p2pnet0",
+            "10.20.0.0/16 dev",
+            "10.20.0.0/16 dev p2pnet0 dev other0",
+            "10.20.0.0/16 dev p2pnet0\n10.20.0.0/16 dev other0",
+        ] {
+            assert_eq!(
+                linux_route_state("10.20.0.0/16", line),
+                LinuxRoute::Other,
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn failed_query_or_delete_preserves_ownership_for_retry() {
+        let cidr = "10.20.0.0/16";
+        let runner = MockRunner::default();
+        let show_fail = Arc::clone(&runner.show_fail);
+        let del_fail = Arc::clone(&runner.del_fail);
+        let calls = Arc::clone(&runner.delete_calls);
+        let rm = RouteManager::new_with_runner("p2pnet0".into(), Box::new(runner));
+        rm.add_cidr_route(cidr).unwrap();
+
+        *show_fail.lock().unwrap() = true;
+        assert_eq!(rm.describe_overlay_route(cidr).state, RouteState::Unknown);
+        rm.cleanup();
+        assert_eq!(rm.owned_routes().len(), 1);
+        assert!(calls.lock().unwrap().is_empty());
+
+        *show_fail.lock().unwrap() = false;
+        *del_fail.lock().unwrap() = true;
+        rm.cleanup();
+        assert_eq!(rm.owned_routes().len(), 1);
+
+        *del_fail.lock().unwrap() = false;
+        rm.cleanup();
+        assert!(rm.owned_routes().is_empty());
+        assert_eq!(calls.lock().unwrap().len(), 2);
     }
 
     #[test]
@@ -179,11 +253,11 @@ mod tests {
     }
 
     #[test]
-    fn test_repair_conflict_owned_route_reinstalls_on_expected_interface() {
-        // A route WE added, then externally moved to another interface, is
-        // repairable: remove (owned) then re-add on the expected interface.
+    fn test_repair_does_not_delete_an_externally_moved_route() {
+        // An external replacement is no longer ours, even if its CIDR matches.
         let runner = Box::new(MockRunner::default());
         let conflicting = Arc::clone(&runner.conflicting);
+        let delete_calls = Arc::clone(&runner.delete_calls);
         let rm = RouteManager::new_with_runner("p2pnet0".into(), runner);
 
         // We own it on p2pnet0 first.
@@ -198,11 +272,9 @@ mod tests {
         assert!(before.owned);
 
         let after = rm.repair_overlay_route("10.20.0.0/16");
-        // The mock's conflicting entry stays, so add keeps failing and the
-        // route cannot be claimed — the important invariant is that the owned
-        // entry was removed and no ownership is claimed over the conflict.
         assert_eq!(after.state, RouteState::Conflict);
         assert_eq!(rm.owned_routes().len(), 0);
+        assert!(delete_calls.lock().unwrap().is_empty());
     }
 
     #[test]

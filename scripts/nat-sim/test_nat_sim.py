@@ -2201,6 +2201,31 @@ class TransientClassifierTests(unittest.TestCase):
         self.assertFalse(verdict["retryable"])
         self.assertEqual(verdict["reason"], "unknown_failure_reason")
 
+    def test_direct_promotion_timeout_retains_its_hard_reason_without_evidence(self):
+        cause = "direct_promotion_barrier_timeout"
+        verdict = TRANSIENT.classify_attempt(
+            f"[nat-sim] ROUND 1: FAIL reason_code={cause} node_a_alive=1 node_b_alive=1",
+            None,
+            1,
+            profile="direct-cold-start",
+            evidence_error="nat-evidence.json:missing",
+        )
+        self.assertFalse(verdict["retryable"])
+        self.assertEqual(verdict["reason"], "hard_line_reason")
+        self.assertEqual(verdict["signature"]["hard_reason_codes"], [cause])
+
+    def test_direct_promotion_timeout_is_also_recognized_in_canonical_evidence(self):
+        cause = "direct_promotion_barrier_timeout"
+        verdict = TRANSIENT.classify_attempt(
+            "",
+            {"decision": {"reason_code": cause}},
+            1,
+            profile="direct-cold-start",
+        )
+        self.assertFalse(verdict["retryable"])
+        self.assertEqual(verdict["reason"], "hard_evidence_reason")
+        self.assertEqual(verdict["signature"]["evidence_reason"], cause)
+
     def test_structured_startup_timeout_is_not_process_exit_or_retry(self):
         timeout = {
             "schema_version": 1,
