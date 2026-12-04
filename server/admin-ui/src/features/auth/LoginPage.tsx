@@ -72,9 +72,12 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
   return <main className="login-page-v2">
     <section className="login-form-side">
       <form className="login-card-v2" onSubmit={submit} aria-busy={submitting}>
-        <div className="login-language-row"><span className="sr-only">{tr('界面语言')}</span><div className="login-appearance-controls"><ThemeSwitch /><LanguageSwitch /></div></div>
-        <div className="login-brand"><div className="brand-symbol"><Waypoints size={24} /></div><strong>P2WLAN <span>Control</span></strong></div>
+        <div className="login-card-toolbar">
+          <div className="login-brand"><div className="brand-symbol"><Waypoints size={22} aria-hidden /></div><strong>P2WLAN <span>Control</span></strong></div>
+          <div className="login-language-row"><div className="login-appearance-controls"><ThemeSwitch /><LanguageSwitch /></div></div>
+        </div>
         <h1>{tr("登录控制台")}</h1>
+        <p className="login-purpose">{tr('查看控制面状态与网络资源。')}</p>
         {account && <><label htmlFor="admin-username">{tr('管理员账号')}</label>
           <div className="input-with-icon"><UserRound size={16} /><input id="admin-username" autoComplete="username" required autoFocus maxLength={64}
             readOnly={submitting} value={username} onChange={event => setUsername(event.target.value)} /></div></>}

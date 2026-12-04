@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -109,5 +111,59 @@ func TestAdminConnectionTrendsRejectsInvalidWindow(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: expected 400, got %d: %s", path, rec.Code, rec.Body.String())
 		}
+	}
+}
+
+func TestAdminConnectionTrendsDistinguishesDeletedNetworkFromEmptyNetwork(t *testing.T) {
+	db, err := database.New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	user, err := db.CreateUser("trend-owner@example.test", "fixture-hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	network, err := db.CreateNetwork(user.ID, "Test network", "10.91.0.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("local-fixture-", 3)
+	server, err := New(db, Config{Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+
+	request := func(networkID string) *httptest.ResponseRecorder {
+		params := url.Values{"window_hours": {"2"}}
+		if networkID != "" {
+			params.Set("network_id", networkID)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/admin/api/v1/connection-trends?"+params.Encode(), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		return res
+	}
+
+	res := request(network.ID)
+	var empty database.AdminConnectionTrends
+	if err := json.Unmarshal(res.Body.Bytes(), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || empty.NetworkName != network.Name || len(empty.Buckets) != 2 || empty.Buckets[0].AcceptedObservationSamples != 0 {
+		t.Fatalf("known network with no observations should return a scoped empty series: %d %s", res.Code, res.Body)
+	}
+	if _, err := db.Exec("DELETE FROM networks WHERE id = ?", network.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if res := request(network.ID); res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), `"error":"network not found"`) {
+		t.Fatalf("a saved filter for a deleted network should return 404, not a zero-filled timeline: %d %s", res.Code, res.Body)
+	}
+	if res := request(""); res.Code != http.StatusOK {
+		t.Fatalf("global trends must stay available after deletion: %d %s", res.Code, res.Body)
 	}
 }

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, MonitorSmartphone, UsersRound } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, MonitorSmartphone, Network, Radio, UsersRound } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { adminApi } from '../../api'
@@ -11,13 +11,14 @@ import type { AdminAccount, AdminConnectionHealthAlert } from '../../types'
 import { healthSignalLabel } from '../connections/connectionLabels'
 import { selectConnectionSearch } from '../connections/connectionNavigation'
 
-function Metric({ label, value, meta, to, pending }: {
-  label: string; value: ReactNode; meta: ReactNode; to: string; pending: boolean
+function Metric({ icon, label, value, meta, to, pending, progress }: {
+  icon: ReactNode; label: string; value: ReactNode; meta: ReactNode; to: string; pending: boolean; progress?: number
 }) {
   return <Link className="overview-metric" to={to}>
-    <span className="overview-metric-heading">{label}</span>
+    <span className="overview-metric-heading"><span className="overview-metric-icon" aria-hidden>{icon}</span>{label}<ChevronRight size={14} className="overview-metric-arrow" aria-hidden /></span>
     <span className="overview-metric-value">{pending ? <span className="overview-metric-placeholder" aria-label={tr('加载中…')} /> : value}</span>
     <span className="overview-metric-meta">{meta}</span>
+    {progress !== undefined && <span className="overview-metric-track" aria-hidden><span style={{ inlineSize: `${progress * 100}%` }} /></span>}
   </Link>
 }
 
@@ -47,7 +48,7 @@ function AttentionRow({ alert }: { alert: AdminConnectionHealthAlert }) {
   const search = selectConnectionSearch(new URLSearchParams('tab=health'), alert)
   const reporter = alert.reporting_device_name || alert.reporting_device_id
   const remote = alert.remote_device_name || alert.remote_device_id
-  return <li><Link className="overview-attention-row" to={`/connections?${search}`} title={tr('查看连接详情')}>
+  return <li><Link className={`overview-attention-row${alert.severity === 'warning' ? ' warning' : ''}`} to={`/connections?${search}`} title={tr('查看连接详情')}>
     <span className={`overview-attention-icon${alert.severity === 'warning' ? ' warning' : ''}`}><CircleAlert size={18} aria-hidden /></span>
     <span className="overview-attention-main">
       <span className="overview-direction"><strong title={reporter}>{reporter}</strong><ArrowRight size={14} aria-label={tr('当前方向')} /><strong title={remote}>{remote}</strong></span>
@@ -70,22 +71,25 @@ function RecentAccount({ account }: { account: AdminAccount }) {
 export function Dashboard() {
   const refetchInterval = useAutoRefresh()
   const overview = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => adminApi.overview(signal), refetchInterval })
-  const accounts = useQuery({ queryKey: ['accounts', 'recent'], queryFn: () => adminApi.accounts('', 6, 0), refetchInterval })
+  const accounts = useQuery({ queryKey: ['accounts', 'recent'], queryFn: ({ signal }) => adminApi.accounts('', 6, 0, signal), refetchInterval })
   const health = useQuery({ queryKey: ['connection-health', 'dashboard', 3600], queryFn: ({ signal }) => adminApi.connectionHealth({ windowSeconds: 3600 }, 5, signal), refetchInterval })
   const offlineDevices = overview.data ? Math.max(0, overview.data.devices - overview.data.online_devices) : 0
+  const onlineShare = overview.data && overview.data.devices > 0
+    ? Math.min(1, Math.max(0, overview.data.online_devices / overview.data.devices))
+    : undefined
   const healthSnapshot = snapshotNeedsNotice(health, refetchInterval)
   const overviewSnapshot = snapshotNeedsNotice(overview, refetchInterval)
   const accountsSnapshot = snapshotNeedsNotice(accounts, refetchInterval)
   const number = (value: number | undefined) => value === undefined ? '—' : new Intl.NumberFormat(getLocale()).format(value)
 
   return <div className="page-stack overview-page">
-    <PageHeader title={tr('运维概览')} actions={<Link className="overview-workspace-link" to="/connections?tab=all">{tr('打开连接工作区')}<ArrowRight size={15} aria-hidden /></Link>} />
+    <PageHeader title={tr('运维概览')} description={tr('查看资源、在线设备与需要处理的连接提醒。')} actions={<Link className="button secondary overview-workspace-link" to="/connections?tab=all">{tr('打开连接工作区')}<ArrowRight size={15} aria-hidden /></Link>} />
     <section className="overview-resources" aria-label={tr('资源快照')}>
       <div className="overview-metrics" aria-busy={overview.isPending}>
-        <Metric label={tr('账号')} to="/accounts" pending={overview.isPending} value={number(overview.data?.users)} meta={tr('已注册账号')} />
-        <Metric label={tr('在线设备')} to="/devices" pending={overview.isPending} value={<>{number(overview.data?.online_devices)}<small> / {number(overview.data?.devices)}</small></>} meta={tr('设备在线 / 总数')} />
-        <Metric label={tr('网络')} to="/networks" pending={overview.isPending} value={number(overview.data?.networks)} meta={<>{number(overview.data?.rooms)} {tr('个房间网络')}</>} />
-        <Metric label={tr('待处理信令')} to="/system" pending={overview.isPending} value={number(overview.data?.pending_signals)} meta={tr('控制面协调消息')} />
+        <Metric icon={<UsersRound size={15} />} label={tr('账号')} to="/accounts" pending={overview.isPending} value={number(overview.data?.users)} meta={tr('已注册账号')} />
+        <Metric icon={<MonitorSmartphone size={15} />} label={tr('在线设备')} to="/devices?status=online" progress={onlineShare} pending={overview.isPending} value={<>{number(overview.data?.online_devices)}<small> / {number(overview.data?.devices)}</small></>} meta={tr('设备在线 / 总数')} />
+        <Metric icon={<Network size={15} />} label={tr('网络')} to="/networks" pending={overview.isPending} value={number(overview.data?.networks)} meta={<>{number(overview.data?.rooms)} {tr('个房间网络')}</>} />
+        <Metric icon={<Radio size={15} />} label={tr('待处理信令')} to="/system" pending={overview.isPending} value={number(overview.data?.pending_signals)} meta={tr('控制面协调消息')} />
       </div>
       <SnapshotNotice query={overview} label="资源快照" automatic={refetchInterval} />
       {overview.isPending ? <PendingBlock queries={[overview]} label="正在读取控制面状态…" /> : overview.error && !overview.data ? <ErrorBlock error={overview.error} onRetry={() => { void overview.refetch() }} /> : null}

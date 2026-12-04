@@ -28,6 +28,10 @@ func (s *Server) connectionTrends(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "window_hours must be between 1 and 720"})
 			return
 		}
+		if errors.Is(err, database.ErrAdminNetworkNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "network not found"})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to query connection trends"})
 		return
 	}

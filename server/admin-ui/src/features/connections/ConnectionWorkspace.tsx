@@ -55,7 +55,7 @@ function NetworkTrends() {
       {networks.hasNextPage && <button className="button secondary compact" disabled={networks.isFetchingNextPage} onClick={() => void networks.fetchNextPage()}>{tr('加载更多网络')}</button>}
     </div>
     {(networks.error || networks.fetchStatus === 'paused') && <QueryStatus queries={[networks]} />}
-    <ConnectionTrends networkId={networkId} windowHours={trendHours} onWindowChange={(hours) => update('window_hours', String(hours))} />
+    <ConnectionTrends networkId={networkId} windowHours={trendHours} onWindowChange={(hours) => update('window_hours', String(hours))} onClearNetwork={() => update('network_id', '')} />
   </div>
 }
 

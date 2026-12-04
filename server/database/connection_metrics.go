@@ -377,7 +377,11 @@ func (db *DB) AdminConnectionTrends(filter AdminConnectionTrendsFilter) (*AdminC
 	if filter.NetworkID != "" {
 		conditions = append(conditions, "network_id = ?")
 		args = append(args, filter.NetworkID)
-		if err := tx.QueryRowContext(filter.Context, `SELECT name FROM networks WHERE id = ?`, filter.NetworkID).Scan(&networkName); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		err := tx.QueryRowContext(filter.Context, `SELECT name FROM networks WHERE id = ?`, filter.NetworkID).Scan(&networkName)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrAdminNetworkNotFound
+		}
+		if err != nil {
 			return nil, fmt.Errorf("query connection trend network: %w", err)
 		}
 	}

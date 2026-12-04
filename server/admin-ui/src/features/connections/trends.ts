@@ -1,4 +1,4 @@
-import { api } from '../../api'
+import { ApiError, api } from '../../api'
 import { readConnectionSearch, selectConnectionSearch } from './connectionNavigation'
 
 export interface TrendBucket {
@@ -55,6 +55,10 @@ export function connectionTrends(networkId: string, windowHours: number, signal?
   const params = new URLSearchParams({ window_hours: String(windowHours) })
   if (networkId) params.set('network_id', networkId)
   return api<ConnectionTrendData>(`/connection-trends?${params}`, signal)
+}
+
+export function isMissingTrendNetwork(networkId: string, error: unknown): boolean {
+  return Boolean(networkId) && error instanceof ApiError && error.status === 404 && error.message === 'network not found'
 }
 
 export interface HealthDirection {

@@ -120,9 +120,9 @@ export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   return payload
 }
 
-async function accountPage(query: string, limit: number, offset: number): Promise<Page<AdminAccount>> {
+async function accountPage(query: string, limit: number, offset: number, signal?: AbortSignal): Promise<Page<AdminAccount>> {
   const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) })
-  return api<Page<AdminAccount>>(`/accounts?${params}`)
+  return api<Page<AdminAccount>>(`/accounts?${params}`, signal)
 }
 
 function snapshotParams(cursor: string, limit: number, filters: AdminResourceFilters = {}): URLSearchParams {
@@ -153,8 +153,8 @@ export const adminApi = {
   },
   overview: (signal?: AbortSignal) => api<AdminOverview>('/overview', signal),
   runtime: (signal?: AbortSignal) => api<AdminRuntime>('/runtime', signal),
-  accounts: (query = '', limit = 50, offset = 0) => {
-    return accountPage(query, limit, offset)
+  accounts: (query = '', limit = 50, offset = 0, signal?: AbortSignal) => {
+    return accountPage(query, limit, offset, signal)
   },
   accountsCursor: (query = '', cursor = '', limit = 25, signal?: AbortSignal) => {
     const params = new URLSearchParams({ q: query, limit: String(limit) })

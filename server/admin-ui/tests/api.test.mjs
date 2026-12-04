@@ -41,6 +41,18 @@ function setup(t) {
   return { unauthorized: () => unauthorized }
 }
 
+test('overview account request carries the caller signal and paging', async t => {
+  setup(t)
+  setAdminToken('fixture')
+  const signal = new AbortController().signal
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, '/admin/api/v1/accounts?q=&limit=6&offset=0')
+    assert.equal(init.signal, signal)
+    return Response.json({ items: [], total: 0 })
+  }
+  assert.deepEqual(await adminApi.accounts('', 6, 0, signal), { items: [], total: 0 })
+})
+
 test('a 401 from an older session cannot sign out a newer session', async (t) => {
   const state = setup(t)
   const request = Promise.withResolvers()

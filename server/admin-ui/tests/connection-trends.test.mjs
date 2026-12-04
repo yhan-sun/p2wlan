@@ -21,7 +21,7 @@ async function source(entry, plugins = []) {
   new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, require)
   return module.exports
 }
-const { connectionTrends, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
+const { connectionTrends, isMissingTrendNetwork, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
 const { adminApi } = await source('src/api.ts')
 const { ConnectionTrends } = await source('src/features/connections/ConnectionTrends.tsx')
 const { ConnectionHealthPage } = await source('src/features/health/ConnectionHealthPage.tsx', [{
@@ -77,6 +77,17 @@ test('trends request preserves network identity, full 30-day window, and cancell
     return Response.json({ buckets: [] })
   }
   assert.deepEqual(await connectionTrends(network, 720, controller.signal), { buckets: [] })
+  globalThis.fetch = async () => Response.json({ error: 'network not found' }, { status: 404 })
+  await assert.rejects(connectionTrends(network, 720, controller.signal), (error) => {
+    assert.equal(isMissingTrendNetwork(network, error), true)
+    assert.equal(isMissingTrendNetwork('', error), false)
+    return true
+  })
+  globalThis.fetch = async () => new Response('404 page not found', { status: 404 })
+  await assert.rejects(connectionTrends(network, 720, controller.signal), (error) => {
+    assert.equal(isMissingTrendNetwork(network, error), false)
+    return true
+  })
   controller.abort()
   globalThis.fetch = () => assert.fail('cancelled trend requests must not fetch')
   await assert.rejects(connectionTrends('', 24, controller.signal), { name: 'AbortError' })

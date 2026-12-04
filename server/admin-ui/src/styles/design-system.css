@@ -277,16 +277,17 @@ h2, h3, p { overflow-wrap: anywhere; }
 
 /* Authentication is a single focused task. */
 .login-page-v2 { display: grid; grid-template-columns: 1fr; min-height: 100dvh; background: var(--bg); }
-.login-form-side { display: grid; place-items: center; min-height: 100dvh; padding: 76px 24px; background: var(--bg); }
-.login-card-v2 { position: relative; width: min(440px, 100%); padding: 36px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 24px rgb(0 0 0 / 3%); }
-.login-language-row { position: absolute; top: -56px; right: 0; margin: 0; }
+.login-form-side { display: grid; place-items: center; min-height: 100dvh; padding: 32px 24px; background: var(--bg); }
+.login-card-v2 { position: relative; width: min(450px, 100%); padding: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 38px rgb(15 24 50 / 7%); }
+.login-card-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding-bottom: 16px; margin-bottom: 19px; border-bottom: 1px solid var(--border); }
+.login-language-row { margin: 0; }
 .login-appearance-controls { display: flex; align-items: center; gap: 8px; }
-.login-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 36px; }
-.login-brand .brand-symbol { width: 32px; height: 32px; border-radius: 0; }
+.login-brand { display: flex; align-items: center; gap: 9px; margin: 0; }
+.login-brand .brand-symbol { width: 34px; height: 34px; border-radius: 8px; color: var(--accent); background: var(--accent-soft); }
 .login-brand strong { font-size: 16px; font-weight: 750; letter-spacing: .01em; }
 .login-brand strong span { font-weight: 450; color: var(--text-3); }
 .login-card-v2 h1 { margin: 0; font-size: 26px; line-height: 1.35; font-weight: 600; letter-spacing: -.025em; }
-.login-card-v2 > p { margin: 10px 0 28px; color: var(--text-3); font-size: 14px; }
+.login-card-v2 > .login-purpose { margin: 6px 0 20px; color: var(--text-3); font-size: 13px; line-height: 1.6; }
 .login-card-v2 label { margin-bottom: 8px; color: var(--text-2); font-size: 13px; font-weight: 550; }
 .login-card-v2 h1 + label { margin-top: 24px; }
 .login-card-v2 .input-with-icon + label { margin-top: 16px; }

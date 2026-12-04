@@ -3,7 +3,7 @@ import { Activity, CircleAlert } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { getLocale, tr } from '../../i18n'
 import { QueryStatus, useAutoRefresh } from '../../refresh'
-import { TREND_WINDOWS, bucketP95, connectionTrends, lineSegments, readHealthSearch, summarizeTrends, type TrendBucket } from './trends'
+import { TREND_WINDOWS, bucketP95, connectionTrends, isMissingTrendNetwork, lineSegments, readHealthSearch, summarizeTrends, type TrendBucket } from './trends'
 import { useConnectionSearchParams } from './useConnectionSearch'
 
 const CHART_WIDTH = 640
@@ -120,10 +120,11 @@ function TrendCharts({ buckets, selectedHour, onHourChange }: { buckets: TrendBu
   </>
 }
 
-export function ConnectionTrends({ networkId, windowHours, onWindowChange }: {
+export function ConnectionTrends({ networkId, windowHours, onWindowChange, onClearNetwork }: {
   networkId: string
   windowHours: number
   onWindowChange: (hours: number) => void
+  onClearNetwork: () => void
 }) {
   const [searchParams, setSearchParams] = useConnectionSearchParams()
   const { selectedHour } = readHealthSearch(searchParams)
@@ -136,8 +137,10 @@ export function ConnectionTrends({ networkId, windowHours, onWindowChange }: {
   const result = useQuery({
     queryKey: ['connection-trends', networkId, windowHours],
     queryFn: ({ signal }) => connectionTrends(networkId, windowHours, signal),
-    refetchInterval: interval,
+    retry: (failures, error) => failures < 1 && !isMissingTrendNetwork(networkId, error),
+    refetchInterval: ({ state }) => isMissingTrendNetwork(networkId, state.error) ? false : interval,
   })
+  const missingNetwork = isMissingTrendNetwork(networkId, result.error)
   const data = result.data
   const totals = data ? summarizeTrends(data.buckets) : null
   return <section className="panel-v2 connection-trends">
@@ -148,8 +151,11 @@ export function ConnectionTrends({ networkId, windowHours, onWindowChange }: {
       </div>
     </header>
     <div className="trend-body">
-      <QueryStatus queries={[result]} />
-      {!data ? result.fetchStatus === 'paused'
+      {!missingNetwork && <QueryStatus queries={[result]} />}
+      {missingNetwork ? <div className="error-block" role="alert">
+        <CircleAlert size={18} />
+        <div><strong>{tr('所选网络已不存在')}</strong><span>{tr('可能已被删除。切回全部网络可继续查看趋势。')}</span><button type="button" className="button secondary compact" onClick={onClearNetwork}>{tr('查看全部网络趋势')}</button></div>
+      </div> : !data ? result.fetchStatus === 'paused'
         ? <div className="trend-empty" role="status"><CircleAlert size={20} />{tr('浏览器当前离线，无法访问控制面。网络恢复后会自动重新请求。')}</div>
         : result.isPending
           ? <div className="loading-block" role="status"><div className="spinner" />{tr('正在读取历史趋势…')}</div>
