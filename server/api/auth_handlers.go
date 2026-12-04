@@ -56,6 +56,13 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 
 // Register handles POST /api/v1/register.
 func (s *Server) Register(w http.ResponseWriter, r *http.Request) {
+	if s.registrationClosed {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error":      "public account registration is closed",
+			"error_code": "registration_closed",
+		})
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`

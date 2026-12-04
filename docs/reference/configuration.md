@@ -7,6 +7,7 @@
 | CONTROL_BIND / PORT | CONTROL_BIND 优先；内部监听使用 host:port。 |
 | DB_PATH | SQLite 文件路径，不是目录；相对路径相对于服务工作目录。 |
 | JWT_SECRET | 每个部署独立随机值，持续保存；改变会使现有账号会话失效。 |
+| CONTROL_REGISTRATION_MODE | 未设置时默认 `open`，允许公开注册；设为 `closed` 时拒绝新账号注册，现有账号仍可登录。显式设置为空或其他值会阻止 Control 启动。 |
 | CONTROL_ADMIN_TOKEN | 管理控制台凭据；`p2wlan-config` 默认生成独立 256-bit 随机值。为空时 `/admin` 与 `/admin/*` 返回 404；手工配置时至少 32 个字符，只用于 `/admin/api/v1/*` 的 Bearer 认证，不能复用 JWT_SECRET 或 Relay 凭据。 |
 | CONTROL_ADMIN_USERNAME | 可选的管理台登录名，1–64 个 ASCII 字母、数字、点、下划线或短横线，首字符为字母或数字。与密码哈希成对配置。 |
 | CONTROL_ADMIN_PASSWORD_HASH | `p2wlan-config --admin-user` 从标准输入读取密码后写入的 bcrypt 哈希，使用无填充 Base64URL 编码。管理台启用时生效。 |
@@ -15,6 +16,8 @@
 | RELAY_TICKET_SIGNER_KEY_FILE / RELAY_TICKET_SIGNER_KID | 签票私钥和 key id，必须成对配置。 |
 | RELAY_TICKET_TTL | Relay ticket 的短期有效期，不是账号 token 的有效期。 |
 | RELAY_REVOCATION_FEED_TOKEN | Control 与 Relay 之间独立的撤权凭据。 |
+
+原生部署和 Docker Compose 均从私有 `control.env` 读取 `CONTROL_REGISTRATION_MODE`。修改后，原生部署重启 Control，Docker Compose 重新创建 Control 容器以重新读取环境变量。关闭注册后，`POST /api/v1/register` 返回 HTTP 403 与 `registration_closed`；不会停用现有账号、撤销已签发凭据或受理审批申请。
 
 未配置或留空 `LOG_UPLOAD_DIR` 时，Control 在 `DB_PATH` 为绝对路径的情况下使用数据库父目录下的 `log-uploads`；`DB_PATH` 缺失或为相对路径时，兼容默认仍为进程工作目录下的 `data/log-uploads`。固定归档的 manager 使用显式绝对路径，避免旧服务缺少工作目录配置时把支持包存到其他位置。该回退不接管不可写目录，也不改变已配置的日志路径。
 

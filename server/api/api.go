@@ -15,6 +15,7 @@ import (
 // Server handles API requests.
 type Server struct {
 	auth                     *auth.Service
+	registrationClosed       bool
 	hub                      *signaling.Hub
 	db                       *database.DB
 	supportLogDir            string
@@ -40,6 +41,10 @@ func NewServer(authService *auth.Service, hub *signaling.Hub, db *database.DB) *
 
 // NewServerFromEnv validates explicit configuration before serving any request.
 func NewServerFromEnv(authService *auth.Service, hub *signaling.Hub, db *database.DB) (*Server, error) {
+	registrationClosed, err := registrationClosedFromEnv()
+	if err != nil {
+		return nil, err
+	}
 	catalog, err := LoadRelayCatalog()
 	if err != nil {
 		return nil, fmt.Errorf("relay catalog configuration: %w", err)
@@ -61,6 +66,7 @@ func NewServerFromEnv(authService *auth.Service, hub *signaling.Hub, db *databas
 
 	s := &Server{
 		auth:                     authService,
+		registrationClosed:       registrationClosed,
 		hub:                      hub,
 		db:                       db,
 		supportLogDir:            supportLogDirFromEnv(),
