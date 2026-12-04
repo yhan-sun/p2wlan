@@ -20,7 +20,13 @@ pub(super) async fn try_send(
     relay_expected: bool,
     window: SendAdmissionWindow<'_>,
 ) -> Attempt {
-    if !prefer_direct || transport.resource_capture().is_some() {
+    if !prefer_direct
+        || transport.resource_capture().is_some()
+        || packet.binding().is_some()
+        || packet.original_echo().is_some()
+        || peers.effective_path_policy(prefer_direct) == crate::config::PathPolicy::RelayOnly
+        || !peers.is_direct_sync(&packet.peer_id)
+    {
         return Attempt::RetryUnsent;
     }
     let bounded = async {
@@ -45,25 +51,33 @@ pub(super) async fn try_send(
         let Some(_emit) = transport.try_acquire_outbound_emit_guard(peer_id) else {
             return Attempt::RetryUnsent;
         };
-        let gate = peers.network_epoch_gate();
-        let Ok(epoch) = gate.try_lock() else {
-            return Attempt::RetryUnsent;
+        let udp = {
+            let Ok(slot) = udp_slot.try_read() else {
+                return Attempt::RetryUnsent;
+            };
+            let Some(udp) = slot.as_ref() else {
+                return Attempt::RetryUnsent;
+            };
+            if peers.current_network_generation_sync() != generation
+                || !udp.peer_requires_direct_business_budget(peer_id)
+            {
+                return Attempt::RetryUnsent;
+            }
+            udp.clone()
         };
-        let Ok(slot) = udp_slot.try_read() else {
-            return Attempt::RetryUnsent;
-        };
-        let Some(udp) = slot.as_ref() else {
-            return Attempt::RetryUnsent;
-        };
-        if peers.current_network_generation_sync() != generation
-            || !udp.peer_requires_direct_business_budget(peer_id)
-        {
-            return Attempt::RetryUnsent;
-        }
         let relay_available = relay_slot
             .try_read()
             .ok()
             .is_some_and(|slot| slot.is_some());
+        let prepared_read_view = peers.prepare_original_kernel_read_view(peer_id, &packet.dst_ip);
+        let gate = peers.network_epoch_gate();
+        let Ok(epoch) = gate.try_lock() else {
+            return Attempt::RetryUnsent;
+        };
+        let Some(epoch) = peers.bind_fast_path_original_identity_epoch(epoch, prepared_read_view)
+        else {
+            return Attempt::RetryUnsent;
+        };
         let selection = peers
             .select_path_for_data_with_local_endpoint_in_epoch(
                 peer_id,

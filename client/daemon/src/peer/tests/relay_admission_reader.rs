@@ -265,3 +265,266 @@ async fn settled_direct_scheduling_respects_writer_and_generation_change() {
             .await
     );
 }
+
+#[tokio::test]
+async fn steady_relay_handoff_without_epoch_skips_epoch_gate_and_guards_changes() {
+    let (peers, generation) = fixture().await;
+    let initial = peers.select_path_for_data(PEER, true, true).await;
+    assert_eq!(initial.path, Some(NetworkPath::Relay));
+
+    let epoch_gate = peers.network_epoch_gate();
+    let held_epoch = epoch_gate.lock().await;
+    let steady =
+        peers.select_steady_relay_handoff_without_epoch(PEER, generation, true, true, false);
+    tokio::pin!(steady);
+    let Poll::Ready(Some((selected_gen, confirmed, selection))) =
+        futures_util::poll!(steady.as_mut())
+    else {
+        panic!("settled Relay handoff should resolve without waiting for network_epoch_gate");
+    };
+    assert_eq!(selected_gen, generation);
+    assert!(confirmed);
+    assert_eq!(selection.path, Some(NetworkPath::Relay));
+    drop(held_epoch);
+
+    let stale = peers
+        .select_steady_relay_handoff_without_epoch(PEER, generation + 1, true, true, false)
+        .await;
+    assert!(stale.is_none());
+
+    {
+        let mut connections = peers.connections.write().await;
+        connections.get_mut(PEER).unwrap().last_path_selection = None;
+    }
+    let changed = peers
+        .select_steady_relay_handoff_without_epoch(PEER, generation, true, true, false)
+        .await;
+    assert!(
+        changed.is_none(),
+        "selection change must fall back to the epoch-guarded logger/selector"
+    );
+
+    let writer = peers.connections.write().await;
+    let waiting =
+        peers.select_steady_relay_handoff_without_epoch(PEER, generation, true, true, false);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    drop(writer);
+    assert!(waiting.await.is_none());
+}
+
+#[tokio::test]
+async fn steady_inbound_readiness_confirmation_and_business_evidence_skip_epoch_and_writer_locks() {
+    let (peers, generation) = fixture().await;
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);
+    peers.set_timeline(timeline.clone());
+    let session_gen = peers.peer_session_generation_sync(PEER).unwrap();
+    let relay_endpoint = "relay.test:443";
+    let relay_conn_id = Some(77);
+
+    assert_eq!(
+        peers.try_mark_relay_transport_ready_with_transport(
+            PEER,
+            relay_endpoint,
+            generation,
+            relay_conn_id,
+        ),
+        RelayReadyCommitOutcome::Committed
+    );
+    assert!(
+        peers
+            .confirm_relay_peer_with_transport(PEER, relay_endpoint, generation, relay_conn_id)
+            .await
+    );
+    assert_eq!(
+        peers.try_commit_relay_business_evidence(
+            PEER,
+            generation,
+            session_gen,
+            1,
+            relay_endpoint,
+            relay_conn_id,
+            std::time::Instant::now(),
+        ),
+        RelayBusinessEvidenceCommitOutcome::Committed
+    );
+
+    let epoch_gate = peers.network_epoch_gate();
+    let _held_epoch = epoch_gate.lock().await;
+    let _held_reader = peers.connections.read().await;
+    assert!(peers.connections.try_write().is_err());
+
+    assert_eq!(
+        peers.try_mark_relay_transport_ready_with_transport(
+            PEER,
+            relay_endpoint,
+            generation,
+            relay_conn_id,
+        ),
+        RelayReadyCommitOutcome::AlreadyCurrent
+    );
+    assert!(!peers.confirm_relay_peer_from_business_ingress_for_session(
+        PEER,
+        relay_endpoint,
+        generation,
+        relay_conn_id,
+        session_gen,
+        1,
+    ));
+    assert_eq!(
+        peers.try_commit_relay_business_evidence(
+            PEER,
+            generation,
+            session_gen,
+            1,
+            relay_endpoint,
+            relay_conn_id,
+            std::time::Instant::now(),
+        ),
+        RelayBusinessEvidenceCommitOutcome::AlreadyCurrent
+    );
+
+    let events: Vec<String> = timeline
+        .snapshot()
+        .events
+        .into_iter()
+        .map(|event| event.event)
+        .collect();
+    assert!(!events.iter().any(|e| e == "relay_ready_epoch_contended"));
+    assert!(!events
+        .iter()
+        .any(|e| e == "relay_confirmation_epoch_contended"));
+    assert!(!events
+        .iter()
+        .any(|e| e == "relay_business_evidence_commit_contended"));
+}
+
+#[tokio::test]
+async fn steady_direct_first_usable_skips_epoch_and_writer_locks() {
+    let (peers, generation) = settled_direct_fixture().await;
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);
+    peers.set_timeline(timeline.clone());
+    let session_gen = peers.peer_session_generation_sync(PEER).unwrap();
+    assert!(peers.try_record_verified_direct_first_usable_for_lifecycle(
+        PEER,
+        generation,
+        session_gen,
+    ));
+
+    let epoch_gate = peers.network_epoch_gate();
+    let _held_epoch = epoch_gate.lock().await;
+    let _held_reader = peers.connections.read().await;
+    assert!(peers.connections.try_write().is_err());
+
+    assert!(
+        !peers
+            .try_record_verified_direct_first_usable_for_lifecycle(PEER, generation, session_gen,)
+    );
+
+    let events: Vec<String> = timeline
+        .snapshot()
+        .events
+        .into_iter()
+        .map(|event| event.event)
+        .collect();
+    assert!(!events
+        .iter()
+        .any(|e| e == "direct_first_usable_epoch_contended"));
+    assert!(!events
+        .iter()
+        .any(|e| e == "direct_first_usable_connections_contended"));
+}
+
+fn heartbeat_peer_info(last_seen: u64) -> PeerInfo {
+    let mut info = test_peer("heartbeat-peer", "198.51.100.10:41000".parse().unwrap());
+    info.last_seen = last_seen;
+    info.relay_rtt_ms = Some(12);
+    info.nat_type =
+        "p2v2:m=address_or_port_dependent;a=linear;d=4;c=90;f=address_dependent;h=unknown;g=1"
+            .to_string();
+    info
+}
+
+async fn heartbeat_fixture(last_seen: u64) -> (Arc<PeerManager>, PeerInfo) {
+    let peers = Arc::new(PeerManager::new(test_config()));
+    let info = heartbeat_peer_info(last_seen);
+    peers.add_peer(&info).await;
+    peers
+        .connections
+        .write()
+        .await
+        .get_mut("heartbeat-peer")
+        .unwrap()
+        .bind_remote_nat_profile_to_candidate_epoch(0);
+    let _ = peers.telemetry_hub().drain_dirty(32);
+    (peers, info)
+}
+
+#[tokio::test]
+async fn heartbeat_skips_sync_path_telemetry_when_network_epoch_gate_is_held() {
+    let (peers, mut info) = heartbeat_fixture(100).await;
+    let before = peers.telemetry_hub().metrics().enqueued_events;
+
+    info.last_seen = 101;
+    let epoch_gate = peers.network_epoch_gate();
+    let _held = epoch_gate.lock().await;
+    let update = peers
+        .try_refresh_peer_last_seen(&info)
+        .expect("heartbeat should still advance last_seen");
+    assert!(update.last_seen_only);
+    assert_eq!(peers.telemetry_hub().metrics().enqueued_events, before);
+    assert_eq!(
+        peers.connections.read().await["heartbeat-peer"]
+            .last_seen
+            .get(),
+        101
+    );
+}
+
+#[tokio::test]
+async fn heartbeat_releases_membership_identity_and_epoch_before_sync_path_telemetry() {
+    let (peers, mut info) = heartbeat_fixture(200).await;
+    let before = peers.telemetry_hub().metrics().enqueued_events;
+    info.last_seen = 201;
+
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let peers_for_worker = Arc::clone(&peers);
+    let worker = std::thread::spawn(move || {
+        super::HEARTBEAT_TELEMETRY_GATE.with(|cell| {
+            *cell.borrow_mut() = Some(super::HeartbeatTelemetryGate {
+                entered: entered_tx,
+                release: release_rx,
+            });
+        });
+        peers_for_worker.try_refresh_peer_last_seen(&info)
+    });
+
+    entered_rx
+        .recv()
+        .expect("heartbeat should reach sync_path_telemetry");
+    assert!(
+        peers.network_epoch_gate().try_lock().is_ok(),
+        "network_epoch_gate must be released before sync_path_telemetry()"
+    );
+    assert!(
+        peers.peer_membership.try_write().is_ok(),
+        "peer_membership lock must be released before sync_path_telemetry()"
+    );
+    assert!(
+        peers.remote_identity_ledger.try_lock().is_ok(),
+        "remote_identity_ledger lock must be released before sync_path_telemetry()"
+    );
+    assert!(
+        peers.connections.try_write().is_err(),
+        "connections reader must still serialize against advance_network_generation during sync_path_telemetry()"
+    );
+
+    release_tx.send(()).expect("release worker");
+    let update = worker
+        .join()
+        .expect("worker panicked")
+        .expect("heartbeat should return last_seen_only update");
+    assert!(update.last_seen_only);
+    assert!(peers.telemetry_hub().metrics().enqueued_events > before);
+}

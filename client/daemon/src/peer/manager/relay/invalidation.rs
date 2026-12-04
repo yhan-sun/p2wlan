@@ -31,6 +31,22 @@ impl PeerManager {
 
     /// Record that a relay path was attempted without treating TCP write success as delivery.
     pub async fn record_relay_attempt(&self, node_id: &str, relay_server: &str) {
+        // Steady-state Relay packets already share the current server endpoint.
+        // Check with a shared read guard first so they avoid exclusive write
+        // locks that could block concurrent original-read metadata checks.
+        if self
+            .connections
+            .try_read()
+            .ok()
+            .and_then(|connections| {
+                connections
+                    .get(node_id)
+                    .map(|conn| conn.relay_server.as_deref() == Some(relay_server))
+            })
+            .unwrap_or(false)
+        {
+            return;
+        }
         // Writer completion is on the serial WireGuard inbound actor when it
         // emits a Probe ACK.  This field is advisory and every later relay
         // write retries it, so never queue a connection-map writer after the

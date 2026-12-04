@@ -332,7 +332,7 @@ impl RelayConnectionIdentity {
         }
     }
 
-    fn same_transport(&self, other: &Self) -> bool {
+    pub(crate) fn same_transport(&self, other: &Self) -> bool {
         self.endpoint == other.endpoint && self.incarnation == other.incarnation
     }
 

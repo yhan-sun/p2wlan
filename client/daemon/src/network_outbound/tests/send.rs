@@ -234,3 +234,144 @@ async fn stale_generation_is_rejected_before_counter_allocation() {
         }
     ));
 }
+
+#[tokio::test]
+async fn steady_relay_send_bypasses_network_epoch_gate_and_writer_lock() {
+    use std::task::Poll;
+
+    let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+    config.relay.path_policy = crate::config::PathPolicy::RelayOnly;
+    let peers = Arc::new(PeerManager::new(config));
+    let endpoint: SocketAddr = "198.51.100.50:51850".parse().unwrap();
+    peers.add_peer(&test_peer("peer-a", endpoint)).await;
+    let generation = peers.current_network_generation_sync();
+    assert!(
+        peers
+            .confirm_relay_peer("peer-a", "relay.test:443", generation)
+            .await
+    );
+    assert!(
+        peers
+            .is_data_path_admitted_for_generation("peer-a", generation, true)
+            .await
+    );
+
+    let (transport, _outbound) = WireGuardTransport::new();
+    let (local, _remote) = establish_sessions();
+    transport.add_session("peer-a", local).await;
+    let raw_payload = Ipv4Packet::build_icmp_echo_request(
+        "10.20.0.1".parse().unwrap(),
+        "10.20.0.2".parse().unwrap(),
+        1,
+        2,
+        b"x",
+    );
+    let prepared =
+        crate::transport::PreparedEncryptionBuffer::new_for_business(&raw_payload, false, None)
+            .unwrap();
+    let emit = transport.acquire_outbound_emit_guard("peer-a").await;
+    let encrypted = transport
+        .encrypt_request_with_prepared_buffer_diagnostics(
+            OutboundPacket {
+                room_authorization: None,
+                peer_id: "peer-a".to_string(),
+                dst_ip: "10.20.0.2".to_string(),
+                packet: raw_payload.clone(),
+                trace: None,
+            }
+            .into(),
+            prepared,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    drop(emit);
+
+    let udps = RwLock::new(None);
+    let relays = RwLock::new(None);
+    let window = SendAdmissionWindow {
+        deadline: Some(Instant::now() + Duration::from_secs(2)),
+        stopping: None,
+        expected_generation: generation,
+    };
+
+    // First send records `last_path_selection` through the normal epoch path.
+    let first = send_encrypted_packet_bounded(
+        &encrypted,
+        &peers,
+        true,
+        &udps,
+        &relays,
+        true,
+        None,
+        None,
+        raw_payload.len(),
+        false,
+        window,
+    )
+    .await;
+    assert!(matches!(
+        first,
+        SendOutcome::Retryable(RetryableSendFailure::NoSelectedPath {
+            reason_code: REASON_PATH_UNAVAILABLE,
+            ..
+        })
+    ));
+
+    // Subsequent steady-state Relay sends must not block on `network_epoch_gate`
+    // or `connections.write()` when `last_path_selection` is unchanged.
+    let epoch_gate = peers.network_epoch_gate();
+    let held_epoch = epoch_gate.lock().await;
+    let held_reader = peers.hold_connections_reader_for_test().await;
+    let steady = send_encrypted_packet_bounded(
+        &encrypted,
+        &peers,
+        true,
+        &udps,
+        &relays,
+        true,
+        None,
+        None,
+        raw_payload.len(),
+        false,
+        window,
+    );
+    tokio::pin!(steady);
+    assert!(matches!(
+        futures_util::poll!(steady.as_mut()),
+        Poll::Ready(SendOutcome::Retryable(
+            RetryableSendFailure::NoSelectedPath {
+                reason_code: REASON_PATH_UNAVAILABLE,
+                ..
+            }
+        ))
+    ));
+
+    // When `force_relay` disables the steady bypass, Phase 2 waits for the epoch gate.
+    let forced = send_encrypted_packet_bounded(
+        &encrypted,
+        &peers,
+        true,
+        &udps,
+        &relays,
+        true,
+        None,
+        None,
+        raw_payload.len(),
+        true,
+        window,
+    );
+    tokio::pin!(forced);
+    assert!(futures_util::poll!(forced.as_mut()).is_pending());
+    drop(held_reader);
+    drop(held_epoch);
+    assert!(matches!(
+        forced.await,
+        SendOutcome::Retryable(RetryableSendFailure::NoSelectedPath {
+            reason_code: REASON_PATH_UNAVAILABLE,
+            ..
+        })
+    ));
+}
