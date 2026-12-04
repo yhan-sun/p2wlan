@@ -154,6 +154,7 @@ export const adminMessages: Record<string, string> = {
   "清除筛选": "Clear filters",
   "没有符合条件的房间": "No matching rooms",
   "没有符合条件的网络": "No matching networks",
+  "分别查看控制面进程和数据库统计。": "View the control-plane process and database statistics separately.",
   "分页已失效": "This page is no longer available",
   "请从第一页重新加载，当前筛选会保留。": "Reload from the first page to keep your current filters.",
   "正在应用筛选…": "Applying filters…",

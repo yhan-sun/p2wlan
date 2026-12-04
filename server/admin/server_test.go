@@ -45,7 +45,7 @@ func (s fakeStore) AdminTopologyNetwork(_ context.Context, network string, budge
 	return page, err
 }
 
-func (fakeStore) AdminOverviewSnapshot() (*database.AdminOverview, error) {
+func (fakeStore) AdminOverviewSnapshot(context.Context) (*database.AdminOverview, error) {
 	return &database.AdminOverview{
 		GeneratedAt:    10,
 		Users:          3,

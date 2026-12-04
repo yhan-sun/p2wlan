@@ -23,7 +23,7 @@ const minAdminTokenLength = 32
 var embeddedWeb embed.FS
 
 type Store interface {
-	AdminOverviewSnapshot() (*database.AdminOverview, error)
+	AdminOverviewSnapshot(context.Context) (*database.AdminOverview, error)
 	AdminAccounts(query string, limit, offset int) (*database.AdminAccountPage, error)
 	AdminAccountsCursor(query, afterID string, limit int) (*database.AdminAccountCursorPage, error)
 	AdminAccount(accountID string) (*database.AdminAccountDetail, error)
@@ -220,8 +220,10 @@ func (s *Server) writeUnauthorized(w http.ResponseWriter) {
 	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "admin authentication required"})
 }
 
-func (s *Server) overview(w http.ResponseWriter, _ *http.Request) {
-	value, err := s.store.AdminOverviewSnapshot()
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := adminReadRequestContext(r)
+	defer cancel()
+	value, err := s.store.AdminOverviewSnapshot(ctx)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "unable to load admin overview"})
 		return

@@ -35,7 +35,9 @@ export function formatDate(unix?: number): string {
 }
 
 export function formatDuration(seconds?: number): string {
-  let value = Math.max(0, seconds ?? 0)
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return '—'
+  if (seconds < 60) return getLocale() === 'en-US' ? `${Math.floor(seconds)}s` : `${Math.floor(seconds)} 秒`
+  let value = seconds
   const days = Math.floor(value / 86400)
   value %= 86400
   const hours = Math.floor(value / 3600)

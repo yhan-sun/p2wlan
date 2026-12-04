@@ -157,7 +157,7 @@ func TestExpiredSignalsAreExcludedFromAdminCountsAndGraphs(t *testing.T) {
 	if _, err := db.Exec(`UPDATE signals SET created_at=? WHERE id='s2'`, time.Now().Unix()-signalTTLSeconds-1); err != nil {
 		t.Fatal(err)
 	}
-	overview, err := db.AdminOverviewSnapshot()
+	overview, err := db.AdminOverviewSnapshot(context.Background())
 	if err != nil || overview.PendingSignals != 1 {
 		t.Fatalf("expired signal counted as pending: %+v %v", overview, err)
 	}

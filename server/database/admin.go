@@ -174,8 +174,8 @@ func scanAdminDevice(row interface{ Scan(...any) error }, cutoff int64) (AdminDe
 
 // AdminOverviewSnapshot returns a transaction-consistent summary for the
 // read-only administration console.
-func (db *DB) AdminOverviewSnapshot() (*AdminOverview, error) {
-	tx, err := db.Begin()
+func (db *DB) AdminOverviewSnapshot(ctx context.Context) (*AdminOverview, error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,7 @@ func (db *DB) AdminOverviewSnapshot() (*AdminOverview, error) {
 		(SELECT COUNT(*) FROM devices WHERE ` + adminOnlineLeaseSQL("devices") + `),
 		(SELECT COUNT(*) FROM tunnels WHERE active = 1),
 		(SELECT COUNT(*) FROM signals WHERE created_at >= ?)`
-	if err := tx.QueryRow(countQuery, cutoff, result.GeneratedAt-signalTTLSeconds).Scan(
+	if err := tx.QueryRowContext(ctx, countQuery, cutoff, result.GeneratedAt-signalTTLSeconds).Scan(
 		&result.Users,
 		&result.Networks,
 		&result.Rooms,
@@ -203,7 +203,7 @@ func (db *DB) AdminOverviewSnapshot() (*AdminOverview, error) {
 		return nil, fmt.Errorf("admin overview counts: %w", err)
 	}
 
-	rows, err := tx.Query(`SELECT ` + adminDeviceColumns() + `
+	rows, err := tx.QueryContext(ctx, `SELECT `+adminDeviceColumns()+`
 		FROM devices d
 		JOIN users u ON u.id = d.user_id
 		LEFT JOIN networks n ON n.id = d.network_id

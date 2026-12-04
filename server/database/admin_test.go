@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"testing"
@@ -36,6 +37,22 @@ func seedAdminTestData(t *testing.T, db *DB) {
 	}
 }
 
+func TestAdminOverviewSnapshotHonorsCanceledContext(t *testing.T) {
+	db, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if snapshot, err := db.AdminOverviewSnapshot(ctx); snapshot != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("snapshot = %+v, err = %v; want a canceled read without data", snapshot, err)
+	}
+	if snapshot, err := db.AdminOverviewSnapshot(context.Background()); err != nil || snapshot == nil {
+		t.Fatalf("independent overview after cancellation: %v", err)
+	}
+}
+
 func TestAdminOverviewSnapshotUsesRealCounts(t *testing.T) {
 	db, err := New(":memory:")
 	if err != nil {
@@ -44,7 +61,7 @@ func TestAdminOverviewSnapshotUsesRealCounts(t *testing.T) {
 	defer db.Close()
 	seedAdminTestData(t, db)
 
-	overview, err := db.AdminOverviewSnapshot()
+	overview, err := db.AdminOverviewSnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +253,7 @@ func TestAdminOnlineStateFollowsHeartbeatLease(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	overview, err := db.AdminOverviewSnapshot()
+	overview, err := db.AdminOverviewSnapshot(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,14 @@ type resourceFilterStore struct {
 	deadline bool
 }
 
+func (s *resourceFilterStore) AdminOverviewSnapshot(ctx context.Context) (*database.AdminOverview, error) {
+	_, s.deadline = ctx.Deadline()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return s.fakeStore.AdminOverviewSnapshot(ctx)
+}
+
 func (s *resourceFilterStore) AdminNetworksFiltered(ctx context.Context, filter database.AdminResourceFilter, limit, offset int) (*database.AdminNetworkPage, error) {
 	s.filter = filter
 	_, s.deadline = ctx.Deadline()
@@ -33,6 +41,26 @@ func (s *resourceFilterStore) AdminTopologyNetwork(ctx context.Context, network 
 	s.network, s.budget = network, budget
 	_, s.deadline = ctx.Deadline()
 	return s.fakeStore.AdminTopologyNetwork(ctx, network, budget)
+}
+
+func TestOverviewPropagatesRequestCancellationAndDeadline(t *testing.T) {
+	store := &resourceFilterStore{}
+	token := strings.Repeat("r", 32)
+	server, err := New(store, Config{Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/admin/api/v1/overview", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+token)
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, req)
+	if !store.deadline || res.Code != http.StatusInternalServerError || !strings.Contains(res.Body.String(), "unable to load admin overview") {
+		t.Fatalf("expected a bounded canceled read, got deadline=%v response=%d %s", store.deadline, res.Code, res.Body)
+	}
 }
 
 func TestResourceHandlersUseScopedParametersAndBoundedContexts(t *testing.T) {

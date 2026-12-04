@@ -29,7 +29,7 @@ function snapshotNeedsNotice(query: OverviewQuery, automatic: number | false) {
 }
 
 function SnapshotNotice({ query, label, automatic }: { query: OverviewQuery; label: string; automatic: number | false }) {
-  return snapshotNeedsNotice(query, automatic) ? <div className="overview-snapshot-notice"><QueryStatus queries={[query]} label={label} /></div> : null
+  return query.dataUpdatedAt > 0 && snapshotNeedsNotice(query, automatic) ? <div className="overview-snapshot-notice"><QueryStatus queries={[query]} label={label} /></div> : null
 }
 
 function SnapshotDetails({ query, label, automatic, summary, children }: {
@@ -38,7 +38,7 @@ function SnapshotDetails({ query, label, automatic, summary, children }: {
   return <details className="overview-details">
     <summary><span>{summary}</span><ChevronDown size={14} aria-hidden /></summary>
     <div className="overview-details-body">
-      {!snapshotNeedsNotice(query, automatic) && <QueryStatus queries={[query]} label={label} />}
+      {query.dataUpdatedAt > 0 && !snapshotNeedsNotice(query, automatic) && <QueryStatus queries={[query]} label={label} />}
       {children}
     </div>
   </details>
@@ -80,16 +80,16 @@ export function Dashboard() {
   const healthSnapshot = snapshotNeedsNotice(health, refetchInterval)
   const overviewSnapshot = snapshotNeedsNotice(overview, refetchInterval)
   const accountsSnapshot = snapshotNeedsNotice(accounts, refetchInterval)
-  const number = (value: number | undefined) => value === undefined ? '—' : new Intl.NumberFormat(getLocale()).format(value)
+  const number = (value: number | undefined) => value === undefined || !Number.isFinite(value) ? '—' : new Intl.NumberFormat(getLocale()).format(value)
 
   return <div className="page-stack overview-page">
     <PageHeader title={tr('运维概览')} description={tr('查看资源、在线设备与需要处理的连接提醒。')} actions={<Link className="button secondary overview-workspace-link" to="/connections?tab=all">{tr('打开连接工作区')}<ArrowRight size={15} aria-hidden /></Link>} />
     <section className="overview-resources" aria-label={tr('资源快照')}>
-      <div className="overview-metrics" aria-busy={overview.isPending}>
-        <Metric icon={<UsersRound size={15} />} label={tr('账号')} to="/accounts" pending={overview.isPending} value={number(overview.data?.users)} meta={tr('已注册账号')} />
-        <Metric icon={<MonitorSmartphone size={15} />} label={tr('在线设备')} to="/devices?status=online" progress={onlineShare} pending={overview.isPending} value={<>{number(overview.data?.online_devices)}<small> / {number(overview.data?.devices)}</small></>} meta={tr('设备在线 / 总数')} />
-        <Metric icon={<Network size={15} />} label={tr('网络')} to="/networks" pending={overview.isPending} value={number(overview.data?.networks)} meta={<>{number(overview.data?.rooms)} {tr('个房间网络')}</>} />
-        <Metric icon={<Radio size={15} />} label={tr('待处理信令')} to="/system" pending={overview.isPending} value={number(overview.data?.pending_signals)} meta={tr('控制面协调消息')} />
+      <div className="overview-metrics" aria-busy={overview.isLoading}>
+        <Metric icon={<UsersRound size={15} />} label={tr('账号')} to="/accounts" pending={overview.isLoading} value={number(overview.data?.users)} meta={tr('已注册账号')} />
+        <Metric icon={<MonitorSmartphone size={15} />} label={tr('在线设备')} to="/devices?status=online" progress={onlineShare} pending={overview.isLoading} value={<>{number(overview.data?.online_devices)}<small> / {number(overview.data?.devices)}</small></>} meta={tr('设备在线 / 总数')} />
+        <Metric icon={<Network size={15} />} label={tr('网络')} to="/networks" pending={overview.isLoading} value={number(overview.data?.networks)} meta={<>{number(overview.data?.rooms)} {tr('个房间网络')}</>} />
+        <Metric icon={<Radio size={15} />} label={tr('待处理信令')} to="/system" pending={overview.isLoading} value={number(overview.data?.pending_signals)} meta={tr('控制面协调消息')} />
       </div>
       <SnapshotNotice query={overview} label="资源快照" automatic={refetchInterval} />
       {overview.isPending ? <PendingBlock queries={[overview]} label="正在读取控制面状态…" /> : overview.error && !overview.data ? <ErrorBlock error={overview.error} onRetry={() => { void overview.refetch() }} /> : null}
@@ -105,7 +105,7 @@ export function Dashboard() {
             <div className="overview-attention-columns" aria-hidden><span>{tr('最近 1 小时')}</span><span>{tr('网络')} / {tr('最近证据')}</span></div>
             <ul className="overview-attention-list">{health.data.alerts.map((alert) => <AttentionRow key={`${alert.network_id}:${alert.reporting_device_id}:${alert.remote_device_id}`} alert={alert} />)}</ul>
           </> : <div className="overview-empty">
-            <span className="overview-empty-icon">{health.data.summary.total_observations === 0 ? <MonitorSmartphone size={24} aria-hidden /> : <CircleCheck size={24} aria-hidden />}</span>
+            <span className="overview-empty-icon">{healthSnapshot ? <Radio size={24} aria-hidden /> : health.data.summary.total_observations === 0 ? <MonitorSmartphone size={24} aria-hidden /> : <CircleCheck size={24} aria-hidden />}</span>
             <strong>{tr(healthSnapshot ? health.data.summary.total_observations === 0 ? '上次快照中没有连接观测' : '上次快照中没有待关注提醒' : health.data.summary.total_observations === 0 ? '尚无连接观测' : '当前范围没有待关注提醒')}</strong>
             <p>{tr(health.data.summary.total_observations === 0 ? '端点上报连接后，才会在这里生成提醒。可先查看已注册设备。' : '这表示当前记录未触发提醒，不代表所有业务已经验证可达。')}</p>
             <Link className="button secondary" to={health.data.summary.total_observations === 0 ? '/devices' : '/connections?tab=all'}>{tr(health.data.summary.total_observations === 0 ? '查看设备' : '查看全部观测')}<ArrowRight size={14} aria-hidden /></Link>
