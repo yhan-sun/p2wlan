@@ -355,7 +355,7 @@ class _DesktopConnection extends StatelessWidget {
           const SizedBox(width: AppTokens.space12),
           Expanded(
             child: AppEntrance(
-              identity: title,
+              identity: transitioning,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

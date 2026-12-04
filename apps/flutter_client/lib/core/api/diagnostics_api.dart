@@ -18,6 +18,8 @@ class DiagnosticsApi {
 
   static const _requestTimeout = Duration(milliseconds: 3500);
   static const _statusTimeout = Duration(seconds: 8);
+  static const _statusRetryDelay = Duration(milliseconds: 120);
+  static const _statusConfirmationTimeout = Duration(milliseconds: 350);
   static const _speedTestTimeout = Duration(seconds: 45);
   static const _eventsTimeout = Duration(seconds: 30);
   static const _authRetryDelays = [
@@ -32,6 +34,7 @@ class DiagnosticsApi {
   HttpClientRequest? _speedTestRequest;
   Completer<void>? _speedTestCancellation;
   var _speedTestGeneration = 0;
+  var _closed = false;
 
   DiagnosticsApiException? healthFailureFor(String diagnosticsUrl) =>
       _healthFailures[diagnosticsUrl];
@@ -78,10 +81,51 @@ class DiagnosticsApi {
   }
 
   Future<DiagnosticsSnapshot> fetchStatus(String diagnosticsUrl) async {
+    final uri = _endpoint(diagnosticsUrl, '/status');
+    final snapshot = await _readStatus(uri);
+    if (snapshot.hasFreshPeerSnapshot ||
+        snapshot.health.status.toLowerCase() != 'healthy') {
+      return snapshot;
+    }
+
+    // Peer capture can race a path update while the daemon remains healthy.
+    // Give a single cached response time to recover before publishing it.
+    await Future<void>.delayed(_statusRetryDelay);
+    if (_closed) return snapshot;
+    try {
+      final confirmation = await _readStatus(uri, confirm: true);
+      if (confirmation.processId == snapshot.processId) {
+        final initialIncarnation = snapshot.runtimeIncarnation;
+        final confirmedIncarnation = confirmation.runtimeIncarnation;
+        if (initialIncarnation != null &&
+            (confirmedIncarnation == null ||
+                confirmedIncarnation < initialIncarnation)) {
+          return snapshot;
+        }
+        if (confirmedIncarnation == initialIncarnation &&
+            (confirmation.revision < snapshot.revision ||
+                confirmation.networkGeneration < snapshot.networkGeneration)) {
+          return snapshot;
+        }
+      }
+      return confirmation;
+    } on TimeoutException {
+      return snapshot;
+    } on DiagnosticsApiException catch (error) {
+      if (error.reasonCode == 'status_snapshot_timeout') return snapshot;
+      rethrow;
+    }
+  }
+
+  Future<DiagnosticsSnapshot> _readStatus(
+    Uri uri, {
+    bool confirm = false,
+  }) async {
     final body = await _getTextWithTimeout(
-      _endpoint(diagnosticsUrl, '/status'),
+      uri,
       'application/json',
-      _statusTimeout,
+      confirm ? _statusConfirmationTimeout : _statusTimeout,
+      singleAttempt: confirm,
     );
     final decoded = jsonDecode(body);
     if (decoded is! Map<String, dynamic>) {
@@ -345,23 +389,39 @@ class DiagnosticsApi {
     String accept,
     Duration timeout, {
     bool authorize = true,
+    bool singleAttempt = false,
   }) async {
-    for (var attempt = 0; attempt <= _authRetryDelays.length; attempt++) {
-      final request = await _client.getUrl(uri).timeout(timeout);
+    final lastAttempt = singleAttempt ? 0 : _authRetryDelays.length;
+    final clock = singleAttempt ? (Stopwatch()..start()) : null;
+    Duration remaining() => clock == null ? timeout : timeout - clock.elapsed;
+    for (var attempt = 0; attempt <= lastAttempt; attempt++) {
+      final opening = _client.getUrl(uri);
+      final request = await opening.timeout(
+        remaining(),
+        onTimeout: () {
+          unawaited(
+            opening.then<void>(
+              (lateRequest) => lateRequest.abort(),
+              onError: (Object _, StackTrace _) {},
+            ),
+          );
+          throw TimeoutException('Opening diagnostics request timed out');
+        },
+      );
       request.headers.set(HttpHeaders.acceptHeader, accept);
       HttpClientResponse response;
       String body;
       try {
-        if (authorize) await _authorize(request).timeout(timeout);
-        response = await _closeRequest(request, timeout);
-        body = await utf8.decodeStream(response).timeout(timeout);
+        if (authorize) await _authorize(request).timeout(remaining());
+        response = await _closeRequest(request, remaining());
+        body = await _readResponseBody(response, remaining());
       } catch (_) {
         request.abort();
         rethrow;
       }
       if (authorize &&
           response.statusCode == HttpStatus.unauthorized &&
-          attempt < _authRetryDelays.length) {
+          attempt < lastAttempt) {
         await Future<void>.delayed(_authRetryDelays[attempt]);
         continue;
       }
@@ -369,8 +429,10 @@ class DiagnosticsApi {
         final error = _tryJsonObject(body);
         final reasonCode = error?['reason_code']?.toString();
         final serverMessage = error?['error']?.toString();
-        if (reasonCode == 'status_snapshot_timeout' && attempt == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (reasonCode == 'status_snapshot_timeout' &&
+            attempt == 0 &&
+            !singleAttempt) {
+          await Future<void>.delayed(_statusRetryDelay);
           continue;
         }
         throw DiagnosticsApiException(
@@ -384,6 +446,29 @@ class DiagnosticsApi {
       return body;
     }
     throw DiagnosticsApiException('GET ${uri.path} returned HTTP 401');
+  }
+
+  Future<String> _readResponseBody(
+    HttpClientResponse response,
+    Duration timeout,
+  ) async {
+    final body = StringBuffer();
+    final complete = Completer<void>();
+    final subscription = response
+        .transform(utf8.decoder)
+        .listen(
+          body.write,
+          onDone: complete.complete,
+          onError: complete.completeError,
+          cancelOnError: true,
+        );
+    try {
+      await complete.future.timeout(timeout);
+      return body.toString();
+    } on TimeoutException {
+      await subscription.cancel();
+      rethrow;
+    }
   }
 
   Uri _endpoint(
@@ -415,6 +500,7 @@ class DiagnosticsApi {
   }
 
   void close() {
+    _closed = true;
     cancelSpeedTest();
     _healthFailures.clear();
     _client.close(force: true);

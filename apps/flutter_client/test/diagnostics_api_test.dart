@@ -1,9 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
+import 'package:p2wlan_flutter_client/core/presentation/network_overview.dart';
+import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
+import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
+import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 
 void main() {
   group('normalizeDiagnosticsUrl', () {
@@ -219,4 +224,214 @@ void main() {
     expect(status.nodeId, 'node-a');
     expect(statusRequests, 2);
   });
+
+  test(
+    'a transient cached response never publishes stale Home state',
+    () async {
+      final fixture = await _statusFixture();
+      final routes = await File('../../contracts/fixtures/routes.json')
+          .readAsString();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final responses = [
+        _peerSnapshot(fixture, revision: 1),
+        _peerSnapshot(fixture, revision: 1, stale: true),
+        _peerSnapshot(fixture, revision: 2),
+        _peerSnapshot(fixture, revision: 2, stale: true),
+        _peerSnapshot(fixture, revision: 2, stale: true),
+        _peerSnapshot(fixture, revision: 3),
+      ];
+      var statusRequests = 0;
+      server.listen((request) async {
+        switch (request.uri.path) {
+          case '/health':
+            request.response.write('ok');
+          case '/status':
+            request.response.write(responses[statusRequests++]);
+          case '/routes/verify':
+            request.response.write(routes);
+          default:
+            request.response.statusCode = HttpStatus.notFound;
+        }
+        await request.response.close();
+      });
+
+      final directory = await Directory.systemTemp.createTemp(
+        'status-retry-test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final settings = SettingsStore(
+        settingsFile: File('${directory.path}/settings.json'),
+        tokenRepository: InMemorySecureTokenRepository(),
+      );
+      addTearDown(settings.dispose);
+      await settings.load();
+      await settings.updateDiagnosticsUrl(
+        'http://127.0.0.1:${server.port}/status',
+      );
+      final store = StatusStore(
+        settingsStore: settings,
+        diagnosticsApi: DiagnosticsApi(
+          authTokenReader: () async => 'test-token',
+        ),
+        enableEventPolling: false,
+      );
+      addTearDown(store.dispose);
+      final states = <NetworkDisplayState>[];
+      store.addListener(
+        () => states.add(NetworkOverview.read(store).scopes.single.state),
+      );
+
+      await store.refresh(silent: true);
+      expect(statusRequests, 1);
+      expect(states.last, NetworkDisplayState.running);
+      states.clear();
+
+      await store.refresh(silent: true);
+      expect(statusRequests, 3);
+      expect(states, everyElement(NetworkDisplayState.running));
+      expect(store.snapshot!.revision, 2);
+      final lastFreshAt = store.lastSuccessfulStatusAt;
+      states.clear();
+
+      await store.refresh(silent: true);
+      expect(statusRequests, 5);
+      expect(states.last, NetworkDisplayState.stale);
+      expect(store.lastSuccessfulStatusAt, lastFreshAt);
+      states.clear();
+
+      await store.refresh(silent: true);
+      expect(statusRequests, 6);
+      expect(states.last, NetworkDisplayState.running);
+      expect(store.snapshot!.revision, 3);
+    },
+  );
+
+  test(
+    'a stalled confirmation body releases its socket and uses cached status',
+    () async {
+      final fixture = await _statusFixture();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      var requests = 0;
+      final disconnected = Completer<void>();
+      server.listen((request) async {
+        if (++requests == 1) {
+          request.response.write(
+            _peerSnapshot(fixture, revision: 1, stale: true),
+          );
+          await request.response.close();
+          return;
+        }
+        final socket = await request.response.detachSocket(writeHeaders: false);
+        addTearDown(socket.destroy);
+        void markDisconnected() {
+          if (!disconnected.isCompleted) disconnected.complete();
+        }
+
+        socket.listen(
+          (_) {},
+          onDone: markDisconnected,
+          onError: (Object _) => markDisconnected(),
+          cancelOnError: true,
+        );
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\n{');
+        await socket.flush();
+      });
+      final api = DiagnosticsApi(authTokenReader: () async => 'test-token');
+      addTearDown(api.close);
+
+      final status = await api
+          .fetchStatus('http://127.0.0.1:${server.port}/status')
+          .timeout(const Duration(seconds: 2));
+      expect(status.peerSnapshotStale, isTrue);
+      expect(requests, 2);
+      await disconnected.future.timeout(const Duration(seconds: 1));
+    },
+  );
+
+  test('does not recheck a cached snapshot from an unhealthy daemon', () async {
+    final fixture = await _statusFixture();
+    fixture['health'] = {'status': 'degraded'};
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    var requests = 0;
+    server.listen((request) async {
+      requests++;
+      request.response.write(_peerSnapshot(fixture, revision: 1, stale: true));
+      await request.response.close();
+    });
+    final api = DiagnosticsApi(authTokenReader: () async => 'test-token');
+    addTearDown(api.close);
+
+    final status = await api.fetchStatus(
+      'http://127.0.0.1:${server.port}/status',
+    );
+    expect(status.health.status, 'degraded');
+    expect(status.peerSnapshotStale, isTrue);
+    expect(requests, 1);
+  });
+
+  test(
+    'confirmation cannot replace a snapshot with older daemon data',
+    () async {
+      final fixture = await _statusFixture();
+      fixture['runtime_incarnation'] = 2;
+      fixture['network_generation'] = 3;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final cached = _peerSnapshot(fixture, revision: 10, stale: true);
+      final confirmations = [
+        _peerSnapshot(fixture, revision: 9),
+        _peerSnapshot({...fixture, 'network_generation': 2}, revision: 10),
+        _peerSnapshot({...fixture, 'runtime_incarnation': 1}, revision: 11),
+        _peerSnapshot({
+          ...fixture,
+          'runtime_incarnation': 3,
+          'network_generation': 0,
+        }, revision: 1),
+      ];
+      var requests = 0;
+      server.listen((request) async {
+        final index = requests++;
+        request.response.write(
+          index.isEven ? cached : confirmations[index ~/ 2],
+        );
+        await request.response.close();
+      });
+      final api = DiagnosticsApi(authTokenReader: () async => 'test-token');
+      addTearDown(api.close);
+      final url = 'http://127.0.0.1:${server.port}/status';
+
+      for (var index = 0; index < 3; index++) {
+        final snapshot = await api.fetchStatus(url);
+        expect(snapshot.peerSnapshotStale, isTrue);
+        expect(snapshot.runtimeIncarnation, 2);
+        expect(snapshot.networkGeneration, 3);
+        expect(snapshot.revision, 10);
+      }
+
+      final replacement = await api.fetchStatus(url);
+      expect(replacement.peerSnapshotStale, isFalse);
+      expect(replacement.runtimeIncarnation, 3);
+      expect(replacement.networkGeneration, 0);
+      expect(replacement.revision, 1);
+      expect(requests, 8);
+    },
+  );
 }
+
+Future<JsonMap> _statusFixture() async => jsonDecode(
+  await File('../../contracts/fixtures/status.json').readAsString(),
+) as JsonMap;
+
+String _peerSnapshot(
+  JsonMap fixture, {
+  required int revision,
+  bool stale = false,
+}) => jsonEncode({
+  ...fixture,
+  'revision': revision,
+  'captured_revision': revision,
+  'peer_snapshot_stale': stale,
+});

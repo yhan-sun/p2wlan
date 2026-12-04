@@ -60,6 +60,9 @@ class DiagnosticsSnapshot {
   final int networkGeneration;
   final int uptimeMs;
 
+  bool get hasFreshPeerSnapshot =>
+      !peerSnapshotStale && capturedRevision == revision;
+
   /// Missing legacy uptime is unknown, not a newly started service.
   int? get reportedUptimeMs => _counterOrNull(raw['uptime_ms']);
 

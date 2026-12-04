@@ -26,10 +26,7 @@ class NetworkOverview {
     final settings = store.settingsStore.settings;
     final primary = store.snapshot;
     final primaryStale =
-        store.snapshotStale ||
-        (primary != null &&
-            (primary.peerSnapshotStale ||
-                primary.capturedRevision != primary.revision));
+        store.snapshotStale || primary?.hasFreshPeerSnapshot == false;
     // If two owners temporarily report the same room during migration, a
     // fresh parallel catalog takes precedence over a cached primary catalog.
     // Do not relabel cached state as current or attach its rates to the room.
@@ -222,8 +219,7 @@ NetworkDisplayState _roomState(ParallelRoomSession entry) =>
       RoomConnectionPhase.running =>
         entry.snapshot == null
             ? NetworkDisplayState.unavailable
-            : entry.snapshot!.peerSnapshotStale ||
-                  entry.snapshot!.capturedRevision != entry.snapshot!.revision
+            : !entry.snapshot!.hasFreshPeerSnapshot
             ? NetworkDisplayState.stale
             : entry.snapshot!.health.status.toLowerCase() == 'healthy'
             ? NetworkDisplayState.running

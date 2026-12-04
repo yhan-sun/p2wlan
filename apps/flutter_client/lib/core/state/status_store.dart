@@ -770,7 +770,6 @@ class StatusStore extends ChangeNotifier {
           }
         }
         _updatePeerTrafficRates(snapshot, fetchedAt, throttle: throttleMetrics);
-        recordPeerPresence(snapshot.peers);
         _accountRequiresRestart = false;
         _clearRetiredSessionIdentity();
         _snapshot = snapshot;
@@ -779,9 +778,9 @@ class StatusStore extends ChangeNotifier {
         if (routeVerifiedAt != null) _lastRouteVerificationAt = routeVerifiedAt;
         _lastError = null;
         _lastFetchedAt = fetchedAt;
-        _lastSuccessfulStatusAt = _lastFetchedAt;
-        if (!snapshot.peerSnapshotStale &&
-            snapshot.capturedRevision == snapshot.revision) {
+        if (snapshot.hasFreshPeerSnapshot) {
+          recordPeerPresence(snapshot.peers);
+          _lastSuccessfulStatusAt = fetchedAt;
           _markSnapshotFresh();
         } else {
           _snapshotStale = true;
@@ -868,8 +867,7 @@ class StatusStore extends ChangeNotifier {
   }) {
     // A successful HTTP response can still contain a cached or incomplete
     // catalog. Never use it as a rate baseline, including inside the throttle.
-    if (snapshot.peerSnapshotStale ||
-        snapshot.capturedRevision != snapshot.revision ||
+    if (!snapshot.hasFreshPeerSnapshot ||
         snapshot.stats.totalPeers != snapshot.peers.length) {
       _clearPeerTrafficSampling();
       return;
