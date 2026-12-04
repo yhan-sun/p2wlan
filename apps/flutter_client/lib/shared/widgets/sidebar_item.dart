@@ -18,6 +18,8 @@ class SidebarItem extends StatefulWidget {
     this.desktopIcon,
   });
 
+  static const tooltipDelay = Duration(milliseconds: 500);
+
   final IconData icon;
   final String label;
   final bool selected;
@@ -48,146 +50,144 @@ class _SidebarItemState extends State<SidebarItem> {
         ? colors.selectedSurface
         : _hovered
         ? colors.hoverSurface
-        : Colors.transparent;
+        // Both sidebar variants paint this same base below the row. Keeping
+        // the endpoints opaque avoids lerping RGB through transparent black.
+        : colors.surfaceMuted;
     final fill = _pressed
         ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
         : background;
-    return Semantics(
-      button: true,
-      selected: widget.selected,
-      label: widget.label,
-      child: Tooltip(
-        message: [widget.label, ?widget.shortcut].join('  '),
-        excludeFromSemantics: true,
-        child: AnimatedContainer(
-          duration: AppMotion.feedbackDurationOf(context),
-          curve: AppMotion.curve,
-          decoration: BoxDecoration(
-            color: fill,
-            borderRadius: radius,
-            border: Border.all(
-              color: _focused
-                  ? theme.colorScheme.primary
-                  : widget.selected
-                  ? theme.colorScheme.primary.withValues(alpha: 0.14)
-                  : Colors.transparent,
-            ),
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              mouseCursor: SystemMouseCursors.click,
-              borderRadius: radius,
-              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-              splashFactory: NoSplash.splashFactory,
-              onFocusChange: (value) => setState(() => _focused = value),
-              onHover: (value) => setState(() => _hovered = value),
-              onHighlightChanged: (value) => setState(() => _pressed = value),
-              onTap: widget.onTap,
-              child: ExcludeSemantics(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: widget.desktopIcon != null
-                        ? 42
-                        : AppTokens.desktopControlHeight,
-                  ),
-                  child: widget.iconOnly
-                      ? Center(child: _icon(foreground, AppTokens.iconMd))
-                      : Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            AppTokens.space6,
-                            AppTokens.space4,
-                            AppTokens.space12,
-                            AppTokens.space4,
-                          ),
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 3,
-                                height: 18,
-                                child: TweenAnimationBuilder<double>(
-                                  tween: Tween(end: widget.selected ? 1 : 0),
-                                  duration: AppMotion.feedbackDurationOf(
-                                    context,
-                                  ),
-                                  curve: AppMotion.revealCurve,
-                                  builder: (context, progress, child) =>
-                                      Opacity(
-                                        opacity: progress,
-                                        child: Transform.scale(
-                                          scaleY: .55 + .45 * progress,
-                                          scaleX: 1,
-                                          child: child,
-                                        ),
-                                      ),
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(2),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: AppTokens.space6),
-                              _icon(
-                                foreground,
-                                widget.desktopIcon == null
-                                    ? AppTokens.iconSm
-                                    : 17,
-                              ),
-                              const SizedBox(width: AppTokens.space10),
-                              Expanded(
-                                child: AnimatedDefaultTextStyle(
-                                  duration: AppMotion.feedbackDurationOf(
-                                    context,
-                                  ),
-                                  curve: AppMotion.curve,
-                                  style:
-                                      (theme.textTheme.labelLarge ??
-                                              const TextStyle())
-                                          .copyWith(
-                                            color: foreground,
-                                            fontSize: widget.desktopIcon == null
-                                                ? null
-                                                : 14,
-                                            fontWeight: widget.selected
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                          ),
-                                  child: Text(
-                                    widget.label,
-                                    maxLines: largeText ? null : 1,
-                                    overflow: largeText
-                                        ? TextOverflow.clip
-                                        : TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              if (widget.shortcut != null &&
-                                  MediaQuery.textScalerOf(context).scale(11) <=
-                                      14)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                    start: 4,
-                                  ),
-                                  child: Text(
-                                    widget.shortcut!,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colors.textMuted,
-                                      fontFeatures:
-                                          AppTokens.tabularFontFeatures,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                ),
+    final row = AnimatedContainer(
+      duration: AppMotion.feedbackDurationOf(context),
+      curve: AppMotion.curve,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: radius,
+        border: Border.all(
+          color: _focused
+              ? theme.colorScheme.primary
+              : widget.selected
+              ? theme.colorScheme.primary.withValues(alpha: 0.14)
+              : theme.colorScheme.primary.withValues(alpha: 0),
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          mouseCursor: SystemMouseCursors.click,
+          borderRadius: radius,
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          splashFactory: NoSplash.splashFactory,
+          onFocusChange: (value) => setState(() => _focused = value),
+          onHover: (value) => setState(() => _hovered = value),
+          onHighlightChanged: (value) => setState(() => _pressed = value),
+          onTap: widget.onTap,
+          child: ExcludeSemantics(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: widget.desktopIcon != null
+                    ? 42
+                    : AppTokens.desktopControlHeight,
               ),
+              child: widget.iconOnly
+                  ? Center(child: _icon(foreground, AppTokens.iconMd))
+                  : Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        AppTokens.space6,
+                        AppTokens.space4,
+                        AppTokens.space12,
+                        AppTokens.space4,
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 3,
+                            height: 18,
+                            child: TweenAnimationBuilder<double>(
+                              tween: Tween(end: widget.selected ? 1 : 0),
+                              duration: AppMotion.feedbackDurationOf(context),
+                              curve: AppMotion.revealCurve,
+                              builder: (context, progress, child) => Opacity(
+                                opacity: progress,
+                                child: Transform.scale(
+                                  scaleY: .55 + .45 * progress,
+                                  scaleX: 1,
+                                  child: child,
+                                ),
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.primary,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppTokens.space6),
+                          _icon(
+                            foreground,
+                            widget.desktopIcon == null ? AppTokens.iconSm : 17,
+                          ),
+                          const SizedBox(width: AppTokens.space10),
+                          Expanded(
+                            child: AnimatedDefaultTextStyle(
+                              duration: AppMotion.feedbackDurationOf(context),
+                              curve: AppMotion.curve,
+                              style:
+                                  (theme.textTheme.labelLarge ??
+                                          const TextStyle())
+                                      .copyWith(
+                                        color: foreground,
+                                        fontSize: widget.desktopIcon == null
+                                            ? null
+                                            : 14,
+                                        fontWeight: widget.selected
+                                            ? FontWeight.w700
+                                            : FontWeight.w500,
+                                      ),
+                              child: Text(
+                                widget.label,
+                                maxLines: largeText ? null : 1,
+                                overflow: largeText
+                                    ? TextOverflow.clip
+                                    : TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                          if (widget.shortcut != null &&
+                              MediaQuery.textScalerOf(context).scale(11) <= 14)
+                            Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: 4,
+                              ),
+                              child: Text(
+                                widget.shortcut!,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.textMuted,
+                                  fontFeatures: AppTokens.tabularFontFeatures,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
             ),
           ),
         ),
       ),
+    );
+    return Semantics(
+      button: true,
+      selected: widget.selected,
+      label: widget.label,
+      child: widget.iconOnly
+          ? Tooltip(
+              message: [widget.label, ?widget.shortcut].join('  '),
+              excludeFromSemantics: true,
+              waitDuration: SidebarItem.tooltipDelay,
+              ignorePointer: true,
+              child: row,
+            )
+          : row,
     );
   }
 

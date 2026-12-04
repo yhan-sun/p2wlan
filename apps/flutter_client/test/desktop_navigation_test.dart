@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -9,6 +9,7 @@ import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/navigation_model.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
@@ -69,24 +70,25 @@ Future<(_NavigationStatusStore, VoidCallback)> _stores(
   );
 }
 
-Widget _host(Widget child, {double textScale = 1}) => MaterialApp(
-  theme: AppTheme.lightTheme,
-  builder: (context, child) => MediaQuery(
-    data: MediaQuery.of(context)
-        .copyWith(textScaler: TextScaler.linear(textScale)),
-    child: child!,
-  ),
-  home: Scaffold(
-    appBar: AppBar(toolbarHeight: 32),
-    body: Row(
-      children: [
-        child,
-        const VerticalDivider(width: 1),
-        const Expanded(child: SizedBox()),
-      ],
-    ),
-  ),
-);
+Widget _host(Widget child, {double textScale = 1, ThemeData? theme}) =>
+    MaterialApp(
+      theme: theme ?? AppTheme.lightTheme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
+      home: Scaffold(
+        appBar: AppBar(toolbarHeight: 32),
+        body: Row(
+          children: [
+            child,
+            const VerticalDivider(width: 1),
+            const Expanded(child: SizedBox()),
+          ],
+        ),
+      ),
+    );
 
 Future<void> _activateWithKeyboard(WidgetTester tester, Finder target) async {
   final content = find
@@ -99,6 +101,118 @@ Future<void> _activateWithKeyboard(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  for (final dark in [false, true]) {
+    testWidgets('sidebar mouse hover stays within its palette dark=$dark', (
+      tester,
+    ) async {
+      final (store, dispose) = await _stores(tester);
+      addTearDown(dispose);
+      final theme = dark ? AppTheme.darkTheme : AppTheme.lightTheme;
+      final colors = theme.extension<P2WlanColors>()!;
+      await tester.pumpWidget(
+        _host(
+          DesktopSidebar(
+            selected: P2WlanSection.home,
+            strings: AppStrings.fromCode('en'),
+            statusStore: store,
+            onSelect: (_) {},
+            onFooterTap: () {},
+          ),
+          theme: theme,
+        ),
+      );
+      final devices = find.byKey(const ValueKey('sidebar-devices'));
+      final rooms = find.byKey(const ValueKey('sidebar-interconnect'));
+      Color visibleFill(Finder row) {
+        final animated = find
+            .descendant(of: row, matching: find.byType(AnimatedContainer))
+            .first;
+        final decorated = find
+            .descendant(of: animated, matching: find.byType(DecoratedBox))
+            .first;
+        final fill =
+            (tester.widget<DecoratedBox>(decorated).decoration as BoxDecoration)
+                .color!;
+        return Color.alphaBlend(fill, colors.surfaceMuted);
+      }
+
+      final rest = colors.surfaceMuted.computeLuminance();
+      final hover = colors.hoverSurface.computeLuminance();
+      final low = rest < hover ? rest : hover;
+      final high = rest > hover ? rest : hover;
+      void expectPalette(Finder row) => expect(
+        visibleFill(row).computeLuminance(),
+        inInclusiveRange(low - .00001, high + .00001),
+        reason: 'Hover must not flash darker or brighter than either surface',
+      );
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(250, 65));
+      await mouse.moveTo(tester.getCenter(devices));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expectPalette(devices);
+      await tester.pump(const Duration(milliseconds: 32));
+      expectPalette(devices);
+      await tester.pumpAndSettle();
+      expect(visibleFill(devices), colors.hoverSurface);
+
+      // Sweep directly into the next item, then reverse before either
+      // transition finishes. A stationary pointer must then stay hovered.
+      await mouse.moveTo(tester.getCenter(rooms));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expectPalette(devices);
+      expectPalette(rooms);
+      final edge = tester.getCenter(devices);
+      await mouse.moveTo(Offset(tester.getTopLeft(devices).dx + 3, edge.dy));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      expectPalette(devices);
+      expectPalette(rooms);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(visibleFill(devices), colors.hoverSurface);
+      expect(visibleFill(rooms), colors.surfaceMuted);
+      expect(find.byTooltip('Devices'), findsNothing);
+      expect(find.text('Devices'), findsOneWidget);
+
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(visibleFill(devices), colors.surfaceMuted);
+    });
+  }
+
+  testWidgets('compact rail shows its tooltip only after a deliberate hover', (
+    tester,
+  ) async {
+    final (store, dispose) = await _stores(tester);
+    addTearDown(dispose);
+    await tester.pumpWidget(
+      _host(
+        AppNavRail(
+          selected: P2WlanSection.home,
+          iconOnly: true,
+          strings: AppStrings.fromCode('en'),
+          statusStore: store,
+          onSelect: (_) {},
+          onFooterTap: () {},
+        ),
+      ),
+    );
+    final target = find.byTooltip('Devices');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(250, 65));
+    await mouse.moveTo(tester.getCenter(target));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('Devices'), findsNothing);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Devices'), findsOneWidget);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+  });
+
   for (final surface in ['sidebar', 'rail-labels', 'rail-icons']) {
     testWidgets('$surface announces selection and keeps keyboard navigation', (
       tester,
