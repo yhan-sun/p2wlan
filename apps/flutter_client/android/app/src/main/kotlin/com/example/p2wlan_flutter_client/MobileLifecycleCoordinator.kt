@@ -562,6 +562,7 @@ internal class PhysicalNetworkCallbackForwarder(
     private val currentBridgeIncarnation: () -> Long,
     private val notifier: PhysicalNetworkChangeNotifier,
     private val reducer: PhysicalNetworkIdentityReducer = PhysicalNetworkIdentityReducer(),
+    private val callbackRegistrationActive: () -> Boolean = { true },
 ) {
     // One callback-scoped announcement survives temporarily unavailable
     // capabilities/link properties. No historical handle set is retained.
@@ -697,7 +698,7 @@ internal class PhysicalNetworkCallbackForwarder(
         )
     }
 
-    private fun ownerAccepted(): Boolean = callbackServiceIncarnation > 0L &&
+    private fun ownerAccepted(): Boolean = callbackRegistrationActive() && callbackServiceIncarnation > 0L &&
         callbackBridgeIncarnation > 0L &&
         currentServiceIncarnation() == callbackServiceIncarnation &&
         currentBridgeIncarnation() == callbackBridgeIncarnation

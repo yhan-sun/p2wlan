@@ -126,6 +126,8 @@ class P2wlanVpnService : VpnService() {
     private var explicitStop = false
     private val physicalNetworkReducer = PhysicalNetworkIdentityReducer()
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var networkCallbackRegistration: Any? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -708,6 +710,8 @@ class P2wlanVpnService : VpnService() {
         unregisterPhysicalNetworkCallback()
         val callbackServiceOwner = serviceIncarnation
         val callbackBridgeOwner = ownedBridgeIncarnation
+        val registration = Any()
+        networkCallbackRegistration = registration
         val forwarder = PhysicalNetworkCallbackForwarder(
             callbackServiceIncarnation = callbackServiceOwner,
             callbackBridgeIncarnation = callbackBridgeOwner,
@@ -724,6 +728,7 @@ class P2wlanVpnService : VpnService() {
                     ?: MobileLifecycleOutcome.FAILED
             },
             reducer = physicalNetworkReducer,
+            callbackRegistrationActive = { networkCallbackRegistration === registration },
         )
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
@@ -794,11 +799,15 @@ class P2wlanVpnService : VpnService() {
             }
             networkCallback = callback
         } catch (error: Throwable) {
+            if (networkCallbackRegistration === registration) networkCallbackRegistration = null
             Log.w(TAG, "Unable to register physical network callback", error)
         }
     }
 
     private fun unregisterPhysicalNetworkCallback() {
+        // Invalidate first: a callback queued before unregister can reach this
+        // Service after a replacement registered under the same bridge owner.
+        networkCallbackRegistration = null
         val callback = networkCallback ?: return
         networkCallback = null
         try {

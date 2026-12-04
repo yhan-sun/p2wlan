@@ -133,6 +133,39 @@ class PhysicalNetworkSnapshotTest {
         assertEquals(1, calls.size)
     }
 
+    @Test
+    fun retiredRegistrationCannotResetNetworkForTheSameServiceAndBridge() {
+        val calls = mutableListOf<Pair<Long, String>>()
+        val reducer = PhysicalNetworkIdentityReducer()
+        var active = 1
+        fun registration(id: Int) = PhysicalNetworkCallbackForwarder(
+            callbackServiceIncarnation = 40,
+            callbackBridgeIncarnation = 4,
+            currentServiceIncarnation = { 40 },
+            currentBridgeIncarnation = { 4 },
+            notifier = PhysicalNetworkChangeNotifier { _, _, generation, hash ->
+                calls += generation to hash
+                MobileLifecycleOutcome.APPLIED
+            },
+            reducer = reducer,
+            callbackRegistrationActive = { active == id },
+        )
+        val old = registration(1)
+        assertTrue(old.announceAvailable(20))
+        old.onCapabilitiesChanged(20, wifi)
+        assertEquals(MobileLifecycleOutcome.APPLIED, old.onLinkPropertiesChanged(20, link())!!.outcome)
+        active = 2
+        val replacement = registration(2)
+        assertTrue(replacement.announceAvailable(20))
+        replacement.onCapabilitiesChanged(20, wifi)
+        assertEquals(MobileLifecycleOutcome.DUPLICATE, replacement.onLinkPropertiesChanged(20, link())!!.outcome)
+
+        assertEquals(MobileLifecycleOutcome.STALE_REJECTED, old.onLost(20).outcome)
+        assertEquals(MobileLifecycleOutcome.STALE_REJECTED, old.onCapabilitiesChanged(20, cellular)!!.outcome)
+        assertEquals(MobileLifecycleOutcome.APPLIED, replacement.onLinkPropertiesChanged(20, link(mtu = 1420))!!.outcome)
+        assertEquals(listOf(1L, 2L), calls.map { it.first })
+    }
+
     private fun link(
         interfaceName: String = "wlan0",
         addresses: List<String> = listOf("192.0.2.10/24"),
