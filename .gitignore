@@ -32,6 +32,9 @@ coverage/
 *.lcov
 *.profraw
 
+# Nested copies of the benchmark contract
+/contracts/contracts/
+
 # Local document exports
 *.doc
 *.docx
