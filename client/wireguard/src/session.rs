@@ -6,19 +6,19 @@
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
-use p2pnet_crypto::aead::{
-    decrypt_in_place_with_counter, decrypt_with_counter, encrypt_with_counter,
-};
 use p2pnet_crypto::{
     Hash, REJECT_AFTER_MESSAGES, REJECT_AFTER_TIME, REKEY_AFTER_MESSAGES, REKEY_AFTER_TIME,
+    TAG_SIZE,
 };
 
 use crate::error::{Result, WireGuardError};
 use crate::handshake::TransportKeyPair;
 use crate::types::MessageTransport;
 
+mod aead;
 mod padding;
 mod prepared;
+pub use aead::{TransportAead, WireGuardChaCha20Poly1305};
 pub use prepared::PreparedTransportBuffer;
 
 /// Sliding window size for replay protection (RFC 6479 / standard WireGuard 2048-packet window).
@@ -30,7 +30,8 @@ const REPLAY_WINDOW_WORDS: usize = (REPLAY_WINDOW_SIZE as usize / 64) + 1;
 ///
 /// Handles encryption and decryption of IP packets using the
 /// transport keys derived from the Noise IK handshake.
-pub struct TransportSession {
+pub struct TransportSession<A = WireGuardChaCha20Poly1305> {
+    aead: A,
     /// Key for sending data.
     send_key: Zeroizing<Hash>,
     /// Key for receiving data.
@@ -57,9 +58,18 @@ pub struct TransportSession {
 }
 
 impl TransportSession {
-    /// Create a new transport session from handshake-derived keys.
+    /// Create a new WireGuard transport session using the built-in AEAD.
     pub fn new(keys: TransportKeyPair) -> Self {
+        Self::with_aead(keys, WireGuardChaCha20Poly1305)
+    }
+}
+
+impl<A: TransportAead> TransportSession<A> {
+    /// Create a session with a WireGuard-compatible AEAD implementation.
+    /// Handshake, wire format, counter lifetime and replay checks are unchanged.
+    pub fn with_aead(keys: TransportKeyPair, aead: A) -> Self {
         Self {
+            aead,
             send_key: Zeroizing::new(keys.send_key),
             recv_key: Zeroizing::new(keys.recv_key),
             our_index: keys.our_index,
@@ -126,8 +136,13 @@ impl TransportSession {
     ///
     /// A WireGuard transport data message (Type 4).
     pub fn encrypt(&mut self, packet: &[u8]) -> Result<MessageTransport> {
-        let (encrypted_payload, counter) = self
-            .encrypt_payload(|key, counter| Ok(encrypt_with_counter(key, counter, b"", packet)?))?;
+        let (encrypted_payload, counter) = self.encrypt_payload(|aead, key, counter| {
+            let mut payload = Vec::with_capacity(packet.len().saturating_add(TAG_SIZE));
+            payload.extend_from_slice(packet);
+            let tag = aead.seal(key, counter, &mut payload)?;
+            payload.extend_from_slice(&tag);
+            Ok(payload)
+        })?;
         Ok(MessageTransport {
             receiver_index: self.peer_index,
             counter,
@@ -139,7 +154,7 @@ impl TransportSession {
     // Expiry and overflow precede crypto; only successful crypto advances it.
     fn encrypt_payload<T>(
         &mut self,
-        encrypt: impl FnOnce(&Hash, u64) -> Result<T>,
+        encrypt: impl FnOnce(&A, &Hash, u64) -> Result<T>,
     ) -> Result<(T, u64)> {
         if self.is_expired() {
             return Err(WireGuardError::InvalidPacket(
@@ -152,7 +167,7 @@ impl TransportSession {
 
         let counter = self.send_counter;
 
-        let encrypted = encrypt(&self.send_key, counter)?;
+        let encrypted = encrypt(&self.aead, &self.send_key, counter)?;
         self.send_counter += 1;
         Ok((encrypted, counter))
     }
@@ -173,9 +188,14 @@ impl TransportSession {
     /// The decrypted IP packet, or an error if decryption fails or replay is detected.
     pub fn decrypt(&mut self, msg: &MessageTransport) -> Result<Vec<u8>> {
         self.authorize_receive(msg.receiver_index, msg.counter)?;
-        let mut plaintext =
-            decrypt_with_counter(&self.recv_key, msg.counter, b"", &msg.encrypted_payload)
-                .map_err(|_| WireGuardError::DecryptionFailed)?;
+        let (ciphertext, tag) = msg
+            .encrypted_payload
+            .split_last_chunk::<TAG_SIZE>()
+            .ok_or(WireGuardError::DecryptionFailed)?;
+        let mut plaintext = ciphertext.to_vec();
+        self.aead
+            .open(&self.recv_key, msg.counter, &mut plaintext, tag)
+            .map_err(|_| WireGuardError::DecryptionFailed)?;
         self.update_replay(msg.counter);
         // Interpret lengths only after authentication. Non-IP control data,
         // keepalives and nonzero/malformed trailers retain their exact bytes.
@@ -209,7 +229,8 @@ impl TransportSession {
         let (index, counter, tag) = prepared::frame_header(data)?;
         self.authorize_receive(index, counter)?;
         let mut plaintext = data[16..data.len() - tag.len()].to_vec();
-        decrypt_in_place_with_counter(&self.recv_key, counter, b"", &mut plaintext, &tag)
+        self.aead
+            .open(&self.recv_key, counter, &mut plaintext, &tag)
             .map_err(|_| WireGuardError::DecryptionFailed)?;
         self.update_replay(counter);
         padding::strip_ip_padding(&mut plaintext);
@@ -297,7 +318,7 @@ impl TransportSession {
     }
 }
 
-impl std::fmt::Debug for TransportSession {
+impl<A: TransportAead> std::fmt::Debug for TransportSession<A> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TransportSession")
             .field("our_index", &self.our_index)

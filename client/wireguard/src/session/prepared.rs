@@ -1,8 +1,7 @@
 //! Output storage without keys, counters or session authority.
 
-use super::{Result, TransportSession, WireGuardError};
+use super::{Result, TransportAead, TransportSession, WireGuardError};
 use crate::types::{AEAD_TAG_SIZE, TRANSPORT_MSG_MIN_SIZE, TYPE_TRANSPORT};
-use p2pnet_crypto::aead::{decrypt_in_place_with_counter, encrypt_in_place_with_counter};
 use p2pnet_crypto::packet_buf::PacketBuf;
 
 const HEADER_SIZE: usize = TRANSPORT_MSG_MIN_SIZE - AEAD_TAG_SIZE;
@@ -68,20 +67,15 @@ impl PreparedTransportBuffer {
     }
 }
 
-impl TransportSession {
+impl<A: TransportAead> TransportSession<A> {
     pub fn seal_packet(&mut self, packet: &mut PacketBuf) -> Result<()> {
         if !packet.can_frame(HEADER_SIZE, AEAD_TAG_SIZE) {
             return Err(WireGuardError::InvalidPacket(
                 "insufficient packet headroom or tailroom".into(),
             ));
         }
-        let (tag, counter) = self.encrypt_payload(|key, counter| {
-            Ok(encrypt_in_place_with_counter(
-                key,
-                counter,
-                b"",
-                packet.bytes_mut(),
-            )?)
+        let (tag, counter) = self.encrypt_payload(|aead, key, counter| {
+            Ok(aead.seal(key, counter, packet.bytes_mut())?)
         })?;
         let mut header = [0; HEADER_SIZE];
         header[..4].copy_from_slice(&u32::from(TYPE_TRANSPORT).to_le_bytes());
@@ -95,7 +89,7 @@ impl TransportSession {
     pub fn open_packet(&mut self, packet: &mut PacketBuf) -> Result<()> {
         let (index, counter, tag) = frame_header(packet.bytes())?;
         self.authorize_receive(index, counter)?;
-        open_payload(&self.recv_key, counter, packet, &tag)?;
+        open_payload(&self.aead, &self.recv_key, counter, packet, &tag)?;
         self.update_replay(counter);
         Ok(())
     }
@@ -108,7 +102,7 @@ impl TransportSession {
                 "not a locally sealed counter".into(),
             ));
         }
-        open_payload(&self.send_key, counter, packet, &tag)
+        open_payload(&self.aead, &self.send_key, counter, packet, &tag)
     }
 
     /// Use prepared storage with this session's current key, index and counter.
@@ -118,7 +112,7 @@ impl TransportSession {
         packet: &[u8],
         mut prepared: PreparedTransportBuffer,
     ) -> Result<Vec<u8>> {
-        let ((), counter) = self.encrypt_payload(|key, counter| {
+        let ((), counter) = self.encrypt_payload(|aead, key, counter| {
             if prepared.plaintext_len != packet.len() {
                 return Err(WireGuardError::InvalidPacket(
                     "prepared transport buffer length mismatch".into(),
@@ -138,7 +132,7 @@ impl TransportSession {
             let payload = &mut prepared.wire[HEADER_SIZE..payload_end];
             payload[..packet.len()].copy_from_slice(packet);
             payload[packet.len()..].fill(0);
-            let tag = encrypt_in_place_with_counter(key, counter, b"", payload)?;
+            let tag = aead.seal(key, counter, payload)?;
             prepared.wire[payload_end..].copy_from_slice(&tag);
             Ok(())
         })?;
@@ -150,20 +144,15 @@ impl TransportSession {
 }
 
 fn open_payload(
+    aead: &impl TransportAead,
     key: &[u8; 32],
     counter: u64,
     packet: &mut PacketBuf,
     tag: &[u8; AEAD_TAG_SIZE],
 ) -> Result<()> {
     let end = packet.len() - AEAD_TAG_SIZE;
-    decrypt_in_place_with_counter(
-        key,
-        counter,
-        b"",
-        &mut packet.bytes_mut()[HEADER_SIZE..end],
-        tag,
-    )
-    .map_err(|_| WireGuardError::DecryptionFailed)?;
+    aead.open(key, counter, &mut packet.bytes_mut()[HEADER_SIZE..end], tag)
+        .map_err(|_| WireGuardError::DecryptionFailed)?;
     let _ = packet.trim(HEADER_SIZE, AEAD_TAG_SIZE);
     Ok(())
 }
