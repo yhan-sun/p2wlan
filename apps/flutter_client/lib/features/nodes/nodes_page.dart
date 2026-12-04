@@ -790,6 +790,7 @@ class _NodesPageState extends State<NodesPage> {
       );
       return;
     }
+    var speedTestOpen = false;
     await showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -808,26 +809,46 @@ class _NodesPageState extends State<NodesPage> {
           ),
         );
       },
-      pageBuilder: (dialogContext, _, _) => DeviceDetailsDialog(
-        peer: peer,
-        strings: stringsOf(context),
-        statusStore: widget.statusStore,
-        networkId: networkId,
-        copiedKey: _copiedKey,
-        busyPeerId: _busyPeerId,
-        onCopy: _copy,
-        onEdit: _editPeer,
-        onDelete: _deletePeer,
-        onSpeedTest: _showSpeedTest,
-        desktopInspector: true,
-        showDiagnostics: showDiagnostics,
+      pageBuilder: (dialogContext, _, _) => StatefulBuilder(
+        builder: (context, setInspectorState) => Visibility(
+          visible: !speedTestOpen,
+          maintainState: true,
+          child: DeviceDetailsDialog(
+            peer: peer,
+            strings: stringsOf(this.context),
+            statusStore: widget.statusStore,
+            networkId: networkId,
+            copiedKey: _copiedKey,
+            busyPeerId: _busyPeerId,
+            onCopy: _copy,
+            onEdit: _editPeer,
+            onDelete: _deletePeer,
+            onSpeedTest: (target) async {
+              setInspectorState(() => speedTestOpen = true);
+              try {
+                await _showSpeedTest(target, fromInspector: true);
+              } finally {
+                if (context.mounted) {
+                  setInspectorState(() => speedTestOpen = false);
+                }
+              }
+            },
+            desktopInspector: true,
+            showDiagnostics: showDiagnostics,
+          ),
+        ),
       ),
     );
   }
 
-  Future<void> _showSpeedTest(PeerSnapshot peer) async {
+  Future<void> _showSpeedTest(
+    PeerSnapshot peer, {
+    bool fromInspector = false,
+  }) async {
     await showDialog<void>(
       context: context,
+      // The hidden device inspector already dims the page behind this route.
+      barrierColor: fromInspector ? Colors.transparent : null,
       builder: (dialogContext) => _SpeedTestDialog(
         peer: peer,
         statusStore: widget.statusStore,

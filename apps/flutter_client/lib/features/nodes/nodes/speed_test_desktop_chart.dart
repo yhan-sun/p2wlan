@@ -140,16 +140,19 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
           spacing: AppTokens.space12,
           runSpacing: AppTokens.space6,
           children: [
-            Text(
-              inspected == null
-                  ? widget.strings.speedTestMbps
-                  : '${(inspected.elapsedMs / 1000).toStringAsFixed(1)} s  '
-                        '↓ ${_formatSpeedNumber(inspected.downloadMbps)}  '
-                        '↑ ${_formatSpeedNumber(inspected.uploadMbps)} ${widget.strings.speedTestMbps}',
-              key: const Key('node-speedtest-chart-reading'),
-              style: TextStyle(
-                color: theme.colorScheme.onSurfaceVariant,
-                fontSize: 13,
+            Text.rich(
+              TextSpan(
+                text: widget.strings.speedTestTimeline,
+                children: [
+                  TextSpan(
+                    text: '  ·  ${widget.strings.speedTestMbps}',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              style: theme.textTheme.labelLarge?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -186,41 +189,103 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
           height: widget.height,
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-            border: Border.all(color: theme.colorScheme.outlineVariant),
-          ),
           child: LayoutBuilder(
-            builder: (context, constraints) => MouseRegion(
-              onHover: (event) =>
-                  _inspect(event.localPosition.dx, constraints.biggest),
-              onExit: (_) {
-                if (_inspectionMs != null) setState(() => _inspectionMs = null);
-              },
-              child: RepaintBoundary(
-                child: AnimatedBuilder(
-                  animation: _controller,
-                  builder: (context, _) => CustomPaint(
-                    painter: _DesktopSpeedTestChartPainter(
-                      samples: widget.samples,
-                      // Never clip a new measured spike during an axis transition.
-                      maxSpeed: math.max(
-                        _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress),
-                        _observedPeak(widget.samples, throughMs: _revealMs),
+            builder: (context, constraints) {
+              final size = constraints.biggest;
+              final plot = _desktopPlotRect(size);
+              final readingWidth = math.min(
+                240.0,
+                math.max(0.0, size.width - 16),
+              );
+              final inspectedX = inspected == null
+                  ? 0.0
+                  : plot.left +
+                        plot.width *
+                            inspected.elapsedMs /
+                            widget.duration.inMilliseconds;
+              final readingX =
+                  (inspectedX + readingWidth + 16 > size.width
+                          ? inspectedX - readingWidth - 10
+                          : inspectedX + 10)
+                      .clamp(8.0, math.max(8.0, size.width - readingWidth - 8))
+                      .toDouble();
+              return MouseRegion(
+                onHover: (event) => _inspect(event.localPosition.dx, size),
+                onExit: (_) {
+                  if (_inspectionMs != null) {
+                    setState(() => _inspectionMs = null);
+                  }
+                },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _controller,
+                        builder: (context, _) => CustomPaint(
+                          painter: _DesktopSpeedTestChartPainter(
+                            samples: widget.samples,
+                            // Do not clip a newly measured spike.
+                            maxSpeed: math.max(
+                              _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress),
+                              _observedPeak(
+                                widget.samples,
+                                throughMs: _revealMs,
+                              ),
+                            ),
+                            revealMs: _revealMs,
+                            duration: widget.duration,
+                            downloadColor: widget.downloadColor,
+                            uploadColor: widget.uploadColor,
+                            axisColor: widget.axisColor,
+                            gridColor: widget.gridColor,
+                            inspected: inspected,
+                          ),
+                        ),
                       ),
-                      revealMs: _revealMs,
-                      duration: widget.duration,
-                      downloadColor: widget.downloadColor,
-                      uploadColor: widget.uploadColor,
-                      axisColor: widget.axisColor,
-                      gridColor: widget.gridColor,
-                      inspected: inspected,
                     ),
-                  ),
+                    if (inspected != null)
+                      Positioned(
+                        left: readingX,
+                        width: readingWidth,
+                        top: 10,
+                        child: IgnorePointer(
+                          child: Align(
+                            alignment: AlignmentDirectional.topStart,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: P2WlanColors.of(context).surfaceElevated,
+                                border: Border.all(color: widget.gridColor),
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.radiusSm,
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 5,
+                                ),
+                                child: Text(
+                                  '${(inspected.elapsedMs / 1000).toStringAsFixed(1)} s  ·  '
+                                  '↓ ${_formatSpeedNumber(inspected.downloadMbps)}  '
+                                  '↑ ${_formatSpeedNumber(inspected.uploadMbps)} ${widget.strings.speedTestMbps}',
+                                  key: const Key(
+                                    'node-speedtest-chart-reading',
+                                  ),
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: AppTokens.tabularFontFeatures,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ],
@@ -241,6 +306,11 @@ double _observedPeak(List<SpeedTestPoint> samples, {double? throughMs}) {
     }
   }
   return peak;
+}
+
+String _desktopTick(double value) {
+  if (value == value.roundToDouble()) return value.toStringAsFixed(0);
+  return value >= 1 ? value.toStringAsFixed(1) : value.toStringAsFixed(2);
 }
 
 Rect _desktopPlotRect(Size size) => Rect.fromLTRB(
@@ -325,7 +395,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
     final chart = _desktopPlotRect(size);
     final safeMax = maxSpeed.isFinite && maxSpeed > 0 ? maxSpeed : 10.0;
     final gridPaint = Paint()
-      ..color = gridColor.withValues(alpha: 0.48)
+      ..color = gridColor.withValues(alpha: 0.62)
       ..strokeWidth = 1;
     final axisPaint = Paint()
       ..color = axisColor.withValues(alpha: 0.58)
@@ -337,22 +407,12 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
       _drawText(
         canvas,
-        _formatAxisSpeed(safeMax * fraction),
+        _desktopTick(safeMax * fraction),
         Offset(0, y - 7),
         width: chart.left - 8,
         align: TextAlign.right,
       );
     }
-    canvas.drawLine(
-      Offset(chart.left, chart.top),
-      Offset(chart.left, chart.bottom),
-      axisPaint,
-    );
-    canvas.drawLine(
-      Offset(chart.left, chart.bottom),
-      Offset(chart.right, chart.bottom),
-      axisPaint,
-    );
 
     final durationMs = math.max(1, duration.inMilliseconds);
     for (var index = 0; index <= 2; index++) {
@@ -485,14 +545,34 @@ void _drawMeasuredSpeed(
       chart.bottom - chart.height * value.clamp(0, scale) / scale,
     );
     final start = project(segment.points.first.dx, segment.points.first.dy);
-    path.moveTo(start.dx, start.dy);
+    final trace = Path()..moveTo(start.dx, start.dy);
     for (final (first, second, end) in segment.spans) {
       final c1 = project(first.dx, first.dy);
       final c2 = project(second.dx, second.dy);
       final next = project(end.dx, end.dy);
-      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, next.dx, next.dy);
+      trace.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, next.dx, next.dy);
     }
-    dots.add(project(segment.points.last.dx, segment.points.last.dy));
+    final end = project(segment.points.last.dx, segment.points.last.dy);
+    path.addPath(trace, Offset.zero);
+    if (segment.spans.isNotEmpty) {
+      final area = Path.from(trace)
+        ..lineTo(end.dx, chart.bottom)
+        ..lineTo(start.dx, chart.bottom)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              color.withValues(alpha: 0.19),
+              color.withValues(alpha: 0.012),
+            ],
+          ).createShader(chart),
+      );
+    }
+    dots.add(end);
   }
   final stroke = Paint()
     ..color = color
@@ -502,9 +582,9 @@ void _drawMeasuredSpeed(
     ..strokeJoin = StrokeJoin.round;
   if (dashed) {
     for (final segment in path.computeMetrics()) {
-      for (var start = 0.0; start < segment.length; start += 10) {
+      for (var start = 0.0; start < segment.length; start += 13) {
         canvas.drawPath(
-          segment.extractPath(start, math.min(start + 6, segment.length)),
+          segment.extractPath(start, math.min(start + 8, segment.length)),
           stroke,
         );
       }

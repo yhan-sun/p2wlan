@@ -142,6 +142,7 @@ const Map<String, String> appStringsZhHans = {
   'natGuideIntro': 'P2WLAN 根据本机 UDP/STUN 观测自动分类。下方概率合计会归一为 100%；最大概率表示当前最可能的 NAT 类型。类型越靠前，直连越容易。',
   'speedTest': '测速',
   'speedTesting': '测速中 10s...',
+  'speedTestTimeline': '速率曲线',
   'speedTestTitle': '设备测速',
   'startSpeedTest': '开始 10 秒测速',
   'speedTestDuration': '测试时长：10 秒',

@@ -234,6 +234,7 @@ class AppStrings {
   String get speedTest => _t('speedTest');
   String get speedTesting => _t('speedTesting');
   String get speedTestTitle => _t('speedTestTitle');
+  String get speedTestTimeline => _t('speedTestTimeline');
   String get startSpeedTest => _t('startSpeedTest');
   String get speedTestDuration => _t('speedTestDuration');
   String get speedTestUnavailable => _t('speedTestUnavailable');

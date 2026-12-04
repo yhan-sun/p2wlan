@@ -146,6 +146,7 @@ const Map<String, String> appStringsJa = {
   'natGuideIntro': 'UDP/STUN 観測からローカルネットワークを分類します。前のタイプほど直接接続が容易で、後ろのタイプは協調パンチングやリレーが必要になる場合があります。',
   'speedTest': '速度テスト',
   'speedTesting': 'テスト中 10s...',
+  'speedTestTimeline': '速度の推移',
   'speedTestTitle': 'デバイス速度テスト',
   'startSpeedTest': '10秒テストを開始',
   'speedTestDuration': 'テスト時間: 10秒',

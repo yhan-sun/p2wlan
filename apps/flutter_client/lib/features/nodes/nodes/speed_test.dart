@@ -492,7 +492,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
     final eligible = _canRunCurrentPeer;
     final size = MediaQuery.sizeOf(context);
-    final width = math.min(880.0, math.max(0.0, size.width - 32));
+    final width = math.min(752.0, math.max(0.0, size.width - 32));
     final height = math.min(730.0, math.max(0.0, size.height - 36));
     final chartHeight = _desktopChartHeight(
       width: width,
@@ -503,12 +503,17 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final active = _runningForPeer;
     final downloadColor = scheme.primary;
     final uploadColor = colors.probing;
-    final horizontal = width < 780 ? AppTokens.space16 : AppTokens.space20;
+    final horizontal = width < 560 ? AppTokens.space14 : AppTokens.space20;
     void close() => Navigator.of(context).pop();
 
     return Dialog(
       key: const Key('node-speedtest-dialog'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+      clipBehavior: Clip.antiAlias,
+      backgroundColor: colors.surfaceElevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      ),
       child: SizedBox(
         width: width,
         child: ConstrainedBox(
@@ -519,9 +524,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
             children: [
               Padding(
                 key: const Key('node-speedtest-header'),
-                padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 7),
+                padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 12),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   spacing: AppTokens.space8,
                   children: [
                     Expanded(
@@ -533,12 +538,15 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                             header: true,
                             child: Text(
                               strings.speedTestTitle,
-                              style: theme.textTheme.titleLarge,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                           Wrap(
                             key: const Key('node-speedtest-link-info'),
-                            spacing: AppTokens.space12,
+                            spacing: AppTokens.space10,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             runSpacing: AppTokens.space4,
                             children: [
                               Text(
@@ -586,32 +594,62 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: AppTokens.space8,
                       children: [
-                        _DesktopSpeedRateCards(
-                          downloadMbps:
-                              result?.downloadMbps ??
-                              (active && _telemetry.hasCurrentEstimate
-                                  ? _telemetry.currentDownloadMbps
-                                  : null),
-                          uploadMbps:
-                              result?.uploadMbps ??
-                              (active && _telemetry.hasCurrentEstimate
-                                  ? _telemetry.currentUploadMbps
-                                  : null),
-                          completed: result != null,
-                          strings: strings,
-                          downloadColor: downloadColor,
-                          uploadColor: uploadColor,
-                        ),
-                        _DesktopSpeedTestChart(
-                          samples: _telemetry.samples,
-                          maxSpeed: _telemetry.chartMaxMbps,
-                          duration: _testDuration,
-                          height: chartHeight,
-                          downloadColor: downloadColor,
-                          uploadColor: uploadColor,
-                          axisColor: colors.textSecondary,
-                          gridColor: scheme.outlineVariant,
-                          strings: strings,
+                        DecoratedBox(
+                          key: const Key('node-speedtest-instrument'),
+                          decoration: BoxDecoration(
+                            color: Color.alphaBlend(
+                              scheme.primary.withValues(alpha: 0.028),
+                              colors.surfaceElevated,
+                            ),
+                            border: Border.all(color: colors.divider),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusMd,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 11, 14, 4),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _DesktopSpeedRates(
+                                  downloadMbps:
+                                      result?.downloadMbps ??
+                                      (active && _telemetry.hasCurrentEstimate
+                                          ? _telemetry.currentDownloadMbps
+                                          : null),
+                                  uploadMbps:
+                                      result?.uploadMbps ??
+                                      (active && _telemetry.hasCurrentEstimate
+                                          ? _telemetry.currentUploadMbps
+                                          : null),
+                                  completed: result != null,
+                                  strings: strings,
+                                  downloadColor: downloadColor,
+                                  uploadColor: uploadColor,
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    color: colors.divider,
+                                  ),
+                                ),
+                                _DesktopSpeedTestChart(
+                                  samples: _telemetry.samples,
+                                  maxSpeed: _telemetry.chartMaxMbps,
+                                  duration: _testDuration,
+                                  height: chartHeight,
+                                  downloadColor: downloadColor,
+                                  uploadColor: uploadColor,
+                                  axisColor: colors.textSecondary,
+                                  gridColor: scheme.outlineVariant,
+                                  strings: strings,
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                         if (active ||
                             result != null ||
@@ -658,6 +696,10 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
               DecoratedBox(
                 key: const Key('node-speedtest-footer'),
                 decoration: BoxDecoration(
+                  color: Color.alphaBlend(
+                    scheme.primary.withValues(alpha: 0.018),
+                    colors.surfaceElevated,
+                  ),
                   border: Border(top: BorderSide(color: colors.divider)),
                 ),
                 child: Padding(
@@ -702,9 +744,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     required double dialogHeight,
     required double scale,
   }) {
-    final preferred = width < 820 ? 210.0 : 236.0;
-    // Reserve the header, paired rates, two rows of measurements and footer.
-    final reserve = 430.0 + math.max(0.0, scale - 1) * 92;
+    final preferred = width < 650 ? 184.0 : 208.0;
+    // Reserve the header, rate readouts, measurement rows and fixed footer.
+    final reserve = 434.0 + math.max(0.0, scale - 1) * 95;
     return (dialogHeight - reserve).clamp(116.0, preferred).toDouble();
   }
 }

@@ -9,18 +9,17 @@ class _DesktopPathBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(100),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 7,
-            height: 7,
+            width: 6,
+            height: 6,
             decoration: BoxDecoration(color: color, shape: BoxShape.circle),
           ),
           const SizedBox(width: 6),
@@ -38,8 +37,8 @@ class _DesktopPathBadge extends StatelessWidget {
   }
 }
 
-class _DesktopSpeedRateCards extends StatelessWidget {
-  const _DesktopSpeedRateCards({
+class _DesktopSpeedRates extends StatelessWidget {
+  const _DesktopSpeedRates({
     required this.downloadMbps,
     required this.uploadMbps,
     required this.completed,
@@ -58,7 +57,7 @@ class _DesktopSpeedRateCards extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cards = [
-      _DesktopSpeedRateCard(
+      _DesktopSpeedRate(
         icon: Icons.arrow_downward_rounded,
         label: completed
             ? strings.speedTestAverageDownload
@@ -67,7 +66,7 @@ class _DesktopSpeedRateCards extends StatelessWidget {
         unit: strings.speedTestMbps,
         color: downloadColor,
       ),
-      _DesktopSpeedRateCard(
+      _DesktopSpeedRate(
         icon: Icons.arrow_upward_rounded,
         label: completed
             ? strings.speedTestAverageUpload
@@ -88,16 +87,24 @@ class _DesktopSpeedRateCards extends StatelessWidget {
           );
         }
         return Row(
-          spacing: AppTokens.space12,
-          children: [for (final card in cards) Expanded(child: card)],
+          children: [
+            Expanded(child: cards[0]),
+            Container(
+              width: 1,
+              height: 39 * scale,
+              color: P2WlanColors.of(context).divider,
+            ),
+            const SizedBox(width: AppTokens.space16),
+            Expanded(child: cards[1]),
+          ],
         );
       },
     );
   }
 }
 
-class _DesktopSpeedRateCard extends StatelessWidget {
-  const _DesktopSpeedRateCard({
+class _DesktopSpeedRate extends StatelessWidget {
+  const _DesktopSpeedRate({
     required this.icon,
     required this.label,
     required this.value,
@@ -114,66 +121,47 @@ class _DesktopSpeedRateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final badgeIconColor =
-        ThemeData.estimateBrightnessForColor(color) == Brightness.dark
-        ? AppTokens.colorSurface
-        : AppTokens.colorDarkBg;
-    return Container(
-      constraints: const BoxConstraints(minHeight: 60),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.045),
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        border: Border.all(color: color.withValues(alpha: 0.24)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-            child: Icon(icon, color: badgeIconColor, size: 18),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppTokens.space4,
+      children: [
+        Row(
+          spacing: AppTokens.space6,
+          children: [
+            Icon(icon, color: color, size: 15),
+            Expanded(
+              child: Text(
+                label,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
                 ),
-                const SizedBox(height: 2),
-                Text.rich(
-                  TextSpan(
-                    text: value == null ? '—' : _formatSpeedNumber(value!),
-                    children: [
-                      if (value != null)
-                        TextSpan(
-                          text: ' $unit',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                    ],
-                  ),
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    height: 1.12,
-                    fontFeatures: AppTokens.tabularFontFeatures,
-                  ),
-                ),
-              ],
+              ),
             ),
+          ],
+        ),
+        Text.rich(
+          TextSpan(
+            text: value == null ? '—' : _formatSpeedNumber(value!),
+            children: [
+              if (value != null)
+                TextSpan(
+                  text: ' $unit',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
           ),
-        ],
-      ),
+          style: theme.textTheme.headlineMedium?.copyWith(
+            fontSize: 31,
+            fontWeight: FontWeight.w700,
+            height: 1.11,
+            letterSpacing: -0.7,
+            fontFeatures: AppTokens.tabularFontFeatures,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -203,6 +191,8 @@ class _DesktopSpeedSummary extends StatelessWidget {
     final hasRates = result != null || telemetry.measuredIntervals > 0;
     final metrics = <(String, String)>[
       (strings.speedTestLocalRtt, formatLatency(rttMs)),
+      if (jitterMs != null)
+        (strings.speedTestPathJitter, formatLatency(jitterMs)),
       (
         strings.speedTestTransferred,
         hasRates
@@ -217,42 +207,70 @@ class _DesktopSpeedSummary extends StatelessWidget {
             ? '${(elapsedMs / 1000).toStringAsFixed(result?.wallElapsedMs == null ? 1 : 2)} s'
             : '—',
       ),
-      if (jitterMs != null)
-        (strings.speedTestPathJitter, formatLatency(jitterMs)),
       if (result?.downloadConnectMs case final ms?)
         (strings.speedTestTcpDownload, formatLatency(ms)),
       if (result?.uploadConnectMs case final ms?)
         (strings.speedTestTcpUpload, formatLatency(ms)),
     ];
-    return Container(
+    final theme = Theme.of(context);
+    return Column(
       key: const Key('node-speedtest-summary'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-          final effectiveWidth = constraints.maxWidth / scale;
-          final columns = effectiveWidth >= 405
-              ? 3
-              : effectiveWidth >= 245
-              ? 2
-              : 1;
-          final width = constraints.maxWidth / columns;
-          return Wrap(
-            runSpacing: AppTokens.space8,
-            children: [
-              for (final (label, value) in metrics)
-                SizedBox(
-                  width: width,
-                  child: _DesktopSummaryMetric(label: label, value: value),
-                ),
-            ],
-          );
-        },
-      ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppTokens.space6,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            strings.speedTestConnectionMeasurements,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: colors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+            final effectiveWidth = constraints.maxWidth / scale;
+            final columns = effectiveWidth >= 570 && metrics.length == 4
+                ? 4
+                : effectiveWidth >= 430
+                ? 3
+                : effectiveWidth >= 250
+                ? 2
+                : 1;
+            final width = constraints.maxWidth / columns;
+            return Wrap(
+              runSpacing: AppTokens.space4,
+              children: [
+                for (final (index, metric) in metrics.indexed)
+                  SizedBox(
+                    width: width,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: index % columns == 0
+                            ? null
+                            : BorderDirectional(
+                                start: BorderSide(color: colors.divider),
+                              ),
+                      ),
+                      child: Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: index % columns == 0 ? 0 : AppTokens.space10,
+                          end: AppTokens.space8,
+                        ),
+                        child: _DesktopSummaryMetric(
+                          label: metric.$1,
+                          value: metric.$2,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ],
     );
   }
 }
@@ -409,31 +427,28 @@ class _DesktopSummaryMetric extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
           ),
-          const SizedBox(height: 3),
-          Text(
-            value,
-            style: TextStyle(
-              color: theme.colorScheme.onSurface,
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          value,
+          style: TextStyle(
+            color: theme.colorScheme.onSurface,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            fontFeatures: AppTokens.tabularFontFeatures,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

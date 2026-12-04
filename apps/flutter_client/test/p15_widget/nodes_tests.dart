@@ -564,6 +564,7 @@ void _registerNodesTests() {
 
     expect(find.byKey(const Key('node-speedtest-dialog')), findsOneWidget);
     final speedDialog = find.byKey(const Key('node-speedtest-dialog'));
+    expect(find.byKey(const Key('peer-detail-header')), findsNothing);
     expect(
       find.descendant(of: speedDialog, matching: find.byTooltip('Virtual IP')),
       findsOneWidget,
@@ -624,6 +625,7 @@ void _registerNodesTests() {
     // test below, so this matrix stays focused on desktop sizing.
     for (final size in const [
       Size(800, 600),
+      Size(964, 713), // Logical size of the reported macOS window.
       Size(1024, 791),
       Size(1024, 768),
       Size(1280, 800),
@@ -653,6 +655,12 @@ void _registerNodesTests() {
       );
       expect(tester.takeException(), isNull);
     }
+    await tester.tap(
+      find.descendant(of: speedDialog, matching: find.byTooltip('Close')),
+    );
+    await tester.pumpAndSettle();
+    expect(speedDialog, findsNothing);
+    expect(find.byKey(const Key('peer-detail-header')), findsOneWidget);
   });
 
   testWidgets('Nodes speed test plots measured samples and leaves gaps empty', (
@@ -732,11 +740,13 @@ void _registerNodesTests() {
     await tester.pump();
     final reading = find.byKey(const Key('node-speedtest-chart-reading'));
     expect(tester.widget<Text>(reading).data, contains('↓ 80.0'));
+    expect(tester.getRect(chart), rect);
+    expect(tester.getRect(chart).contains(tester.getCenter(reading)), isTrue);
     await mouse.moveTo(
       Offset(rect.left + 53 + (rect.width - 70) * .06, rect.center.dy),
     );
     await tester.pump();
-    expect(tester.widget<Text>(reading).data, 'Mbps');
+    expect(reading, findsNothing);
     await mouse.removePointer();
 
     api.pending.complete(
@@ -1954,7 +1964,15 @@ void _registerNodesTests() {
           matching: find.byIcon(Icons.arrow_downward_rounded),
         ),
       );
-      expect(downloadIcon.color, AppTokens.colorDarkBg);
+      final dialog = tester.widget<Dialog>(
+        find.byKey(const Key('node-speedtest-dialog')),
+      );
+      final iconLuminance = downloadIcon.color!.computeLuminance();
+      final surfaceLuminance = dialog.backgroundColor!.computeLuminance();
+      expect(
+        (iconLuminance + 0.05) / (surfaceLuminance + 0.05),
+        greaterThan(3),
+      );
       expect(tester.takeException(), isNull);
     },
   );

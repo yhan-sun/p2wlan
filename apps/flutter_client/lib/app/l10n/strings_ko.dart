@@ -145,6 +145,7 @@ const Map<String, String> appStringsKo = {
   'natGuideIntro': 'UDP/STUN 관측을 통해 로컬 네트워크를 분류합니다. 앞선 유형일수록 직접 연결이 쉽고, 뒤쪽 유형은 조정 홀 펀칭이나 릴레이가 필요할 수 있습니다.',
   'speedTest': '속도 테스트',
   'speedTesting': '테스트 중 10초...',
+  'speedTestTimeline': '속도 추이',
   'speedTestTitle': '기기 속도 테스트',
   'startSpeedTest': '10초 테스트 시작',
   'speedTestDuration': '테스트 시간: 10초',

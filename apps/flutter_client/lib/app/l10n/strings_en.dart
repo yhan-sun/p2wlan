@@ -144,6 +144,7 @@ const Map<String, String> appStringsEn = {
   'natGuideIntro': 'P2WLAN classifies the local network from UDP/STUN observations. Earlier types are easier for direct paths; later types may need coordinated punching or relay.',
   'speedTest': 'Speed test',
   'speedTesting': 'Testing 10s...',
+  'speedTestTimeline': 'Throughput over time',
   'speedTestTitle': 'Device speed test',
   'startSpeedTest': 'Start 10s test',
   'speedTestDuration': 'Test duration: 10 seconds',
