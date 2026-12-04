@@ -617,6 +617,69 @@ impl PeerManager {
             .await
     }
 
+    pub(crate) fn effective_path_policy(&self, prefer_direct: bool) -> crate::config::PathPolicy {
+        self.config.relay.effective_path_policy(prefer_direct)
+    }
+
+    pub(crate) fn relay_business_admitted_in_conn(
+        conn: &PeerConnection,
+        generation: u64,
+    ) -> bool {
+        conn.online
+            && conn.state != ConnectionState::Closed
+            && !conn.direct_first_pending()
+            && conn.relay_peer_confirmed_for_generation(generation)
+    }
+
+    /// Resolve a steady-state Relay outbound handoff under a shared connection
+    /// reader without taking `network_epoch_gate` or mutating state.
+    pub(crate) async fn select_steady_relay_handoff_without_epoch(
+        &self,
+        node_id: &str,
+        expected_generation: u64,
+        prefer_direct: bool,
+        relay_available: bool,
+        original_relay_echo: bool,
+    ) -> Option<(u64, bool, PathSelection)> {
+        let generation = self.current_network_generation_sync();
+        if generation != expected_generation {
+            return None;
+        }
+        let connections = self.connections.read().await;
+        if generation != self.current_network_generation_sync() {
+            return None;
+        }
+        let conn = connections.get(node_id)?;
+        let now = Instant::now();
+        if conn.path_state_machine.direct_first_deadline_due(now) {
+            return None;
+        }
+        let policy = self.effective_path_policy(prefer_direct);
+        if !original_relay_echo && conn.has_expired_trial_nominations(generation) {
+            return None;
+        }
+        let relay_peer_confirmed = Self::relay_business_admitted_in_conn(conn, generation);
+        let selection = if original_relay_echo {
+            PathSelection::relay(
+                "original_relay_echo_return",
+                "sealed Relay REQUEST echo retains its original return writer",
+            )
+        } else {
+            let mut selected = self.select_business_path(conn, generation, policy, relay_available);
+            if selected.path == Some(NetworkPath::Relay) {
+                selected.relay_server = conn.relay_server.clone();
+            }
+            selected
+        };
+        if selection.path != Some(NetworkPath::Relay) || selection.direct_confirmed {
+            return None;
+        }
+        if !original_relay_echo && !conn.relay_path_selection_unchanged(&selection) {
+            return None;
+        }
+        Some((generation, relay_peer_confirmed, selection))
+    }
+
     /// Counter allocation and send paths already own the network epoch gate.
     /// Require the guard explicitly so deadline commits cannot race an epoch.
     pub(crate) async fn is_relay_business_admitted_in_epoch(
@@ -633,10 +696,7 @@ impl PeerManager {
             return false;
         };
         conn.advance_direct_first_deadline(generation);
-        conn.online
-            && conn.state != ConnectionState::Closed
-            && !conn.direct_first_pending()
-            && conn.relay_peer_confirmed_for_generation(generation)
+        Self::relay_business_admitted_in_conn(conn, generation)
     }
 }
 

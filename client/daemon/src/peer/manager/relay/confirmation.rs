@@ -309,6 +309,72 @@ impl PeerManager {
                 )
             })
         });
+        if let Some(expected_lifecycle) = peer_session_generation {
+            if generation == self.current_network_generation_sync()
+                && self.peer_session_is_current_sync(node_id, expected_lifecycle)
+                && !self.peer_quarantined_sync(node_id)
+            {
+                if let Ok(conns) = self.connections.try_read() {
+                    if let Some(conn) = conns.get(node_id) {
+                        let live_transport_mismatch = relay_connection_id.is_some()
+                            && !(conn.relay_ready_generation == Some(generation)
+                                && conn.relay_ready_endpoint.as_deref() == Some(relay_endpoint)
+                                && conn.relay_ready_connection_id == relay_connection_id);
+                        let relay_identity = RelayConnectionIdentity::new(
+                            PathEpoch::new(
+                                generation,
+                                expected_lifecycle,
+                                conn.remote_candidate_epoch(),
+                            ),
+                            relay_endpoint,
+                            relay_connection_id,
+                        );
+                        let snapshot = conn.path_state_machine.snapshot();
+                        let already_confirmed = conn.online
+                            && conn.state != ConnectionState::Closed
+                            && !live_transport_mismatch
+                            && conn.relay_confirmed_at.is_some()
+                            && conn.relay_confirmed_generation == Some(generation)
+                            && conn.relay_confirmed_endpoint.as_deref() == Some(relay_endpoint)
+                            && conn.relay_confirmed_connection_id == relay_connection_id
+                            && matches!(
+                                snapshot.state.relay,
+                                crate::peer::path_state_machine::RelayPathState::Confirmed(
+                                    ref current
+                                ) | crate::peer::path_state_machine::RelayPathState::Usable(
+                                    ref current
+                                ) if current.epoch == relay_identity.epoch
+                                    && current.same_transport(&relay_identity)
+                            )
+                            && (matches!(
+                                snapshot.state.active,
+                                ActiveBusinessPath::Direct(_) | ActiveBusinessPath::Relay(_)
+                            ) || conn.direct_first_pending());
+                        let pending_already_applied = pending_evidence.is_none()
+                            || (conn.relay_first.business_received_generation == Some(generation)
+                                && (conn.relay_first.business_sent_generation != Some(generation)
+                                    || conn.relay_first.business_exchange_generation
+                                        == Some(generation))
+                                && conn.first_usable_generation == Some(generation)
+                                && conn.first_usable_at.is_some());
+                        if already_confirmed
+                            && pending_already_applied
+                            && generation == self.current_network_generation_sync()
+                            && self.peer_session_is_current_sync(node_id, expected_lifecycle)
+                            && !self.peer_quarantined_sync(node_id)
+                        {
+                            drop(conns);
+                            if let Some(pending_evidence) = pending_evidence.as_ref() {
+                                self.remove_pending_relay_business_evidence_if_exact(
+                                    pending_evidence,
+                                );
+                            }
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
         let (
             confirmation_changed,
             pending_committed,
@@ -701,6 +767,25 @@ impl PeerManager {
         generation: u64,
         peer_session_generation: PeerSessionGeneration,
     ) -> bool {
+        if generation == self.current_network_generation_sync()
+            && self.peer_session_is_current_sync(node_id, peer_session_generation)
+        {
+            if let Ok(conns) = self.connections.try_read() {
+                if conns.get(node_id).is_some_and(|conn| {
+                    conn.online
+                        && conn.state != ConnectionState::Closed
+                        && conn.first_usable_generation == Some(generation)
+                        && conn.first_usable_at.is_some()
+                        && conn
+                            .verified_first_usable_policy(generation, NetworkPath::Direct, None)
+                            .is_ok()
+                }) && generation == self.current_network_generation_sync()
+                    && self.peer_session_is_current_sync(node_id, peer_session_generation)
+                {
+                    return false;
+                }
+            }
+        }
         let epoch_gate = self.network_epoch_gate();
         let Ok(_epoch_guard) = epoch_gate.try_lock() else {
             self.emit_timeline_first(

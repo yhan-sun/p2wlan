@@ -1148,42 +1148,29 @@ async fn send_encrypted_packet_once_with_origin(
     mut origin: Option<&mut super::physical_attempt::OutboundPhysicalAttempt>,
 ) -> SendOutcome {
     let profiler = global_dataplane_profiler();
-    // Take one path/generation snapshot atomically. Managed Direct keeps this
-    // gate through its synchronous UDP handoff; legacy Direct and Relay keep
-    // the historical async behavior after releasing it.
-    let (generation, relay_peer_confirmed, udp, udp_local_endpoint, selection) = {
-        let epoch_gate = peers.network_epoch_gate();
-        let epoch_gate_wait_started = Instant::now();
-        let _epoch_guard = epoch_gate.lock().await;
-        let epoch_gate_acquired = Instant::now();
-        if let Some(sampled) = sampled {
-            profiler.record(
-                sampled,
-                "tx_epoch_gate_wait_us",
-                epoch_gate_acquired.duration_since(epoch_gate_wait_started),
-            );
-        }
-        let generation = peers.current_network_generation_sync();
-        if generation != window.expected_generation && direct_business_plan.is_none() {
-            return SendOutcome::Retryable(RetryableSendFailure::NoSelectedPath {
-                reason_code: REASON_OUTBOUND_GENERATION_CHANGED,
-                reason: "network generation changed after counter allocation, before handoff"
-                    .into(),
-            });
-        }
-        let relay_peer_confirmed = peers
-            .is_relay_business_admitted_in_epoch(&_epoch_guard, &packet.peer_id, generation)
-            .await;
-        let relay_available = relay.is_some();
+    let relay_available = relay.is_some();
+    let original_relay_echo = packet
+        .binding()
+        .and_then(|binding| binding.token().echo())
+        .is_some_and(|echo| echo.source().original_relay_read().is_some());
+    let relay_only = original_relay_echo
+        || peers.effective_path_policy(prefer_direct) == crate::config::PathPolicy::RelayOnly;
+    if peers.current_network_generation_sync() != window.expected_generation
+        && direct_business_plan.is_none()
+    {
+        return SendOutcome::Retryable(RetryableSendFailure::NoSelectedPath {
+            reason_code: REASON_OUTBOUND_GENERATION_CHANGED,
+            reason: "network generation changed after counter allocation, before handoff".into(),
+        });
+    }
+    let (udp_guard, udp) = if relay_only && !packet.has_original_echo() {
+        (None, None)
+    } else {
         let udp_read_started = Instant::now();
         let udp_guard = udp_transport.read().await;
         let udp_read_acquired = Instant::now();
         let udp = udp_guard.clone();
         let udp_read_hold = udp_read_acquired.elapsed();
-        // Sourced Direct echoes retain the actual slot through the syscall.
-        if !packet.has_original_echo() {
-            drop(udp_guard);
-        }
         if let Some(sampled) = sampled {
             profiler.record(
                 sampled,
@@ -1192,51 +1179,97 @@ async fn send_encrypted_packet_once_with_origin(
             );
             profiler.record(sampled, "tx_udp_transport_rwlock_hold_us", udp_read_hold);
         }
-        let udp_local_endpoint = udp.as_ref().and_then(|udp| udp.local_addr().ok());
-        let original_relay_echo = packet
-            .binding()
-            .and_then(|binding| binding.token().echo())
-            .is_some_and(|echo| echo.source().original_relay_read().is_some());
-        let selection = if original_relay_echo {
-            // Packet-specific return routing does not change the peer's
-            // committed Direct owner. Relay admission and the original
-            // reader/client/session prewrite fences still apply below.
-            PathSelection::relay(
-                "original_relay_echo_return",
-                "sealed Relay REQUEST echo retains its original return writer",
-            )
+        // Sourced Direct echoes retain the actual slot across Phase 2 epoch
+        // selection and the nonblocking UDP send syscall.
+        if packet.has_original_echo() && !original_relay_echo {
+            (Some(udp_guard), udp)
         } else {
-            select_outbound_path(
-                packet,
-                peers,
-                prefer_direct,
-                relay_available,
-                relay_expected,
-                udp_local_endpoint,
-                force_relay,
-            )
-            .await
+            drop(udp_guard);
+            (None, udp)
+        }
+    };
+    let steady_relay_handoff =
+        if direct_business_plan.is_none() && !force_relay && !packet.has_original_echo() {
+            peers
+                .select_steady_relay_handoff_without_epoch(
+                    &packet.peer_id,
+                    window.expected_generation,
+                    prefer_direct,
+                    relay_available || relay_expected,
+                    original_relay_echo,
+                )
+                .await
+        } else {
+            None
         };
+    let (generation, relay_peer_confirmed, udp, udp_local_endpoint, selection) = if let Some((
+        generation,
+        relay_peer_confirmed,
+        selection,
+    )) =
+        steady_relay_handoff
+    {
+        if let Some(rejected) = window.rejected() {
+            return rejected;
+        }
+        let udp_local_endpoint = udp.as_ref().and_then(|udp| udp.local_addr().ok());
+        log_outbound_handoff(
+            packet,
+            generation,
+            relay_available,
+            relay_expected,
+            &selection,
+            relay_peer_confirmed,
+            relay.as_ref(),
+        );
+        (
+            generation,
+            relay_peer_confirmed,
+            udp,
+            udp_local_endpoint,
+            selection,
+        )
+    } else {
+        let mut path_log = crate::peer::DeferredPathSelectionLog::default();
+        let prepared_read_view =
+            peers.prepare_original_kernel_read_view(&packet.peer_id, &packet.dst_ip);
+        let epoch_gate_wait_started = Instant::now();
+        let grant = peers
+            .lock_original_identity_preparation(prepared_read_view)
+            .await;
+        let epoch_gate_acquired = Instant::now();
+        if let Some(sampled) = sampled {
+            profiler.record(
+                sampled,
+                "tx_epoch_gate_wait_us",
+                epoch_gate_acquired.duration_since(epoch_gate_wait_started),
+            );
+        }
+        let generation = grant.current_generation();
+        if generation != window.expected_generation && direct_business_plan.is_none() {
+            return SendOutcome::Retryable(RetryableSendFailure::NoSelectedPath {
+                reason_code: REASON_OUTBOUND_GENERATION_CHANGED,
+                reason: "network generation changed after counter allocation, before handoff"
+                    .into(),
+            });
+        }
+        let udp_local_endpoint = grant.effective_local_endpoint(udp.as_ref());
+        let (mut _epoch_guard, relay_peer_confirmed, selection) = grant.select_handoff(
+            &packet.peer_id,
+            prefer_direct,
+            relay_available || relay_expected,
+            udp_local_endpoint,
+            generation,
+            force_relay,
+            original_relay_echo,
+            Some(&mut path_log),
+        );
         // These authority/slot awaits still precede every syscall or writer
         // admission. After the check below, the physical operation owns its
         // existing terminal-aware timeout and is never externally replayed.
         if let Some(rejected) = window.rejected() {
             return rejected;
         }
-        debug!(
-            event = "outbound_transport_handoff_started",
-            peer_id = %packet.peer_id,
-            generation,
-            counter = ?crate::transport::wire_counter(&packet.wire_bytes),
-            wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
-            selected_path = ?selection.path,
-            reason_code = selection.reason_code,
-            direct_confirmed = selection.direct_confirmed,
-            relay_peer_confirmed,
-            relay_connection_id = relay.as_ref().map(RelayTransport::connection_id),
-            relay_endpoint = relay.as_ref().map(RelayTransport::endpoint),
-            "encrypted packet is entering the selected transport handoff"
-        );
         if direct_business_plan.is_none()
             && selection.path == Some(NetworkPath::Direct)
             && packet.wire_bytes.len()
@@ -1246,6 +1279,18 @@ async fn send_encrypted_packet_once_with_origin(
             // A Relay-prepared padded packet may race a Direct promotion.
             // It cannot borrow an unknown UDP budget. No I/O has begun: the
             // existing stale-budget outcome retries only the original IP packet.
+            drop(udp_guard);
+            drop(_epoch_guard.finish());
+            drop(path_log);
+            log_outbound_handoff(
+                packet,
+                generation,
+                relay_available,
+                relay_expected,
+                &selection,
+                relay_peer_confirmed,
+                relay.as_ref(),
+            );
             return SendOutcome::DirectBudgetStale {
                 reason: "padded ciphertext requires its original confirmed Direct budget".into(),
             };
@@ -1271,6 +1316,18 @@ async fn send_encrypted_packet_once_with_origin(
                         epoch_gate_acquired.elapsed(),
                     );
                 }
+                drop(udp_guard);
+                drop(_epoch_guard.finish());
+                drop(path_log);
+                log_outbound_handoff(
+                    packet,
+                    generation,
+                    relay_available,
+                    relay_expected,
+                    &selection,
+                    relay_peer_confirmed,
+                    relay.as_ref(),
+                );
                 return SendOutcome::DirectBudgetStale {
                     reason: format!(
                         "Direct identity changed after encryption: current_udp_matches={current_udp_matches} exact_selection={exact_selection}"
@@ -1314,6 +1371,18 @@ async fn send_encrypted_packet_once_with_origin(
                     epoch_gate_acquired.elapsed(),
                 );
             }
+            drop(udp_guard);
+            drop(_epoch_guard.finish());
+            drop(path_log);
+            log_outbound_handoff(
+                packet,
+                generation,
+                relay_available,
+                relay_expected,
+                &selection,
+                relay_peer_confirmed,
+                relay.as_ref(),
+            );
             return match send_result {
                 Ok(_) => SendOutcome::Sent,
                 Err(DirectBusinessUdpSendError::StaleToken) => SendOutcome::DirectBudgetStale {
@@ -1353,9 +1422,8 @@ async fn send_encrypted_packet_once_with_origin(
                     // Preserve the historical Direct health behavior for
                     // genuine I/O/short-send failures. The typed EMSGSIZE,
                     // stale-token and local size fences above deliberately do
-                    // not enter this branch. Release the epoch guard before
-                    // the path-state reducer acquires it again.
-                    drop(_epoch_guard);
+                    // not enter this branch. The epoch guard has already been
+                    // released above before the path-state reducer acquires it.
                     peers
                         .record_direct_failure_with_code_and_local_endpoint(
                             &packet.peer_id,
@@ -1371,37 +1439,6 @@ async fn send_encrypted_packet_once_with_origin(
                 }
             };
         }
-        if selection.path == Some(NetworkPath::TcpDirect)
-            && packet.binding().is_none()
-            && packet.is_business
-        {
-            use crate::peer::tcp_direct::WriteFailure;
-            match peers
-                .write_tcp_business(
-                    packet,
-                    generation,
-                    relay_available || relay_expected,
-                    prefer_direct,
-                )
-                .await
-            {
-                Ok(()) => return SendOutcome::Sent,
-                Err(WriteFailure::Partial) => {
-                    return SendOutcome::Terminal(TerminalSendFailure::DeliveryUncertain {
-                        reason: "TCP_DIRECT_PARTIAL_WRITE",
-                        err: "retired a stream after a partial frame".into(),
-                    })
-                }
-                Err(WriteFailure::Unauthorized) => {
-                    return SendOutcome::DirectBudgetStale {
-                        reason: "direct TCP packet authorization changed".into(),
-                    }
-                }
-                // Neither case handed a byte to TCP. The existing confirmed
-                // Relay handoff below can still carry this counter exactly once.
-                Err(WriteFailure::Unavailable | WriteFailure::Busy) => {}
-            }
-        }
         if packet.has_original_echo() && selection.path == Some(NetworkPath::Direct) {
             let result = match (
                 udp.as_ref(),
@@ -1413,6 +1450,18 @@ async fn send_encrypted_packet_once_with_origin(
                 }
                 _ => Err(DirectBusinessUdpSendError::StaleToken),
             };
+            drop(udp_guard);
+            drop(_epoch_guard.finish());
+            drop(path_log);
+            log_outbound_handoff(
+                packet,
+                generation,
+                relay_available,
+                relay_expected,
+                &selection,
+                relay_peer_confirmed,
+                relay.as_ref(),
+            );
             return match result {
                 Ok(_) => SendOutcome::Sent,
                 Err(DirectBusinessUdpSendError::WouldBlock) => {
@@ -1437,6 +1486,18 @@ async fn send_encrypted_packet_once_with_origin(
                 epoch_gate_acquired.elapsed(),
             );
         }
+        drop(udp_guard);
+        drop(_epoch_guard.finish());
+        drop(path_log);
+        log_outbound_handoff(
+            packet,
+            generation,
+            relay_available,
+            relay_expected,
+            &selection,
+            relay_peer_confirmed,
+            relay.as_ref(),
+        );
         (
             generation,
             relay_peer_confirmed,
@@ -1445,6 +1506,38 @@ async fn send_encrypted_packet_once_with_origin(
             selection,
         )
     };
+
+    if selection.path == Some(NetworkPath::TcpDirect)
+        && packet.binding().is_none()
+        && packet.is_business
+    {
+        use crate::peer::tcp_direct::WriteFailure;
+        match peers
+            .write_tcp_business(
+                packet,
+                generation,
+                relay_available || relay_expected,
+                prefer_direct,
+            )
+            .await
+        {
+            Ok(()) => return SendOutcome::Sent,
+            Err(WriteFailure::Partial) => {
+                return SendOutcome::Terminal(TerminalSendFailure::DeliveryUncertain {
+                    reason: "TCP_DIRECT_PARTIAL_WRITE",
+                    err: "retired a stream after a partial frame".into(),
+                })
+            }
+            Err(WriteFailure::Unauthorized) => {
+                return SendOutcome::DirectBudgetStale {
+                    reason: "direct TCP packet authorization changed".into(),
+                }
+            }
+            // Neither case handed a byte to TCP. The existing confirmed
+            // Relay handoff below can still carry this counter exactly once.
+            Err(WriteFailure::Unavailable | WriteFailure::Busy) => {}
+        }
+    }
 
     if selection.direct_confirmed {
         if udp
@@ -1554,6 +1647,82 @@ async fn send_encrypted_packet_once_with_origin(
     })
 }
 
+fn log_outbound_handoff(
+    packet: &EncryptedPeerPacket,
+    generation: u64,
+    relay_available: bool,
+    relay_expected: bool,
+    selection: &PathSelection,
+    relay_peer_confirmed: bool,
+    relay: Option<&RelayTransport>,
+) {
+    log_outbound_path_decision(
+        packet,
+        generation,
+        relay_available,
+        relay_expected,
+        selection,
+    );
+    log_outbound_transport_handoff_started(
+        packet,
+        generation,
+        selection,
+        relay_peer_confirmed,
+        relay,
+    );
+}
+
+fn log_outbound_path_decision(
+    packet: &EncryptedPeerPacket,
+    generation: u64,
+    relay_available: bool,
+    relay_expected: bool,
+    selection: &PathSelection,
+) {
+    debug!(
+        event = "outbound_path_decision",
+        peer_id = %packet.peer_id,
+        generation,
+        relay_available,
+        relay_expected,
+        path = ?selection.path,
+        direct_confirmed = selection.direct_confirmed,
+        relay_hedged = selection.relay_hedged,
+        reason_code = selection.reason_code,
+        counter = ?crate::transport::wire_counter(&packet.wire_bytes),
+        wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
+        "outbound path decision: path={:?} relay_hedged={} reason_code={} reason={}",
+        selection.path,
+        selection.relay_hedged,
+        selection.reason_code,
+        selection.reason
+    );
+}
+
+fn log_outbound_transport_handoff_started(
+    packet: &EncryptedPeerPacket,
+    generation: u64,
+    selection: &PathSelection,
+    relay_peer_confirmed: bool,
+    relay: Option<&RelayTransport>,
+) {
+    debug!(
+        event = "outbound_transport_handoff_started",
+        peer_id = %packet.peer_id,
+        generation,
+        counter = ?crate::transport::wire_counter(&packet.wire_bytes),
+        wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
+        selected_path = ?selection.path,
+        reason_code = selection.reason_code,
+        direct_confirmed = selection.direct_confirmed,
+        relay_peer_confirmed,
+        relay_connection_id = relay.map(RelayTransport::connection_id),
+        relay_endpoint = relay.map(RelayTransport::endpoint),
+        "encrypted packet is entering the selected transport handoff"
+    );
+}
+
+#[cfg(test)]
 pub(super) async fn select_outbound_path(
     packet: &EncryptedPeerPacket,
     peers: &PeerManager,
@@ -1571,33 +1740,23 @@ pub(super) async fn select_outbound_path(
     // so this flag can never make us call send_packet on a non-existent
     // transport.
     let relay_for_selection = relay_available || relay_expected;
+    let generation = peers.current_network_generation_sync();
     let selection = peers
         .select_path_for_data_with_local_endpoint_in_epoch(
             &packet.peer_id,
             prefer_direct,
             relay_for_selection,
             udp_local_endpoint,
-            peers.current_network_generation_sync(),
+            generation,
             force_relay,
         )
         .await;
-    debug!(
-        event = "outbound_path_decision",
-        peer_id = %packet.peer_id,
-        generation = peers.current_network_generation_sync(),
+    log_outbound_path_decision(
+        packet,
+        generation,
         relay_available,
         relay_expected,
-        path = ?selection.path,
-        direct_confirmed = selection.direct_confirmed,
-        relay_hedged = selection.relay_hedged,
-        reason_code = selection.reason_code,
-        counter = ?crate::transport::wire_counter(&packet.wire_bytes),
-        wire_fp = format_args!("{:016x}", crate::transport::wire_fingerprint(&packet.wire_bytes)),
-        "outbound path decision: path={:?} relay_hedged={} reason_code={} reason={}",
-        selection.path,
-        selection.relay_hedged,
-        selection.reason_code,
-        selection.reason
+        &selection,
     );
     selection
 }

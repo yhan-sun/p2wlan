@@ -154,10 +154,17 @@ impl PeerManager {
         node_id: &str,
         generation: u64,
     ) -> bool {
-        self.mark_relay_first_business_sent_for_generation_inner(node_id, generation, None, None)
-            .await
+        self.mark_relay_first_business_sent_for_generation_inner(
+            node_id,
+            generation,
+            None,
+            None,
+            None,
+        )
+        .await
     }
 
+    #[cfg(test)]
     pub(crate) async fn mark_relay_first_business_sent_for_generation_with_transport(
         &self,
         node_id: &str,
@@ -170,6 +177,25 @@ impl PeerManager {
             generation,
             Some(relay_endpoint),
             relay_connection_id,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn mark_relay_first_business_sent_for_generation_with_transport_for_dst(
+        &self,
+        node_id: &str,
+        generation: u64,
+        relay_endpoint: &str,
+        relay_connection_id: Option<u64>,
+        dst_ip: &str,
+    ) -> bool {
+        self.mark_relay_first_business_sent_for_generation_inner(
+            node_id,
+            generation,
+            Some(relay_endpoint),
+            relay_connection_id,
+            Some(dst_ip),
         )
         .await
     }
@@ -180,6 +206,7 @@ impl PeerManager {
         generation: u64,
         relay_endpoint: Option<&str>,
         relay_connection_id: Option<u64>,
+        dst_ip: Option<&str>,
     ) -> bool {
         // A negative/no-change result may linearize at this real reader.
         // It creates no health/owner/send fact. Busy or not-yet-recorded cases
@@ -198,17 +225,17 @@ impl PeerManager {
             return false;
         }
         let mut path_log = DeferredPathTransitionLog::new(node_id);
-        let (changed, exchange_confirmed, relay_endpoint) = {
-            let (_epoch_guard, mut conns) = self.lock_epoch_and_connections_write().await;
+        let prepared_read_view =
+            dst_ip.and_then(|vip| self.prepare_original_kernel_read_view(node_id, vip));
+        let grant = self
+            .lock_original_identity_preparation(prepared_read_view)
+            .await;
+        let (_epoch_guard, outcome) = grant.commit_with_connections(|conns| {
             if generation != self.current_network_generation_sync() {
-                return false;
+                return None;
             }
-            let Some(peer_session_generation) = self.peer_session_generation_sync(node_id) else {
-                return false;
-            };
-            let Some(conn) = conns.get_mut(node_id) else {
-                return false;
-            };
+            let peer_session_generation = self.peer_session_generation_sync(node_id)?;
+            let conn = conns.get_mut(node_id)?;
             let confirmed = conn.online
                 && conn.state != ConnectionState::Closed
                 && conn.relay_confirmed_at.is_some()
@@ -222,7 +249,7 @@ impl PeerManager {
                         && conn.relay_confirmed_connection_id == relay_connection_id
                 });
             if !confirmed || conn.relay_first.business_sent_generation == Some(generation) {
-                return false;
+                return None;
             }
             let relay_identity = RelayConnectionIdentity::new(
                 PathEpoch::new(
@@ -253,14 +280,17 @@ impl PeerManager {
                 },
                 &mut path_log,
             );
-            if !outcome.accepted() {
-                return false;
-            }
-            (
-                true,
-                exchange_confirmed,
-                conn.relay_confirmed_endpoint.clone(),
-            )
+            outcome.accepted().then(|| {
+                (
+                    true,
+                    exchange_confirmed,
+                    conn.relay_confirmed_endpoint.clone(),
+                )
+            })
+        });
+        drop(_epoch_guard);
+        let Some((changed, exchange_confirmed, relay_endpoint)) = outcome else {
+            return false;
         };
         // Flush only after both actual grants have left the inner scope.
         drop(path_log);
@@ -422,10 +452,68 @@ impl PeerManager {
         ) else {
             return RelayBusinessEvidenceCommitOutcome::RejectedLifecycle;
         };
+        if self.relay_business_evidence_already_current(&evidence) {
+            self.remove_pending_relay_business_evidence_if_exact(&evidence);
+            return RelayBusinessEvidenceCommitOutcome::AlreadyCurrent;
+        }
         // Save before either try-lock. WireGuard replay protection can make
         // this the only copy of the authenticated business evidence.
         let _ = self.retain_pending_relay_business_evidence(evidence.clone());
         self.try_commit_retained_relay_business_evidence(evidence)
+    }
+
+    fn relay_business_evidence_already_current(
+        &self,
+        evidence: &PendingRelayBusinessEvidence,
+    ) -> bool {
+        let node_id = evidence.peer_id.as_str();
+        let generation = evidence.network_generation;
+        if generation != self.current_network_generation_sync()
+            || !self.peer_session_is_current_sync(node_id, evidence.peer_session_generation)
+            || self.peer_quarantined_sync(node_id)
+        {
+            return false;
+        }
+        let Ok(conns) = self.connections.try_read() else {
+            return false;
+        };
+        let Some(conn) = conns.get(node_id) else {
+            return false;
+        };
+        let relay_identity = RelayConnectionIdentity::new(
+            PathEpoch::new(
+                generation,
+                evidence.peer_session_generation,
+                conn.remote_candidate_epoch(),
+            ),
+            &evidence.relay_endpoint,
+            evidence.relay_connection_id,
+        );
+        let snapshot = conn.path_state_machine.snapshot();
+        conn.online
+            && conn.state != ConnectionState::Closed
+            && conn.relay_confirmed_at.is_some()
+            && conn.relay_confirmed_generation == Some(generation)
+            && conn.relay_confirmed_endpoint.as_deref() == Some(evidence.relay_endpoint.as_str())
+            && conn.relay_confirmed_connection_id == evidence.relay_connection_id
+            && matches!(
+                snapshot.state.relay,
+                crate::peer::path_state_machine::RelayPathState::Usable(ref current)
+                    if current.epoch == relay_identity.epoch
+                        && current.same_transport(&relay_identity)
+            )
+            && (matches!(
+                snapshot.state.active,
+                ActiveBusinessPath::Direct(_) | ActiveBusinessPath::Relay(_)
+            ) || conn.direct_first_pending())
+            && conn.relay_first.business_received_generation == Some(generation)
+            && (conn.relay_first.business_sent_generation != Some(generation)
+                || conn.relay_first.business_exchange_generation == Some(generation))
+            && conn.first_usable_generation == Some(generation)
+            && conn.first_usable_at.is_some()
+            && generation == self.current_network_generation_sync()
+            && self.peer_session_is_current_sync(node_id, evidence.peer_session_generation)
+            && !self.peer_quarantined_sync(node_id)
     }
 
     /// Retry the ledger entry matching a later authenticated frame.  The
@@ -457,6 +545,10 @@ impl PeerManager {
         &self,
         evidence: PendingRelayBusinessEvidence,
     ) -> RelayBusinessEvidenceCommitOutcome {
+        if self.relay_business_evidence_already_current(&evidence) {
+            self.remove_pending_relay_business_evidence_if_exact(&evidence);
+            return RelayBusinessEvidenceCommitOutcome::AlreadyCurrent;
+        }
         let node_id = evidence.peer_id.as_str();
         let generation = evidence.network_generation;
         let relay_endpoint = evidence.relay_endpoint.as_str();

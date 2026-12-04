@@ -42,11 +42,8 @@ pub(super) struct Site {
     line: u32,
 }
 impl Site {
-    #[track_caller]
-    pub(super) fn caller() -> Self {
-        let location = Location::caller();
-        let file = location.file();
-        let code = if file.ends_with("network_outbound/send.rs") {
+    fn code_for_file(file: &str) -> u8 {
+        if file.ends_with("network_outbound/send.rs") {
             1
         } else if file.ends_with("network_outbound/fast_path.rs") {
             2
@@ -92,11 +89,17 @@ impl Site {
             22
         } else if file.ends_with("peer/manager/candidates/learning.rs") {
             23
+        } else if file.ends_with("peer/manager/peers/heartbeat.rs") {
+            24
         } else {
             0
-        };
+        }
+    }
+    #[track_caller]
+    pub(super) fn caller() -> Self {
+        let location = Location::caller();
         Self {
-            code,
+            code: Self::code_for_file(location.file()),
             line: location.line(),
         }
     }
@@ -125,6 +128,7 @@ impl Site {
             21 => "fresh_mapping",
             22 => "peer_path_admission",
             23 => "authenticated_endpoint_learning",
+            24 => "peer_heartbeat",
             _ => "unclassified",
         }
     }
@@ -527,6 +531,14 @@ mod tests {
         assert!(trace.observed_phase().is_none());
         trace.phase(token, OutboundEpochPhase::Path);
         assert!(trace.observed_phase().is_none());
+        assert_eq!(
+            Site {
+                code: Site::code_for_file("client/daemon/src/peer/manager/peers/heartbeat.rs"),
+                line: 80,
+            }
+            .name(),
+            "peer_heartbeat"
+        );
     }
 }
 

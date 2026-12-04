@@ -27,6 +27,20 @@ pub(super) struct PathSelectionLog {
 }
 
 impl PathSelectionLog {
+    pub(super) fn selection_changed(
+        previous: Option<&PathSelection>,
+        selection: &PathSelection,
+    ) -> bool {
+        previous.is_none_or(|previous| {
+            previous.path != selection.path
+                || previous.reason_code != selection.reason_code
+                || previous.direct_endpoint != selection.direct_endpoint
+                || previous.relay_hedged != selection.relay_hedged
+                || (selection.path == Some(NetworkPath::Relay)
+                    && previous.relay_server != selection.relay_server)
+        })
+    }
+
     pub(super) fn capture(
         conn: &PeerConnection,
         local_generation: u64,
@@ -34,17 +48,7 @@ impl PathSelectionLog {
         local_endpoint: Option<SocketAddr>,
     ) -> Option<Self> {
         let previous = conn.last_path_selection.as_ref();
-        let changed = previous
-            .map(|previous| {
-                previous.path != selection.path
-                    || previous.reason_code != selection.reason_code
-                    || previous.direct_endpoint != selection.direct_endpoint
-                    || previous.relay_hedged != selection.relay_hedged
-                    || (selection.path == Some(NetworkPath::Relay)
-                        && previous.relay_server != selection.relay_server)
-            })
-            .unwrap_or(true);
-        if !changed {
+        if !Self::selection_changed(previous, selection) {
             return None;
         }
 

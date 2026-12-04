@@ -66,6 +66,28 @@ impl PeerManager {
         relay_connection_id: Option<u64>,
     ) -> RelayReadyCommitOutcome {
         let started = Instant::now();
+        if generation == self.current_network_generation_sync()
+            && !self.peer_quarantined_sync(node_id)
+            && self.peer_session_generation_sync(node_id).is_some()
+        {
+            if let Ok(connections) = self.connections.try_read() {
+                if let Some(conn) = connections.get(node_id) {
+                    let ready_incarnation_unknown_or_changed = relay_connection_id
+                        .is_some_and(|new_id| conn.relay_ready_connection_id != Some(new_id));
+                    if conn.online
+                        && conn.state != ConnectionState::Closed
+                        && conn.relay_ready_generation == Some(generation)
+                        && conn.relay_ready_endpoint.as_deref() == Some(relay_endpoint)
+                        && !ready_incarnation_unknown_or_changed
+                        && generation == self.current_network_generation_sync()
+                        && !self.peer_quarantined_sync(node_id)
+                        && self.peer_session_generation_sync(node_id).is_some()
+                    {
+                        return RelayReadyCommitOutcome::AlreadyCurrent;
+                    }
+                }
+            }
+        }
         let finish = |outcome: RelayReadyCommitOutcome, connections_wait_us: Option<u128>| {
             self.emit_timeline_first(
                 node_id,

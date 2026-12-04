@@ -33,6 +33,7 @@ impl PeerManager {
         }
         let membership = self.peer_membership.try_read().ok()?;
         let lifecycle = membership.active_generation(&info.node_id)?;
+        drop(membership);
         let epoch = PathEpoch::new(
             self.current_network_generation_sync(),
             lifecycle,
@@ -49,12 +50,14 @@ impl PeerManager {
         {
             return None;
         }
-        let identities = self.remote_identity_ledger.try_lock().ok()?;
-        let identity = identities.get(&info.node_id)?;
-        if identity.public_key != info.public_key
-            || identity.registration_seq > info.registration_seq
         {
-            return None;
+            let identities = self.remote_identity_ledger.try_lock().ok()?;
+            let identity = identities.get(&info.node_id)?;
+            if identity.public_key != info.public_key
+                || identity.registration_seq > info.registration_seq
+            {
+                return None;
+            }
         }
         // All fallible checks precede this sole advisory mutation. The
         // connection reader excludes removal/replacement; a concurrent network
@@ -70,10 +73,21 @@ impl PeerManager {
         // last_seen is only the wake trigger; read the committed reducer here.
         // The advisory fast path must not wait for an epoch owner or refresh
         // old path evidence while a network handover is invalidating it.
-        if let Ok(_epoch_guard) = self.network_epoch_gate.try_lock() {
-            if self.current_network_generation_sync() == epoch.network_generation {
-                conn.sync_path_telemetry();
-            }
+        // Release the epoch guard immediately after checking the generation:
+        // the held connection reader already excludes `advance_network_generation`
+        // from mutating or clearing path state until `sync_path_telemetry()`
+        // finishes enqueuing this snapshot.
+        let sync_in_current_generation = self
+            .network_epoch_gate
+            .try_lock()
+            .ok()
+            .is_some_and(|_epoch_guard| {
+                self.current_network_generation_sync() == epoch.network_generation
+            });
+        if sync_in_current_generation {
+            #[cfg(test)]
+            pause_before_sync_path_telemetry_for_test();
+            conn.sync_path_telemetry();
         }
         Some(PeerUpdate {
             last_seen_only: true,
@@ -81,4 +95,26 @@ impl PeerManager {
             ..PeerUpdate::default()
         })
     }
+}
+
+#[cfg(test)]
+struct HeartbeatTelemetryGate {
+    entered: std::sync::mpsc::SyncSender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static HEARTBEAT_TELEMETRY_GATE: std::cell::RefCell<Option<HeartbeatTelemetryGate>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn pause_before_sync_path_telemetry_for_test() {
+    HEARTBEAT_TELEMETRY_GATE.with(|cell| {
+        if let Some(gate) = cell.borrow_mut().take() {
+            let _ = gate.entered.send(());
+            let _ = gate.release.recv();
+        }
+    });
 }
