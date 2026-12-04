@@ -429,6 +429,78 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+  testWidgets(
+    'compact desktop settings detail uses only the category heading',
+    (tester) async {
+      tester.view.physicalSize = const Size(751, 617);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final (status, dispose) = await _stores(tester);
+      addTearDown(dispose);
+      await tester.runAsync(
+        () => status.settingsStore.updateLanguageCode('en'),
+      );
+      final strings = AppStrings.fromCode('en');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: AppStringsScope(
+            strings: strings,
+            child: P2WlanShell(
+              settingsStore: status.settingsStore,
+              statusStore: status,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final heading = find.byKey(const Key('desktop-page-heading'));
+      final settings = find.byKey(const Key('desktop-settings-overview'));
+      final refresh = find.byKey(const Key('shell-refresh'));
+      final back = find.byKey(const Key('settings-category-back'));
+      final picker = find.byKey(const Key('settings-category-picker'));
+      await tester.tap(find.byKey(const ValueKey(P2WlanSection.settings)));
+      await tester.pumpAndSettle();
+      expect(heading, findsOneWidget);
+      expect(settings, findsOneWidget);
+      final category = find.byKey(
+        const ValueKey('settings-category-card-general'),
+      );
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+      expect(heading, findsNothing);
+      expect(find.text(strings.shellSettingsSubtitle), findsNothing);
+      expect(back, findsOneWidget);
+      expect(picker, findsOneWidget);
+      expect(refresh, findsOneWidget);
+      expect(
+        tester.getCenter(refresh).dy,
+        closeTo(tester.getCenter(back).dy, 1),
+      );
+      expect(tester.getRect(back).top, lessThan(45));
+      final calls = status.refreshCalls;
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(status.refreshCalls, calls + 1);
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('settings-picker-accountNetwork')),
+      );
+      await tester.pumpAndSettle();
+      expect(heading, findsNothing);
+      expect(find.text(strings.settingsSectionAccountNetwork), findsOneWidget);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(heading, findsOneWidget);
+      expect(settings, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets('800px sidebar footer keeps complete status at 200 percent', (
     tester,
   ) async {

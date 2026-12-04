@@ -324,6 +324,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         ? 80.0
         : AppNavRail.compactWidth;
     final update = _updateBanner();
+    final settings = _section == P2WlanSection.settings;
+    final heading = _buildDesktopHeader(strings, shortWindow: shortWindow);
     return Row(
       children: [
         SizedBox(
@@ -351,9 +353,23 @@ class _P2WlanShellState extends State<P2WlanShell> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildDesktopHeader(strings, shortWindow: shortWindow),
+              if (!settings) heading,
               if (update != null) _DesktopHeaderWidth(child: update),
-              Expanded(child: _buildBody(showPageHeader: false)),
+              Expanded(
+                child: _buildBody(
+                  showPageHeader: false,
+                  settingsOverviewHeader: settings ? heading : null,
+                  settingsDetailRefresh: settings
+                      ? _ShellRefresh(
+                          statusStore: widget.statusStore,
+                          tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
+                          desktop: true,
+                          showSampleTime: false,
+                          onRefresh: _refresh,
+                        )
+                      : null,
+                ),
+              ),
             ],
           ),
         ),
@@ -542,7 +558,11 @@ class _P2WlanShellState extends State<P2WlanShell> {
     );
   }
 
-  Widget _buildBody({required bool showPageHeader}) {
+  Widget _buildBody({
+    required bool showPageHeader,
+    Widget? settingsOverviewHeader,
+    Widget? settingsDetailRefresh,
+  }) {
     final roomsKey = _roomsPageKey;
     final page = switch (_section) {
       P2WlanSection.home => DashboardPage(
@@ -619,6 +639,11 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onDirtyChanged: (dirty) => _settingsDirty = dirty,
         updateService: widget.updateService,
         showHeader: showPageHeader,
+        desktopOverviewHeader: settingsOverviewHeader,
+        desktopDetailAction: settingsDetailRefresh,
+        desktopDetailTopInset: _usesWindowsChrome
+            ? AppTokens.desktopToolbarHeight
+            : AppTokens.space20,
       ),
     };
     final identity = (

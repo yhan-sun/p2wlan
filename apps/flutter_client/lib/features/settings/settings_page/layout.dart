@@ -737,6 +737,7 @@ class _SettingsShell extends StatelessWidget {
                 strings: strings,
                 credentialState: credentialState,
                 onBack: desktop ? onBack : null,
+                headerAction: desktop ? state.widget.desktopDetailAction : null,
               ),
             ),
           ),
@@ -769,11 +770,18 @@ class _SettingsShell extends StatelessWidget {
         credentialState: credentialState,
         onBack: onBack,
         headerAction: desktop
-            ? _SettingsCategoryPicker(
-                categories: categories,
-                selected: current,
-                onSelect: onSelect,
-                hasDraft: state._categoryHasDraft,
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppTokens.space4,
+                children: [
+                  _SettingsCategoryPicker(
+                    categories: categories,
+                    selected: current,
+                    onSelect: onSelect,
+                    hasDraft: state._categoryHasDraft,
+                  ),
+                  ?state.widget.desktopDetailAction,
+                ],
               )
             : null,
       ),

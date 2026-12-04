@@ -88,6 +88,9 @@ class SettingsPage extends StatefulWidget {
     this.controller,
     this.startupRegistration,
     this.showHeader = true,
+    this.desktopOverviewHeader,
+    this.desktopDetailAction,
+    this.desktopDetailTopInset = AppTokens.space16,
   });
 
   final SettingsStore settingsStore;
@@ -120,6 +123,12 @@ class SettingsPage extends StatefulWidget {
   final StartupRegistration? startupRegistration;
 
   final bool showHeader;
+
+  /// In the desktop shell the overview uses the app heading, but a detail
+  /// already has its own title. Its refresh control travels into that row.
+  final Widget? desktopOverviewHeader;
+  final Widget? desktopDetailAction;
+  final double desktopDetailTopInset;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -578,7 +587,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final credentialState = _describeCredential(strings);
     final categories = _visibleCategories;
     final selected = _normalizeSelection(categories);
-    return LayoutBuilder(
+    final body = LayoutBuilder(
       builder: (context, constraints) {
         _lastLayoutWidth = constraints.maxWidth;
         final isNarrow = constraints.maxWidth < 480;
@@ -595,7 +604,9 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: EdgeInsets.fromLTRB(
             horizontalInset,
             desktop
-                ? AppTokens.space16
+                ? selected == null
+                      ? AppTokens.space16
+                      : widget.desktopDetailTopInset
                 : isNarrow
                 ? AppTokens.space20
                 : AppTokens.space24,
@@ -614,21 +625,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (widget.showHeader &&
-                      (desktop ||
-                          layout == _SettingsLayout.rootDetail &&
-                              selected == null)) ...[
+                      selected == null &&
+                      (desktop || layout == _SettingsLayout.rootDetail)) ...[
                     PageHeading(
                       title: strings.settings,
-                      subtitle: selected == null
-                          ? strings.settingsSubtitle
-                          : '',
-                      compact: isNarrow || desktop && selected != null,
+                      subtitle: strings.settingsSubtitle,
+                      compact: isNarrow,
                     ),
-                    SizedBox(
-                      height: desktop && selected != null
-                          ? AppTokens.space8
-                          : AppTokens.space16,
-                    ),
+                    const SizedBox(height: AppTokens.space16),
                   ],
                   Expanded(
                     child: _SettingsShell(
@@ -659,6 +663,15 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         );
       },
+    );
+    final overviewHeader = widget.desktopOverviewHeader;
+    if (overviewHeader == null) return body;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (selected == null) overviewHeader,
+        Expanded(key: const ValueKey('settings-page-body'), child: body),
+      ],
     );
   }
 
