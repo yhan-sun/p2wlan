@@ -21,7 +21,7 @@ async function source(entry, plugins = []) {
   new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, require)
   return module.exports
 }
-const { connectionTrends, isMissingTrendNetwork, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
+const { connectionTrends, isMissingTrendNetwork, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendBucketAt, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
 const { adminApi } = await source('src/api.ts')
 const { ConnectionTrends } = await source('src/features/connections/ConnectionTrends.tsx')
 const { ConnectionHealthPage } = await source('src/features/health/ConnectionHealthPage.tsx', [{
@@ -237,4 +237,23 @@ test('zero samples render empty-state guidance while overflow keeps an explicit 
   assert.match(overflow, /&gt; 10,000 ms/)
   assert.match(overflow, /trend-overflow/)
   assert.doesNotMatch(overflow, /≤ 0 ms/)
+})
+
+test('trend chart hit testing selects the same hour at narrow and wide widths', () => {
+  assert.equal(trendBucketAt(25, 100, 24), 6)
+  assert.equal(trendBucketAt(250, 1000, 24), 6)
+  assert.equal(trendBucketAt(0, 220, 720), 0)
+  assert.equal(trendBucketAt(220, 220, 720), 719)
+  assert.equal(trendBucketAt(-1, 220, 24), null)
+  assert.equal(trendBucketAt(221, 220, 24), null)
+  assert.equal(trendBucketAt(0, 0, 24), null)
+  assert.equal(trendBucketAt(100, 220, 0), null)
+})
+
+test('the keyboard-accessible hour control precedes its charts', (t) => {
+  const html = renderTrend(t, [bucket(), bucket({ bucket_start: 1_800_003_600 })])
+  assert.ok(html.indexOf('type="range"') < html.indexOf('class="trend-charts"'))
+  assert.match(html, /aria-valuetext="[^"]+"/)
+  assert.equal((html.match(/class="trend-chart"/g) || []).length, 3)
+  assert.doesNotMatch(html, /trend-plot-scroll/)
 })

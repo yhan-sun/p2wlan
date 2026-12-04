@@ -137,3 +137,9 @@ export function lineSegments(values: Array<number | null>, max: number, width = 
   if (current.length) segments.push(current)
   return segments
 }
+
+/** Map an in-plot pointer to its hour; axis and legend clicks are not selections. */
+export function trendBucketAt(x: number, width: number, buckets: number): number | null {
+  if (!Number.isFinite(x) || width <= 0 || buckets <= 0 || x < 0 || x > width) return null
+  return Math.min(buckets - 1, Math.floor(x / width * buckets))
+}

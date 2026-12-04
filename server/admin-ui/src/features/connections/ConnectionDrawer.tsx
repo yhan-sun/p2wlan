@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Clock3, X } from 'lucide-react'
+import { ArrowUpRight, Clock3, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
@@ -31,7 +31,8 @@ function TransitionRow({ transition }: { transition: AdminConnectionTransition }
       <span title={transition.transition_reason}>{reasonLabel(transition.transition_reason)}</span>
     </div>
     <div className="connection-transition-meta">
-      <Link to={`/connections?${trendScope}`} state={resourceOrigin} title={tr('在网络趋势中查看此时段')}>{formatDate(transition.created_at)}</Link>
+      <time dateTime={new Date(transition.created_at * 1000).toISOString()}>{formatDate(transition.created_at)}</time>
+      <Link className="text-link" to={`/connections?${trendScope}`} state={resourceOrigin} title={tr('在网络趋势中查看此时段')}>{tr('查看此时段趋势')}<ArrowUpRight size={13} aria-hidden /></Link>
       {transition.selected_path_mtu !== undefined && <small>{tr("MTU ")}{transition.selected_path_mtu}</small>}
     </div>
   </div>
@@ -113,6 +114,16 @@ export function ConnectionDrawer({
     previousRevision.current = revision
   }, [current?.observation_revision, refreshHistory])
   const dialogRef = useRef<HTMLDialogElement>(null)
+  const drawerHeader = useRef<HTMLElement>(null)
+  const timeline = useRef<HTMLElement>(null)
+  const jumpToTimeline = () => {
+    const section = timeline.current
+    const dialog = dialogRef.current
+    if (!section || !dialog) return
+    const distance = section.getBoundingClientRect().top - dialog.getBoundingClientRect().top - (drawerHeader.current?.offsetHeight ?? 0)
+    section.focus({ preventScroll: true })
+    dialog.scrollBy({ top: distance })
+  }
   useOverlay(true, onClose)
 
   useEffect(() => {
@@ -137,7 +148,7 @@ export function ConnectionDrawer({
         if (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom) onClose()
       }}
     >
-    <header className="connection-drawer-head">
+    <header ref={drawerHeader} className="connection-drawer-head">
       <div>
         <span>{tr("Directional connection")}</span>
         <h2 id="connection-drawer-title">{identity.reporting_device_name || identity.reporting_device_id} → {identity.remote_device_name || identity.remote_device_id}</h2>
@@ -146,7 +157,10 @@ export function ConnectionDrawer({
       <button autoFocus className="icon-button-v2" onClick={onClose} aria-label={tr("关闭连接详情")}><X size={17} /></button>
     </header>
 
-    <QueryStatus queries={[exact]} />
+    <div className="connection-drawer-tools">
+      <QueryStatus queries={[exact]} />
+      <button type="button" className="button secondary compact" onClick={jumpToTimeline}><Clock3 size={14} aria-hidden />{tr('查看切换历史')}</button>
+    </div>
     <section className="connection-drawer-section">
       {!current ? exact.isPending
         ? exact.fetchStatus === 'paused' ? null : <LoadingBlock label={tr('正在读取连接的最新状态…')} />
@@ -199,7 +213,7 @@ export function ConnectionDrawer({
       {!exact.isPending && !current && exact.fetchStatus !== 'paused' && <button type="button" className="button secondary compact" onClick={() => void exact.refetch()} disabled={exact.isFetching}>{tr('重试')}</button>}
     </section>
 
-    <section className="connection-drawer-section timeline-section">
+    <section ref={timeline} tabIndex={-1} className="connection-drawer-section timeline-section" aria-label={tr('切换历史')}>
       <div className="connection-section-title"><div><Clock3 size={15} /><strong>{tr("切换历史")}</strong></div><span>{tr("仅当前方向")}</span></div>
       <QueryStatus queries={[history]} />
       {!history.data && history.isPending ? history.fetchStatus === 'paused' ? null : <LoadingBlock label={tr("正在读取迁移历史…")} /> : !history.data && history.error ? <ErrorBlock error={history.error} /> : transitions.length === 0
