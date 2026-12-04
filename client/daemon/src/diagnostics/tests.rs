@@ -161,6 +161,11 @@ mod tests {
         let elapsed = result.wall_elapsed_ms.unwrap();
         assert!(elapsed >= download_connect + upload_connect);
         assert!(elapsed > 0);
+        assert!(result.receive_loss.is_none());
+        assert!(serde_json::to_value(&result)
+            .unwrap()
+            .get("receive_loss")
+            .is_none());
         let _ = shutdown_tx.send(true);
         worker.await.unwrap().unwrap();
     }

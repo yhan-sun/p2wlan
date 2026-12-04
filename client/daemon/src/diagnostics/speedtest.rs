@@ -26,6 +26,16 @@ pub struct SpeedtestResult {
     pub upload_connect_ms: Option<u64>,
     #[serde(default)]
     pub wall_elapsed_ms: Option<u64>,
+    /// Estimated receive loss, from finalized authenticated transport sequence
+    /// numbers, not TCP retransmissions or a per-application packet count.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receive_loss: Option<SpeedtestReceiveLoss>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpeedtestReceiveLoss {
+    pub expected_packets: u64,
+    pub missing_packets: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -313,20 +323,66 @@ async fn run_speedtest_from_query(
     let _permit = SPEEDTEST_CLIENT_SLOT
         .try_acquire()
         .map_err(|_| "speedtest already running".to_string())?;
-    timeout(
+    let generation = context.peers.current_network_generation_sync();
+    let start_peer = timeout(
         Duration::from_secs(2),
         ensure_peer_is_direct(&context, &peer_virtual_ip),
     )
     .await
     .map_err(|_| "speedtest peer validation timed out".to_string())??;
+    let endpoint = speedtest_loss_endpoint(&start_peer);
+    let tuning = context.peers.tuning();
+    let before = endpoint
+        .filter(|_| generation == context.peers.current_network_generation_sync())
+        .and_then(|endpoint| {
+            tuning.receive_loss_checkpoint(&start_peer.node_id, generation, endpoint)
+        });
     let addr = std::net::SocketAddr::from((parsed_ip, SPEEDTEST_PORT));
-    run_speedtest_client(addr, peer_virtual_ip, Duration::from_millis(duration_ms)).await
+    let mut result =
+        run_speedtest_client(addr, peer_virtual_ip, Duration::from_millis(duration_ms)).await?;
+    if let (Some(before), Some(endpoint)) = (before, endpoint) {
+        // Pin the end of the receive observation before the optional path check.
+        let delta = tuning
+            .receive_loss_checkpoint(&start_peer.node_id, generation, endpoint)
+            .and_then(|after| after.since(&before));
+        if let Some((expected_packets, missing_packets)) = delta {
+            let end_peer = timeout(
+                Duration::from_millis(350),
+                ensure_peer_is_direct(&context, &result.peer_virtual_ip),
+            )
+            .await
+            .ok()
+            .and_then(std::result::Result::ok);
+            if context.peers.current_network_generation_sync() == generation
+                && end_peer.is_some_and(|peer| {
+                    peer.node_id == start_peer.node_id
+                        && peer.direct_generation == start_peer.direct_generation
+                        && peer.remote_candidate_epoch == start_peer.remote_candidate_epoch
+                        && speedtest_loss_endpoint(&peer) == Some(endpoint)
+                })
+            {
+                result.receive_loss = Some(SpeedtestReceiveLoss {
+                    expected_packets,
+                    missing_packets,
+                });
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn speedtest_loss_endpoint(peer: &PeerDiagnostics) -> Option<std::net::SocketAddr> {
+    let pair = peer.current_direct_pair.as_ref()?;
+    if !pair.selected || pair.is_overlay_direct || pair.is_relay {
+        return None;
+    }
+    pair.remote_endpoint.parse().ok()
 }
 
 async fn ensure_peer_is_direct(
     context: &DiagnosticsContext,
     peer_virtual_ip: &str,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<PeerDiagnostics, String> {
     let udp = context.udp_transport.read().await.clone();
     let udp_local_endpoint = udp.as_ref().and_then(|udp| udp.local_addr().ok());
     let relay_connected = context.relay_transport.read().await.is_some();
@@ -351,7 +407,7 @@ async fn ensure_peer_is_direct(
             "peer {peer_virtual_ip} is not using a confirmed direct path"
         ));
     }
-    Ok(())
+    Ok(peer)
 }
 
 async fn run_speedtest_client(
@@ -375,6 +431,7 @@ async fn run_speedtest_client(
             download_connect_ms: Some(download_connect_ms),
             upload_connect_ms: Some(upload_connect_ms),
             wall_elapsed_ms: Some(duration_millis(started_at.elapsed())),
+            receive_loss: None,
         })
     })
     .await

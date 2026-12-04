@@ -284,6 +284,25 @@ void main() {
     expect(timed.wallElapsedMs, 10160);
   });
 
+  test(
+    'receive loss distinguishes explicit zero, missing samples, and bad data',
+    () {
+      SpeedTestReceiveLoss? parse(Object? value) =>
+          SpeedTestResult.fromJson({'receive_loss': value}).receiveLoss;
+      expect(parse(null), isNull);
+      expect(parse({'expected_packets': 0, 'missing_packets': 0}), isNull);
+      expect(parse({'expected_packets': 63, 'missing_packets': 0}), isNull);
+      expect(parse({'expected_packets': 100, 'missing_packets': 101}), isNull);
+      expect(parse({'expected_packets': 100, 'missing_packets': -1}), isNull);
+      expect(parse({'expected_packets': 100, 'missing_packets': 1.25}), isNull);
+      final clean = parse({'expected_packets': 100, 'missing_packets': 0})!;
+      expect(clean.percentage, 0.0);
+      final observed = parse({'expected_packets': 400, 'missing_packets': 5})!;
+      expect(observed.expectedPackets, 400);
+      expect(observed.percentage, 1.25);
+    },
+  );
+
   test('smooth speed curves preserve measured peaks and break at gaps', () {
     SpeedTestPoint sample(int ms, double rate) =>
         SpeedTestPoint(elapsedMs: ms, downloadMbps: rate, uploadMbps: rate);

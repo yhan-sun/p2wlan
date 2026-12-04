@@ -526,17 +526,18 @@ void _registerNodesTests() {
     final api = _FakeDiagnosticsApi(
       health: true,
       snapshot: snapshot,
-      speedTestResult: SpeedTestResult(
-        peerVirtualIp: '10.20.0.11',
-        durationMs: 10000,
-        downloadMbps: 123.4,
-        uploadMbps: 56.7,
-        downloadBytes: 154250000,
-        uploadBytes: 70875000,
-        downloadConnectMs: 13,
-        uploadConnectMs: 19,
-        wallElapsedMs: 10321,
-      ),
+      speedTestResult: SpeedTestResult.fromJson({
+        'peer_virtual_ip': '10.20.0.11',
+        'duration_ms': 10000,
+        'download_mbps': 123.4,
+        'upload_mbps': 56.7,
+        'download_bytes': 154250000,
+        'upload_bytes': 70875000,
+        'download_connect_ms': 13,
+        'upload_connect_ms': 19,
+        'wall_elapsed_ms': 10321,
+        'receive_loss': {'expected_packets': 400, 'missing_packets': 5},
+      }),
     );
     final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
     addTearDown(stores.dispose);
@@ -612,6 +613,14 @@ void _registerNodesTests() {
     expect(find.text('19 ms'), findsOneWidget);
     expect(find.text('Total wall time'), findsOneWidget);
     expect(find.text('10.32 s'), findsOneWidget);
+    expect(find.text('Receive loss'), findsOneWidget);
+    expect(find.text('1.25%'), findsOneWidget);
+    expect(
+      find.byTooltip(
+        'Estimated from direct transport before recovery: 5 missing out of 400 expected packets.',
+      ),
+      findsOneWidget,
+    );
     expect(
       find.text(
         'No live samples were captured. The final averages are still available.',
@@ -762,6 +771,14 @@ void _registerNodesTests() {
     await tester.pumpAndSettle();
     expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
     expect(find.text('42.0 Mbps', findRichText: true), findsOneWidget);
+    final noLossReading = find.byTooltip(
+      'No reliable receive-loss sample for this test.',
+    );
+    expect(noLossReading, findsOneWidget);
+    expect(
+      find.descendant(of: noLossReading, matching: find.text('—')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

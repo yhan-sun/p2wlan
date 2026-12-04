@@ -11,6 +11,7 @@ class SpeedTestResult {
     this.downloadConnectMs,
     this.uploadConnectMs,
     this.wallElapsedMs,
+    this.receiveLoss,
   });
 
   final String peerVirtualIp;
@@ -22,6 +23,7 @@ class SpeedTestResult {
   final int? downloadConnectMs;
   final int? uploadConnectMs;
   final int? wallElapsedMs;
+  final SpeedTestReceiveLoss? receiveLoss;
 
   factory SpeedTestResult.fromJson(JsonMap json) {
     return SpeedTestResult(
@@ -34,6 +36,31 @@ class SpeedTestResult {
       downloadConnectMs: _counterOrNull(json['download_connect_ms']),
       uploadConnectMs: _counterOrNull(json['upload_connect_ms']),
       wallElapsedMs: _counterOrNull(json['wall_elapsed_ms']),
+      receiveLoss: SpeedTestReceiveLoss._decode(json['receive_loss']),
     );
+  }
+}
+
+/// An estimate from the peer's incoming authenticated transport sequence,
+/// before any redundancy recovery. It does not represent TCP retries.
+class SpeedTestReceiveLoss {
+  const SpeedTestReceiveLoss._(this.expectedPackets, this.missingPackets);
+
+  final int expectedPackets;
+  final int missingPackets;
+
+  double get percentage => missingPackets / expectedPackets * 100;
+
+  static SpeedTestReceiveLoss? _decode(Object? value) {
+    if (value is! Map) return null;
+    final expected = _counterOrNull(value['expected_packets']);
+    final missing = _counterOrNull(value['missing_packets']);
+    if (expected == null ||
+        expected < 64 ||
+        missing == null ||
+        missing > expected) {
+      return null;
+    }
+    return SpeedTestReceiveLoss._(expected, missing);
   }
 }

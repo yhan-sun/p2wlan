@@ -166,6 +166,18 @@ class _DesktopSpeedRate extends StatelessWidget {
   }
 }
 
+String _receiveLossReading(SpeedTestReceiveLoss? loss) {
+  if (loss == null) return '—';
+  final percentage = loss.percentage;
+  if (loss.missingPackets != 0 && percentage < 0.01) return '<0.01%';
+  return '${percentage.toStringAsFixed(percentage == 0 ? 0 : 2)}%';
+}
+
+String _receiveLossHint(AppStrings strings, SpeedTestReceiveLoss? loss) =>
+    loss == null
+    ? strings.speedTestLossUnavailable
+    : strings.speedTestLossCoverage(loss.missingPackets, loss.expectedPackets);
+
 class _DesktopSpeedSummary extends StatelessWidget {
   const _DesktopSpeedSummary({
     required this.telemetry,
@@ -191,6 +203,11 @@ class _DesktopSpeedSummary extends StatelessWidget {
     final hasRates = result != null || telemetry.measuredIntervals > 0;
     final metrics = <(String, String)>[
       (strings.speedTestLocalRtt, formatLatency(rttMs)),
+      if (result != null)
+        (
+          strings.speedTestReceiveLoss,
+          _receiveLossReading(result!.receiveLoss),
+        ),
       if (jitterMs != null)
         (strings.speedTestPathJitter, formatLatency(jitterMs)),
       (
@@ -232,7 +249,9 @@ class _DesktopSpeedSummary extends StatelessWidget {
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
             final effectiveWidth = constraints.maxWidth / scale;
-            final columns = effectiveWidth >= 570 && metrics.length == 4
+            final columns =
+                effectiveWidth >= 620 && metrics.length >= 7 ||
+                    effectiveWidth >= 570 && metrics.length == 4
                 ? 4
                 : effectiveWidth >= 430
                 ? 3
@@ -262,6 +281,9 @@ class _DesktopSpeedSummary extends StatelessWidget {
                         child: _DesktopSummaryMetric(
                           label: metric.$1,
                           value: metric.$2,
+                          hint: metric.$1 == strings.speedTestReceiveLoss
+                              ? _receiveLossHint(strings, result?.receiveLoss)
+                              : null,
                         ),
                       ),
                     ),
@@ -355,6 +377,11 @@ class _SpeedExtraMeasurements extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final metrics = <(String, String)>[
+      if (result != null)
+        (
+          strings.speedTestReceiveLoss,
+          _receiveLossReading(result!.receiveLoss),
+        ),
       if (jitterMs != null)
         (strings.speedTestPathJitter, formatLatency(jitterMs)),
       if (result?.downloadConnectMs case final ms?)
@@ -392,20 +419,25 @@ class _SpeedExtraMeasurements extends StatelessWidget {
                 runSpacing: AppTokens.space8,
                 children: [
                   for (final (label, reading) in metrics)
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: '$label  ',
-                            style: theme.textTheme.bodySmall,
-                          ),
-                          TextSpan(
-                            text: reading,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              fontFeatures: AppTokens.tabularFontFeatures,
+                    Tooltip(
+                      message: label == strings.speedTestReceiveLoss
+                          ? _receiveLossHint(strings, result?.receiveLoss)
+                          : '',
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '$label  ',
+                              style: theme.textTheme.bodySmall,
                             ),
-                          ),
-                        ],
+                            TextSpan(
+                              text: reading,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                fontFeatures: AppTokens.tabularFontFeatures,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                 ],
@@ -419,15 +451,20 @@ class _SpeedExtraMeasurements extends StatelessWidget {
 }
 
 class _DesktopSummaryMetric extends StatelessWidget {
-  const _DesktopSummaryMetric({required this.label, required this.value});
+  const _DesktopSummaryMetric({
+    required this.label,
+    required this.value,
+    this.hint,
+  });
 
   final String label;
   final String value;
+  final String? hint;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
+    final metric = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
@@ -450,6 +487,7 @@ class _DesktopSummaryMetric extends StatelessWidget {
         ),
       ],
     );
+    return hint == null ? metric : Tooltip(message: hint, child: metric);
   }
 }
 

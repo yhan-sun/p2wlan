@@ -12,7 +12,7 @@ use crate::{
 use std::{
     collections::HashMap,
     net::SocketAddr,
-    sync::{atomic::AtomicU64, Mutex},
+    sync::{atomic::AtomicU64, Arc, Mutex},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -44,6 +44,7 @@ struct Peer {
     peer_accepts_fec: bool,
     tx_loss: Loss,
     rx_loss: Loss,
+    rx_loss_window: Arc<()>,
     encoding_path: Option<ActiveBusinessPath>,
     encoding_start: u64,
     encoder_last_counter: u64,
@@ -67,6 +68,7 @@ impl Peer {
             peer_accepts_fec: false,
             tx_loss: Loss::default(),
             rx_loss: Loss::default(),
+            rx_loss_window: Arc::new(()),
             encoding_path: None,
             encoding_start: 0,
             encoder_last_counter: 0,
@@ -91,6 +93,25 @@ pub(crate) struct Tuning {
     pub(crate) fec_recovered: AtomicU64,
     pub(crate) fec_parity_queued: AtomicU64,
     pub(crate) replay_rejected: AtomicU64,
+}
+
+/// The marker changes on ingress migration, session change or peer eviction.
+pub(crate) struct ReceiveLossCheckpoint {
+    window: Arc<()>,
+    expected: u64,
+    missing: u64,
+}
+
+impl ReceiveLossCheckpoint {
+    pub(crate) fn since(&self, before: &Self) -> Option<(u64, u64)> {
+        if !Arc::ptr_eq(&self.window, &before.window) {
+            return None;
+        }
+        let expected = self.expected.checked_sub(before.expected)?;
+        let missing = self.missing.checked_sub(before.missing)?;
+        (expected >= u64::from(super::loss::SAMPLE) && missing <= expected)
+            .then_some((expected, missing))
+    }
 }
 
 struct RateSample {
@@ -283,6 +304,7 @@ impl Tuning {
             }
             if peer.ingress != Some(path) {
                 peer.rx_loss = Loss::default();
+                peer.rx_loss_window = Arc::new(());
                 peer.recovery = Recovery::default();
                 peer.ingress = Some(path);
             }
@@ -399,6 +421,33 @@ impl Tuning {
         (sample.tx_bps, sample.rx_bps)
     }
 
+    /// Take a read-only snapshot of the authenticated UDP receive estimator.
+    /// This does not alter FEC or trigger traffic or feedback.
+    pub(crate) fn receive_loss_checkpoint(
+        &self,
+        peer_id: &str,
+        generation: u64,
+        expected_endpoint: SocketAddr,
+    ) -> Option<ReceiveLossCheckpoint> {
+        let peers = self.peers.lock().unwrap_or_else(|error| error.into_inner());
+        let peer = peers.get(peer_id)?;
+        let path = peer.ingress?;
+        if !peer.supports
+            || peer.key.generation != generation
+            || path.relay.is_some()
+            || path.socket_owner.is_none()
+            || path.address != Some(expected_endpoint)
+        {
+            return None;
+        }
+        let (expected, missing) = peer.rx_loss.totals();
+        Some(ReceiveLossCheckpoint {
+            window: peer.rx_loss_window.clone(),
+            expected,
+            missing,
+        })
+    }
+
     pub(crate) fn peer_metrics(
         &self,
         id: &str,
@@ -446,4 +495,84 @@ fn hello_due(peer: &Peer, now: Instant) -> bool {
 
 fn fixed(mode: FecMode) -> bool {
     matches!(mode, FecMode::Light | FecMode::Strong)
+}
+
+#[cfg(test)]
+mod receive_loss_tests {
+    use super::*;
+
+    #[test]
+    fn speedtest_checkpoint_reports_missing_sequences_and_an_explicit_zero() {
+        let tuning = Tuning::default();
+        let config = TransportConfig::default();
+        let endpoint = "127.0.0.1:39278".parse().unwrap();
+        let key = SessionKey {
+            generation: 7,
+            instance: 3,
+        };
+        let path = IngressKey {
+            relay: None,
+            socket_owner: Some(2),
+            socket_index: Some(0),
+            address: Some(endpoint),
+        };
+        tuning.input(
+            "peer",
+            key,
+            path,
+            Some(Message::Hello {
+                acknowledgement: true,
+                fixed_fec: false,
+                accept_fec: true,
+            }),
+            0,
+            None,
+            &config,
+        );
+        let input = |key, path, counter| {
+            tuning.input("peer", key, path, None, counter, None, &config);
+        };
+        let checkpoint = || tuning.receive_loss_checkpoint("peer", 7, endpoint).unwrap();
+        input(key, path, 1);
+        let start = checkpoint();
+        for n in 2..=64 {
+            if n != 4 && n != 7 {
+                input(key, path, n);
+            }
+        }
+        // Too few finalized observations, even though packets have arrived.
+        assert_eq!(checkpoint().since(&start), None);
+        for n in 65..=96 {
+            input(key, path, n);
+        }
+        let first = checkpoint();
+        assert_eq!(first.since(&start), Some((64, 2)));
+        for n in 97..=160 {
+            input(key, path, n);
+        }
+        let second = checkpoint();
+        assert_eq!(second.since(&first), Some((64, 0)));
+        assert!(tuning
+            .receive_loss_checkpoint("peer", 8, endpoint)
+            .is_none());
+
+        // Switching away and back must not reuse a checkpoint from the old
+        // path, even once the new estimator has enough traffic of its own.
+        input(
+            key,
+            IngressKey {
+                socket_index: Some(1),
+                ..path
+            },
+            161,
+        );
+        for n in 162..=268 {
+            input(key, path, n);
+        }
+        assert_eq!(checkpoint().since(&second), None);
+        input(SessionKey { instance: 4, ..key }, path, 269);
+        assert!(tuning
+            .receive_loss_checkpoint("peer", 7, endpoint)
+            .is_none());
+    }
 }

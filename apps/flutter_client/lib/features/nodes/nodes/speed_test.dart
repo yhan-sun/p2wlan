@@ -746,7 +746,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   }) {
     final preferred = width < 650 ? 184.0 : 208.0;
     // Reserve the header, rate readouts, measurement rows and fixed footer.
-    final reserve = 434.0 + math.max(0.0, scale - 1) * 95;
+    final reserve = 446.0 + math.max(0.0, scale - 1) * 95;
     return (dialogHeight - reserve).clamp(116.0, preferred).toDouble();
   }
 }

@@ -235,6 +235,10 @@ class AppStrings {
   String get speedTesting => _t('speedTesting');
   String get speedTestTitle => _t('speedTestTitle');
   String get speedTestTimeline => _t('speedTestTimeline');
+  String get speedTestReceiveLoss => _t('speedTestReceiveLoss');
+  String get speedTestLossUnavailable => _t('speedTestLossUnavailable');
+  String speedTestLossCoverage(int missing, int expected) =>
+      _f('speedTestLossCoverage', [missing, expected]);
   String get startSpeedTest => _t('startSpeedTest');
   String get speedTestDuration => _t('speedTestDuration');
   String get speedTestUnavailable => _t('speedTestUnavailable');

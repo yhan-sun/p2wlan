@@ -25,6 +25,10 @@
 
 `dataplane_profile` 与 `dataplane_profile_summary`（`profile_schema_version=2`）以 `1/64` 的固定频率对各 userspace 阶段采样，分别在 `latest_samples` 窗口内保留最多 `512` 条记录并输出 `p50`、`p95`、`p99`、`max`（按 `unit=microseconds|count|bytes` 区分）。采样与限频告警只反映本机各处理阶段排队及耗时分布，不参与实际路径决策。
 
+### 设备测速的接收丢包率
+
+测速结果可选返回 `receive_loss`（`expected_packets`、`missing_packets`）。它是测速期间同一对端、同一条已验证 UDP 直连上，本机接收序列的缺口估算，使用纠错恢复前的数据，不代表上传丢包或 TCP 重传。现有重排窗口尚未确认的序列不入样本，测速不会另发丢包探测。至少需要 64 个已确认的序列位置；数据不足、不支持该观测或测量期间路径/会话变化时，不返回此字段。界面显示「—」而不是 0%。
+
 ## 软件缓冲资源观测
 
 执行以下配置并重启对应 daemon 后，可通过 `p2wlan status --resources` 读取内部队列与缓冲驻留快照：

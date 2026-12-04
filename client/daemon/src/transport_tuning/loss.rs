@@ -4,7 +4,7 @@ use tokio::time::Instant;
 
 const HOLD: Duration = Duration::from_millis(250);
 const REPORT_PERIOD: Duration = Duration::from_millis(250);
-const SAMPLE: u32 = 64;
+pub(super) const SAMPLE: u32 = 64;
 
 #[derive(Default)]
 pub(crate) struct Loss {
@@ -13,6 +13,8 @@ pub(crate) struct Loss {
     seen: u128,
     expected: u32,
     missing: u32,
+    finalized_total: u64,
+    missing_total: u64,
     estimate: u16,
     report_sent: Option<(Instant, u16)>,
     outgoing: usize,
@@ -44,8 +46,11 @@ impl Loss {
                 span.saturating_add(1).min(u64::from(steps)) as u32
             });
         let expired = (self.seen >> (32 - steps.min(32))).count_ones();
+        let missing = finalized.saturating_sub(expired);
         self.expected += finalized;
-        self.missing += finalized.saturating_sub(expired);
+        self.missing += missing;
+        self.finalized_total = self.finalized_total.saturating_add(u64::from(finalized));
+        self.missing_total = self.missing_total.saturating_add(u64::from(missing));
         self.top = Some(counter);
         self.seen = (self.seen.checked_shl(steps).unwrap_or(0) | 1) & ((1u128 << 32) - 1);
         if self.expected < SAMPLE {
@@ -111,6 +116,10 @@ impl Loss {
             }
             FecMode::Auto | FecMode::Off => 0,
         }
+    }
+
+    pub(super) fn totals(&self) -> (u64, u64) {
+        (self.finalized_total, self.missing_total)
     }
 
     pub(crate) fn estimate(&self) -> f64 {
