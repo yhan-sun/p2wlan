@@ -167,11 +167,12 @@ async fn send_via_relay_qualified(
             relay.finish_write_diagnostics(packet).await;
             let first_business = packet.is_business
                 && peers
-                    .mark_relay_first_business_sent_for_generation_with_transport(
+                    .mark_relay_first_business_sent_for_generation_with_transport_for_dst(
                         &packet.peer_id,
                         generation,
                         relay.endpoint(),
                         Some(relay.connection_id()),
+                        &packet.dst_ip,
                     )
                     .await;
             debug!(

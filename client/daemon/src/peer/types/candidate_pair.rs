@@ -318,16 +318,19 @@ impl CandidatePair {
         self.nominated_at.map(|nominated_at| nominated_at.elapsed())
     }
 
+    pub(super) fn is_stale_nomination(&self, window: Duration) -> bool {
+        self.nominated
+            && self.selected_at.is_none()
+            && self.nomination_age().is_some_and(|age| age > window)
+    }
+
     pub(super) fn expire_stale_nomination(
         &mut self,
         window: Duration,
         reason: impl Into<String>,
         local_endpoint: Option<SocketAddr>,
     ) -> bool {
-        if !self.nominated || self.selected_at.is_some() {
-            return false;
-        }
-        if self.nomination_age().is_none_or(|age| age <= window) {
+        if !self.is_stale_nomination(window) {
             return false;
         }
 

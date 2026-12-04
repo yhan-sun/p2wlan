@@ -200,6 +200,18 @@ impl PeerConnection {
         Some(pair.source)
     }
 
+    pub(crate) fn has_expired_trial_nominations(&self, local_generation: u64) -> bool {
+        self.candidate_pairs.iter().any(|pair| {
+            pair.local_generation == local_generation
+                && pair.remote_candidate_epoch == self.remote_candidate_epoch
+                && pair.is_stale_nomination(DIRECT_TRIAL_WINDOW)
+        })
+    }
+
+    pub(crate) fn relay_path_selection_unchanged(&self, selection: &PathSelection) -> bool {
+        !PathSelectionLog::selection_changed(self.last_path_selection.as_ref(), selection)
+    }
+
     fn expire_stale_trial_nominations(
         &mut self,
         local_generation: u64,

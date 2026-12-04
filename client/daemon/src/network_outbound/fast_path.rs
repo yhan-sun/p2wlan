@@ -107,6 +107,11 @@ pub(super) fn try_lan_direct_fast_path(
     }
 
     if entry.is_none() {
+        if peers.effective_path_policy(prefer_direct) == crate::config::PathPolicy::RelayOnly
+            || !peers.is_direct_sync(peer_id)
+        {
+            return FastPathAttempt::Fallback(packet);
+        }
         profiler.record_fast_path_miss();
         if ineligible
             .get(peer_id)
