@@ -472,6 +472,9 @@ void _registerNodesTests() {
         uploadMbps: 56.7,
         downloadBytes: 154250000,
         uploadBytes: 70875000,
+        downloadConnectMs: 13,
+        uploadConnectMs: 19,
+        wallElapsedMs: 10321,
       ),
     );
     final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
@@ -541,6 +544,25 @@ void _registerNodesTests() {
     expect(find.text('Average download'), findsOneWidget);
     expect(find.text('Average upload'), findsOneWidget);
     expect(find.text('147.1 MB / 67.6 MB'), findsOneWidget);
+    expect(find.text('Connection measurements'), findsOneWidget);
+    expect(
+      find.text('TCP setup · download  13 ms', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.text('TCP setup · upload  19 ms', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Total wall time  10.32 s', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'No live samples were captured. The final averages are still available.',
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
 
     // Keep the desktop modal inside the supported window sizes from the UI
@@ -560,6 +582,107 @@ void _registerNodesTests() {
       expect(find.byKey(const Key('node-speedtest-start')), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Nodes speed test plots measured samples and leaves gaps empty', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final api = _PendingSampleSpeedApi(snapshot);
+    final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+    addTearDown(stores.dispose);
+    final status = _SampleClockSpeedStore(stores.settingsStore, api);
+    addTearDown(status.dispose);
+    await status.refresh();
+    await tester.pumpWidget(
+      _TestApp(
+        child: NodesPage(
+          settingsStore: stores.settingsStore,
+          statusStore: status,
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
+    await tester.pumpAndSettle();
+    final speedAction = find.byKey(
+      const Key('node-detail-speedtest-peer-direct-001'),
+    );
+    await tester.ensureVisible(speedAction);
+    await tester.tap(speedAction);
+    await tester.pumpAndSettle();
+    final start = find.byKey(const Key('node-speedtest-start'));
+    await tester.ensureVisible(start);
+    await tester.tap(start);
+    await tester.pump();
+    expect(find.byKey(const Key('node-speedtest-progress')), findsOneWidget);
+
+    Future<void> sample(int ms, {int? sent, int? received}) async {
+      status.elapsed = Duration(milliseconds: ms);
+      status.nextSample = sent == null
+          ? null
+          : PeerSnapshot.fromJson({
+              'node_id': 'peer-direct-001',
+              'virtual_ip': '10.20.0.11',
+              'online': true,
+              'state': 'direct',
+              'active_path': 'direct',
+              'bytes_sent': sent,
+              'bytes_received': received,
+            });
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+    }
+
+    await sample(200, sent: 1000, received: 1000);
+    expect(find.byKey(const Key('node-speedtest-sampled-peak')), findsNothing);
+    await sample(400, sent: 1001000, received: 2001000);
+    await sample(600);
+    expect(find.text('1 intervals measured'), findsOneWidget);
+    final peak = find.byKey(const Key('node-speedtest-sampled-peak'));
+    expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
+
+    final chart = find.byKey(const Key('node-speedtest-chart'));
+    await tester.ensureVisible(chart);
+    await tester.pump();
+    final rect = tester.getRect(chart);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(
+      location: Offset(
+        rect.left + 53 + (rect.width - 70) * .04,
+        rect.center.dy,
+      ),
+    );
+    // A move is required; merely adding a mouse connects it to mouse tracking.
+    await mouse.moveBy(const Offset(1, 0));
+    await tester.pump();
+    final reading = find.byKey(const Key('node-speedtest-chart-reading'));
+    expect(tester.widget<Text>(reading).data, contains('↓ 80.0'));
+    await mouse.moveTo(
+      Offset(rect.left + 53 + (rect.width - 70) * .06, rect.center.dy),
+    );
+    await tester.pump();
+    expect(tester.widget<Text>(reading).data, 'Mbps');
+    await mouse.removePointer();
+
+    api.pending.complete(
+      SpeedTestResult(
+        peerVirtualIp: '10.20.0.11',
+        durationMs: 10000,
+        downloadMbps: 42,
+        uploadMbps: 21,
+        downloadBytes: 10000,
+        uploadBytes: 5000,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
+    expect(find.text('42.0 Mbps'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('Nodes shows a speed-test failure and allows retry', (
@@ -1884,3 +2007,37 @@ Map<String, dynamic> _relaySelection() => {
   'direct_confirmed': false,
   'relay_hedged': false,
 };
+
+class _PendingSampleSpeedApi extends _FakeDiagnosticsApi {
+  _PendingSampleSpeedApi(DiagnosticsSnapshot snapshot)
+    : super(health: true, snapshot: snapshot);
+  final pending = Completer<SpeedTestResult>();
+
+  @override
+  Future<SpeedTestResult> runSpeedTest(
+    String diagnosticsUrl, {
+    required String peerVirtualIp,
+    Duration duration = const Duration(seconds: 10),
+  }) => pending.future;
+}
+
+class _SampleClockSpeedStore extends StatusStore {
+  _SampleClockSpeedStore(SettingsStore settings, DiagnosticsApi api)
+    : super(
+        settingsStore: settings,
+        diagnosticsApi: api,
+        daemonController: _FakeDaemonController(api),
+        enableFreshnessTimer: false,
+        enableEventPolling: false,
+      );
+
+  Duration elapsed = Duration.zero;
+  PeerSnapshot? nextSample;
+
+  @override
+  Duration get speedTestElapsed => elapsed;
+
+  @override
+  Future<PeerSnapshot?> fetchSpeedTestPeerSnapshot(PeerSnapshot peer) async =>
+      nextSample;
+}

@@ -140,6 +140,150 @@ void main() {
     },
   );
 
+  test('missing samples create a gap and cannot inflate peaks or averages', () {
+    final telemetry = SpeedTestTelemetry(maxSamples: 50);
+    addTearDown(telemetry.dispose);
+    telemetry.reset(runId: 1, peer: _peer());
+    void observe(int ms, int sent, int received) => telemetry.recordPeer(
+      _peer(sent: sent, received: received),
+      Duration(milliseconds: ms),
+      runId: 1,
+    );
+    observe(200, 1000, 2000);
+    expect(telemetry.hasCurrentEstimate, isFalse);
+    observe(400, 1001000, 2002000);
+    expect(telemetry.currentUploadMbps, 40);
+    expect(telemetry.currentDownloadMbps, 80);
+    telemetry.recordUnavailable(const Duration(milliseconds: 600), runId: 1);
+    expect(telemetry.hasCurrentEstimate, isFalse);
+    expect(telemetry.samples.last.measured, isFalse);
+    observe(800, 9999999, 9999999);
+    expect(telemetry.hasCurrentEstimate, isFalse);
+    observe(1000, 9999999, 9999999);
+    expect(telemetry.hasCurrentEstimate, isTrue);
+    expect(telemetry.samples.last.downloadMbps, 0);
+    expect(telemetry.measuredIntervals, 2);
+    expect(telemetry.peakDownloadMbps, 80);
+    expect(telemetry.peakUploadMbps, 40);
+    expect(telemetry.averageDownloadMbps, 40);
+    expect(telemetry.averageUploadMbps, 20);
+    expect(telemetry.downloadBytes, 2000000);
+    expect(telemetry.uploadBytes, 1000000);
+  });
+
+  test('final aggregate does not mutate the chart or masquerade as a peak', () {
+    final telemetry = SpeedTestTelemetry(maxSamples: 50);
+    addTearDown(telemetry.dispose);
+    telemetry.reset(runId: 1, peer: _peer());
+    telemetry.recordPeer(_peer(), const Duration(milliseconds: 200), runId: 1);
+    final before = telemetry.samples;
+    telemetry.recordResult(_result('10.20.0.12', rate: 900), null, runId: 1);
+    expect(telemetry.result, isNull);
+    telemetry.recordResult(_result('10.20.0.11', rate: 42), null, runId: 1);
+    expect(telemetry.samples, same(before));
+    expect(telemetry.samples.where((sample) => sample.measured), isEmpty);
+    expect(telemetry.peakDownloadMbps, isNull);
+    expect(telemetry.averageDownloadMbps, 42);
+    expect(telemetry.downloadBytes, 1000);
+    expect(telemetry.elapsedMs, 10000);
+  });
+
+  test('a stale, rerouted or readdressed peer cannot supply a rate', () {
+    final telemetry = SpeedTestTelemetry(maxSamples: 50);
+    addTearDown(telemetry.dispose);
+    telemetry.reset(runId: 1, peer: _peer());
+    telemetry.recordPeer(_peer(), const Duration(milliseconds: 200), runId: 1);
+    telemetry.recordPeer(
+      _peer(id: 'peer-b', sent: 1000000, received: 1000000),
+      const Duration(milliseconds: 400),
+      runId: 1,
+    );
+    expect(telemetry.hasCurrentEstimate, isFalse);
+    expect(telemetry.measuredIntervals, 0);
+    expect(telemetry.peakDownloadMbps, isNull);
+  });
+
+  test('a slow status read expires live speed before it returns', () {
+    final telemetry = SpeedTestTelemetry(maxSamples: 50);
+    addTearDown(telemetry.dispose);
+    telemetry.reset(runId: 1, peer: _peer());
+    telemetry.recordPeer(_peer(), const Duration(milliseconds: 200), runId: 1);
+    telemetry.recordPeer(
+      _peer(sent: 1001000, received: 1002000),
+      const Duration(milliseconds: 400),
+      runId: 1,
+    );
+    expect(telemetry.hasCurrentEstimate, isTrue);
+    telemetry.tick(const Duration(milliseconds: 1100), runId: 1);
+    expect(telemetry.hasCurrentEstimate, isFalse);
+    expect(telemetry.samples.last.measured, isFalse);
+    telemetry.recordPeer(
+      _peer(sent: 9999999, received: 9999999),
+      const Duration(milliseconds: 1200),
+      runId: 1,
+    );
+    expect(telemetry.measuredIntervals, 1);
+    expect(telemetry.peakDownloadMbps, 40);
+  });
+
+  test(
+    'the store rejects speed results returned for a different device',
+    () async {
+      final harness = await _Harness.create();
+      addTearDown(harness.dispose);
+      final started = harness.store.runSpeedTest(_peer());
+      harness.api.tests.single.complete(_result('10.20.0.12'));
+      await started;
+      expect(harness.store.speedTestResultFor(_peer()), isNull);
+      expect(
+        harness.store.speedTestErrorFor(_peer()),
+        contains('invalid result'),
+      );
+      expect(harness.store.speedTestRunning, isFalse);
+    },
+  );
+
+  test(
+    'reused virtual addresses cannot inherit an earlier device result',
+    () async {
+      final harness = await _Harness.create();
+      addTearDown(harness.dispose);
+      final started = harness.store.runSpeedTest(_peer());
+      harness.api.tests.single.complete(_result('10.20.0.11'));
+      await started;
+      final newcomer = PeerSnapshot.fromJson({
+        'node_id': 'different-device',
+        'virtual_ip': '10.20.0.11',
+      });
+      expect(harness.store.speedTestResultFor(_peer()), isNotNull);
+      expect(harness.store.speedTestResultFor(newcomer), isNull);
+    },
+  );
+
+  test('additional speed timings are optional and zero is a valid reading', () {
+    final data = {
+      'peer_virtual_ip': '10.20.0.11',
+      'duration_ms': 10000,
+      'download_mbps': 42,
+      'upload_mbps': 21,
+      'download_bytes': 1000,
+      'upload_bytes': 500,
+    };
+    final legacy = SpeedTestResult.fromJson(data);
+    expect(legacy.downloadConnectMs, isNull);
+    expect(legacy.uploadConnectMs, isNull);
+    expect(legacy.wallElapsedMs, isNull);
+    final timed = SpeedTestResult.fromJson({
+      ...data,
+      'download_connect_ms': 0,
+      'upload_connect_ms': 22,
+      'wall_elapsed_ms': 10160,
+    });
+    expect(timed.downloadConnectMs, 0);
+    expect(timed.uploadConnectMs, 22);
+    expect(timed.wallElapsedMs, 10160);
+  });
+
   test('disposed chart rejects all late async writes', () {
     final telemetry = SpeedTestTelemetry(maxSamples: 50);
     telemetry.reset(runId: 1, peer: _peer());

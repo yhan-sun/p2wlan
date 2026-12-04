@@ -30,8 +30,7 @@ class _DesktopSpeedTestChart extends StatefulWidget {
 class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  List<SpeedTestPoint> _fromSamples = const [];
-  List<SpeedTestPoint> _targetSamples = const [];
+  int? _inspectionMs;
   double _fromMaxSpeed = 10;
   double _targetMaxSpeed = 10;
 
@@ -43,8 +42,6 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
       duration: const Duration(milliseconds: 160),
       value: 1,
     );
-    _fromSamples = widget.samples;
-    _targetSamples = widget.samples;
     _fromMaxSpeed = widget.maxSpeed;
     _targetMaxSpeed = widget.maxSpeed;
   }
@@ -60,14 +57,16 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
   @override
   void didUpdateWidget(covariant _DesktopSpeedTestChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (listEquals(oldWidget.samples, widget.samples) &&
-        oldWidget.maxSpeed == widget.maxSpeed) {
+    if (widget.samples.isEmpty ||
+        (widget.samples.length == 1 && !widget.samples.first.measured)) {
+      _inspectionMs = null;
+      _fromMaxSpeed = widget.maxSpeed;
+      _targetMaxSpeed = widget.maxSpeed;
+      _controller.value = 1;
       return;
     }
-    final progress = _progress;
-    _fromSamples = _interpolateSamples(_fromSamples, _targetSamples, progress);
-    _targetSamples = widget.samples;
-    _fromMaxSpeed = _lerp(_fromMaxSpeed, _targetMaxSpeed, progress);
+    if (oldWidget.maxSpeed == widget.maxSpeed) return;
+    _fromMaxSpeed = _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress);
     _targetMaxSpeed = widget.maxSpeed;
     if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1;
@@ -82,9 +81,35 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
     super.dispose();
   }
 
+  SpeedTestPoint? get _inspected {
+    for (final point in widget.samples) {
+      if (point.elapsedMs == _inspectionMs && point.measured) return point;
+    }
+    return null;
+  }
+
+  void _inspect(double x, Size size) {
+    final plot = _desktopPlotRect(size);
+    int? selected;
+    var tolerance = 350;
+    if (x >= plot.left && x <= plot.right) {
+      final at = ((x - plot.left) / plot.width * widget.duration.inMilliseconds)
+          .round();
+      for (final point in widget.samples) {
+        final distance = (point.elapsedMs - at).abs();
+        if (distance <= tolerance) {
+          tolerance = distance;
+          selected = point.measured ? point.elapsedMs : null;
+        }
+      }
+    }
+    if (selected != _inspectionMs) setState(() => _inspectionMs = selected);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final inspected = _inspected;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -95,7 +120,12 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
           runSpacing: AppTokens.space6,
           children: [
             Text(
-              widget.strings.speedTestMbps,
+              inspected == null
+                  ? widget.strings.speedTestMbps
+                  : '${(inspected.elapsedMs / 1000).toStringAsFixed(1)} s  '
+                        '↓ ${_formatSpeedNumber(inspected.downloadMbps)}  '
+                        '↑ ${_formatSpeedNumber(inspected.uploadMbps)} ${widget.strings.speedTestMbps}',
+              key: const Key('node-speedtest-chart-reading'),
               style: TextStyle(
                 color: theme.colorScheme.onSurfaceVariant,
                 fontSize: 13,
@@ -129,22 +159,32 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
             borderRadius: BorderRadius.circular(AppTokens.radiusMd),
             border: Border.all(color: theme.colorScheme.outlineVariant),
           ),
-          child: RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) => CustomPaint(
-                painter: _DesktopSpeedTestChartPainter(
-                  samples: _interpolateSamples(
-                    _fromSamples,
-                    _targetSamples,
-                    _progress,
+          child: LayoutBuilder(
+            builder: (context, constraints) => MouseRegion(
+              onHover: (event) =>
+                  _inspect(event.localPosition.dx, constraints.biggest),
+              onExit: (_) {
+                if (_inspectionMs != null) setState(() => _inspectionMs = null);
+              },
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _controller,
+                  builder: (context, _) => CustomPaint(
+                    painter: _DesktopSpeedTestChartPainter(
+                      samples: widget.samples,
+                      // Never clip a new measured spike during an axis transition.
+                      maxSpeed: math.max(
+                        _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress),
+                        _observedPeak(widget.samples),
+                      ),
+                      duration: widget.duration,
+                      downloadColor: widget.downloadColor,
+                      uploadColor: widget.uploadColor,
+                      axisColor: widget.axisColor,
+                      gridColor: widget.gridColor,
+                      inspected: inspected,
+                    ),
                   ),
-                  maxSpeed: _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress),
-                  duration: widget.duration,
-                  downloadColor: widget.downloadColor,
-                  uploadColor: widget.uploadColor,
-                  axisColor: widget.axisColor,
-                  gridColor: widget.gridColor,
                 ),
               ),
             ),
@@ -157,46 +197,24 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
   static double _lerp(double from, double to, double t) {
     return from + (to - from) * t;
   }
-
-  static List<SpeedTestPoint> _interpolateSamples(
-    List<SpeedTestPoint> from,
-    List<SpeedTestPoint> to,
-    double t,
-  ) {
-    if (to.isEmpty) return const [];
-    if (from.isEmpty) {
-      from = [
-        SpeedTestPoint(
-          elapsedMs: to.first.elapsedMs,
-          downloadMbps: 0,
-          uploadMbps: 0,
-        ),
-      ];
-    }
-    return [
-      for (var index = 0; index < to.length; index++)
-        SpeedTestPoint(
-          elapsedMs:
-              (from[math.min(index, from.length - 1)].elapsedMs +
-                      (to[index].elapsedMs -
-                              from[math.min(index, from.length - 1)]
-                                  .elapsedMs) *
-                          t)
-                  .round(),
-          downloadMbps: _lerp(
-            from[math.min(index, from.length - 1)].downloadMbps,
-            to[index].downloadMbps,
-            t,
-          ),
-          uploadMbps: _lerp(
-            from[math.min(index, from.length - 1)].uploadMbps,
-            to[index].uploadMbps,
-            t,
-          ),
-        ),
-    ];
-  }
 }
+
+double _observedPeak(List<SpeedTestPoint> samples) {
+  var peak = 0.0;
+  for (final sample in samples) {
+    if (sample.measured) {
+      peak = math.max(peak, math.max(sample.downloadMbps, sample.uploadMbps));
+    }
+  }
+  return peak;
+}
+
+Rect _desktopPlotRect(Size size) => Rect.fromLTRB(
+  48,
+  8,
+  math.max(49, size.width - 12),
+  math.max(9, size.height - 28),
+);
 
 class _ChartLegendItem extends StatelessWidget {
   const _ChartLegendItem({required this.color, required this.label});
@@ -240,6 +258,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
     required this.uploadColor,
     required this.axisColor,
     required this.gridColor,
+    this.inspected,
   });
 
   final List<SpeedTestPoint> samples;
@@ -249,19 +268,11 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
   final Color uploadColor;
   final Color axisColor;
   final Color gridColor;
+  final SpeedTestPoint? inspected;
 
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 48.0;
-    const right = 12.0;
-    const top = 8.0;
-    const bottom = 28.0;
-    final chart = Rect.fromLTRB(
-      left,
-      top,
-      math.max(left + 1, size.width - right),
-      math.max(top + 1, size.height - bottom),
-    );
+    final chart = _desktopPlotRect(size);
     final safeMax = maxSpeed.isFinite && maxSpeed > 0 ? maxSpeed : 10.0;
     final gridPaint = Paint()
       ..color = gridColor.withValues(alpha: 0.48)
@@ -278,7 +289,7 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
         canvas,
         _formatAxisSpeed(safeMax * fraction),
         Offset(0, y - 7),
-        width: left - 8,
+        width: chart.left - 8,
         align: TextAlign.right,
       );
     }
@@ -301,7 +312,14 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
       _drawText(
         canvas,
         '${seconds.toStringAsFixed(seconds == seconds.roundToDouble() ? 0 : 1)}s',
-        Offset(x - 24, chart.bottom + 7),
+        Offset(
+          index == 0
+              ? x
+              : index == 2
+              ? x - 48
+              : x - 24,
+          chart.bottom + 7,
+        ),
         width: 48,
         align: index == 0
             ? TextAlign.left
@@ -313,113 +331,40 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRect(chart);
-    _drawSeries(
+    _drawMeasuredSpeed(
       canvas,
       chart,
+      samples,
       safeMax,
       durationMs,
       downloadColor,
       (sample) => sample.downloadMbps,
     );
-    _drawSeries(
+    _drawMeasuredSpeed(
       canvas,
       chart,
+      samples,
       safeMax,
       durationMs,
       uploadColor,
       (sample) => sample.uploadMbps,
+      dashed: true,
     );
-    canvas.restore();
-  }
-
-  void _drawSeries(
-    Canvas canvas,
-    Rect chart,
-    double safeMax,
-    int durationMs,
-    Color color,
-    double Function(SpeedTestPoint sample) value,
-  ) {
-    if (samples.isEmpty) return;
-    final points = [
-      for (final sample in samples)
-        _DesktopPlotPoint(
-          x: (sample.elapsedMs.clamp(0, durationMs) / durationMs).toDouble(),
-          value: value(sample).clamp(0, safeMax).toDouble(),
-        ),
-    ];
-    final tangents = _monotoneTangents(points);
-    final path = Path();
-    final first = points.first;
-    path.moveTo(
-      chart.left + first.x * chart.width,
-      _screenY(chart, first.value, safeMax),
-    );
-    for (var index = 0; index < points.length - 1; index++) {
-      final current = points[index];
-      final next = points[index + 1];
-      final dx = (next.x - current.x) * chart.width;
-      final firstControlValue =
-          current.value + tangents[index] * (next.x - current.x) / 3;
-      final secondControlValue =
-          next.value - tangents[index + 1] * (next.x - current.x) / 3;
-      path.cubicTo(
-        chart.left + current.x * chart.width + dx / 3,
-        _screenY(chart, firstControlValue.clamp(0, safeMax), safeMax),
-        chart.left + next.x * chart.width - dx / 3,
-        _screenY(chart, secondControlValue.clamp(0, safeMax), safeMax),
-        chart.left + next.x * chart.width,
-        _screenY(chart, next.value, safeMax),
-      );
-    }
-    final linePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.3
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, linePaint);
-  }
-
-  double _screenY(Rect chart, double value, double safeMax) {
-    return chart.bottom - chart.height * (value / safeMax);
-  }
-
-  List<double> _monotoneTangents(List<_DesktopPlotPoint> points) {
-    if (points.length < 2) return List.filled(points.length, 0);
-    final slopes = <double>[];
-    for (var index = 0; index < points.length - 1; index++) {
-      final dx = points[index + 1].x - points[index].x;
-      slopes.add(
-        dx <= 0 ? 0 : (points[index + 1].value - points[index].value) / dx,
-      );
-    }
-    final tangents = List<double>.filled(points.length, 0);
-    tangents[0] = _endpointTangent(
-      slopes[0],
-      slopes.length > 1 ? slopes[1] : slopes[0],
-    );
-    tangents[tangents.length - 1] = _endpointTangent(
-      slopes.last,
-      slopes.length > 1 ? slopes[slopes.length - 2] : slopes.last,
-    );
-    for (var index = 1; index < points.length - 1; index++) {
-      final previous = slopes[index - 1];
-      final next = slopes[index];
-      if (previous == 0 || next == 0 || previous.sign != next.sign) {
-        tangents[index] = 0;
-      } else {
-        tangents[index] = (previous + next) / 2;
-        final limit = 3 * math.min(previous.abs(), next.abs());
-        tangents[index] = tangents[index].clamp(-limit, limit).toDouble();
+    if (inspected case final sample?) {
+      final x = chart.left + chart.width * sample.elapsedMs / durationMs;
+      canvas.drawLine(Offset(x, chart.top), Offset(x, chart.bottom), axisPaint);
+      for (final channel in [
+        (sample.downloadMbps, downloadColor),
+        (sample.uploadMbps, uploadColor),
+      ]) {
+        canvas.drawCircle(
+          Offset(x, chart.bottom - chart.height * channel.$1 / safeMax),
+          3.3,
+          Paint()..color = channel.$2,
+        );
       }
     }
-    return tangents;
-  }
-
-  double _endpointTangent(double slope, double adjacent) {
-    if (slope == 0 || slope.sign != adjacent.sign) return 0;
-    return slope;
+    canvas.restore();
   }
 
   void _drawText(
@@ -447,13 +392,71 @@ class _DesktopSpeedTestChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DesktopSpeedTestChartPainter oldDelegate) =>
-      true;
+  bool shouldRepaint(covariant _DesktopSpeedTestChartPainter old) =>
+      !identical(old.samples, samples) ||
+      old.maxSpeed != maxSpeed ||
+      old.duration != duration ||
+      old.downloadColor != downloadColor ||
+      old.uploadColor != uploadColor ||
+      old.axisColor != axisColor ||
+      old.gridColor != gridColor ||
+      old.inspected != inspected;
 }
 
-class _DesktopPlotPoint {
-  const _DesktopPlotPoint({required this.x, required this.value});
-
-  final double x;
-  final double value;
+/// Draw only observed intervals. A counter reset or a missing observation
+/// breaks the path; zero, when actually measured, is still a valid point.
+void _drawMeasuredSpeed(
+  Canvas canvas,
+  Rect chart,
+  List<SpeedTestPoint> samples,
+  double scale,
+  int durationMs,
+  Color color,
+  double Function(SpeedTestPoint) reading, {
+  bool dashed = false,
+}) {
+  final path = Path();
+  final dots = <Offset>[];
+  Offset? previous;
+  for (final sample in samples) {
+    if (!sample.measured) {
+      if (previous != null) dots.add(previous);
+      previous = null;
+      continue;
+    }
+    final point = Offset(
+      chart.left +
+          chart.width * sample.elapsedMs.clamp(0, durationMs) / durationMs,
+      chart.bottom - chart.height * reading(sample).clamp(0, scale) / scale,
+    );
+    if (previous == null) {
+      path.moveTo(point.dx, point.dy);
+    } else {
+      path.lineTo(point.dx, point.dy);
+    }
+    previous = point;
+  }
+  if (previous != null) dots.add(previous);
+  final stroke = Paint()
+    ..color = color
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.2
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  if (dashed) {
+    for (final segment in path.computeMetrics()) {
+      for (var start = 0.0; start < segment.length; start += 10) {
+        canvas.drawPath(
+          segment.extractPath(start, math.min(start + 6, segment.length)),
+          stroke,
+        );
+      }
+    }
+  } else {
+    canvas.drawPath(path, stroke);
+  }
+  final dot = Paint()..color = color;
+  for (final point in dots) {
+    canvas.drawCircle(point, 2.8, dot);
+  }
 }

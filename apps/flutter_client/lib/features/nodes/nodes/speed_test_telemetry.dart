@@ -1,103 +1,182 @@
 part of '../nodes_page.dart';
 
+/// Owns measured peer-counter intervals for one speed test. The daemon's
+/// final aggregate is deliberately not a point on the sampled time series.
 class SpeedTestTelemetry extends ChangeNotifier {
-  SpeedTestTelemetry({required this.maxSamples});
+  SpeedTestTelemetry({required this.maxSamples}) : assert(maxSamples > 0);
 
+  static const duration = Duration(seconds: 10);
+  static const _maxSampleGapMs = 650;
   final int maxSamples;
   final _samples = <SpeedTestPoint>[];
   var _publishedSamples = const <SpeedTestPoint>[];
   int? _runId;
+  String? _nodeId;
+  String? _peerIp;
   var _disposed = false;
   PeerSnapshot? _lastPeer;
-  int? _lastSampleElapsedMs;
+  int? _lastObservedMs;
+  int? _baselineMs;
   double _currentDownloadMbps = 0;
   double _currentUploadMbps = 0;
+  double _peakDownloadMbps = 0;
+  double _peakUploadMbps = 0;
   double _chartMaxMbps = 10;
-  int _lastScaleEvaluationMs = 0;
   int _elapsedMs = 0;
+  int _sampledMs = 0;
+  int _measuredIntervals = 0;
   int _downloadBytes = 0;
   int _uploadBytes = 0;
   int? _rttMs;
-  SpeedTestResult? result;
+  SpeedTestResult? _result;
 
   List<SpeedTestPoint> get samples => _publishedSamples;
   double get currentDownloadMbps => _currentDownloadMbps;
   double get currentUploadMbps => _currentUploadMbps;
+  bool get hasCurrentEstimate => _samples.isNotEmpty && _samples.last.measured;
+  double? get peakDownloadMbps =>
+      _measuredIntervals == 0 ? null : _peakDownloadMbps;
+  double? get peakUploadMbps =>
+      _measuredIntervals == 0 ? null : _peakUploadMbps;
+  int get measuredIntervals => _measuredIntervals;
   double get chartMaxMbps => _chartMaxMbps;
   int get elapsedMs => _elapsedMs;
-  int get downloadBytes => _downloadBytes;
-  int get uploadBytes => _uploadBytes;
+  int get downloadBytes => _result?.downloadBytes ?? _downloadBytes;
+  int get uploadBytes => _result?.uploadBytes ?? _uploadBytes;
   int? get rttMs => _rttMs;
-  double get averageDownloadMbps => _averageMbps(_downloadBytes);
-  double get averageUploadMbps => _averageMbps(_uploadBytes);
+  SpeedTestResult? get result => _result;
+  double get averageDownloadMbps =>
+      _result?.downloadMbps ?? _bytesToMbps(_downloadBytes, _sampledMs);
+  double get averageUploadMbps =>
+      _result?.uploadMbps ?? _bytesToMbps(_uploadBytes, _sampledMs);
 
   void reset({required int runId, required PeerSnapshot peer}) {
     if (_disposed) return;
     _runId = runId;
+    _nodeId = peer.nodeId;
+    _peerIp = peer.virtualIp;
     _samples.clear();
     _lastPeer = null;
-    _lastSampleElapsedMs = null;
+    _lastObservedMs = null;
+    _baselineMs = null;
     _currentDownloadMbps = 0;
     _currentUploadMbps = 0;
+    _peakDownloadMbps = 0;
+    _peakUploadMbps = 0;
     _chartMaxMbps = 10;
-    _lastScaleEvaluationMs = 0;
     _elapsedMs = 0;
+    _sampledMs = 0;
+    _measuredIntervals = 0;
     _downloadBytes = 0;
     _uploadBytes = 0;
     _rttMs = peer.latencyMs;
-    result = null;
-    _append(const SpeedTestPoint(elapsedMs: 0, downloadMbps: 0, uploadMbps: 0));
+    _result = null;
+    _append(const SpeedTestPoint.gap(0));
     _publish();
   }
 
-  bool _accepts(int runId) => !_disposed && runId == _runId && result == null;
+  bool _accepts(int runId) => !_disposed && runId == _runId && _result == null;
 
   void tick(Duration elapsed, {required int runId}) {
     if (!_accepts(runId)) return;
-    final next = elapsed.inMilliseconds.clamp(0, 10000);
+    final next = elapsed.inMilliseconds.clamp(0, duration.inMilliseconds);
     if (next <= _elapsedMs) return;
     _elapsedMs = next;
-    notifyListeners();
+    final baseline = _baselineMs;
+    if (baseline != null && next - baseline > _maxSampleGapMs) {
+      // A blocked read may take much longer than one chart interval.
+      // Expire the current reading without waiting for the request to finish.
+      _markGap(next);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  bool _observe(Duration elapsed, int runId) {
+    final ms = elapsed.inMilliseconds;
+    if (!_accepts(runId) ||
+        ms < 0 ||
+        ms > duration.inMilliseconds ||
+        ms < (_samples.lastOrNull?.elapsedMs ?? 0) ||
+        (_lastObservedMs != null && ms <= _lastObservedMs!)) {
+      return false;
+    }
+    _lastObservedMs = ms;
+    _elapsedMs = math.max(_elapsedMs, ms);
+    return true;
+  }
+
+  void recordUnavailable(Duration elapsed, {required int runId}) {
+    if (!_observe(elapsed, runId)) {
+      tick(elapsed, runId: runId);
+      return;
+    }
+    _markGap(elapsed.inMilliseconds);
   }
 
   void recordPeer(PeerSnapshot peer, Duration elapsed, {required int runId}) {
-    if (!_accepts(runId)) return;
-    final rawElapsedMs = elapsed.inMilliseconds;
-    if (rawElapsedMs < 0 ||
-        (_lastSampleElapsedMs != null &&
-            rawElapsedMs <= _lastSampleElapsedMs!)) {
+    if (!_observe(elapsed, runId)) return;
+    final ms = elapsed.inMilliseconds;
+    if (peer.nodeId != _nodeId ||
+        peer.virtualIp != _peerIp ||
+        !peer.online ||
+        !peer.isDirectVerified) {
+      _markGap(ms);
       return;
     }
     final previous = _lastPeer;
-    final interval = rawElapsedMs - (_lastSampleElapsedMs ?? rawElapsedMs);
-    final samePeer =
-        previous != null &&
-        previous.nodeId == peer.nodeId &&
-        previous.virtualIp == peer.virtualIp;
+    final interval = ms - (_baselineMs ?? ms);
     final sentDelta = peer.bytesSent - (previous?.bytesSent ?? peer.bytesSent);
     final receivedDelta =
         peer.bytesReceived - (previous?.bytesReceived ?? peer.bytesReceived);
-    _currentUploadMbps = 0;
-    _currentDownloadMbps = 0;
-    if (samePeer && interval > 0 && sentDelta >= 0 && receivedDelta >= 0) {
-      _currentUploadMbps = _bytesToMbps(sentDelta, interval);
-      _currentDownloadMbps = _bytesToMbps(receivedDelta, interval);
-      _uploadBytes += sentDelta;
-      _downloadBytes += receivedDelta;
+    _rttMs = peer.latencyMs ?? _rttMs;
+    if (previous == null ||
+        interval <= 0 ||
+        interval > _maxSampleGapMs ||
+        sentDelta < 0 ||
+        receivedDelta < 0) {
+      _markGap(ms, rebaseline: peer, recordBaseline: true);
+      return;
     }
     _lastPeer = peer;
-    _lastSampleElapsedMs = rawElapsedMs;
-    _elapsedMs = rawElapsedMs.clamp(0, 10000);
-    _rttMs = peer.latencyMs ?? _rttMs;
+    _baselineMs = ms;
+    _currentUploadMbps = _bytesToMbps(sentDelta, interval);
+    _currentDownloadMbps = _bytesToMbps(receivedDelta, interval);
+    _peakUploadMbps = math.max(_peakUploadMbps, _currentUploadMbps);
+    _peakDownloadMbps = math.max(_peakDownloadMbps, _currentDownloadMbps);
+    _sampledMs += interval;
+    _measuredIntervals++;
+    _uploadBytes += sentDelta;
+    _downloadBytes += receivedDelta;
     _append(
       SpeedTestPoint(
-        elapsedMs: _elapsedMs,
+        elapsedMs: ms,
         downloadMbps: _currentDownloadMbps,
         uploadMbps: _currentUploadMbps,
       ),
     );
-    _maybeExpandScale(rawElapsedMs);
+    final peak = math.max(_peakDownloadMbps, _peakUploadMbps);
+    if (peak >= _chartMaxMbps * .9) {
+      _chartMaxMbps = math.max(_chartMaxMbps, _niceScale(peak * 1.12));
+    }
     _publish();
+  }
+
+  void _markGap(
+    int ms, {
+    PeerSnapshot? rebaseline,
+    bool recordBaseline = false,
+  }) {
+    _lastPeer = rebaseline;
+    _baselineMs = rebaseline == null ? null : ms;
+    _currentUploadMbps = 0;
+    _currentDownloadMbps = 0;
+    if (_samples.isEmpty || _samples.last.measured || recordBaseline) {
+      _append(SpeedTestPoint.gap(ms));
+      _publish();
+    } else {
+      notifyListeners();
+    }
   }
 
   void recordResult(
@@ -105,58 +184,31 @@ class SpeedTestTelemetry extends ChangeNotifier {
     int? fallbackRttMs, {
     required int runId,
   }) {
-    if (_disposed || (_runId != null && runId != _runId)) return;
+    if (_disposed ||
+        _result != null ||
+        (_runId != null && runId != _runId) ||
+        (_peerIp != null && _peerIp != value.peerVirtualIp)) {
+      return;
+    }
     _runId = runId;
-    result = value;
-    _elapsedMs = value.durationMs.clamp(0, 10000);
-    _currentDownloadMbps = value.downloadMbps;
-    _currentUploadMbps = value.uploadMbps;
-    _downloadBytes = value.downloadBytes;
-    _uploadBytes = value.uploadBytes;
+    _result = value;
+    _elapsedMs = value.durationMs.clamp(0, duration.inMilliseconds);
     _rttMs ??= fallbackRttMs;
-    _append(
-      SpeedTestPoint(
-        elapsedMs: _elapsedMs,
-        downloadMbps: value.downloadMbps,
-        uploadMbps: value.uploadMbps,
-      ),
-    );
-    _maybeExpandScale(_elapsedMs, force: true);
-    _publish();
+    notifyListeners();
   }
-
-  double _averageMbps(int bytes) => _bytesToMbps(bytes, _elapsedMs);
 
   static double _bytesToMbps(int bytes, int elapsedMs) {
     if (bytes <= 0 || elapsedMs <= 0) return 0;
-    return bytes * 8 * 1000 / (elapsedMs * 1000000);
+    return bytes * 8 / (elapsedMs * 1000);
   }
 
   void _append(SpeedTestPoint point) {
-    final previous = _samples.isEmpty ? null : _samples.last;
-    if (previous != null && point.elapsedMs <= previous.elapsedMs) {
+    if (_samples.isNotEmpty && point.elapsedMs == _samples.last.elapsedMs) {
       _samples[_samples.length - 1] = point;
       return;
     }
     _samples.add(point);
     if (_samples.length > maxSamples) _samples.removeAt(0);
-  }
-
-  void _maybeExpandScale(int elapsedMs, {bool force = false}) {
-    final peak = _samples.fold<double>(
-      0,
-      (maximum, sample) =>
-          math.max(maximum, math.max(sample.downloadMbps, sample.uploadMbps)),
-    );
-    if (!peak.isFinite || peak <= 0) return;
-    if (!force &&
-        elapsedMs - _lastScaleEvaluationMs < 500 &&
-        peak < _chartMaxMbps * 0.85) {
-      return;
-    }
-    final target = _niceScale(peak);
-    if (target > _chartMaxMbps) _chartMaxMbps = target;
-    _lastScaleEvaluationMs = elapsedMs;
   }
 
   static double _niceScale(double value) {
@@ -172,11 +224,10 @@ class SpeedTestTelemetry extends ChangeNotifier {
         : normalized <= 5
         ? 5
         : 10;
-    return math.max(1, step * magnitude);
+    return step * magnitude;
   }
 
   void _publish() {
-    if (_disposed) return;
     _publishedSamples = List.unmodifiable(_samples);
     notifyListeners();
   }

@@ -8,6 +8,9 @@ class SpeedTestResult {
     required this.uploadMbps,
     required this.downloadBytes,
     required this.uploadBytes,
+    this.downloadConnectMs,
+    this.uploadConnectMs,
+    this.wallElapsedMs,
   });
 
   final String peerVirtualIp;
@@ -16,6 +19,9 @@ class SpeedTestResult {
   final double uploadMbps;
   final int downloadBytes;
   final int uploadBytes;
+  final int? downloadConnectMs;
+  final int? uploadConnectMs;
+  final int? wallElapsedMs;
 
   factory SpeedTestResult.fromJson(JsonMap json) {
     return SpeedTestResult(
@@ -25,6 +31,9 @@ class SpeedTestResult {
       uploadMbps: _double(json['upload_mbps']),
       downloadBytes: _int(json['download_bytes']),
       uploadBytes: _int(json['upload_bytes']),
+      downloadConnectMs: _counterOrNull(json['download_connect_ms']),
+      uploadConnectMs: _counterOrNull(json['upload_connect_ms']),
+      wallElapsedMs: _counterOrNull(json['wall_elapsed_ms']),
     );
   }
 }

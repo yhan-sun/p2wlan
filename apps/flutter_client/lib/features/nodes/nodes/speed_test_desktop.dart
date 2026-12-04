@@ -156,36 +156,45 @@ class _DesktopSpeedRateCards extends StatelessWidget {
     required this.uploadColor,
   });
 
-  final double downloadMbps;
-  final double uploadMbps;
+  final double? downloadMbps;
+  final double? uploadMbps;
   final AppStrings strings;
   final Color downloadColor;
   final Color uploadColor;
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _DesktopSpeedRateCard(
-            icon: Icons.arrow_downward_rounded,
-            label: strings.speedTestDownloadRate,
-            value: downloadMbps,
-            unit: strings.speedTestMbps,
-            color: downloadColor,
-          ),
-        ),
-        const SizedBox(width: AppTokens.space12),
-        Expanded(
-          child: _DesktopSpeedRateCard(
-            icon: Icons.arrow_upward_rounded,
-            label: strings.speedTestUploadRate,
-            value: uploadMbps,
-            unit: strings.speedTestMbps,
-            color: uploadColor,
-          ),
-        ),
-      ],
+    final cards = [
+      _DesktopSpeedRateCard(
+        icon: Icons.arrow_downward_rounded,
+        label: strings.speedTestDownloadRate,
+        value: downloadMbps,
+        unit: strings.speedTestMbps,
+        color: downloadColor,
+      ),
+      _DesktopSpeedRateCard(
+        icon: Icons.arrow_upward_rounded,
+        label: strings.speedTestUploadRate,
+        value: uploadMbps,
+        unit: strings.speedTestMbps,
+        color: uploadColor,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        if (constraints.maxWidth < 420 * scale) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppTokens.space8,
+            children: cards,
+          );
+        }
+        return Row(
+          spacing: AppTokens.space12,
+          children: [for (final card in cards) Expanded(child: card)],
+        );
+      },
     );
   }
 }
@@ -201,7 +210,7 @@ class _DesktopSpeedRateCard extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final double value;
+  final double? value;
   final String unit;
   final Color color;
 
@@ -245,12 +254,12 @@ class _DesktopSpeedRateCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.end,
+                  spacing: 7,
                   children: [
                     Text(
-                      _formatSpeedNumber(value),
+                      value == null ? '—' : _formatSpeedNumber(value!),
                       style: TextStyle(
                         color: theme.colorScheme.onSurface,
                         fontSize: 31,
@@ -259,15 +268,15 @@ class _DesktopSpeedRateCard extends StatelessWidget {
                         fontFeatures: AppTokens.tabularFontFeatures,
                       ),
                     ),
-                    const SizedBox(width: 7),
-                    Text(
-                      unit,
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurfaceVariant,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
+                    if (value != null)
+                      Text(
+                        unit,
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurfaceVariant,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -303,70 +312,209 @@ class _DesktopSpeedSummary extends StatelessWidget {
     final downloadBytes = result?.downloadBytes ?? telemetry.downloadBytes;
     final uploadBytes = result?.uploadBytes ?? telemetry.uploadBytes;
     final elapsedMs = result?.durationMs ?? telemetry.elapsedMs;
-    final rtt = telemetry.rttMs ?? fallbackRttMs;
+    final rtt = fallbackRttMs;
     final theme = Theme.of(context);
+    final hasRates = result != null || telemetry.measuredIntervals > 0;
+    final metrics = [
+      _DesktopSummaryMetric(
+        label: strings.speedTestLocalRtt,
+        value: formatLatency(rtt),
+      ),
+      _DesktopSummaryMetric(
+        label: strings.speedTestAverageDownload,
+        value: hasRates
+            ? '${_formatSpeedNumber(download)} ${strings.speedTestMbps}'
+            : '—',
+        valueColor: downloadColor,
+      ),
+      _DesktopSummaryMetric(
+        label: strings.speedTestAverageUpload,
+        value: hasRates
+            ? '${_formatSpeedNumber(upload)} ${strings.speedTestMbps}'
+            : '—',
+        valueColor: uploadColor,
+      ),
+      _DesktopSummaryMetric(
+        label: strings.speedTestTransferred,
+        value: hasRates
+            ? '${formatBytes(downloadBytes)} / ${formatBytes(uploadBytes)}'
+            : '—',
+      ),
+      _DesktopSummaryMetric(
+        label: strings.speedTestElapsed,
+        value: elapsedMs > 0 || result != null
+            ? '${(elapsedMs / 1000).toStringAsFixed(1)} s'
+            : '—',
+      ),
+    ];
     return Container(
       key: const Key('node-speedtest-summary'),
-      constraints: const BoxConstraints(minHeight: 72),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
       decoration: BoxDecoration(
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _DesktopSummaryMetric(
-              label: strings.speedTestLocalRtt,
-              value: formatLatency(rtt),
-            ),
-          ),
-          _DesktopSummaryDivider(),
-          Expanded(
-            child: _DesktopSummaryMetric(
-              label: strings.speedTestAverageDownload,
-              value: '${_formatSpeedNumber(download)} ${strings.speedTestMbps}',
-              valueColor: downloadColor,
-            ),
-          ),
-          _DesktopSummaryDivider(),
-          Expanded(
-            child: _DesktopSummaryMetric(
-              label: strings.speedTestAverageUpload,
-              value: '${_formatSpeedNumber(upload)} ${strings.speedTestMbps}',
-              valueColor: uploadColor,
-            ),
-          ),
-          _DesktopSummaryDivider(),
-          Expanded(
-            flex: 2,
-            child: _DesktopSummaryMetric(
-              label: strings.speedTestTransferred,
-              value:
-                  '${formatBytes(downloadBytes)} / ${formatBytes(uploadBytes)}',
-            ),
-          ),
-          _DesktopSummaryDivider(),
-          Expanded(
-            child: _DesktopSummaryMetric(
-              label: strings.speedTestElapsed,
-              value: '${(elapsedMs / 1000).toStringAsFixed(1)} s',
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          final columns = switch (constraints.maxWidth / scale) {
+            >= 555 => 5,
+            >= 318 => 3,
+            >= 210 => 2,
+            _ => 1,
+          };
+          final cellWidth = constraints.maxWidth / columns;
+          return Wrap(
+            runSpacing: AppTokens.space12,
+            children: [
+              for (final metric in metrics)
+                SizedBox(width: cellWidth, child: metric),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
-class _DesktopSummaryDivider extends StatelessWidget {
+class _SpeedSampleDetails extends StatelessWidget {
+  const _SpeedSampleDetails({
+    required this.telemetry,
+    required this.strings,
+    required this.running,
+    required this.complete,
+  });
+
+  final SpeedTestTelemetry telemetry;
+  final AppStrings strings;
+  final bool running;
+  final bool complete;
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 38,
-      color: Theme.of(context).colorScheme.outlineVariant,
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontFeatures: AppTokens.tabularFontFeatures,
+    );
+    final download = telemetry.peakDownloadMbps;
+    final upload = telemetry.peakUploadMbps;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppTokens.space6,
+      children: [
+        if (running) ...[
+          LinearProgressIndicator(
+            key: const Key('node-speedtest-progress'),
+            value:
+                telemetry.elapsedMs /
+                SpeedTestTelemetry.duration.inMilliseconds,
+            borderRadius: BorderRadius.circular(3),
+          ),
+          Text(
+            strings.speedTestProgress(telemetry.elapsedMs ~/ 1000),
+            style: style,
+          ),
+        ],
+        if (download != null && upload != null)
+          Wrap(
+            spacing: AppTokens.space16,
+            runSpacing: AppTokens.space4,
+            children: [
+              Text(
+                '${strings.speedTestSampledPeak}: ↓ ${_formatSpeedNumber(download)} / ↑ ${_formatSpeedNumber(upload)} ${strings.speedTestMbps}',
+                key: const Key('node-speedtest-sampled-peak'),
+                style: style,
+              ),
+              Text(
+                strings.speedTestMeasuredIntervals(telemetry.measuredIntervals),
+                style: style,
+              ),
+            ],
+          )
+        else if (complete)
+          Text(strings.speedTestNoLiveSamples, style: style),
+        Text(strings.speedTestSamplingHint, style: style),
+      ],
+    );
+  }
+}
+
+/// TCP connect times are from the existing throughput connections. Jitter
+/// comes from verified path probes, not the smoothing of the throughput plot.
+class _SpeedExtraMeasurements extends StatelessWidget {
+  const _SpeedExtraMeasurements({
+    required this.result,
+    required this.jitterMs,
+    required this.strings,
+  });
+
+  final SpeedTestResult? result;
+  final int? jitterMs;
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) {
+    final metrics = <(String, String)>[
+      if (jitterMs != null)
+        (strings.speedTestPathJitter, formatLatency(jitterMs)),
+      if (result?.downloadConnectMs case final ms?)
+        (strings.speedTestTcpDownload, formatLatency(ms)),
+      if (result?.uploadConnectMs case final ms?)
+        (strings.speedTestTcpUpload, formatLatency(ms)),
+      if (result?.wallElapsedMs case final ms?)
+        (strings.speedTestActualElapsed, '${(ms / 1000).toStringAsFixed(2)} s'),
+    ];
+    if (metrics.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: AppTokens.space12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: P2WlanColors.of(context).surfaceMuted,
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTokens.space12),
+          child: Column(
+            key: const Key('node-speedtest-extra-measurements'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: AppTokens.space8,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  strings.speedTestConnectionMeasurements,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              Wrap(
+                spacing: AppTokens.space20,
+                runSpacing: AppTokens.space8,
+                children: [
+                  for (final (label, reading) in metrics)
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: '$label  ',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                          TextSpan(
+                            text: reading,
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontFeatures: AppTokens.tabularFontFeatures,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -392,8 +540,6 @@ class _DesktopSummaryMetric extends StatelessWidget {
         children: [
           Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: theme.colorScheme.onSurfaceVariant,
@@ -404,8 +550,6 @@ class _DesktopSummaryMetric extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: TextStyle(
               color: valueColor ?? theme.colorScheme.onSurface,

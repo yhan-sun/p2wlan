@@ -140,6 +140,7 @@ class StatusStore extends ChangeNotifier {
   SpeedTestResult? _lastSpeedTestResult;
   String? _lastSpeedTestError;
   String? _speedTestPeerVirtualIp;
+  String? _speedTestPeerNodeId;
   DateTime? _speedTestStartedAt;
   var _peerTrafficSamples = <String, _PeerTrafficSample>{};
   _PeerTrafficOwner? _peerTrafficOwner;
@@ -1169,6 +1170,7 @@ class StatusStore extends ChangeNotifier {
     final url = settingsStore.settings.diagnosticsUrl;
     _speedTestRunning = true;
     _speedTestPeerVirtualIp = peerVirtualIp;
+    _speedTestPeerNodeId = peer.nodeId.trim();
     _speedTestStartedAt = DateTime.now();
     _speedTestClock
       ..reset()
@@ -1186,7 +1188,21 @@ class StatusStore extends ChangeNotifier {
         peerVirtualIp: peerVirtualIp,
         duration: const Duration(seconds: 10),
       );
-      if (acceptsSession()) _lastSpeedTestResult = result;
+      if (!acceptsSession()) return;
+      if (result.peerVirtualIp.trim() != peerVirtualIp ||
+          result.durationMs <= 0 ||
+          !result.downloadMbps.isFinite ||
+          !result.uploadMbps.isFinite ||
+          result.downloadMbps < 0 ||
+          result.uploadMbps < 0 ||
+          result.downloadBytes < 0 ||
+          result.uploadBytes < 0) {
+        throw const DiagnosticsApiException(
+          'The speed test returned an invalid result for this device.',
+          reasonCode: 'speedtest_invalid_result',
+        );
+      }
+      _lastSpeedTestResult = result;
     } catch (error) {
       if (acceptsSession()) _lastSpeedTestError = error.toString();
     } finally {
@@ -1208,6 +1224,7 @@ class StatusStore extends ChangeNotifier {
       ..reset();
     _speedTestRunning = false;
     _speedTestPeerVirtualIp = null;
+    _speedTestPeerNodeId = null;
     _speedTestStartedAt = null;
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
@@ -1251,7 +1268,9 @@ class StatusStore extends ChangeNotifier {
 
   bool speedTestMatches(PeerSnapshot peer) {
     final peerVirtualIp = peer.virtualIp.trim();
-    return peerVirtualIp.isNotEmpty && peerVirtualIp == _speedTestPeerVirtualIp;
+    return peerVirtualIp.isNotEmpty &&
+        peerVirtualIp == _speedTestPeerVirtualIp &&
+        peer.nodeId.trim() == _speedTestPeerNodeId;
   }
 
   SpeedTestResult? speedTestResultFor(PeerSnapshot peer) =>

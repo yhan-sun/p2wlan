@@ -244,6 +244,17 @@ class AppStrings {
   String get speedTestAverageDownload => _t('speedTestAverageDownload');
   String get speedTestAverageUpload => _t('speedTestAverageUpload');
   String get speedTestLocalRtt => _t('speedTestLocalRtt');
+  String get speedTestConnectionMeasurements =>
+      _t('speedTestConnectionMeasurements');
+  String get speedTestPathJitter => _t('speedTestPathJitter');
+  String get speedTestTcpDownload => _t('speedTestTcpDownload');
+  String get speedTestTcpUpload => _t('speedTestTcpUpload');
+  String get speedTestActualElapsed => _t('speedTestActualElapsed');
+  String get speedTestSampledPeak => _t('speedTestSampledPeak');
+  String get speedTestNoLiveSamples => _t('speedTestNoLiveSamples');
+  String get speedTestSamplingHint => _t('speedTestSamplingHint');
+  String speedTestMeasuredIntervals(int count) =>
+      _t('speedTestMeasuredIntervals').replaceAll('{0}', '$count');
   String get speedTestTransferred => _t('speedTestTransferred');
   String get speedTestElapsed => _t('speedTestElapsed');
   String get retrySpeedTest => _t('retrySpeedTest');

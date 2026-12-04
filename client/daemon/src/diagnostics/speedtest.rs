@@ -20,6 +20,12 @@ pub struct SpeedtestResult {
     pub upload_mbps: f64,
     pub download_bytes: u64,
     pub upload_bytes: u64,
+    #[serde(default)]
+    pub download_connect_ms: Option<u64>,
+    #[serde(default)]
+    pub upload_connect_ms: Option<u64>,
+    #[serde(default)]
+    pub wall_elapsed_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,8 +361,9 @@ async fn run_speedtest_client(
 ) -> std::result::Result<SpeedtestResult, String> {
     timeout(duration + Duration::from_secs(25), async {
         let half = (duration / 2).max(Duration::from_millis(250));
-        let download_bytes = speedtest_download(peer_addr, half).await?;
-        let upload_bytes = speedtest_upload(peer_addr, half).await?;
+        let started_at = tokio::time::Instant::now();
+        let (download_bytes, download_connect_ms) = speedtest_download(peer_addr, half).await?;
+        let (upload_bytes, upload_connect_ms) = speedtest_upload(peer_addr, half).await?;
         let sample_secs = half.as_secs_f64().max(0.001);
         Ok(SpeedtestResult {
             peer_virtual_ip,
@@ -365,20 +372,35 @@ async fn run_speedtest_client(
             upload_mbps: bits_per_second_to_mbps(upload_bytes, sample_secs),
             download_bytes,
             upload_bytes,
+            download_connect_ms: Some(download_connect_ms),
+            upload_connect_ms: Some(upload_connect_ms),
+            wall_elapsed_ms: Some(duration_millis(started_at.elapsed())),
         })
     })
     .await
     .map_err(|_| "speedtest exceeded total deadline".to_string())?
 }
 
-async fn speedtest_download(
+fn duration_millis(value: Duration) -> u64 {
+    value.as_millis().try_into().unwrap_or(u64::MAX)
+}
+
+async fn connect_for_speedtest(
     peer_addr: std::net::SocketAddr,
-    duration: Duration,
-) -> std::result::Result<u64, String> {
-    let mut stream = timeout(SPEEDTEST_CONNECT_TIMEOUT, TcpStream::connect(peer_addr))
+) -> std::result::Result<(TcpStream, u64), String> {
+    let start = tokio::time::Instant::now();
+    let stream = timeout(SPEEDTEST_CONNECT_TIMEOUT, TcpStream::connect(peer_addr))
         .await
         .map_err(|_| format!("speedtest connect to {peer_addr} timed out"))?
         .map_err(|e| format!("speedtest connect to {peer_addr} failed: {e}"))?;
+    Ok((stream, duration_millis(start.elapsed())))
+}
+
+async fn speedtest_download(
+    peer_addr: std::net::SocketAddr,
+    duration: Duration,
+) -> std::result::Result<(u64, u64), String> {
+    let (mut stream, connect_ms) = connect_for_speedtest(peer_addr).await?;
     let command = format!("{SPEEDTEST_MAGIC} download {}\n", duration.as_millis());
     timeout(
         SPEEDTEST_COMMAND_TIMEOUT,
@@ -401,17 +423,14 @@ async fn speedtest_download(
         }
         bytes = bytes.saturating_add(n as u64);
     }
-    Ok(bytes)
+    Ok((bytes, connect_ms))
 }
 
 async fn speedtest_upload(
     peer_addr: std::net::SocketAddr,
     duration: Duration,
-) -> std::result::Result<u64, String> {
-    let mut stream = timeout(SPEEDTEST_CONNECT_TIMEOUT, TcpStream::connect(peer_addr))
-        .await
-        .map_err(|_| format!("speedtest connect to {peer_addr} timed out"))?
-        .map_err(|e| format!("speedtest connect to {peer_addr} failed: {e}"))?;
+) -> std::result::Result<(u64, u64), String> {
+    let (mut stream, connect_ms) = connect_for_speedtest(peer_addr).await?;
     let command = format!("{SPEEDTEST_MAGIC} upload {}\n", duration.as_millis());
     timeout(
         SPEEDTEST_COMMAND_TIMEOUT,
@@ -443,7 +462,7 @@ async fn speedtest_upload(
     if confirmed > bytes {
         return Err("speedtest upload acknowledgement exceeds sent bytes".to_string());
     }
-    Ok(confirmed)
+    Ok((confirmed, connect_ms))
 }
 
 fn parse_speedtest_upload_ack(bytes: &[u8]) -> Option<u64> {

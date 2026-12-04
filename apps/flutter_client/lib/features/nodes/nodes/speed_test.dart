@@ -16,12 +16,11 @@ class _SpeedTestDialog extends StatefulWidget {
 }
 
 class _SpeedTestDialogState extends State<_SpeedTestDialog> {
-  static const _testDuration = Duration(seconds: 10);
-  static const _desktopSampleInterval = Duration(milliseconds: 200);
+  static const _testDuration = SpeedTestTelemetry.duration;
+  static const _sampleInterval = Duration(milliseconds: 200);
 
-  Timer? _progressTimer;
-  Timer? _desktopSampleTimer;
-  int? _desktopSampleRunId;
+  Timer? _sampleTimer;
+  int? _sampleRunId;
   int? _observedRunId;
   var _disposed = false;
   var _desktopDialog = false;
@@ -30,19 +29,26 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   String? _observedError;
   String? _observedPath;
   bool? _observedEligibility;
-  final _samples = <SpeedTestPoint>[];
-  late final SpeedTestTelemetry _desktopTelemetry;
+  int? _observedPathRttMs;
+  int? _observedPathJitterMs;
+  late final SpeedTestTelemetry _telemetry;
 
   @override
   void initState() {
     super.initState();
-    _desktopTelemetry = SpeedTestTelemetry(
+    _telemetry = SpeedTestTelemetry(
       maxSamples:
-          (_testDuration.inMilliseconds / _desktopSampleInterval.inMilliseconds)
-              .ceil(),
+          (_testDuration.inMilliseconds / _sampleInterval.inMilliseconds)
+              .ceil() +
+          1,
     );
     widget.statusStore.addListener(_handleStatusChanged);
-    if (_runningForPeer) _resetDesktopTelemetry();
+    if (_runningForPeer) {
+      _resetTelemetry();
+    } else {
+      _recordExistingResult();
+    }
+    _syncSamplingTimer();
   }
 
   @override
@@ -51,14 +57,12 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final desktop = _isDesktopDialog(context);
     if (_desktopDialog == desktop) return;
     _desktopDialog = desktop;
-    _syncSamplingTimers();
   }
 
   @override
   void dispose() {
     _disposed = true;
-    _progressTimer?.cancel();
-    _desktopSampleTimer?.cancel();
+    _sampleTimer?.cancel();
     widget.statusStore.removeListener(_handleStatusChanged);
     if (_runningForPeer) {
       final store = widget.statusStore;
@@ -69,7 +73,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
         }
       });
     }
-    _desktopTelemetry.dispose();
+    _telemetry.dispose();
     super.dispose();
   }
 
@@ -78,28 +82,20 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final running = _runningForPeer;
     final runChanged =
         running && _observedRunId != widget.statusStore.speedTestRunId;
-    if (runChanged) _resetDesktopTelemetry();
+    if (runChanged) _resetTelemetry();
     final result = widget.statusStore.speedTestResultFor(widget.peer);
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
-    if (running) {
-      _recordLiveSample();
-    } else if (result != null) {
-      _recordResultSample();
-      if (result != _desktopTelemetry.result) {
-        _desktopTelemetry.recordResult(
-          result,
-          _currentPeer.latencyMs,
-          runId: widget.statusStore.speedTestRunId,
-        );
-      }
-    }
-    _syncSamplingTimers();
+    if (!running) _recordExistingResult();
+    _syncSamplingTimer();
     if (!mounted) return;
     final eligible = _canRunCurrentPeer;
     final path = _currentPeer.path;
+    final directPeer = _freshDirectPeer;
     final changed =
         _observedPath != path ||
         _observedEligibility != eligible ||
+        _observedPathRttMs != directPeer?.latencyMs ||
+        _observedPathJitterMs != directPeer?.jitterMs ||
         runChanged ||
         _wasRunning != running ||
         !identical(_observedResult, result) ||
@@ -109,31 +105,34 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     }
     _observedPath = path;
     _observedEligibility = eligible;
+    _observedPathRttMs = directPeer?.latencyMs;
+    _observedPathJitterMs = directPeer?.jitterMs;
     _wasRunning = running;
     _observedResult = result;
     _observedError = error;
   }
 
-  void _syncSamplingTimers() {
-    if (_runningForPeer && _desktopDialog) {
-      _progressTimer?.cancel();
-      _progressTimer = null;
-      _desktopSampleTimer ??= Timer.periodic(
-        _desktopSampleInterval,
-        (_) => unawaited(_captureDesktopSample()),
+  void _recordExistingResult() {
+    final result = widget.statusStore.speedTestResultFor(widget.peer);
+    if (result != null && !identical(_telemetry.result, result)) {
+      _telemetry.recordResult(
+        result,
+        _currentPeer.latencyMs,
+        runId: widget.statusStore.speedTestRunId,
       );
-      return;
     }
-    _desktopSampleTimer?.cancel();
-    _desktopSampleTimer = null;
-    if (_runningForPeer && !_desktopDialog) {
-      _progressTimer ??= Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (mounted) setState(() {});
-      });
-      return;
+  }
+
+  void _syncSamplingTimer() {
+    if (_runningForPeer) {
+      _sampleTimer ??= Timer.periodic(
+        _sampleInterval,
+        (_) => unawaited(_captureSample()),
+      );
+    } else {
+      _sampleTimer?.cancel();
+      _sampleTimer = null;
     }
-    _progressTimer?.cancel();
-    _progressTimer = null;
   }
 
   bool _isDesktopDialog(BuildContext context) {
@@ -144,11 +143,12 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
             AppBreakpoints.desktopSidebarMinWidth;
   }
 
-  Future<void> _captureDesktopSample() async {
-    if (_disposed || !_desktopDialog || !_runningForPeer) return;
+  Future<void> _captureSample() async {
+    if (_disposed || !_runningForPeer) return;
     final runId = widget.statusStore.speedTestRunId;
-    if (_desktopSampleRunId == runId) return;
-    _desktopSampleRunId = runId;
+    _telemetry.tick(widget.statusStore.speedTestElapsed, runId: runId);
+    if (_sampleRunId == runId) return;
+    _sampleRunId = runId;
     try {
       final peer = await widget.statusStore.fetchSpeedTestPeerSnapshot(
         widget.peer,
@@ -161,23 +161,36 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
       }
       final elapsed = widget.statusStore.speedTestElapsed;
       if (peer != null) {
-        _desktopTelemetry.recordPeer(peer, elapsed, runId: runId);
+        _telemetry.recordPeer(peer, elapsed, runId: runId);
       } else {
-        _desktopTelemetry.tick(elapsed, runId: runId);
+        _telemetry.recordUnavailable(elapsed, runId: runId);
       }
     } finally {
-      if (_desktopSampleRunId == runId) _desktopSampleRunId = null;
+      if (_sampleRunId == runId) _sampleRunId = null;
     }
   }
 
   PeerSnapshot? get _latestPeer {
     for (final peer in widget.statusStore.snapshot?.peers ?? <PeerSnapshot>[]) {
-      if (peer.nodeId == widget.peer.nodeId) return peer;
+      if (peer.nodeId == widget.peer.nodeId &&
+          peer.virtualIp == widget.peer.virtualIp) {
+        return peer;
+      }
     }
     return null;
   }
 
   PeerSnapshot get _currentPeer => _latestPeer ?? widget.peer;
+
+  PeerSnapshot? get _freshDirectPeer {
+    final peer = _latestPeer;
+    return peer != null &&
+            widget.statusStore.healthReachable &&
+            !widget.statusStore.snapshotStale &&
+            peer.isDirectVerified
+        ? peer
+        : null;
+  }
 
   bool get _canRunCurrentPeer {
     final peer = _latestPeer;
@@ -187,10 +200,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
         _canRunSpeedTest(peer);
   }
 
-  void _resetDesktopTelemetry() {
+  void _resetTelemetry() {
     _observedRunId = widget.statusStore.speedTestRunId;
-    _samples.clear();
-    _desktopTelemetry.reset(runId: _observedRunId!, peer: _currentPeer);
+    _telemetry.reset(runId: _observedRunId!, peer: _currentPeer);
   }
 
   bool get _runningForPeer =>
@@ -207,52 +219,19 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
       return;
     }
     unawaited(widget.statusStore.runSpeedTest(_currentPeer));
-    _syncSamplingTimers();
-  }
-
-  void _recordLiveSample() {
-    final elapsedMs = widget.statusStore.speedTestElapsed.inMilliseconds;
-    final rate = widget.statusStore.snapshotStale
-        ? null
-        : widget.statusStore.peerDirectionalTransferRates[widget.peer.nodeId];
-    _appendSample(
-      SpeedTestPoint(
-        elapsedMs: elapsedMs.clamp(0, _testDuration.inMilliseconds),
-        downloadMbps: _bytesPerSecondToMbps(rate?.downloadBytesPerSecond ?? 0),
-        uploadMbps: _bytesPerSecondToMbps(rate?.uploadBytesPerSecond ?? 0),
-      ),
-    );
-  }
-
-  void _recordResultSample() {
-    final result = widget.statusStore.speedTestResultFor(widget.peer);
-    if (result == null) return;
-    _appendSample(
-      SpeedTestPoint(
-        elapsedMs: result.durationMs.clamp(0, _testDuration.inMilliseconds),
-        downloadMbps: result.downloadMbps,
-        uploadMbps: result.uploadMbps,
-      ),
-    );
-  }
-
-  void _appendSample(SpeedTestPoint sample) {
-    final previous = _samples.isEmpty ? null : _samples.last;
-    if (previous != null && sample.elapsedMs <= previous.elapsedMs) {
-      _samples[_samples.length - 1] = sample;
-      return;
-    }
-    _samples.add(sample);
-    if (_samples.length > 80) _samples.removeAt(0);
-  }
-
-  static double _bytesPerSecondToMbps(int bytesPerSecond) {
-    return bytesPerSecond * 8 / 1000000;
+    _syncSamplingTimer();
   }
 
   @override
   Widget build(BuildContext context) {
     if (_desktopDialog) return _buildDesktopDialog(context);
+    return ListenableBuilder(
+      listenable: _telemetry,
+      builder: (context, _) => _buildMobileDialog(context),
+    );
+  }
+
+  Widget _buildMobileDialog(BuildContext context) {
     final strings = widget.strings;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
@@ -278,11 +257,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
         dialogSize.height - viewInsets.vertical - safePadding.vertical - 48,
       ),
     );
-    final List<SpeedTestPoint> chartSamples = _samples.isEmpty
-        ? const <SpeedTestPoint>[
-            SpeedTestPoint(elapsedMs: 0, downloadMbps: 0, uploadMbps: 0),
-          ]
-        : List.unmodifiable(_samples);
+    final chartSamples = _telemetry.samples;
 
     return Dialog(
       key: const Key('node-speedtest-dialog'),
@@ -335,7 +310,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                   const SizedBox(width: AppTokens.space12),
                   Flexible(
                     child: Text(
-                      _rowPathLabel(strings, widget.peer),
+                      _rowPathLabel(strings, _currentPeer),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.end,
@@ -357,22 +332,40 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
               const SizedBox(height: AppTokens.space16),
               _MobileSpeedTestLinkInfo(
                 peer: widget.peer,
-                path: _connectionLabel(strings, widget.peer),
-                pathColor: _rowStatusColor(context, widget.peer),
+                path: _connectionLabel(strings, _currentPeer),
+                pathColor: _rowStatusColor(context, _currentPeer),
                 strings: strings,
               ),
-              if (_runningForPeer || _samples.isNotEmpty) ...[
+              if (_runningForPeer ||
+                  chartSamples.isNotEmpty ||
+                  result != null) ...[
                 const SizedBox(height: AppTokens.space14),
                 _SpeedTestChart(
                   samples: chartSamples,
+                  maxSpeed: _telemetry.chartMaxMbps,
                   duration: _testDuration,
                   downloadColor: colorScheme.primary,
                   uploadColor: colorScheme.tertiary,
                   strings: strings,
                 ),
+                const SizedBox(height: AppTokens.space8),
+                _SpeedSampleDetails(
+                  telemetry: _telemetry,
+                  strings: strings,
+                  running: false,
+                  complete: result != null,
+                ),
               ],
+              _SpeedExtraMeasurements(
+                result: result,
+                jitterMs: _freshDirectPeer?.jitterMs,
+                strings: strings,
+              ),
               const SizedBox(height: 18),
-              if (!eligible)
+              if (!_runningForPeer &&
+                  error == null &&
+                  result == null &&
+                  !eligible)
                 _SpeedTestMessage(
                   icon: Icons.info_outline_rounded,
                   message: _speedTestUnavailableMessage(strings),
@@ -429,7 +422,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
               else if (result != null)
                 _SpeedTestResult(
                   result: result,
-                  latencyMs: widget.peer.latencyMs,
+                  latencyMs: _freshDirectPeer?.latencyMs,
                   strings: strings,
                 )
               else
@@ -494,7 +487,6 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   Widget _buildDesktopDialog(BuildContext context) {
     final strings = widget.strings;
     final colorScheme = Theme.of(context).colorScheme;
-    final colors = P2WlanColors.of(context);
     final result = widget.statusStore.speedTestResultFor(widget.peer);
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
     final eligible = _canRunCurrentPeer;
@@ -505,9 +497,10 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
       maxWidth: maxWidth,
       maxDialogHeight: maxDialogHeight,
     );
-    final pathLabel = _rowPathLabel(strings, widget.peer);
-    final pathValue = _connectionLabel(strings, widget.peer);
-    final pathColor = _rowStatusColor(context, widget.peer);
+    final peer = _currentPeer;
+    final pathLabel = _rowPathLabel(strings, peer);
+    final pathValue = _connectionLabel(strings, peer);
+    final pathColor = _rowStatusColor(context, peer);
 
     return Dialog(
       key: const Key('node-speedtest-dialog'),
@@ -576,33 +569,41 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                 ),
                 const SizedBox(height: 14),
                 _DesktopSpeedLinkInfo(
-                  peer: widget.peer,
+                  peer: peer,
                   path: pathValue,
                   pathColor: pathColor,
                   strings: strings,
                 ),
                 const SizedBox(height: 12),
                 AnimatedBuilder(
-                  animation: _desktopTelemetry,
+                  animation: _telemetry,
                   builder: (context, _) => _DesktopSpeedRateCards(
-                    downloadMbps: _desktopTelemetry.currentDownloadMbps,
-                    uploadMbps: _desktopTelemetry.currentUploadMbps,
+                    downloadMbps:
+                        result?.downloadMbps ??
+                        (_runningForPeer && _telemetry.hasCurrentEstimate
+                            ? _telemetry.currentDownloadMbps
+                            : null),
+                    uploadMbps:
+                        result?.uploadMbps ??
+                        (_runningForPeer && _telemetry.hasCurrentEstimate
+                            ? _telemetry.currentUploadMbps
+                            : null),
                     strings: strings,
                     downloadColor: colorScheme.primary,
-                    uploadColor: colors.direct,
+                    uploadColor: colorScheme.tertiary,
                   ),
                 ),
                 const SizedBox(height: 12),
                 RepaintBoundary(
                   child: AnimatedBuilder(
-                    animation: _desktopTelemetry,
+                    animation: _telemetry,
                     builder: (context, _) => _DesktopSpeedTestChart(
-                      samples: _desktopTelemetry.samples,
-                      maxSpeed: _desktopTelemetry.chartMaxMbps,
+                      samples: _telemetry.samples,
+                      maxSpeed: _telemetry.chartMaxMbps,
                       duration: _testDuration,
                       height: chartHeight,
                       downloadColor: colorScheme.primary,
-                      uploadColor: colors.direct,
+                      uploadColor: colorScheme.tertiary,
                       axisColor: colorScheme.onSurfaceVariant,
                       gridColor: colorScheme.outlineVariant,
                       strings: strings,
@@ -611,15 +612,30 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                 ),
                 const SizedBox(height: 12),
                 AnimatedBuilder(
-                  animation: _desktopTelemetry,
+                  animation: _telemetry,
                   builder: (context, _) => _DesktopSpeedSummary(
-                    telemetry: _desktopTelemetry,
+                    telemetry: _telemetry,
                     result: result,
-                    fallbackRttMs: widget.peer.latencyMs,
+                    fallbackRttMs: _freshDirectPeer?.latencyMs,
                     strings: strings,
                     downloadColor: colorScheme.primary,
-                    uploadColor: colors.direct,
+                    uploadColor: colorScheme.tertiary,
                   ),
+                ),
+                const SizedBox(height: AppTokens.space8),
+                ListenableBuilder(
+                  listenable: _telemetry,
+                  builder: (context, _) => _SpeedSampleDetails(
+                    telemetry: _telemetry,
+                    strings: strings,
+                    running: _runningForPeer,
+                    complete: result != null,
+                  ),
+                ),
+                _SpeedExtraMeasurements(
+                  result: result,
+                  jitterMs: _freshDirectPeer?.jitterMs,
+                  strings: strings,
                 ),
                 if (_runningElsewhere) ...[
                   const SizedBox(height: 10),
@@ -701,9 +717,19 @@ class SpeedTestPoint {
     required this.elapsedMs,
     required this.downloadMbps,
     required this.uploadMbps,
+    this.measured = true,
   });
 
+  const SpeedTestPoint.gap(int elapsedMs)
+    : this(
+        elapsedMs: elapsedMs,
+        downloadMbps: 0,
+        uploadMbps: 0,
+        measured: false,
+      );
+
   final int elapsedMs;
+  final bool measured;
   final double downloadMbps;
   final double uploadMbps;
 }

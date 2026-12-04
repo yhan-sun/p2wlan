@@ -113,6 +113,7 @@ class _MobileSpeedTestLinkValue extends StatelessWidget {
 class _SpeedTestChart extends StatelessWidget {
   const _SpeedTestChart({
     required this.samples,
+    required this.maxSpeed,
     required this.duration,
     required this.downloadColor,
     required this.uploadColor,
@@ -120,6 +121,7 @@ class _SpeedTestChart extends StatelessWidget {
   });
 
   final List<SpeedTestPoint> samples;
+  final double maxSpeed;
   final Duration duration;
   final Color downloadColor;
   final Color uploadColor;
@@ -127,7 +129,7 @@ class _SpeedTestChart extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final latest = samples.last;
+    final latest = samples.lastOrNull;
     final colorScheme = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -141,7 +143,9 @@ class _SpeedTestChart extends StatelessWidget {
                   child: _SpeedTestLegend(
                     color: downloadColor,
                     label: strings.speedTestDownload,
-                    value: latest.downloadMbps,
+                    value: latest?.measured == true
+                        ? latest!.downloadMbps
+                        : null,
                   ),
                 ),
                 const SizedBox(width: AppTokens.space12),
@@ -149,7 +153,7 @@ class _SpeedTestChart extends StatelessWidget {
                   child: _SpeedTestLegend(
                     color: uploadColor,
                     label: strings.speedTestUpload,
-                    value: latest.uploadMbps,
+                    value: latest?.measured == true ? latest!.uploadMbps : null,
                   ),
                 ),
               ],
@@ -173,6 +177,7 @@ class _SpeedTestChart extends StatelessWidget {
               child: CustomPaint(
                 painter: _SpeedTestChartPainter(
                   samples: samples,
+                  maxSpeed: maxSpeed,
                   duration: duration,
                   downloadColor: downloadColor,
                   uploadColor: uploadColor,
@@ -197,7 +202,7 @@ class _SpeedTestLegend extends StatelessWidget {
 
   final Color color;
   final String label;
-  final double value;
+  final double? value;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +217,7 @@ class _SpeedTestLegend extends StatelessWidget {
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            '$label ${_formatSpeed(value)}',
+            '$label ${value == null ? '—' : _formatSpeed(value!)}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -231,6 +236,7 @@ class _SpeedTestLegend extends StatelessWidget {
 class _SpeedTestChartPainter extends CustomPainter {
   _SpeedTestChartPainter({
     required this.samples,
+    required this.maxSpeed,
     required this.duration,
     required this.downloadColor,
     required this.uploadColor,
@@ -239,6 +245,7 @@ class _SpeedTestChartPainter extends CustomPainter {
   });
 
   final List<SpeedTestPoint> samples;
+  final double maxSpeed;
   final Duration duration;
   final Color downloadColor;
   final Color uploadColor;
@@ -257,7 +264,6 @@ class _SpeedTestChartPainter extends CustomPainter {
       math.max(left + 1, size.width - right),
       math.max(top + 1, size.height - bottom),
     );
-    final maxSpeed = _niceCeiling(_maxSampleSpeed());
     final gridPaint = Paint()
       ..color = gridColor.withValues(alpha: 0.72)
       ..strokeWidth = 1;
@@ -296,7 +302,14 @@ class _SpeedTestChartPainter extends CustomPainter {
       _drawText(
         canvas,
         '${seconds.toStringAsFixed(seconds == seconds.roundToDouble() ? 0 : 1)}s',
-        Offset(x - 22, chart.bottom + 6),
+        Offset(
+          index == 0
+              ? x
+              : index == 2
+              ? x - 44
+              : x - 22,
+          chart.bottom + 6,
+        ),
         width: 44,
         align: index == 0
             ? TextAlign.left
@@ -308,136 +321,26 @@ class _SpeedTestChartPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRect(chart);
-    _drawSeries(
+    _drawMeasuredSpeed(
       canvas,
       chart,
+      samples,
       maxSpeed,
       durationMs,
       downloadColor,
       (sample) => sample.downloadMbps,
     );
-    _drawSeries(
+    _drawMeasuredSpeed(
       canvas,
       chart,
+      samples,
       maxSpeed,
       durationMs,
       uploadColor,
       (sample) => sample.uploadMbps,
+      dashed: true,
     );
     canvas.restore();
-  }
-
-  void _drawSeries(
-    Canvas canvas,
-    Rect chart,
-    double maxSpeed,
-    int durationMs,
-    Color color,
-    double Function(SpeedTestPoint sample) value,
-  ) {
-    if (samples.isEmpty) return;
-    final points = [
-      for (final sample in samples)
-        _DesktopPlotPoint(
-          x: (sample.elapsedMs.clamp(0, durationMs) / durationMs).toDouble(),
-          value: value(sample).clamp(0, maxSpeed).toDouble(),
-        ),
-    ];
-    final tangents = _monotoneTangents(points);
-    final path = Path();
-    final first = points.first;
-    path.moveTo(
-      chart.left + first.x * chart.width,
-      chart.bottom - chart.height * (first.value / maxSpeed),
-    );
-    for (var index = 0; index < points.length - 1; index++) {
-      final current = points[index];
-      final next = points[index + 1];
-      final dx = (next.x - current.x) * chart.width;
-      final firstControlValue =
-          current.value + tangents[index] * (next.x - current.x) / 3;
-      final secondControlValue =
-          next.value - tangents[index + 1] * (next.x - current.x) / 3;
-      path.cubicTo(
-        chart.left + current.x * chart.width + dx / 3,
-        chart.bottom -
-            chart.height * (firstControlValue.clamp(0, maxSpeed) / maxSpeed),
-        chart.left + next.x * chart.width - dx / 3,
-        chart.bottom -
-            chart.height * (secondControlValue.clamp(0, maxSpeed) / maxSpeed),
-        chart.left + next.x * chart.width,
-        chart.bottom - chart.height * (next.value / maxSpeed),
-      );
-    }
-    final linePaint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.3
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, linePaint);
-  }
-
-  List<double> _monotoneTangents(List<_DesktopPlotPoint> points) {
-    if (points.length < 2) return List.filled(points.length, 0);
-    final slopes = <double>[];
-    for (var index = 0; index < points.length - 1; index++) {
-      final dx = points[index + 1].x - points[index].x;
-      slopes.add(
-        dx <= 0 ? 0 : (points[index + 1].value - points[index].value) / dx,
-      );
-    }
-    final tangents = List<double>.filled(points.length, 0);
-    tangents[0] = _endpointTangent(
-      slopes[0],
-      slopes.length > 1 ? slopes[1] : slopes[0],
-    );
-    tangents[tangents.length - 1] = _endpointTangent(
-      slopes.last,
-      slopes.length > 1 ? slopes[slopes.length - 2] : slopes.last,
-    );
-    for (var index = 1; index < points.length - 1; index++) {
-      final previous = slopes[index - 1];
-      final next = slopes[index];
-      if (previous == 0 || next == 0 || previous.sign != next.sign) {
-        tangents[index] = 0;
-      } else {
-        tangents[index] = (previous + next) / 2;
-        final limit = 3 * math.min(previous.abs(), next.abs());
-        tangents[index] = tangents[index].clamp(-limit, limit).toDouble();
-      }
-    }
-    return tangents;
-  }
-
-  double _endpointTangent(double slope, double adjacent) {
-    if (slope == 0 || slope.sign != adjacent.sign) return 0;
-    return slope;
-  }
-
-  double _maxSampleSpeed() {
-    var maximum = 0.0;
-    for (final sample in samples) {
-      maximum = math.max(maximum, sample.downloadMbps);
-      maximum = math.max(maximum, sample.uploadMbps);
-    }
-    return maximum;
-  }
-
-  double _niceCeiling(double value) {
-    if (value <= 0 || !value.isFinite) return 1;
-    final magnitude = math
-        .pow(10, (math.log(value) / math.ln10).floor())
-        .toDouble();
-    final normalized = value / magnitude;
-    final step = normalized <= 1
-        ? 1
-        : normalized <= 2
-        ? 2
-        : normalized <= 5
-        ? 5
-        : 10;
-    return step * magnitude;
   }
 
   void _drawText(

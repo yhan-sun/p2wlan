@@ -156,6 +156,11 @@ mod tests {
         assert!(result.upload_bytes > 0);
         assert!(result.download_mbps > 0.0);
         assert!(result.upload_mbps > 0.0);
+        let download_connect = result.download_connect_ms.unwrap();
+        let upload_connect = result.upload_connect_ms.unwrap();
+        let elapsed = result.wall_elapsed_ms.unwrap();
+        assert!(elapsed >= download_connect + upload_connect);
+        assert!(elapsed > 0);
         let _ = shutdown_tx.send(true);
         worker.await.unwrap().unwrap();
     }
