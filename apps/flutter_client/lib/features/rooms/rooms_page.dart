@@ -735,6 +735,7 @@ class RoomsPageState extends State<RoomsPage> {
     final isCurrent = _sessionGuard();
     final room = await showDialog<FriendRoom>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (_) => RoomJoinDialog(
         server: _api.server,
         initial: initial,
@@ -2737,9 +2738,13 @@ class RoomsPageState extends State<RoomsPage> {
     },
   );
 
-  Widget _roomDetails(RoomRoster roster) {
+  Widget _roomDetails(RoomRoster roster) => LayoutBuilder(
+    builder: (context, constraints) =>
+        _roomDetailsAtWidth(roster, compact: constraints.maxWidth < 620),
+  );
+
+  Widget _roomDetailsAtWidth(RoomRoster roster, {required bool compact}) {
     final room = roster.room;
-    final compact = MediaQuery.sizeOf(context).width < 700;
     final desktop = _isDesktop(context);
     final connection = _parallel.session(room.id);
     final snapshot = _roomSnapshot(room);
@@ -3408,6 +3413,28 @@ class RoomsPageState extends State<RoomsPage> {
     ),
   );
 
+  Widget _roomProgress(BuildContext context) {
+    final label = _loading ? _s("正在加载房间") : _s("正在处理房间操作");
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return Semantics(
+        liveRegion: true,
+        label: label,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: P2WlanColors.of(context).progress,
+            borderRadius: BorderRadius.circular(2),
+          ),
+          child: const SizedBox(width: double.infinity, height: 2),
+        ),
+      );
+    }
+    return LinearProgressIndicator(
+      minHeight: 2,
+      borderRadius: BorderRadius.circular(2),
+      semanticsLabel: label,
+    );
+  }
+
   bool _isDesktop(BuildContext context) =>
       AppTokens.isDesktopPlatform(Theme.of(context).platform);
 
@@ -3444,7 +3471,7 @@ class RoomsPageState extends State<RoomsPage> {
                   : _desktopLayout(context)
                   ? 28.0
                   : 20.0;
-              return RefreshIndicator(
+              final scroll = RefreshIndicator(
                 onRefresh: _refresh,
                 child: ListView(
                   key: _isDesktop(context)
@@ -3497,17 +3524,16 @@ class RoomsPageState extends State<RoomsPage> {
                                   ),
                                 ],
                               ),
-                            if (_busy || _loading)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 16,
-                                ),
-                                child: LinearProgressIndicator(
-                                  semanticsLabel: _loading
-                                      ? _s("正在加载房间")
-                                      : _s("正在处理房间操作"),
-                                ),
-                              ),
+                            SizedBox(
+                              key: const Key('room-progress-slot'),
+                              height: AppTokens.space12,
+                              child: _busy || _loading
+                                  ? Align(
+                                      alignment: Alignment.center,
+                                      child: _roomProgress(context),
+                                    )
+                                  : null,
+                            ),
                             if (_authenticationError != null) ...[
                               const SizedBox(height: 12),
                               _authenticationIssue(),
@@ -3629,6 +3655,11 @@ class RoomsPageState extends State<RoomsPage> {
                     ),
                   ],
                 ),
+              );
+              return AppEntrance(
+                key: const Key('room-page-entrance'),
+                identity: _selectedId ?? 'room-list',
+                child: scroll,
               );
             },
           ),

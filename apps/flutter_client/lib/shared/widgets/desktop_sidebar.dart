@@ -174,6 +174,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
             child: AnimatedContainer(
               key: const Key('desktop-sidebar-status'),
               duration: AppMotion.feedbackDurationOf(context),
+              curve: AppMotion.revealCurve,
               decoration: BoxDecoration(
                 color: _hovered
                     ? colors.selectedSurface

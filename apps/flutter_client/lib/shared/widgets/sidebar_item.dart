@@ -102,16 +102,30 @@ class _SidebarItemState extends State<SidebarItem> {
                           ),
                           child: Row(
                             children: [
-                              AnimatedContainer(
-                                duration: AppMotion.feedbackDurationOf(context),
-                                curve: AppMotion.curve,
+                              SizedBox(
                                 width: 3,
-                                height: widget.selected ? 18 : 0,
-                                decoration: BoxDecoration(
-                                  color: widget.selected
-                                      ? theme.colorScheme.primary
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(2),
+                                height: 18,
+                                child: TweenAnimationBuilder<double>(
+                                  tween: Tween(end: widget.selected ? 1 : 0),
+                                  duration: AppMotion.feedbackDurationOf(
+                                    context,
+                                  ),
+                                  curve: AppMotion.revealCurve,
+                                  builder: (context, progress, child) =>
+                                      Opacity(
+                                        opacity: progress,
+                                        child: Transform.scale(
+                                          scaleY: .55 + .45 * progress,
+                                          scaleX: 1,
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.primary,
+                                      borderRadius: BorderRadius.circular(2),
+                                    ),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: AppTokens.space6),

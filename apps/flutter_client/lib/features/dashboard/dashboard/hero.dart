@@ -448,6 +448,9 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                     ),
                     AnimatedSwitcher(
                       duration: AppMotion.feedbackDurationOf(context),
+                      switchInCurve: AppMotion.revealCurve,
+                      switchOutCurve: AppMotion.collapseCurve,
+                      transitionBuilder: AppMotion.iconTransition,
                       child: Icon(
                         _copied ? Icons.check_rounded : Icons.copy_rounded,
                         key: ValueKey(_copied),

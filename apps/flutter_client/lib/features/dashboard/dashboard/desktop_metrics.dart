@@ -428,14 +428,12 @@ class _DesktopTrafficTotal extends StatelessWidget {
     required this.id,
     required this.label,
     required this.value,
-    this.icon,
     this.color,
   });
 
   final String id;
   final String label;
   final int? value;
-  final String? icon;
   final Color? color;
 
   @override
@@ -446,7 +444,11 @@ class _DesktopTrafficTotal extends StatelessWidget {
       spacing: AppTokens.space6,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        if (icon != null) DesktopIcon(icon!, size: 14, color: color),
+        if (color case final dot?)
+          DecoratedBox(
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            child: const SizedBox.square(dimension: 6),
+          ),
         Text(
           label,
           style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),

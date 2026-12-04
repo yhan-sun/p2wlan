@@ -806,6 +806,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
 
   Widget _buildBottomNav(AppStrings strings) {
     return NavigationBar(
+      animationDuration: AppMotion.navigationDurationOf(context),
       selectedIndex: _bottomNavIndex(),
       onDestinationSelected: (index) =>
           _select(P2WlanSection.mobilePrimary[index]),
@@ -1021,23 +1022,45 @@ class _ShellRefresh extends StatelessWidget {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               )
             : null,
-        icon: refreshing
-            ? SizedBox.square(
-                dimension: AppTokens.iconSm,
-                child: MediaQuery.disableAnimationsOf(context)
-                    ? Icon(
-                        Icons.more_horiz,
-                        size: AppTokens.iconSm,
-                        color: P2WlanColors.of(context).progress,
-                      )
-                    : CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: P2WlanColors.of(context).progress,
-                      ),
-              )
-            : desktop
-            ? DesktopIcon('refresh', size: 15, color: colors.textPrimary)
-            : const Icon(Icons.refresh_rounded, size: AppTokens.iconMd),
+        icon: SizedBox.square(
+          dimension: AppTokens.iconMd,
+          child: Center(
+            child: AnimatedSwitcher(
+              duration: AppMotion.feedbackDurationOf(context),
+              switchInCurve: AppMotion.revealCurve,
+              switchOutCurve: AppMotion.collapseCurve,
+              transitionBuilder: AppMotion.iconTransition,
+              child: refreshing
+                  ? SizedBox.square(
+                      key: const ValueKey(true),
+                      dimension: AppTokens.iconSm,
+                      child: MediaQuery.disableAnimationsOf(context)
+                          ? Icon(
+                              Icons.more_horiz,
+                              size: AppTokens.iconSm,
+                              color: colors.progress,
+                            )
+                          : CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: colors.progress,
+                            ),
+                    )
+                  : KeyedSubtree(
+                      key: const ValueKey(false),
+                      child: desktop
+                          ? DesktopIcon(
+                              'refresh',
+                              size: 15,
+                              color: colors.textPrimary,
+                            )
+                          : const Icon(
+                              Icons.refresh_rounded,
+                              size: AppTokens.iconMd,
+                            ),
+                    ),
+            ),
+          ),
+        ),
       );
       final sampledAt = forRooms
           ? roomsSampledAt

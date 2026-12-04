@@ -189,9 +189,12 @@ void main() {
         reduced ? Duration.zero : const Duration(milliseconds: 110),
       );
       expect(expansion.duration, duration);
-      expect(expansion.reverseDuration, duration);
-      expect(expansion.curve, AppMotion.curve);
-      expect(expansion.reverseCurve, AppMotion.curve);
+      expect(
+        expansion.reverseDuration,
+        reduced ? Duration.zero : const Duration(milliseconds: 140),
+      );
+      expect(expansion.curve, AppMotion.revealCurve);
+      expect(expansion.reverseCurve, AppMotion.collapseCurve);
     }
   });
 
@@ -223,6 +226,27 @@ void main() {
       expect(tester.getRect(find.byType(AppEntrance)), bounds);
     },
   );
+
+  testWidgets('rapid changes do not restart an in-flight entrance', (
+    tester,
+  ) async {
+    Widget scene(int identity) => _motionHost(
+      identity: identity,
+      child: SizedBox(key: ValueKey(identity), width: 240, height: 80),
+    );
+    await tester.pumpWidget(scene(0));
+    await tester.pumpWidget(scene(1));
+    await tester.pump(const Duration(milliseconds: 60));
+    final opacity = _opacity(tester).opacity;
+    final offset = _offset(tester);
+    await tester.pumpWidget(scene(2));
+    expect(_opacity(tester).opacity, greaterThanOrEqualTo(opacity));
+    expect(_offset(tester), lessThanOrEqualTo(offset));
+    expect(find.byKey(const ValueKey(1)), findsNothing);
+    expect(find.byKey(const ValueKey(2)), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(_opacity(tester).opacity, 1);
+  });
 
   testWidgets('reduced motion finishes an active entrance immediately', (
     tester,

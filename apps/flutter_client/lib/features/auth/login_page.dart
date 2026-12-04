@@ -802,13 +802,9 @@ class _LoginHeaderBar extends StatelessWidget {
                   ),
                   child: AnimatedSwitcher(
                     duration: AppMotion.feedbackDurationOf(context),
-                    transitionBuilder: (child, anim) => ScaleTransition(
-                      scale: CurvedAnimation(
-                        parent: anim,
-                        curve: AppMotion.curve,
-                      ),
-                      child: FadeTransition(opacity: anim, child: child),
-                    ),
+                    switchInCurve: AppMotion.revealCurve,
+                    switchOutCurve: AppMotion.collapseCurve,
+                    transitionBuilder: AppMotion.iconTransition,
                     child: Icon(
                       isDark
                           ? Icons.light_mode_outlined

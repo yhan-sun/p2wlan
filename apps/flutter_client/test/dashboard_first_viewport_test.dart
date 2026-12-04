@@ -397,15 +397,23 @@ void main() {
     expect(zero.style!.color, P2WlanColors.light.textPrimary);
     final halo = find.byKey(const Key('home-connection-halo'));
     final dot = find.byKey(const Key('home-connection-solid-dot'));
-    final start = tester.getSize(halo);
+    double haloScale() => tester.widget<Transform>(halo).transform.storage[0];
+    final bounds = tester.getSize(halo);
+    final start = haloScale();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(tester.getSize(halo).width, greaterThan(start.width));
+    expect(haloScale(), greaterThan(start));
+    expect(tester.getSize(halo), bounds);
     expect(tester.getSize(dot), const Size.square(11));
 
+    await tester.pump(const Duration(seconds: 2));
+    final restingScale = haloScale();
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(haloScale(), restingScale);
+
     await tester.pumpWidget(host(reduceMotion: true));
-    final staticHalo = tester.getSize(halo);
+    final staticHalo = haloScale();
     await tester.pump(const Duration(seconds: 3));
-    expect(tester.getSize(halo), staticHalo);
+    expect(haloScale(), staticHalo);
 
     final stop = tester.widget<TextButton>(
       find.descendant(

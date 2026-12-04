@@ -244,6 +244,9 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                 onPressed: _copyAddress,
                 icon: AnimatedSwitcher(
                   duration: AppMotion.feedbackDurationOf(context),
+                  switchInCurve: AppMotion.revealCurve,
+                  switchOutCurve: AppMotion.collapseCurve,
+                  transitionBuilder: AppMotion.iconTransition,
                   child: Icon(
                     copied ? Icons.check_rounded : Icons.copy_outlined,
                     key: ValueKey(copied),
@@ -968,23 +971,20 @@ class _DeviceValue extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     final wrap = MediaQuery.textScalerOf(context).scale(13) > 17;
     final unitStart = value.lastIndexOf(' ');
-    return AppEntrance(
-      identity: value,
-      child: Text.rich(
-        TextSpan(
-          text: unitStart < 0 ? value : value.substring(0, unitStart),
-          children: [
-            if (unitStart >= 0)
-              TextSpan(
-                text: value.substring(unitStart),
-                style: TextStyle(color: colors.textMuted),
-              ),
-          ],
-        ),
-        maxLines: wrap ? null : 1,
-        overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
-        style: _metricStyle(theme, colors),
+    return Text.rich(
+      TextSpan(
+        text: unitStart < 0 ? value : value.substring(0, unitStart),
+        children: [
+          if (unitStart >= 0)
+            TextSpan(
+              text: value.substring(unitStart),
+              style: TextStyle(color: colors.textMuted),
+            ),
+        ],
       ),
+      maxLines: wrap ? null : 1,
+      overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
+      style: _metricStyle(theme, colors),
     );
   }
 }

@@ -12,11 +12,13 @@ class NetworkScopePicker extends StatelessWidget {
     required this.overview,
     required this.selectedId,
     required this.onChanged,
+    this.inline = false,
   });
 
   final NetworkOverview overview;
   final String? selectedId;
   final ValueChanged<String?> onChanged;
+  final bool inline;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +26,8 @@ class NetworkScopePicker extends StatelessWidget {
     final selected = overview.selected(selectedId);
     final allLabel = strings.scopeAllRoomsAndNetworks;
     return Align(
-      alignment: Alignment.centerLeft,
+      alignment: AlignmentDirectional.centerStart,
+      widthFactor: inline ? 1 : null,
       child: PopupMenuButton<String>(
         key: const Key('network-scope-picker'),
         tooltip: strings.scopeViewTooltip,

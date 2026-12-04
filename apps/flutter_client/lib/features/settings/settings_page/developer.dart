@@ -215,6 +215,7 @@ class _DeveloperSection extends StatelessWidget {
           padding: EdgeInsets.zero,
           child: ExpansionTile(
             key: const PageStorageKey('settings-build-details'),
+            expansionAnimationStyle: AppMotion.expansionStyleOf(context),
             title: Text(strings.settingsBuildDetails),
             subtitle: Text(strings.settingsBuildDetailsHint),
             tilePadding: const EdgeInsets.symmetric(

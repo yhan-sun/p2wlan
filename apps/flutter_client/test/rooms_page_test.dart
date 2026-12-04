@@ -887,8 +887,12 @@ void main() {
           .semanticsLabel,
       '正在加载房间',
     );
+    final slot = find.byKey(const Key('room-progress-slot'));
+    final bounds = tester.getRect(slot);
     pending.complete([]);
     await tester.pumpAndSettle();
+    expect(tester.getRect(slot), bounds);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(tester.widget<FilledButton>(create).onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

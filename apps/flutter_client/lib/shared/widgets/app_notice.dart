@@ -77,7 +77,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
       _controller.value = _closing ? 0 : 1;
       if (_closing) widget.remove();
     } else if (!_started) {
-      _controller.animateTo(1, curve: AppMotion.curve);
+      _controller.animateTo(1, curve: AppMotion.revealCurve);
     }
     _started = true;
   }
@@ -100,7 +100,11 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
     if (duration == Duration.zero || _controller.value == 0) {
       widget.remove();
     } else {
-      _controller.animateBack(0, duration: duration, curve: AppMotion.curve);
+      _controller.animateBack(
+        0,
+        duration: duration,
+        curve: AppMotion.collapseCurve,
+      );
     }
   }
 

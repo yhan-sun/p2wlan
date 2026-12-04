@@ -49,23 +49,31 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
     _targetMaxSpeed = widget.maxSpeed;
   }
 
+  double get _progress => AppMotion.revealCurve.transform(_controller.value);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) _controller.value = 1;
+  }
+
   @override
   void didUpdateWidget(covariant _DesktopSpeedTestChart oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (identical(oldWidget.samples, widget.samples) &&
+    if (listEquals(oldWidget.samples, widget.samples) &&
         oldWidget.maxSpeed == widget.maxSpeed) {
       return;
     }
-    final current = _interpolateSamples(
-      _fromSamples,
-      _targetSamples,
-      _controller.value,
-    );
-    _fromSamples = current;
+    final progress = _progress;
+    _fromSamples = _interpolateSamples(_fromSamples, _targetSamples, progress);
     _targetSamples = widget.samples;
-    _fromMaxSpeed = _lerp(_fromMaxSpeed, _targetMaxSpeed, _controller.value);
+    _fromMaxSpeed = _lerp(_fromMaxSpeed, _targetMaxSpeed, progress);
     _targetMaxSpeed = widget.maxSpeed;
-    _controller.forward(from: 0);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = 1;
+    } else {
+      _controller.forward(from: 0);
+    }
   }
 
   @override
@@ -121,25 +129,23 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
             borderRadius: BorderRadius.circular(AppTokens.radiusMd),
             border: Border.all(color: theme.colorScheme.outlineVariant),
           ),
-          child: AnimatedBuilder(
-            animation: _controller,
-            builder: (context, _) => CustomPaint(
-              painter: _DesktopSpeedTestChartPainter(
-                samples: _interpolateSamples(
-                  _fromSamples,
-                  _targetSamples,
-                  _controller.value,
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, _) => CustomPaint(
+                painter: _DesktopSpeedTestChartPainter(
+                  samples: _interpolateSamples(
+                    _fromSamples,
+                    _targetSamples,
+                    _progress,
+                  ),
+                  maxSpeed: _lerp(_fromMaxSpeed, _targetMaxSpeed, _progress),
+                  duration: widget.duration,
+                  downloadColor: widget.downloadColor,
+                  uploadColor: widget.uploadColor,
+                  axisColor: widget.axisColor,
+                  gridColor: widget.gridColor,
                 ),
-                maxSpeed: _lerp(
-                  _fromMaxSpeed,
-                  _targetMaxSpeed,
-                  _controller.value,
-                ),
-                duration: widget.duration,
-                downloadColor: widget.downloadColor,
-                uploadColor: widget.uploadColor,
-                axisColor: widget.axisColor,
-                gridColor: widget.gridColor,
               ),
             ),
           ),

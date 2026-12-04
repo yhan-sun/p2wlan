@@ -86,6 +86,14 @@ class _DesktopHomeState extends State<_DesktopHome> {
           onDiagnostics: _openDiagnostics,
           scopeLabels: focus == null,
           hasCurrentData: running.isNotEmpty,
+          scopePicker: overview.hasRooms
+              ? NetworkScopePicker(
+                  overview: overview,
+                  selectedId: selectedId,
+                  onChanged: widget.onScopeChanged,
+                  inline: true,
+                )
+              : null,
         );
         final components = representative?.isRunning == true
             ? _DesktopNetworkComponents(scope: representative!)
@@ -110,12 +118,6 @@ class _DesktopHomeState extends State<_DesktopHome> {
                   ? AppTokens.space12
                   : AppTokens.space20,
             ),
-            if (overview.hasRooms)
-              NetworkScopePicker(
-                overview: overview,
-                selectedId: selectedId,
-                onChanged: widget.onScopeChanged,
-              ),
             devicePreview,
             const SizedBox(height: AppTokens.space20),
             _DesktopLiveMetrics(
@@ -658,8 +660,8 @@ class _ConnectionScopeLabel extends StatelessWidget {
   }
 }
 
-/// The solid connection dot stays still; only the halo breathes. Leave a
-/// short rest between cycles so an idle page does not schedule every frame.
+/// A single confirmation pulse when the connected state appears. A healthy
+/// idle connection is static; it does not compete with actual activity.
 class _ConnectedPulse extends StatefulWidget {
   const _ConnectedPulse();
 
@@ -669,13 +671,12 @@ class _ConnectedPulse extends StatefulWidget {
 
 class _ConnectedPulseState extends State<_ConnectedPulse>
     with SingleTickerProviderStateMixin {
-  static const _sweep = Duration(milliseconds: 900);
-  static const _cycle = Duration(milliseconds: 2450);
+  static const _sweep = Duration(milliseconds: 650);
   late final AnimationController _halo = AnimationController(
     vsync: this,
     duration: _sweep,
   );
-  Timer? _timer;
+  bool _shown = false;
 
   @override
   void didChangeDependencies() {
@@ -684,23 +685,15 @@ class _ConnectedPulseState extends State<_ConnectedPulse>
         !MediaQuery.disableAnimationsOf(context) &&
         TickerMode.valuesOf(context).enabled;
     if (!animate) {
-      _timer?.cancel();
-      _timer = null;
       _halo.reset();
-    } else if (_timer == null) {
-      _breath();
-      _timer = Timer.periodic(_cycle, (_) => _breath());
+    } else if (!_shown) {
+      _halo.repeat(reverse: true, count: 2);
     }
-  }
-
-  void _breath() {
-    _halo.value = 0;
-    _halo.repeat(reverse: true, count: 2);
+    _shown = true;
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
     _halo.dispose();
     super.dispose();
   }
@@ -726,17 +719,20 @@ class _ConnectedPulseState extends State<_ConnectedPulse>
                 animation: _halo,
                 builder: (context, _) {
                   final fraction = Curves.easeInOut.transform(_halo.value);
-                  return DecoratedBox(
+                  return Transform.scale(
                     key: const Key('home-connection-halo'),
-                    decoration: BoxDecoration(
-                      color: Color.lerp(
-                        colors.successBorder,
-                        colors.selectedSurface,
-                        fraction,
+                    scale: 1 + .36 * fraction,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color.lerp(
+                          colors.successBorder,
+                          colors.selectedSurface,
+                          fraction,
+                        ),
+                        shape: BoxShape.circle,
                       ),
-                      shape: BoxShape.circle,
+                      child: const SizedBox.square(dimension: 19),
                     ),
-                    child: SizedBox.square(dimension: 19 + 8 * fraction),
                   );
                 },
               ),
@@ -818,6 +814,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
     required this.onDiagnostics,
     required this.scopeLabels,
     required this.hasCurrentData,
+    this.scopePicker,
   });
 
   final List<NetworkPeerSnapshot> peers;
@@ -826,6 +823,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
   final ValueChanged<NetworkPeerSnapshot> onDiagnostics;
   final bool scopeLabels;
   final bool hasCurrentData;
+  final Widget? scopePicker;
 
   @override
   Widget build(BuildContext context) {
@@ -846,6 +844,8 @@ class _DesktopOnlineDevices extends StatelessWidget {
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppTokens.space16,
+            runSpacing: AppTokens.space4,
             children: [
               Semantics(
                 header: true,
@@ -854,16 +854,25 @@ class _DesktopOnlineDevices extends StatelessWidget {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
-              if (onOpenDevices != null)
-                TextButton.icon(
-                  key: const Key('home-view-all-devices'),
-                  onPressed: onOpenDevices,
-                  label: Text(strings.openDevices),
-                  icon: const Icon(
-                    Icons.arrow_forward_rounded,
-                    size: AppTokens.iconSm,
-                  ),
-                  iconAlignment: IconAlignment.end,
+              if (scopePicker != null || onOpenDevices != null)
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppTokens.space12,
+                  children: [
+                    ?scopePicker,
+                    if (onOpenDevices != null)
+                      TextButton.icon(
+                        key: const Key('home-view-all-devices'),
+                        onPressed: onOpenDevices,
+                        label: Text(strings.openDevices),
+                        icon: const Icon(
+                          Icons.arrow_forward_rounded,
+                          size: AppTokens.iconSm,
+                        ),
+                        iconAlignment: IconAlignment.end,
+                      ),
+                  ],
                 ),
             ],
           ),
@@ -917,23 +926,16 @@ class _DesktopOnlineDevices extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final item in peers)
-                  TweenAnimationBuilder<double>(
+                  DesktopDeviceRow(
                     key: ValueKey(item.identity),
-                    tween: Tween(begin: 0.86, end: 1),
-                    duration: AppMotion.feedbackDurationOf(context),
-                    curve: AppMotion.curve,
-                    builder: (context, value, child) =>
-                        Opacity(opacity: value, child: child),
-                    child: DesktopDeviceRow(
-                      item: item,
-                      rowKey: Key('home-device-row-${item.identity}'),
-                      showCopy: true,
-                      scopeLabel: scopeLabels
-                          ? item.roomName ?? strings.homeCurrentNetwork
-                          : null,
-                      onOpen: onOpenPeer(item),
-                      onDiagnostics: () => onDiagnostics(item),
-                    ),
+                    item: item,
+                    rowKey: Key('home-device-row-${item.identity}'),
+                    showCopy: true,
+                    scopeLabel: scopeLabels
+                        ? item.roomName ?? strings.homeCurrentNetwork
+                        : null,
+                    onOpen: onOpenPeer(item),
+                    onDiagnostics: () => onDiagnostics(item),
                   ),
               ],
             ),

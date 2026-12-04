@@ -5,6 +5,9 @@ import '../../app/app_tokens.dart';
 /// Restrained timing shared by navigation, feedback and disclosure surfaces.
 abstract final class AppMotion {
   static const Curve curve = Curves.easeOutCubic;
+  static const Curve revealCurve = Curves.easeOutQuart;
+  static const Curve collapseCurve = Curves.easeInOutCubic;
+  static const _dismissDuration = Duration(milliseconds: 140);
 
   static Duration durationOf(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context)
@@ -21,12 +24,37 @@ abstract final class AppMotion {
       ? Duration.zero
       : AppTokens.durationNavigation;
 
+  static Duration dismissDurationOf(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : _dismissDuration;
+
   static AnimationStyle expansionStyleOf(BuildContext context) =>
       AnimationStyle(
         duration: durationOf(context),
-        reverseDuration: durationOf(context),
-        curve: curve,
-        reverseCurve: curve,
+        reverseDuration: dismissDurationOf(context),
+        curve: revealCurve,
+        reverseCurve: collapseCurve,
+      );
+
+  static AnimationStyle dialogStyleOf(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(
+          duration: AppTokens.durationNavigation,
+          reverseDuration: _dismissDuration,
+          curve: revealCurve,
+          reverseCurve: collapseCurve,
+        );
+
+  // Keep the parent hit box and icon slot stable; only the glyph moves.
+  static Widget iconTransition(Widget child, Animation<double> animation) =>
+      FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: .78, end: 1).animate(animation),
+          child: child,
+        ),
       );
 }
 
@@ -70,7 +98,9 @@ class _AppEntranceState extends State<AppEntrance>
     if (_controller.duration == Duration.zero) {
       _controller.value = 1;
     } else if (oldWidget.identity != widget.identity) {
-      _controller.forward(from: 0);
+      // Rapid navigation should not dip back to the start of a fade. The
+      // caller still replaces the outgoing tree immediately.
+      if (!_controller.isAnimating) _controller.forward(from: 0);
     }
   }
 
@@ -86,12 +116,12 @@ class _AppEntranceState extends State<AppEntrance>
       animation: _controller,
       child: widget.child,
       builder: (context, child) {
-        final progress = AppMotion.curve.transform(_controller.value);
+        final progress = AppMotion.revealCurve.transform(_controller.value);
         return Opacity(
           // The first frame remains readable without keeping the old child.
           opacity: 0.85 + 0.15 * progress,
           child: Transform.translate(
-            offset: Offset(0, 4 * (1 - progress)),
+            offset: Offset(0, (widget.navigation ? 6 : 4) * (1 - progress)),
             child: child,
           ),
         );
