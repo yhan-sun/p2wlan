@@ -203,7 +203,7 @@ async fn b14_c06_original_merge_repark_keep_fifo_earliest_deadlines_residence_an
         &peer,
         &mut merged,
         packet,
-        1,
+        DirectBudgetReroute::Used,
         3,
         Some(residence),
         REASON_DIRECT_LOCAL_BACKPRESSURE,
@@ -224,13 +224,13 @@ async fn b14_c06_original_merge_repark_keep_fifo_earliest_deadlines_residence_an
     let mut retried = merged.pop_front().unwrap();
     b14_network_same_a(&retried, &record);
     let PendingPacket::Plain {
-        direct_budget_reroutes,
+        direct_budget_reroute,
         local_backpressure_retries,
         ..
     } = &retried;
     assert_eq!(
-        (*direct_budget_reroutes, *local_backpressure_retries),
-        (1, 3)
+        (*direct_budget_reroute, *local_backpressure_retries),
+        (DirectBudgetReroute::Used, 3)
     );
     let mut residence = retried.take_pending_residence().unwrap();
     // Before its new resume: isolate already accumulated old residence, as the old profiler control does.

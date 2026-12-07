@@ -61,29 +61,8 @@ async fn confirmed_direct(
     assert!(udp.mark_peer_dplpmtud_supported("peer-a", session));
     let runtime = udp.dplpmtud_runtime();
     let now = tokio::time::Instant::now();
-    let lease = runtime
-        .install_path(identity.clone(), true, now)
-        .worker
-        .unwrap();
-    let probe = runtime
-        .schedule_probe("peer-a", &identity, lease.worker_owner_token, now)
-        .unwrap();
-    assert!(runtime.begin_probe_send(&probe, now));
-    runtime.finish_probe_send(&probe, Ok(()), now + Duration::from_millis(1));
-    assert_eq!(
-        runtime.try_accept_ack(
-            "peer-a",
-            &identity,
-            probe.wire_token,
-            crate::dplpmtud::DplpmtudAckIngress {
-                remote_endpoint: endpoint,
-                local_endpoint: local,
-                socket: identity.socket,
-            },
-            now + Duration::from_millis(2),
-        ),
-        crate::dplpmtud::DplpmtudTransitionDecision::Applied,
-    );
+    let lease = runtime.install_path(identity, true, now).worker.unwrap();
+    confirm_direct_base(udp, &lease, now);
     let DirectBusinessBudgetGate::Ready(prepared) =
         udp.prepare_direct_business_send("peer-a", endpoint).await
     else {
@@ -94,6 +73,34 @@ async fn confirmed_direct(
         .expect("the loopback UDP socket must become writable")
         .unwrap();
     lease
+}
+
+fn confirm_direct_base(
+    udp: &UdpTransport,
+    lease: &crate::dplpmtud::DplpmtudWorkerLease,
+    now: tokio::time::Instant,
+) {
+    let runtime = udp.dplpmtud_runtime();
+    let identity = &lease.identity;
+    let probe = runtime
+        .schedule_probe(&lease.peer_id, identity, lease.worker_owner_token, now)
+        .unwrap();
+    assert!(runtime.begin_probe_send(&probe, now));
+    runtime.finish_probe_send(&probe, Ok(()), now + Duration::from_millis(1));
+    assert_eq!(
+        runtime.try_accept_ack(
+            &lease.peer_id,
+            identity,
+            probe.wire_token,
+            crate::dplpmtud::DplpmtudAckIngress {
+                remote_endpoint: identity.authenticated_remote_endpoint,
+                local_endpoint: identity.local_endpoint,
+                socket: identity.socket,
+            },
+            now + Duration::from_millis(2),
+        ),
+        crate::dplpmtud::DplpmtudTransitionDecision::Applied,
+    );
 }
 
 #[tokio::test]
@@ -235,6 +242,98 @@ fn packet_queue(generation: u64, deadline: Instant) -> (PeerPendingQueue, Vec<Ve
 }
 
 #[tokio::test]
+async fn padded_direct_emsgsize_retries_one_original_at_its_unpadded_size() {
+    let peers = Arc::new(PeerManager::new(
+        Config::generate_default("https://ctrl.test", "net1").unwrap(),
+    ));
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = receiver.local_addr().unwrap();
+    peers.add_peer(&test_peer("peer-a", endpoint)).await;
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(601);
+    let lease = confirmed_direct(&peers, &udp, endpoint).await;
+    let runtime = udp.dplpmtud_runtime();
+    let (transport, _outbound_rx) = WireGuardTransport::new();
+    let transport = transport.with_business_padding_16(true);
+    let (local, mut remote) = establish_sessions();
+    transport.add_session("peer-a", local).await;
+    let timeline = ConnectionTimeline::new("node-a", 0);
+    let (queue, packets) = packet_queue(
+        peers.current_network_generation_sync(),
+        Instant::now() + OUTBOUND_DELIVERY_DEADLINE,
+    );
+    assert!(packets
+        .iter()
+        .all(|packet| !packet.len().is_multiple_of(16)));
+    let flush = |queue| {
+        flush_one_peer(
+            "peer-a".into(),
+            queue,
+            transport.clone(),
+            peers.clone(),
+            true,
+            Arc::new(RwLock::new(Some(udp.clone()))),
+            Arc::new(RwLock::new(None)),
+            false,
+            timeline.clone(),
+        )
+    };
+
+    udp.inject_direct_business_emsgsize_once_for_test();
+    let (_, remaining) = flush(queue).await;
+    assert_eq!(remaining.queue.len(), 2);
+    assert!(matches!(
+        remaining.queue.front(),
+        Some(PendingPacket::Plain {
+            direct_budget_reroute: DirectBudgetReroute::WithoutPadding,
+            ..
+        })
+    ));
+    assert!(runtime
+        .direct_business_budget_entry("peer-a")
+        .unwrap()
+        .update
+        .budget
+        .is_none());
+    let mut wire = [0u8; 2048];
+    assert_eq!(
+        receiver.try_recv_from(&mut wire).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+
+    confirm_direct_base(
+        &udp,
+        &lease,
+        tokio::time::Instant::now() + Duration::from_millis(10),
+    );
+    let (_, remaining) = flush(remaining).await;
+    assert!(remaining.queue.is_empty());
+    for (index, expected) in packets.iter().enumerate() {
+        let (size, _) = timeout(Duration::from_secs(2), receiver.recv_from(&mut wire))
+            .await
+            .unwrap()
+            .unwrap();
+        let plaintext_size = if index == 0 {
+            expected.len()
+        } else {
+            expected.len().next_multiple_of(16)
+        };
+        assert_eq!(size, plaintext_size + 32);
+        assert_eq!(
+            crate::transport::wire_counter(&wire[..size]),
+            Some(index as u64 + 1)
+        );
+        assert_eq!(remote.decrypt_from_bytes(&wire[..size]).unwrap(), *expected);
+    }
+    assert_eq!(
+        receiver.try_recv_from(&mut wire).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[tokio::test]
 async fn transient_direct_backpressure_drains_without_maintenance() {
     let peers = Arc::new(PeerManager::new(
         Config::generate_default("https://ctrl.test", "net1").unwrap(),
@@ -360,12 +459,12 @@ async fn repeated_direct_writable_false_positives_preserve_fifo_and_deadline() {
     for (index, (pending, expected)) in remaining.queue.iter().zip(&packets).enumerate() {
         let PendingPacket::Plain {
             packet,
-            direct_budget_reroutes,
+            direct_budget_reroute,
             local_backpressure_retries,
             ..
         } = pending;
         assert_eq!(&packet.packet, expected);
-        assert_eq!(*direct_budget_reroutes, 0);
+        assert_eq!(*direct_budget_reroute, DirectBudgetReroute::Available);
         assert_eq!(
             *local_backpressure_retries,
             if index == 0 { attempted as u32 } else { 0 }

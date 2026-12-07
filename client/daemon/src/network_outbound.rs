@@ -286,6 +286,8 @@ pub(crate) const REASON_DIRECT_CIPHERTEXT_OVERSIZE: &str = "direct_business_ciph
 
 pub(crate) const REASON_DIRECT_BUSINESS_EMSGSIZE: &str = "direct_business_emsgsize";
 
+const REASON_DIRECT_PADDING_EMSGSIZE: &str = "direct_business_padding_emsgsize";
+
 pub(crate) const REASON_DIRECT_LOCAL_BACKPRESSURE: &str = "direct_business_local_backpressure";
 
 pub(crate) const REASON_DIRECT_LOCAL_BACKPRESSURE_DEADLINE: &str =
@@ -311,6 +313,9 @@ enum SendOutcome {
     /// the ciphertext after releasing the emit lock.
     Terminal(TerminalSendFailure),
     DirectBudgetStale {
+        reason: String,
+    },
+    DirectPaddingRejected {
         reason: String,
     },
     /// The local send is known not to have handed off any bytes. This is
