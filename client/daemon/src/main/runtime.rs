@@ -25,7 +25,7 @@ fn main() -> p2pnet_daemon::Result<()> {
             .enable_all()
             .build()
             .map_err(|error| DaemonError::TaskCrash(error.to_string()))?
-            .block_on(run_daemon(signal))
+            .block_on(run_daemon(signal, None))
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -41,8 +41,9 @@ const WINDOWS_SHUTDOWN_DEADLINE_MS: u64 = 10_000;
 #[cfg(target_os = "windows")]
 async fn run_daemon(
     windows_signal: std::sync::Arc<WindowsLifecycleSignal>,
+    service_status: Option<SERVICE_STATUS_HANDLE>,
 ) -> p2pnet_daemon::Result<()> {
-    run_daemon_inner(Some(windows_signal)).await
+    run_daemon_inner(Some(windows_signal), service_status).await
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -65,6 +66,7 @@ async fn wait_for_windows_lifecycle_signal(
 
 async fn run_daemon_inner(
     #[cfg(target_os = "windows")] windows_signal: Option<std::sync::Arc<WindowsLifecycleSignal>>,
+    #[cfg(target_os = "windows")] service_status: Option<SERVICE_STATUS_HANDLE>,
 ) -> p2pnet_daemon::Result<()> {
     // Parse arguments BEFORE any side effects (including logging setup)
     // This guarantees --help and --version exit cleanly without side effects.
@@ -278,6 +280,11 @@ async fn run_daemon_inner(
     // Create and run the daemon with a shared shutdown signal.
     let mut daemon = Daemon::new(config);
     let shutdown_tx = daemon.shutdown_sender();
+    #[cfg(windows)]
+    if let Some(handle) = service_status {
+        // SCM running acknowledges local startup, independent of Control connectivity.
+        set_windows_service_status(handle, SERVICE_RUNNING, 0);
+    }
 
     // Graceful shutdown: wait for SIGINT/SIGTERM or daemon exit.
     // Pin the join future so we can select without moving the handle twice.

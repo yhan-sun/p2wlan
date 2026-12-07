@@ -53,8 +53,11 @@ try {
     @{ version = 1; incarnation = 123; last_boot_epoch_ms = 123 } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $sourceDir 'incarnation.json') -Encoding utf8NoBOM
 
+    $counterPath = Join-Path $machine 'incarnation.json'
     foreach ($attempt in 1..2) {
         & $cli --config $config service install --migrate-identity | Out-Null
+        $counter = Get-Content -LiteralPath $counterPath -Raw | ConvertFrom-Json
+        if ($counter.incarnation -le 123) { throw 'SCM reported running before the service reserved a registration counter.' }
         $status = & $cli service status --json | ConvertFrom-Json
         if (-not $status.installed -or $status.profile -ne 'personal' -or $status.state -ne 'running') {
             throw "Installation attempt $attempt did not produce the product service."
@@ -72,14 +75,6 @@ try {
         $migrated.control.device_credential -ne $source.control.device_credential) {
         throw 'The protected profile did not retain exactly the enrolled device identity.'
     }
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    do {
-        $counterPath = Join-Path $machine 'incarnation.json'
-        $counter = Get-Content -LiteralPath $counterPath -Raw | ConvertFrom-Json
-        if ($counter.incarnation -gt 123) { break }
-        Start-Sleep -Milliseconds 100
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if ($counter.incarnation -le 123) { throw 'The service did not advance the migrated registration counter.' }
     Assert-PrivatePermissions $counterPath
     foreach ($attempt in 1..2) {
         & $cli service uninstall | Out-Null
@@ -90,6 +85,22 @@ try {
     }
     if (-not (Test-Path -LiteralPath $migratedPath) -or -not (Test-Path -LiteralPath $config)) {
         throw 'Uninstall must retain the machine and original profiles.'
+    }
+
+    $savedCounter = Get-Content -LiteralPath $counterPath -Raw
+    try {
+        Set-Content -LiteralPath $counterPath -Value 'invalid incarnation' -Encoding utf8NoBOM
+        $PSNativeCommandUseErrorActionPreference = $false
+        & $cli --config $config service install --migrate-identity 2>&1 | Out-Null
+        if ($LASTEXITCODE -eq 0) { throw 'Installation succeeded with an unusable machine registration counter.' }
+        $status = & $cli service status --json | ConvertFrom-Json
+        if (-not $status.installed -or $status.state -ne 'stopped') {
+            throw 'SCM did not report the local startup failure.'
+        }
+    } finally {
+        $PSNativeCommandUseErrorActionPreference = $true
+        Set-Content -LiteralPath $counterPath -Value $savedCounter -Encoding utf8NoBOM
+        & $cli service uninstall | Out-Null
     }
 
     & $cli --config $migratedPath config set wake-allow-remote true | Out-Null

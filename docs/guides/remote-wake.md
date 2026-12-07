@@ -64,7 +64,7 @@ p2wlan wake target remove TARGET_ID
 .\p2wlan.exe --config "$env:ProgramData\p2wlan\p2wlan-config.json" wake status
 ```
 
-每台 Windows 主机的 P2WLAN 服务使用一份机器级配置，默认迁移个人设备身份。也可用全局 `--config` 指定一个已经登记的独立配置。服务会自动启动完整 daemon 并加载 Wintun。Windows 还需要完成启动并取得网络连接。如果 BitLocker 按策略要求预启动 PIN，需先在目标机完成解锁。
+每台 Windows 主机的 P2WLAN 服务使用一份机器级配置，默认迁移个人设备身份。也可用全局 `--config` 指定一个已经登记的独立配置。服务校验机器配置并取得本地身份后报告运行，随后启动网络并加载 Wintun。设备在线状态以 Control 为准。如果 BitLocker 按策略要求预启动 PIN，需先在目标机完成解锁。
 
 交互客户端的远程开机开关随该客户端的 daemon 重启生效。调整服务的配置时，先在管理员终端运行 `.\p2wlan.exe service uninstall` 停止服务，再对 `%ProgramData%\p2wlan\p2wlan-config.json` 使用 `--config` 保存设置，最后用原用户配置重新安装服务。
 
