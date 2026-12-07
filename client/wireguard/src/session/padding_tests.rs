@@ -55,6 +55,10 @@ fn optional_ip_padding_respects_exact_path_budget_without_rejecting_original() {
     for packet in [ipv4(29), ipv6(61), ipv4(1167), ipv6(1169)] {
         let padded = packet.len().div_ceil(16) * 16;
         for budget in [packet.len() - 1, packet.len(), padded - 1, padded, 1168] {
+            assert_eq!(
+                PreparedTransportBuffer::ip_padding_fits(&packet, budget),
+                padded > packet.len() && padded <= budget
+            );
             let (mut sender, mut receiver) = sessions();
             let mut prepared = PreparedTransportBuffer::new_with_ip_padding(&packet).unwrap();
             prepared.limit_ip_padding(budget);
@@ -114,6 +118,10 @@ fn padding_never_interprets_non_ip_or_malformed_or_jumbo_inputs() {
         trailed,
         jumbo,
     ] {
+        assert!(!PreparedTransportBuffer::ip_padding_fits(
+            &packet,
+            usize::MAX
+        ));
         let (mut sender, _) = sessions();
         let prepared = PreparedTransportBuffer::new_with_ip_padding(&packet).unwrap();
         assert_eq!(prepared.buffer().len(), packet.len() + 32);

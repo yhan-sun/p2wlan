@@ -106,7 +106,7 @@ Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemet
 
 ## 客户端路径策略
 
-`network.business_padding_16` 默认关闭。开启后，满足条件的 IPv4 和 IPv6 业务报文在加密前最多补 15 字节，长度向上对齐至 16 字节。Direct 只在有当前业务 MTU 预算时填充，Relay 填充后的内部 IP 报文最多为 1168 字节。原包可发送而填充超预算时，仍按原长发送。保活、控制及 MTU 探针继续使用原长度。
+`network.business_padding_16` 默认关闭。开启后，满足条件的 IPv4 和 IPv6 业务报文在加密前最多补 15 字节，长度向上对齐至 16 字节。Direct（含局域网直连）只在有当前业务 MTU 预算时填充，Relay 填充后的内部 IP 报文最多为 1168 字节。原包可发送而填充超预算时，仍按原长发送。保活、控制及 MTU 探针继续使用原长度。
 
     p2wlan config set business-padding-16 true
 

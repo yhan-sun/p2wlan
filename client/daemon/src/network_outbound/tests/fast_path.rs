@@ -1542,6 +1542,67 @@ async fn lan_direct_fast_path_supports_confirmed_dplpmtud_budget_and_enforces_li
     let _ = setup.remote_endpoint;
 }
 
+#[tokio::test]
+async fn lan_direct_worker_applies_opt_in_business_padding_16() {
+    let mut fixture = LanWorkerFixture::new().await;
+    fixture.transport = fixture.transport.with_business_padding_16(true);
+    let peer_id = "peer-dpl";
+    let mut setup = setup_confirmed_dplpmtud_lan_peer(&fixture, peer_id).await;
+    let (tx, rx) = mpsc::channel(1);
+    let (probe_kick, _probe_rx) = watch::channel(0);
+    let worker = tokio::spawn(run_network_outbound_with_request_carriage(
+        RawOutboundReceiver::from(rx),
+        fixture.transport.clone(),
+        fixture.peers.clone(),
+        true,
+        fixture.udp_transport.clone(),
+        fixture.relay_transport.clone(),
+        fixture.relay_available_rx.clone(),
+        RelayStartupWait {
+            relay_expected: false,
+            timeout: None,
+        },
+        probe_kick,
+        ConnectionTimeline::new("lan-business-padding", 0),
+    ));
+
+    let pool = p2pnet_crypto::packet_buf::BufPool::default();
+    for pooled in [false, true] {
+        let original = Ipv4Packet::build_icmp_echo_request(
+            "10.20.0.1".parse().unwrap(),
+            "10.20.0.2".parse().unwrap(),
+            7,
+            u16::from(pooled),
+            b"x",
+        );
+        assert_eq!(original.len(), 29);
+        assert!(setup.confirmed_budget >= 32);
+        let mut packet = isolated_packet(peer_id, 0);
+        let delivery = if pooled {
+            let mut buffer = pool.acquire(original.len()).unwrap();
+            buffer.read_space().copy_from_slice(&original);
+            assert!(buffer.set_read_len(original.len()));
+            packet.packet.clear();
+            RawRequestDelivery::pooled(packet, buffer)
+        } else {
+            packet.packet = original.clone();
+            packet.into()
+        };
+        tx.send(delivery).await.unwrap();
+        let wire = receive_wire(&setup.receiver).await.unwrap();
+        assert_eq!(wire.len(), 64, "pooled={pooled}");
+        assert_eq!(
+            setup.remote_session.decrypt_from_bytes(&wire).unwrap(),
+            original
+        );
+    }
+    drop(tx);
+    timeout(Duration::from_secs(1), worker)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn lan_direct_fast_path_publishes_and_retires_kernel_read_view_for_dplpmtud_peer() {

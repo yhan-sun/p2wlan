@@ -102,8 +102,11 @@ pub(super) async fn try_send(
             return Attempt::RetryUnsent;
         };
         let budget = prepared.token.max_overlay_payload_size.0 as usize;
+        // Leave plaintext intact for the bounded sender if padding needs
+        // prepared wire storage.
         if complete_inner_ip_packet_len(buffer.bytes()) != Some(buffer.len())
             || buffer.len() > budget
+            || transport.business_padding_fits(buffer.bytes(), budget)
             || (buffer.bytes().first().is_some_and(|first| first >> 4 == 6)
                 && budget < crate::business_mtu::IPV6_MINIMUM_MTU as usize)
             || window.rejection_reason().is_some()
