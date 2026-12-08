@@ -337,8 +337,11 @@ pub(super) fn try_lan_direct_fast_path(
                     };
                     let overlay_budget = prepared.token.max_overlay_payload_size.0 as usize;
                     let is_ipv6 = packet.packet.first().copied().unwrap_or(0) >> 4 == 6;
+                    // The bounded sender prepares padded wire storage and rechecks the
+                    // current budget before consuming a counter.
                     if (is_ipv6 && overlay_budget < crate::business_mtu::IPV6_MINIMUM_MTU as usize)
                         || inner_len > overlay_budget
+                        || transport.business_padding_fits(&packet.packet, overlay_budget)
                     {
                         physical_attempt.finish(false);
                         return FastPathAttempt::Fallback(packet);

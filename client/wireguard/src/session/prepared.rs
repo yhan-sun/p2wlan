@@ -23,16 +23,13 @@ impl PreparedTransportBuffer {
     /// IPv6 packet. Invalid, already-trailed or non-IP inputs stay unpadded.
     /// This reads the IP length without copying plaintext or allocating a nonce.
     pub fn new_with_ip_padding(packet: &[u8]) -> Result<Self> {
-        if super::padding::complete_ip_len(packet) != Some(packet.len()) {
-            return Self::new(packet.len());
-        }
-        let bucket = super::padding::IP_PADDING_BUCKET;
-        let padded =
-            packet.len().checked_add(bucket - 1).ok_or_else(|| {
-                WireGuardError::InvalidPacket("IP padding length overflow".into())
-            })? / bucket
-                * bucket;
-        Self::with_length(packet.len(), padded)
+        let len = packet.len();
+        Self::with_length(len, super::padding::padded_ip_len(packet).unwrap_or(len))
+    }
+
+    /// Whether padding would add bytes and fit the supplied plaintext budget.
+    pub fn ip_padding_fits(packet: &[u8], budget: usize) -> bool {
+        super::padding::padded_ip_len(packet).is_some_and(|len| len > packet.len() && len <= budget)
     }
 
     /// Padding never displaces an otherwise admissible original packet. If

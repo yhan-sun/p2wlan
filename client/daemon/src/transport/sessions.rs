@@ -365,6 +365,12 @@ impl WireGuardTransport {
         self.business_padding_16
     }
 
+    pub(crate) fn business_padding_fits(&self, packet: &[u8], budget: usize) -> bool {
+        self.business_padding_16_enabled()
+            && p2pnet_wireguard::PreparedTransportBuffer::ip_padding_fits(packet, budget)
+            && !super::wire::is_internal_control_packet(packet)
+    }
+
     /// Install one aggregate observer before spawning the transport workers.
     #[allow(dead_code)]
     pub(crate) fn with_resource_capture(

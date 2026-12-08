@@ -2,6 +2,11 @@
 
 pub(super) const IP_PADDING_BUCKET: usize = 16;
 
+pub(super) fn padded_ip_len(packet: &[u8]) -> Option<usize> {
+    let len = complete_ip_len(packet)?;
+    (len == packet.len()).then(|| len.next_multiple_of(IP_PADDING_BUCKET))
+}
+
 /// Only structural IP lengths are interpreted. IPv6 jumbograms are not
 /// supported: a zero payload length cannot identify their original size.
 pub(super) fn complete_ip_len(packet: &[u8]) -> Option<usize> {
