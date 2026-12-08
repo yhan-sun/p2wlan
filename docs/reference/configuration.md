@@ -112,6 +112,8 @@ Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemet
 
 重启对应 profile 后生效。填充降低长度精度，端点、时序及包量仍可观察。
 
+内核按大小拒绝已填充的 Direct 报文时，客户端会撤销对应的 MTU 预算，并保留一轮以原长发送的机会。重试仍受原发送期限约束，且需要当前 Direct 预算或已就绪的 Relay 路径。
+
 新生成的配置使用 `relay.path_policy=direct-sticky`。对端确认加密 Relay 后即可承载首包。双方协商紧凑探测时，同一 UDP 地址和本地 socket 须连续返回两个独立挑战，随后由 WireGuard 验证直连。已确认的健康 Direct 保持优先，失活后可回到已确认的 Relay。
 
 旧配置省略 `path_policy` 时仍按 `direct-first` 读取，所有显式保存的策略继续生效。要为首次在线 peer 保留 5 秒直连窗口，可运行以下命令后重启 daemon。

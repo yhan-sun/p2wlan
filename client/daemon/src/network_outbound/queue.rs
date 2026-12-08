@@ -49,13 +49,20 @@ impl QueueLossReason {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DirectBudgetReroute {
+    Available,
+    Used,
+    WithoutPadding,
+}
+
 /// One queued per-peer packet. The queue intentionally contains plaintext
 /// only. An encrypted packet and its emit guard exist only in one lexical send
 /// operation; a retry releases the guard and allocates a fresh counter.
 pub(super) enum PendingPacket {
     Plain {
         packet: RawRequestDelivery,
-        direct_budget_reroutes: u8,
+        direct_budget_reroute: DirectBudgetReroute,
         local_backpressure_retries: u32,
         pending_residence: Option<PendingQueueResidence>,
     },
@@ -82,7 +89,7 @@ impl PendingPacket {
             PendingQueueResidence::start(packet.trace.as_ref().is_some_and(|trace| trace.sampled));
         Self::Plain {
             packet,
-            direct_budget_reroutes: 0,
+            direct_budget_reroute: DirectBudgetReroute::Available,
             local_backpressure_retries: 0,
             pending_residence,
         }
@@ -976,7 +983,7 @@ pub(super) async fn flush_one_peer_until_stopped(
 
         let PendingPacket::Plain {
             packet,
-            direct_budget_reroutes,
+            direct_budget_reroute,
             local_backpressure_retries,
             mut pending_residence,
         } = front;
@@ -986,9 +993,13 @@ pub(super) async fn flush_one_peer_until_stopped(
         if let Some(residence) = pending_residence.as_mut() {
             residence.pause();
         }
+        // Keep the current session owners and omit padding only for the packet
+        // whose padded datagram was rejected before reaching the network.
+        let unpadded_transport = (direct_budget_reroute == DirectBudgetReroute::WithoutPadding)
+            .then(|| transport.clone().with_business_padding_16(false));
         match encrypt_then_send_with_deadline(
             packet,
-            &transport,
+            unpadded_transport.as_ref().unwrap_or(&transport),
             &peers,
             generation,
             prefer_direct,
@@ -1047,7 +1058,7 @@ pub(super) async fn flush_one_peer_until_stopped(
                 }
                 queue.push_front(PendingPacket::Plain {
                     packet,
-                    direct_budget_reroutes,
+                    direct_budget_reroute,
                     local_backpressure_retries,
                     pending_residence,
                 });
@@ -1071,7 +1082,12 @@ pub(super) async fn flush_one_peer_until_stopped(
                 reason_code,
                 reason,
             } => {
-                if reason_code == REASON_DIRECT_BUDGET_STALE && direct_budget_reroutes >= 1 {
+                let reroute = match reason_code {
+                    REASON_DIRECT_BUDGET_STALE => Some(DirectBudgetReroute::Used),
+                    REASON_DIRECT_PADDING_EMSGSIZE => Some(DirectBudgetReroute::WithoutPadding),
+                    _ => None,
+                };
+                if reroute.is_some() && direct_budget_reroute != DirectBudgetReroute::Available {
                     record_pending_residence(pending_residence, "tx_pending_residence_dropped_us");
                     record_terminal_drop(
                         &transport,
@@ -1097,11 +1113,7 @@ pub(super) async fn flush_one_peer_until_stopped(
                     &peer_id,
                     &mut queue,
                     packet,
-                    if reason_code == REASON_DIRECT_BUDGET_STALE {
-                        direct_budget_reroutes.saturating_add(1)
-                    } else {
-                        direct_budget_reroutes
-                    },
+                    reroute.unwrap_or(direct_budget_reroute),
                     local_backpressure_retries,
                     pending_residence,
                     reason_code,
@@ -1123,7 +1135,7 @@ pub(super) async fn flush_one_peer_until_stopped(
                     &peer_id,
                     &mut queue,
                     packet,
-                    direct_budget_reroutes,
+                    direct_budget_reroute,
                     next_backpressure_retries,
                     pending_residence,
                     REASON_DIRECT_LOCAL_BACKPRESSURE,
@@ -1136,7 +1148,8 @@ pub(super) async fn flush_one_peer_until_stopped(
                     Some("direct"),
                     Some(REASON_DIRECT_LOCAL_BACKPRESSURE),
                     Some(format!(
-                        "peer={peer_id} direct_budget_reroutes={direct_budget_reroutes} local_backpressure_retries={next_backpressure_retries} retry_after_ms={} writable_retries={writable_retries}",
+                        "peer={peer_id} direct_budget_reroutes={} local_backpressure_retries={next_backpressure_retries} retry_after_ms={} writable_retries={writable_retries}",
+                        u8::from(direct_budget_reroute != DirectBudgetReroute::Available),
                         OUTBOUND_RETRY_DELAY.as_millis(),
                     )),
                 );
@@ -1250,7 +1263,7 @@ pub(super) async fn record_retry_and_repark(
     peer_id: &str,
     entry: &mut PeerPendingQueue,
     packet: impl Into<RawRequestDelivery> + Send,
-    direct_budget_reroutes: u8,
+    direct_budget_reroute: DirectBudgetReroute,
     local_backpressure_retries: u32,
     mut pending_residence: Option<PendingQueueResidence>,
     reason_code: &'static str,
@@ -1267,7 +1280,7 @@ pub(super) async fn record_retry_and_repark(
     }
     entry.push_front(PendingPacket::Plain {
         packet,
-        direct_budget_reroutes,
+        direct_budget_reroute,
         local_backpressure_retries,
         pending_residence,
     });
@@ -1315,7 +1328,7 @@ pub(super) async fn record_retry_and_repark(
         queue_depth = entry.queue.len(),
         queue_bytes = entry.bytes,
         retry_after_ms = OUTBOUND_RETRY_DELAY.as_millis() as u64,
-        direct_budget_reroutes,
+        direct_budget_reroutes = u8::from(direct_budget_reroute != DirectBudgetReroute::Available),
         local_backpressure_retries,
         "send failed before transport handoff; packet returned to the FIFO as plaintext with a fresh-counter retry"
     );

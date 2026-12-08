@@ -769,6 +769,7 @@ async fn encrypt_then_send_bounded(
     physical_attempt.finish(matches!(
         &outcome,
         SendOutcome::DirectBudgetStale { .. }
+            | SendOutcome::DirectPaddingRejected { .. }
             | SendOutcome::RetryableLocalBackpressure { .. }
             | SendOutcome::LocalMtuFailure { .. }
     ));
@@ -836,6 +837,7 @@ async fn encrypt_then_send_bounded(
             SendOutcome::RetryableLocalBackpressure { .. } => "local_backpressure",
             SendOutcome::Terminal(_) | SendOutcome::LocalMtuFailure { .. } => "terminal",
             SendOutcome::DirectBudgetStale { .. } => "stale_budget",
+            SendOutcome::DirectPaddingRejected { .. } => "padding_rejected",
         };
         debug!(
             event = "outbound_overlay_transport_result",
@@ -869,6 +871,11 @@ async fn encrypt_then_send_bounded(
         SendOutcome::DirectBudgetStale { reason } => EncryptSendOutcome::Retryable {
             packet: retry_packet,
             reason_code: REASON_DIRECT_BUDGET_STALE,
+            reason,
+        },
+        SendOutcome::DirectPaddingRejected { reason } => EncryptSendOutcome::Retryable {
+            packet: retry_packet,
+            reason_code: REASON_DIRECT_PADDING_EMSGSIZE,
             reason,
         },
         SendOutcome::RetryableLocalBackpressure { reason, socket } => {
@@ -1270,12 +1277,10 @@ async fn send_encrypted_packet_once_with_origin(
         if let Some(rejected) = window.rejected() {
             return rejected;
         }
-        if direct_business_plan.is_none()
-            && selection.path == Some(NetworkPath::Direct)
-            && packet.wire_bytes.len()
-                > inner_ip_packet_len
-                    .saturating_add(crate::dplpmtud::WIREGUARD_UDP_DATAGRAM_OVERHEAD as usize)
-        {
+        let padded = packet.wire_bytes.len()
+            > inner_ip_packet_len
+                .saturating_add(crate::dplpmtud::WIREGUARD_UDP_DATAGRAM_OVERHEAD as usize);
+        if direct_business_plan.is_none() && selection.path == Some(NetworkPath::Direct) && padded {
             // A Relay-prepared padded packet may race a Direct promotion.
             // It cannot borrow an unknown UDP budget. No I/O has begun: the
             // existing stale-budget outcome retries only the original IP packet.
@@ -1397,12 +1402,22 @@ async fn send_encrypted_packet_once_with_origin(
                 }
                 Err(DirectBusinessUdpSendError::LocalPacketTooLarge) => {
                     let invalidated = plan.udp.invalidate_direct_business_budget(token);
-                    SendOutcome::LocalMtuFailure {
-                        reason_code: REASON_DIRECT_BUSINESS_EMSGSIZE,
-                        reason: format!(
-                            "kernel returned EMSGSIZE; exact budget invalidated={invalidated}"
-                        ),
-                        inner_ip_mtu: token.max_overlay_payload_size.0,
+                    if padded {
+                        // EMSGSIZE handed nothing to UDP. Re-enter admission with
+                        // the original IP packet and the next verified budget.
+                        SendOutcome::DirectPaddingRejected {
+                            reason: format!(
+                                "kernel rejected padded datagram with EMSGSIZE; exact budget invalidated={invalidated}"
+                            ),
+                        }
+                    } else {
+                        SendOutcome::LocalMtuFailure {
+                            reason_code: REASON_DIRECT_BUSINESS_EMSGSIZE,
+                            reason: format!(
+                                "kernel returned EMSGSIZE; exact budget invalidated={invalidated}"
+                            ),
+                            inner_ip_mtu: token.max_overlay_payload_size.0,
+                        }
                     }
                 }
                 Err(DirectBusinessUdpSendError::CiphertextTooLarge) => {

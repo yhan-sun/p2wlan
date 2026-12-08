@@ -25,7 +25,7 @@ fn packet(sequence: u8, bytes: usize, sampled: Option<bool>) -> OutboundPacket {
 fn pending_packet(sequence: u8, queued_at: Instant) -> PendingPacket {
     PendingPacket::Plain {
         packet: packet(sequence, 4, None).into(),
-        direct_budget_reroutes: 0,
+        direct_budget_reroute: DirectBudgetReroute::Available,
         local_backpressure_retries: 0,
         pending_residence: Some(PendingQueueResidence::start_at(queued_at)),
     }
@@ -99,7 +99,7 @@ async fn b03_retry_repark_preserves_prior_wait_and_stays_at_fifo_front() {
         "peer-a",
         &mut queue,
         packet(1, 4, None),
-        1,
+        DirectBudgetReroute::Used,
         3,
         Some(residence),
         REASON_DIRECT_LOCAL_BACKPRESSURE,
@@ -111,13 +111,13 @@ async fn b03_retry_repark_preserves_prior_wait_and_stays_at_fifo_front() {
     let mut front = queue.pop_front().unwrap();
     assert_eq!(front.raw_packet(), &[1; 4]);
     let PendingPacket::Plain {
-        direct_budget_reroutes,
+        direct_budget_reroute,
         local_backpressure_retries,
         ..
     } = &front;
     assert_eq!(
-        (*direct_budget_reroutes, *local_backpressure_retries),
-        (1, 3)
+        (*direct_budget_reroute, *local_backpressure_retries),
+        (DirectBudgetReroute::Used, 3)
     );
     let mut residence = front
         .take_pending_residence()
