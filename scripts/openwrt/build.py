@@ -11,10 +11,18 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = json.loads(Path(__file__).with_name("targets.json").read_text())
 ARM_ARCHES = ("aarch64_generic", "aarch64_cortex-a53", "aarch64_cortex-a72", "aarch64_cortex-a76")
+DOWNLOAD_MAX_ATTEMPTS = 6
+DOWNLOAD_TOTAL_DEADLINE_SECS = 900
+DOWNLOAD_ATTEMPT_TIMEOUT_SECS = 240
+DOWNLOAD_CONNECT_TIMEOUT_SECS = 20
+DOWNLOAD_SPEED_TIME_SECS = 25
+DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC = 262144
+CURL_RANGE_UNSATISFIABLE_EXIT = 33
 
 
 def run(*args: str, cwd: Path = ROOT, env: dict | None = None, timeout: int = 1800) -> None:
@@ -30,16 +38,76 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _curl_command(url: str, temporary: Path, attempt_timeout: int) -> list[str]:
+    # Force HTTP/1.1 to avoid CDN HTTP/2 PROTOCOL_ERROR drops, fail fast on
+    # stalled edges, and resume partial bytes within the same invocation.
+    command = [
+        "curl",
+        "--http1.1",
+        "-fL",
+        "--connect-timeout",
+        str(DOWNLOAD_CONNECT_TIMEOUT_SECS),
+        "--speed-time",
+        str(DOWNLOAD_SPEED_TIME_SECS),
+        "--speed-limit",
+        str(DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC),
+        "--max-time",
+        str(attempt_timeout),
+    ]
+    if temporary.exists() and temporary.stat().st_size > 0:
+        command.extend(["-C", "-"])
+    command.extend([url, "-o", str(temporary)])
+    return command
+
+
 def download(url: str, path: Path, expected: str) -> None:
+    """Download an OpenWrt archive with bounded retries, resume, and SHA-256 verification."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists() or sha256(path) != expected:
-        temporary = path.with_suffix(path.suffix + ".part")
-        run("curl", "-fL", "--retry", "3", "--connect-timeout", "20", "--max-time", "600",
-            url, "-o", str(temporary), timeout=650)
-        if sha256(temporary) != expected:
-            temporary.unlink()
-            raise ValueError(f"OpenWrt download checksum mismatch: {path.name}")
-        temporary.replace(path)
+    if path.exists() and sha256(path) == expected:
+        return
+    temporary = path.with_suffix(path.suffix + ".part")
+    temporary.unlink(missing_ok=True)
+    deadline = time.monotonic() + DOWNLOAD_TOTAL_DEADLINE_SECS
+    last_failure = "no download attempt completed"
+    try:
+        for attempt in range(1, DOWNLOAD_MAX_ATTEMPTS + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 1:
+                raise TimeoutError(
+                    f"OpenWrt download budget exhausted before attempt {attempt}: {path.name} ({last_failure})"
+                )
+            attempt_timeout = max(5, min(DOWNLOAD_ATTEMPT_TIMEOUT_SECS, int(remaining)))
+            try:
+                run(*_curl_command(url, temporary, attempt_timeout), timeout=attempt_timeout + 15)
+            except subprocess.CalledProcessError as error:
+                last_failure = f"curl exit {error.returncode}"
+                if error.returncode == CURL_RANGE_UNSATISFIABLE_EXIT:
+                    temporary.unlink(missing_ok=True)
+            except subprocess.TimeoutExpired:
+                last_failure = f"attempt timed out after {attempt_timeout + 15}s"
+            else:
+                if temporary.exists() and sha256(temporary) == expected:
+                    temporary.replace(path)
+                    break
+                last_failure = "checksum mismatch"
+                temporary.unlink(missing_ok=True)
+                if attempt == DOWNLOAD_MAX_ATTEMPTS:
+                    raise ValueError(f"OpenWrt download checksum mismatch: {path.name}")
+            if attempt < DOWNLOAD_MAX_ATTEMPTS:
+                delay = min(2 * attempt, max(0.0, deadline - time.monotonic()))
+                print(
+                    f"OpenWrt download attempt {attempt}/{DOWNLOAD_MAX_ATTEMPTS} failed "
+                    f"({last_failure}); retrying in {delay:.1f}s",
+                    flush=True,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+        else:
+            raise RuntimeError(
+                f"OpenWrt download failed after {DOWNLOAD_MAX_ATTEMPTS} attempts: {path.name} ({last_failure})"
+            )
+    finally:
+        temporary.unlink(missing_ok=True)
     if sha256(path) != expected:
         raise ValueError(f"OpenWrt checksum mismatch: {path.name}")
 
