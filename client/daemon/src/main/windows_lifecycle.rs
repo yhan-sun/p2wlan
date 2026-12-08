@@ -236,7 +236,7 @@ unsafe extern "system" fn windows_service_main(
     }
     (*context_ptr).status_handle = handle;
 
-    set_windows_service_status(handle, SERVICE_START_PENDING, 0);
+    set_windows_service_status(handle, SERVICE_START_PENDING, 25_000);
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -249,8 +249,7 @@ unsafe extern "system" fn windows_service_main(
             return;
         }
     };
-    set_windows_service_status(handle, SERVICE_RUNNING, 0);
-    let result = runtime.block_on(run_daemon(signal.clone()));
+    let result = runtime.block_on(run_daemon(signal, Some(handle)));
     let exit_code = if result.is_ok() { 0 } else { 1 };
     set_windows_service_status(handle, SERVICE_STOPPED, exit_code);
     drop(runtime);
