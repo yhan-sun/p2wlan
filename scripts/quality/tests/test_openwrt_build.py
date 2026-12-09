@@ -28,10 +28,16 @@ class OpenWrtDownloadTests(unittest.TestCase):
         self.part = self.target.with_suffix(".zst.part")
         self.url = "https://downloads.openwrt.org/releases/25.12.5/targets/x86/64/sdk.tar.zst"
 
+    def patch_single_mirror(self):
+        return patch.object(OPENWRT_BUILD, "mirror_candidates", return_value=[self.url])
+
     def test_existing_verified_file_skips_curl(self) -> None:
         payload = b"cached-openwrt-sdk"
         self.target.write_bytes(payload)
-        with patch.object(OPENWRT_BUILD.subprocess, "run") as run_mock:
+        with (
+            patch.object(OPENWRT_BUILD.subprocess, "run") as run_mock,
+            self.patch_single_mirror(),
+        ):
             OPENWRT_BUILD.download(self.url, self.target, sha256_bytes(payload))
         run_mock.assert_not_called()
 
@@ -51,7 +57,9 @@ class OpenWrtDownloadTests(unittest.TestCase):
 
         with (
             patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
             patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
             redirect_stdout(io.StringIO()),
         ):
             OPENWRT_BUILD.download(self.url, self.target, sha256_bytes(payload))
@@ -82,7 +90,9 @@ class OpenWrtDownloadTests(unittest.TestCase):
 
         with (
             patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
             patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
             redirect_stdout(io.StringIO()),
         ):
             OPENWRT_BUILD.download(self.url, self.target, sha256_bytes(payload))
@@ -103,7 +113,9 @@ class OpenWrtDownloadTests(unittest.TestCase):
 
         with (
             patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
             patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
             redirect_stdout(io.StringIO()),
         ):
             with self.assertRaisesRegex(ValueError, "checksum mismatch"):
@@ -122,8 +134,10 @@ class OpenWrtDownloadTests(unittest.TestCase):
 
         with (
             patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
             patch.object(OPENWRT_BUILD.time, "monotonic", side_effect=lambda: next(clock)),
             patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
             redirect_stdout(io.StringIO()),
         ):
             with self.assertRaisesRegex(TimeoutError, "budget exhausted"):
@@ -143,7 +157,9 @@ class OpenWrtDownloadTests(unittest.TestCase):
 
         with (
             patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
             patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
             redirect_stdout(io.StringIO()),
         ):
             with self.assertRaisesRegex(RuntimeError, "curl exit 92"):
@@ -152,6 +168,62 @@ class OpenWrtDownloadTests(unittest.TestCase):
         self.assertEqual(attempts, OPENWRT_BUILD.DOWNLOAD_MAX_ATTEMPTS)
         self.assertFalse(self.part.exists())
         self.assertFalse(self.target.exists())
+
+    def test_mirror_fallback_downloads_from_second_mirror(self) -> None:
+        payload = b"mirror-fallback-payload"
+        mirror_urls = [self.url, "https://mirrors.ustc.edu.cn/openwrt/sdk.tar.zst"]
+        commands: list[list[str]] = []
+
+        def fake_run(args, **_kwargs):
+            command = list(args)
+            commands.append(command)
+            if command[command.index("-o") - 1] == self.url:
+                raise subprocess.CalledProcessError(28, command)
+            target = Path(command[command.index("-o") + 1])
+            target.write_bytes(payload)
+
+        with (
+            patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=None),
+            patch.object(OPENWRT_BUILD, "mirror_candidates", return_value=mirror_urls),
+            patch.object(OPENWRT_BUILD.time, "sleep"),
+            redirect_stdout(io.StringIO()),
+        ):
+            OPENWRT_BUILD.download(self.url, self.target, sha256_bytes(payload))
+
+        self.assertEqual(len(commands), OPENWRT_BUILD.DOWNLOAD_MAX_ATTEMPTS + 1)
+        self.assertEqual(commands[0][commands[0].index("-o") - 1], self.url)
+        self.assertEqual(commands[-1][commands[-1].index("-o") - 1], mirror_urls[1])
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse(self.part.exists())
+
+    def test_chunked_download_uses_resumable_ranged_requests(self) -> None:
+        payload = b"x" * 100
+        commands: list[list[str]] = []
+
+        def fake_run(args, **_kwargs):
+            command = list(args)
+            commands.append(command)
+            start = int(command[command.index("-r") + 1].split("-")[0])
+            target = Path(command[command.index("-o") + 1])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload[start:])
+
+        with (
+            patch.object(OPENWRT_BUILD.subprocess, "run", side_effect=fake_run),
+            patch.object(OPENWRT_BUILD, "probe_archive_size", return_value=len(payload)),
+            patch.object(OPENWRT_BUILD.time, "sleep"),
+            self.patch_single_mirror(),
+            redirect_stdout(io.StringIO()),
+        ):
+            OPENWRT_BUILD.download(self.url, self.target, sha256_bytes(payload))
+
+        self.assertEqual(len(commands), 1)
+        self.assertIn("--append", commands[0])
+        self.assertIn("-r", commands[0])
+        self.assertIn("0-99", commands[0])
+        self.assertEqual(self.target.read_bytes(), payload)
+        self.assertFalse((self.root / (self.target.name + ".chunks")).exists())
 
 
 if __name__ == "__main__":
