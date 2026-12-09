@@ -11,10 +11,29 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import urlunsplit, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGETS = json.loads(Path(__file__).with_name("targets.json").read_text())
 ARM_ARCHES = ("aarch64_generic", "aarch64_cortex-a53", "aarch64_cortex-a72", "aarch64_cortex-a76")
+DOWNLOAD_MAX_ATTEMPTS = 12
+DOWNLOAD_TOTAL_DEADLINE_SECS = 1800
+DOWNLOAD_ATTEMPT_TIMEOUT_SECS = 600
+DOWNLOAD_CONNECT_TIMEOUT_SECS = 20
+DOWNLOAD_SPEED_TIME_SECS = 60
+DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC = 16384
+CURL_RANGE_UNSATISFIABLE_EXIT = 33
+DOWNLOAD_MIRROR_HOST = "mirrors.ustc.edu.cn"
+DOWNLOAD_MIRROR_PREFIX = "/openwrt"
+DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+DOWNLOAD_PARALLEL_CHUNKS = 8
+DOWNLOAD_CHUNK_ATTEMPTS = 6
+
+
+class ChunkedDownloadUnsupported(RuntimeError):
+    """The mirror rejected ranged chunk requests; fall back to one stream."""
 
 
 def run(*args: str, cwd: Path = ROOT, env: dict | None = None, timeout: int = 1800) -> None:
@@ -30,16 +49,214 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _curl_command(url: str, temporary: Path, attempt_timeout: int) -> list[str]:
+    # Force HTTP/1.1 to avoid CDN HTTP/2 PROTOCOL_ERROR drops, fail fast on
+    # stalled edges, and resume partial bytes within the same invocation.
+    command = [
+        "curl",
+        "--http1.1",
+        "-fL",
+        "--connect-timeout",
+        str(DOWNLOAD_CONNECT_TIMEOUT_SECS),
+        "--speed-time",
+        str(DOWNLOAD_SPEED_TIME_SECS),
+        "--speed-limit",
+        str(DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC),
+        "--max-time",
+        str(attempt_timeout),
+    ]
+    if temporary.exists() and temporary.stat().st_size > 0:
+        command.extend(["-C", "-"])
+    command.extend([url, "-o", str(temporary)])
+    return command
+
+
+def mirror_candidates(url: str) -> list[str]:
+    """Return the primary URL followed by equivalent OpenWrt mirror URLs."""
+    parts = urlsplit(url)
+    candidates = [url]
+    if parts.netloc == "downloads.openwrt.org":
+        mirror = urlunsplit((parts.scheme, DOWNLOAD_MIRROR_HOST, DOWNLOAD_MIRROR_PREFIX + parts.path, "", ""))
+        if mirror != url:
+            candidates.append(mirror)
+    return candidates
+
+
+def probe_archive_size(url: str) -> int | None:
+    """Return the archive size in bytes via a ranged probe, or None."""
+    try:
+        result = subprocess.run(
+            ["curl", "--http1.1", "-sS", "-r", "0-0", "-D", "-", "-o", os.devnull, url],
+            capture_output=True, text=True, timeout=DOWNLOAD_CONNECT_TIMEOUT_SECS + 40,
+        )
+    except subprocess.SubprocessError:
+        return None
+    if result is None or result.returncode != 0:
+        return None
+    for header in result.stdout.splitlines():
+        if header.lower().startswith("content-range:"):
+            total = header.rstrip().split("/")[-1].strip()
+            if total.isdigit() and int(total) > 0:
+                return int(total)
+    return None
+
+
 def download(url: str, path: Path, expected: str) -> None:
+    """Download an OpenWrt archive with bounded retries, resume, and SHA-256 verification.
+
+    Each mirror is first fetched as parallel ranged chunks (immune to
+    per-connection throttling) and falls back to a single resumable stream.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists() or sha256(path) != expected:
-        temporary = path.with_suffix(path.suffix + ".part")
-        run("curl", "-fL", "--retry", "3", "--connect-timeout", "20", "--max-time", "600",
-            url, "-o", str(temporary), timeout=650)
-        if sha256(temporary) != expected:
-            temporary.unlink()
+    if path.exists() and sha256(path) == expected:
+        return
+    deadline = time.monotonic() + DOWNLOAD_TOTAL_DEADLINE_SECS
+    mirrors = mirror_candidates(url)
+    failures: list[str] = []
+    for index, mirror in enumerate(mirrors):
+        try:
+            _download_with_fallbacks(mirror, path, expected, deadline)
+            return
+        except (TimeoutError, RuntimeError, ValueError) as error:
+            if index == len(mirrors) - 1:
+                raise
+            failures.append(f"{mirror}: {error}")
+    raise RuntimeError("OpenWrt download failed on every mirror: " + "; ".join(failures))
+
+
+def _download_with_fallbacks(url: str, path: Path, expected: str, deadline: float) -> None:
+    size = probe_archive_size(url)
+    if size is not None:
+        try:
+            _download_chunked(url, path, expected, size, deadline)
+            return
+        except ChunkedDownloadUnsupported:
+            print(f"mirror {url} rejected ranged chunk requests; using a single stream", flush=True)
+    _download_single(url, path, expected, deadline)
+
+
+def _download_chunked(url: str, path: Path, expected: str, size: int, deadline: float) -> None:
+    """Fetch the archive as parallel ranged chunks, then assemble and verify."""
+    chunks = [
+        (start, min(start + DOWNLOAD_CHUNK_BYTES - 1, size - 1))
+        for start in range(0, size, DOWNLOAD_CHUNK_BYTES)
+    ]
+    chunk_dir = path.parent / (path.name + ".chunks")
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        workers = min(DOWNLOAD_PARALLEL_CHUNKS, len(chunks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(
+                    _download_chunk, url, start, end,
+                    chunk_dir / f"chunk.{index:02d}.part", deadline,
+                )
+                for index, (start, end) in enumerate(chunks)
+            ]
+            for future in futures:
+                future.result()
+        with path.open("wb") as sink:
+            for index in range(len(chunks)):
+                chunk = chunk_dir / f"chunk.{index:02d}.part"
+                sink.write(chunk.read_bytes())
+                chunk.unlink()
+        if sha256(path) != expected:
             raise ValueError(f"OpenWrt download checksum mismatch: {path.name}")
-        temporary.replace(path)
+    finally:
+        shutil.rmtree(chunk_dir, ignore_errors=True)
+
+
+def _download_chunk(url: str, start: int, end: int, part: Path, deadline: float) -> None:
+    """Download bytes [start, end] into part with resumable ranged requests."""
+    total_bytes = end - start + 1
+    last_failure = "no chunk attempt completed"
+    for attempt in range(1, DOWNLOAD_CHUNK_ATTEMPTS + 1):
+        have = part.stat().st_size if part.exists() else 0
+        if have >= total_bytes:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            raise TimeoutError(f"chunk download budget exhausted: {part.name}")
+        attempt_timeout = max(5, min(DOWNLOAD_ATTEMPT_TIMEOUT_SECS, int(remaining)))
+        command = [
+            "curl", "--http1.1", "-fsSL",
+            "--connect-timeout", str(DOWNLOAD_CONNECT_TIMEOUT_SECS),
+            "--speed-time", str(DOWNLOAD_SPEED_TIME_SECS),
+            "--speed-limit", str(DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC),
+            "--max-time", str(attempt_timeout),
+            "--append", "-r", f"{start + have}-{end}", url, "-o", str(part),
+        ]
+        try:
+            subprocess.run(command, check=True, timeout=attempt_timeout + 15)
+        except subprocess.CalledProcessError as error:
+            last_failure = f"curl exit {error.returncode}"
+            if error.returncode == CURL_RANGE_UNSATISFIABLE_EXIT:
+                raise ChunkedDownloadUnsupported(part.name) from error
+        except subprocess.TimeoutExpired:
+            last_failure = f"timed out after {attempt_timeout + 15}s"
+        else:
+            have = part.stat().st_size if part.exists() else 0
+            if have >= total_bytes:
+                return
+            last_failure = f"short transfer ({have}/{total_bytes} bytes)"
+        if attempt < DOWNLOAD_CHUNK_ATTEMPTS:
+            delay = min(2 * attempt, max(0.0, deadline - time.monotonic()))
+            print(
+                f"chunk {part.name} attempt {attempt}/{DOWNLOAD_CHUNK_ATTEMPTS} failed "
+                f"({last_failure}); retrying in {delay:.1f}s",
+                flush=True,
+            )
+            if delay > 0:
+                time.sleep(delay)
+    raise RuntimeError(
+        f"chunk download failed after {DOWNLOAD_CHUNK_ATTEMPTS} attempts: {part.name} ({last_failure})"
+    )
+
+
+def _download_single(url: str, path: Path, expected: str, deadline: float) -> None:
+    """Download one resumable stream with bounded retries (legacy path)."""
+    temporary = path.with_suffix(path.suffix + ".part")
+    temporary.unlink(missing_ok=True)
+    last_failure = "no download attempt completed"
+    try:
+        for attempt in range(1, DOWNLOAD_MAX_ATTEMPTS + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 1:
+                raise TimeoutError(
+                    f"OpenWrt download budget exhausted before attempt {attempt}: {path.name} ({last_failure})"
+                )
+            attempt_timeout = max(5, min(DOWNLOAD_ATTEMPT_TIMEOUT_SECS, int(remaining)))
+            try:
+                run(*_curl_command(url, temporary, attempt_timeout), timeout=attempt_timeout + 15)
+            except subprocess.CalledProcessError as error:
+                last_failure = f"curl exit {error.returncode}"
+                if error.returncode == CURL_RANGE_UNSATISFIABLE_EXIT:
+                    temporary.unlink(missing_ok=True)
+            except subprocess.TimeoutExpired:
+                last_failure = f"attempt timed out after {attempt_timeout + 15}s"
+            else:
+                if temporary.exists() and sha256(temporary) == expected:
+                    temporary.replace(path)
+                    break
+                last_failure = "checksum mismatch"
+                temporary.unlink(missing_ok=True)
+                if attempt == DOWNLOAD_MAX_ATTEMPTS:
+                    raise ValueError(f"OpenWrt download checksum mismatch: {path.name}")
+            if attempt < DOWNLOAD_MAX_ATTEMPTS:
+                delay = min(2 * attempt, max(0.0, deadline - time.monotonic()))
+                print(
+                    f"OpenWrt download attempt {attempt}/{DOWNLOAD_MAX_ATTEMPTS} failed "
+                    f"({last_failure}); retrying in {delay:.1f}s",
+                    flush=True,
+                )
+                if delay > 0:
+                    time.sleep(delay)
+        else:
+            raise RuntimeError(
+                f"OpenWrt download failed after {DOWNLOAD_MAX_ATTEMPTS} attempts: {path.name} ({last_failure})"
+            )
+    finally:
+        temporary.unlink(missing_ok=True)
     if sha256(path) != expected:
         raise ValueError(f"OpenWrt checksum mismatch: {path.name}")
 
