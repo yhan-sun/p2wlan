@@ -48,6 +48,7 @@ class DesktopTrayController with TrayListener, WindowListener {
   final StatusStore statusStore;
   final Future<void> Function()? beforeQuit;
 
+  static const _macosWindow = MethodChannel('p2wlan/macos_window');
   static const _macosTrayIconSize = 22;
   static const _windowsTrayIconAsset = 'assets/tray_icon.ico';
   static const _linuxTrayIconAsset = 'assets/tray_icon.png';
@@ -70,6 +71,7 @@ class DesktopTrayController with TrayListener, WindowListener {
   String? _lastTrayIconAsset;
   String? _lastDesktopTitle;
   bool _macosDockBadgeCleared = false;
+  bool _macosMenuPresenting = false;
   Future<DaemonCommandResult>? _stopDaemonFuture;
   Future<void>? _disposeFuture;
   Future<void>? _quitFuture;
@@ -99,7 +101,7 @@ class DesktopTrayController with TrayListener, WindowListener {
       );
       _trace('window.setPreventClose.end');
       if (!_initialized) return;
-      if (Platform.isMacOS || Platform.isLinux) {
+      if (Platform.isLinux) {
         _trace('tray.setTitle.begin');
         await trayManager.setTitle(trayMenuBarTitleForTesting());
         _trace('tray.setTitle.end');
@@ -216,7 +218,7 @@ class DesktopTrayController with TrayListener, WindowListener {
         unawaited(_showWindow());
         break;
       case DesktopTrayPointerAction.contextMenu:
-        unawaited(trayManager.popUpContextMenu());
+        unawaited(_openContextMenu());
         break;
       case null:
         break;
@@ -281,26 +283,55 @@ class DesktopTrayController with TrayListener, WindowListener {
   }
 
   Future<void> _updateMenu() async {
-    final strings = AppStrings.fromCode(settingsStore.settings.languageCode);
-    final statusLabel = _statusLabel(strings);
     final taskbarTitle = desktopVisibleTitleForTesting();
+    if (Platform.isMacOS) {
+      // An icon-only status item needs no repeated title writes or tooltip.
+      // Leave its size and attached menu alone while AppKit is tracking it.
+      if (!_macosMenuPresenting) await _updateTrayIcon();
+      await _updateDesktopWindowIndicators(taskbarTitle);
+      return;
+    }
 
+    final strings = AppStrings.fromCode(settingsStore.settings.languageCode);
     await _updateTrayIcon();
     _trace('tray.setToolTip.begin');
-    await trayManager.setToolTip(
-      Platform.isMacOS ? p2wlanAppName : '$taskbarTitle - $statusLabel',
-    );
+    await trayManager.setToolTip('$taskbarTitle - ${_statusLabel(strings)}');
     _trace('tray.setToolTip.end');
-    if (Platform.isMacOS || Platform.isLinux) {
+    if (Platform.isLinux) {
       _trace('tray.setTitle.begin');
       await trayManager.setTitle(trayMenuBarTitleForTesting());
       _trace('tray.setTitle.end');
     }
     await _updateDesktopWindowIndicators(taskbarTitle);
+    await _publishContextMenu();
+  }
 
+  Future<void> _publishContextMenu() async {
     _trace('tray.setContextMenu.begin');
     await trayManager.setContextMenu(buildMenuForTesting());
     _trace('tray.setContextMenu.end');
+  }
+
+  Future<void> _openContextMenu() async {
+    if (!_initialized || _quitting) return;
+    if (!Platform.isMacOS) {
+      await trayManager.popUpContextMenu();
+      return;
+    }
+    if (_macosMenuPresenting) return;
+
+    // Keep one snapshot for the native popup call. Status polling must not
+    // replace its item IDs while the system is delivering menu actions.
+    _macosMenuPresenting = true;
+    try {
+      await _publishContextMenu();
+      if (_initialized && !_quitting) await trayManager.popUpContextMenu();
+    } catch (error) {
+      debugPrint('Failed to open P2WLAN tray menu: $error');
+    } finally {
+      _macosMenuPresenting = false;
+      if (_initialized && !_quitting) unawaited(_queueMenuUpdate());
+    }
   }
 
   Future<void> _updateDesktopWindowIndicators(String title) async {
@@ -372,8 +403,16 @@ class DesktopTrayController with TrayListener, WindowListener {
         MenuItem(
           label: primaryControlLabel,
           disabled: busy,
-          onClick: (_) =>
-              unawaited(daemonReachable ? _stopDaemon() : _startDaemon()),
+          onClick: (_) {
+            if (statusStore.daemonBusy || statusStore.parallelRooms.busy) {
+              return;
+            }
+            final running =
+                statusStore.daemonReachable ||
+                statusStore.parallelRooms.hasSessions;
+            if (running != daemonReachable) return;
+            unawaited(running ? _stopDaemon() : _startDaemon());
+          },
         ),
         MenuItem(
           label: strings.refreshNow,
@@ -384,21 +423,7 @@ class DesktopTrayController with TrayListener, WindowListener {
         MenuItem(label: strings.devices, disabled: true),
         ..._deviceItems(strings, snapshot),
         for (final entry in statusStore.parallelRooms.sessions.values)
-          MenuItem(
-            label:
-                '${entry.plan.room.name} · ${entry.snapshot?.virtualIp ?? entry.plan.room.cidr} · ${entry.phase.name}',
-            submenu: Menu(
-              items: [
-                MenuItem(
-                  label: strings.trayDisconnectRoom,
-                  disabled: busy,
-                  onClick: (_) => unawaited(
-                    statusStore.parallelRooms.disconnect(entry.plan.room.id),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _roomMenuItem(strings, entry, busy: busy),
         MenuItem.separator(),
         MenuItem(
           label: strings.openLogs,
@@ -409,6 +434,37 @@ class DesktopTrayController with TrayListener, WindowListener {
           onClick: (_) => unawaited(_quitApp()),
         ),
       ],
+    );
+  }
+
+  MenuItem _roomMenuItem(
+    AppStrings strings,
+    ParallelRoomSession entry, {
+    required bool busy,
+  }) {
+    final id = entry.plan.room.id;
+    final revision = entry.revision;
+    return MenuItem(
+      label:
+          '${entry.plan.room.name} · ${entry.snapshot?.virtualIp ?? entry.plan.room.cidr} · ${entry.phase.name}',
+      submenu: Menu(
+        items: [
+          MenuItem(
+            label: strings.trayDisconnectRoom,
+            disabled: busy,
+            onClick: (_) {
+              final current = statusStore.parallelRooms.sessions[id];
+              if (!identical(current, entry) ||
+                  current?.revision != revision ||
+                  statusStore.daemonBusy ||
+                  statusStore.parallelRooms.busy) {
+                return;
+              }
+              unawaited(statusStore.parallelRooms.disconnect(id));
+            },
+          ),
+        ],
+      ),
     );
   }
 
@@ -467,8 +523,8 @@ class DesktopTrayController with TrayListener, WindowListener {
 
   @visibleForTesting
   String trayMenuBarTitleForTesting() {
-    // Keep the macOS status item icon-only. The tooltip still carries the
-    // accessible app name, while the Dock/window title remains P2WLAN.
+    // Keep the macOS status item icon-only. AppKit's status-item tooltip
+    // is suppressed independently; the Dock/window title remains P2WLAN.
     return Platform.isMacOS ? '' : desktopVisibleTitleForTesting();
   }
 
@@ -564,6 +620,10 @@ class DesktopTrayController with TrayListener, WindowListener {
   Future<void> _showWindow() async {
     if (!isSupported) return;
     await DesktopWindowOperations.run(() async {
+      if (Platform.isMacOS) {
+        await _macosWindow.invokeMethod<void>('reopen');
+        return;
+      }
       if (!Platform.isWindows) {
         await windowManager.setSkipTaskbar(false);
       }
@@ -578,6 +638,10 @@ class DesktopTrayController with TrayListener, WindowListener {
   Future<void> _hideWindow() async {
     if (!isSupported) return;
     await DesktopWindowOperations.run(() async {
+      if (Platform.isMacOS) {
+        await _macosWindow.invokeMethod<void>('hide');
+        return;
+      }
       await windowManager.hide();
       if (!Platform.isWindows) {
         await windowManager.setSkipTaskbar(true);

@@ -53,7 +53,9 @@ Future<void> _configureDesktopWindowChrome() async {
     // internal ITaskbarList3 that is only created by its optional
     // waitUntilReadyToShow flow. Do not enter that fragile path: hiding the
     // native window already removes it from the taskbar when needed.
-    if (!Platform.isWindows) {
+    // Keep macOS's default regular application policy from launch through
+    // tray hide/reopen so AppKit can preserve the Dock and stage identity.
+    if (Platform.isLinux) {
       await windowManager.setSkipTaskbar(false);
     }
     await windowManager.setTitle('P2WLAN');

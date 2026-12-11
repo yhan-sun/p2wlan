@@ -302,6 +302,26 @@ private func parseElevationChildPID(_ output: Data) -> (pid: Int32?, invalid: Bo
 
 class MainFlutterWindow: NSWindow {
   private var macosElevationBridge: P2wlanMacosElevationBridge?
+  private var windowLifecycleChannel: FlutterMethodChannel?
+
+  func presentMainWindow(requestActivation: Bool) {
+    if NSApp.isHidden {
+      NSApp.unhideWithoutActivation()
+    }
+    if isMiniaturized {
+      deminiaturize(nil)
+    }
+    // Reopening must not steal key status from an active sheet or modal.
+    if !isKeyWindow && attachedSheet == nil && NSApp.modalWindow == nil {
+      makeKeyAndOrderFront(nil)
+    }
+    guard requestActivation && !NSApp.isActive else { return }
+    if #available(macOS 14.0, *) {
+      NSApp.activate()
+    } else {
+      NSApp.activate(ignoringOtherApps: true)
+    }
+  }
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -321,9 +341,37 @@ class MainFlutterWindow: NSWindow {
       messenger: flutterViewController.engine.binaryMessenger
     )
 
+    let lifecycleChannel = FlutterMethodChannel(
+      name: "p2wlan/macos_window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    lifecycleChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterError(
+          code: "window_unavailable",
+          message: "The main window is no longer available.",
+          details: nil
+        ))
+        return
+      }
+      switch call.method {
+      case "reopen":
+        presentMainWindow(requestActivation: true)
+        result(nil)
+      case "hide":
+        // Change only this window's visibility, not the app's Dock policy.
+        orderOut(nil)
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    windowLifecycleChannel = lifecycleChannel
+
     super.awakeFromNib()
     center()
-    makeKeyAndOrderFront(nil)
-    NSApp.activate(ignoringOtherApps: true)
+    // Launch Services owns cold-start activation. Don't force a second one
+    // from awakeFromNib, before the desktop has settled the app's stage.
+    presentMainWindow(requestActivation: false)
   }
 }

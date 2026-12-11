@@ -22,11 +22,11 @@ class AppDelegate: FlutterAppDelegate {
     _ sender: NSApplication,
     hasVisibleWindows flag: Bool
   ) -> Bool {
-    for window in sender.windows {
-      window.makeKeyAndOrderFront(self)
-    }
-    sender.activate(ignoringOtherApps: true)
-    return true
+    guard let window = mainFlutterWindow as? MainFlutterWindow else { return true }
+    // Launch Services already handles activation for a Dock/Finder reopen.
+    // Handle only the main window, not panels or transient AppKit windows.
+    window.presentMainWindow(requestActivation: false)
+    return false
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:p2wlan_flutter_client/app/desktop_tray_controller.dart';
+import 'package:p2wlan_flutter_client/app/desktop_window_operations.dart';
 import 'package:p2wlan_flutter_client/app/desktop_window_status_controller.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -104,12 +105,17 @@ void main() {
     final stores = await _makeStores(api: api, daemonController: daemon);
     addTearDown(stores.dispose);
     final calls = <String>[];
-    for (final name in ['window_manager', 'tray_manager']) {
+    for (final name in [
+      'window_manager',
+      'tray_manager',
+      'p2wlan/macos_window',
+    ]) {
       final channel = MethodChannel(name);
       binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
         call,
       ) async {
         calls.add('$name.${call.method}');
+        if (name == 'p2wlan/macos_window') return null;
         return call.method == 'isMinimized' ? false : true;
       });
       addTearDown(
@@ -132,8 +138,164 @@ void main() {
     expect(calls, isNot(contains('window_manager.destroy')));
     expect(calls, isNot(contains('window_manager.close')));
     expect(calls, isNot(contains('tray_manager.destroy')));
-    expect(calls, contains('window_manager.show'));
+    expect(
+      calls,
+      contains(
+        Platform.isMacOS ? 'p2wlan/macos_window.reopen' : 'window_manager.show',
+      ),
+    );
   });
+
+  test('tray omits only the macOS native hover tooltip', () async {
+    final stores = await _makeStores(api: DiagnosticsApi());
+    addTearDown(stores.dispose);
+    final calls = <String>[];
+    for (final name in ['window_manager', 'tray_manager']) {
+      final channel = MethodChannel(name);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add('$name.${call.method}');
+        return null;
+      });
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+    }
+    final controller = DesktopTrayController(
+      settingsStore: stores.settingsStore,
+      statusStore: stores.statusStore,
+    );
+    await controller.initialize();
+    addTearDown(controller.dispose);
+    expect(calls, contains('tray_manager.setIcon'));
+    expect(
+      calls.where((call) => call == 'tray_manager.setContextMenu'),
+      Platform.isMacOS ? isEmpty : hasLength(1),
+    );
+    expect(
+      calls.where((call) => call == 'tray_manager.setToolTip'),
+      Platform.isMacOS ? isEmpty : hasLength(1),
+    );
+    expect(_labels(controller), contains('Open console'));
+  }, skip: !(Platform.isMacOS || Platform.isWindows || Platform.isLinux));
+
+  test(
+    'macOS polls without rebuilding the native tray and snapshots on click',
+    () async {
+      final api = _FakeDiagnosticsApi(snapshot: null);
+      final stores = await _makeStores(api: api);
+      addTearDown(stores.dispose);
+      final calls = <MethodCall>[];
+      var opened = Completer<void>();
+      var closeMenu = Completer<void>();
+      for (final name in ['window_manager', 'tray_manager']) {
+        final channel = MethodChannel(name);
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+          call,
+        ) async {
+          if (name == 'tray_manager') calls.add(call);
+          if (call.method == 'popUpContextMenu') {
+            opened.complete();
+            await closeMenu.future;
+          }
+          return null;
+        });
+        addTearDown(
+          () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final controller = DesktopTrayController(
+        settingsStore: stores.settingsStore,
+        statusStore: stores.statusStore,
+      );
+      await stores.statusStore.refresh(silent: true);
+      await controller.initialize();
+      addTearDown(controller.dispose);
+      calls.clear();
+      for (var i = 0; i < 3; i++) {
+        await stores.statusStore.refresh(silent: true);
+      }
+      expect(calls, isEmpty);
+
+      controller.onTrayIconMouseUp();
+      await opened.future.timeout(const Duration(seconds: 2));
+      expect(calls.map((call) => call.method), [
+        'setContextMenu',
+        'popUpContextMenu',
+      ]);
+      expect(calls.first.arguments.toString(), contains('Start P2WLAN'));
+
+      api.snapshot = await _loadFixtureSnapshot();
+      await stores.statusStore.refresh(silent: true);
+      controller.onTrayIconRightMouseUp();
+      expect(calls.map((call) => call.method), [
+        'setContextMenu',
+        'popUpContextMenu',
+      ]);
+      closeMenu.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.map((call) => call.method), [
+        'setContextMenu',
+        'popUpContextMenu',
+        'setIcon',
+      ]);
+
+      calls.clear();
+      opened = Completer<void>();
+      closeMenu = Completer<void>();
+      controller.onTrayIconRightMouseUp();
+      await opened.future.timeout(const Duration(seconds: 2));
+      expect(calls.map((call) => call.method), [
+        'setContextMenu',
+        'popUpContextMenu',
+      ]);
+      expect(calls.first.arguments.toString(), contains('Stop P2WLAN'));
+      closeMenu.complete();
+      await Future<void>.delayed(Duration.zero);
+    },
+    skip: !Platform.isMacOS,
+  );
+
+  test(
+    'macOS red close and tray reopen use only the native main window channel',
+    () async {
+      final stores = await _makeStores(api: DiagnosticsApi());
+      addTearDown(stores.dispose);
+      final calls = <String>[];
+      for (final name in ['window_manager', 'p2wlan/macos_window']) {
+        final channel = MethodChannel(name);
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+          call,
+        ) async {
+          calls.add('$name.${call.method}');
+          return null;
+        });
+        addTearDown(
+          () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      final controller = DesktopTrayController(
+        settingsStore: stores.settingsStore,
+        statusStore: stores.statusStore,
+      );
+      controller.onWindowClose();
+      final open = controller.buildMenuForTesting().items!.first;
+      open.onClick!(open);
+      await DesktopWindowOperations.run(() async {});
+      expect(calls, ['p2wlan/macos_window.hide', 'p2wlan/macos_window.reopen']);
+    },
+    skip: !Platform.isMacOS,
+  );
 
   test('desktop tray shows start as the offline primary control', () async {
     final stores = await _makeStores(api: DiagnosticsApi());
