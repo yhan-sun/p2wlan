@@ -137,6 +137,9 @@ pub struct NetworkConfig {
     pub traversal: p2pnet_nat::engine::PunchSettings,
     /// Network ID to join.
     pub network_id: String,
+    /// Optional Linux personal subnet role; disabled unless configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<SubnetConfig>,
     /// Optional locally verified peer identities. Never learned from Control.
     #[serde(default)]
     pub peer_trust: PeerTrustConfig,

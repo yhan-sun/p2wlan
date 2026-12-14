@@ -2,16 +2,17 @@ package database
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 )
 
 func TestPersonalSubnetPrefixValidation(t *testing.T) {
-	for _, prefix := range []string{"0.0.0.0/0", "192.168.2.3/24", "192.168.0.0/15", "10.0.0.0/8", "10.20.1.1/32", "127.0.0.1/32", "169.254.1.0/24", "100.64.1.0/24", "224.0.0.1/32", "::ffff:192.168.1.1/128", "fc00::/7", " 192.168.1.0/24"} {
+	for _, prefix := range []string{"0.0.0.0/0", "192.168.2.3/24", "192.168.0.0/15", "10.0.0.0/8", "10.20.1.1/32", "10.21.1.8/32", "10.21.0.0/16", "127.0.0.1/32", "169.254.1.0/24", "100.64.1.0/24", "224.0.0.1/32", "::ffff:192.168.1.1/128", "fc00::/7", " 192.168.1.0/24"} {
 		if _, err := validPersonalSubnet(prefix, "10.20.0.0/16"); !errors.Is(err, ErrSubnetInvalid) {
 			t.Errorf("accepted %q: %v", prefix, err)
 		}
 	}
-	for _, prefix := range []string{"10.21.0.0/16", "172.16.1.2/32", "192.168.2.0/24"} {
+	for _, prefix := range []string{"10.22.0.0/16", "172.16.1.2/32", "192.168.2.0/24"} {
 		if _, err := validPersonalSubnet(prefix, "10.20.0.0/16"); err != nil {
 			t.Errorf("rejected %q: %v", prefix, err)
 		}
@@ -130,6 +131,17 @@ func TestPersonalSubnetConcurrentReservationsDoNotOverlap(t *testing.T) {
 	owner := roomTestUser(t, db, "subnet-race")
 	a := newSubnetTestDevice(t, db, owner, "race-a")
 	b := newSubnetTestDevice(t, db, owner, "race-b")
+	// Exercise two SQLite handles. A single DB only has one connection and
+	// would serialize both operations before the transaction acquires its lock.
+	var path string
+	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	secondDB, err := New(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondDB.Close()
 	start, results := make(chan struct{}), make(chan error, 2)
 	go func() {
 		<-start
@@ -139,7 +151,7 @@ func TestPersonalSubnetConcurrentReservationsDoNotOverlap(t *testing.T) {
 	go func() {
 		<-start
 		prefix := "192.168.42.10/32"
-		results <- db.SetPersonalSubnetRoute(t.Context(), b, &prefix)
+		results <- secondDB.SetPersonalSubnetRoute(t.Context(), b, &prefix)
 	}()
 	close(start)
 	first, second := <-results, <-results
@@ -150,4 +162,85 @@ func TestPersonalSubnetConcurrentReservationsDoNotOverlap(t *testing.T) {
 		t.Fatalf("wanted one publication and one conflict, got %v, %v", first, second)
 	}
 	expectSubnetCount(t, db, a, 1)
+}
+
+func TestPersonalSubnetOfflineGatewayCannotPublishOrRenew(t *testing.T) {
+	db := roomTestDB(t)
+	owner := roomTestUser(t, db, "subnet-presence")
+	a := newSubnetTestDevice(t, db, owner, "gateway")
+	consumer := newSubnetTestDevice(t, db, owner, "consumer")
+	prefix := "192.168.20.0/24"
+	if err := db.SetPersonalSubnetRoute(t.Context(), a, &prefix); err != nil {
+		t.Fatal(err)
+	}
+	for _, update := range []string{
+		`UPDATE devices SET online=0 WHERE id=?`,
+		`UPDATE devices SET online=1,last_seen=unixepoch()-120 WHERE id=?`,
+	} {
+		if _, err := db.Exec(update, a.DeviceID); err != nil {
+			t.Fatal(err)
+		}
+		expectSubnetCount(t, db, consumer, 0)
+		if err := db.SetPersonalSubnetRoute(t.Context(), a, &prefix); !errors.Is(err, ErrSubnetGatewayOffline) {
+			t.Fatalf("offline gateway renewal: %v", err)
+		}
+		if err := db.SetPersonalSubnetRoute(t.Context(), a, nil); err != nil {
+			t.Fatalf("offline withdrawal: %v", err)
+		}
+		if err := db.SetPersonalSubnetRoute(t.Context(), a, &prefix); !errors.Is(err, ErrSubnetGatewayOffline) {
+			t.Fatalf("offline gateway publication: %v", err)
+		}
+	}
+}
+
+func TestPersonalSubnetCatalogCapAndRenewal(t *testing.T) {
+	db := roomTestDB(t)
+	owner := roomTestUser(t, db, "subnet-cap")
+	var first SubnetRouteSession
+	for i := 0; i < maxAccountSubnets; i++ {
+		actor := newSubnetTestDevice(t, db, owner, fmt.Sprintf("gateway-%d", i))
+		if i == 0 {
+			first = actor
+		}
+		prefix := fmt.Sprintf("192.168.%d.0/24", i)
+		if err := db.SetPersonalSubnetRoute(t.Context(), actor, &prefix); err != nil {
+			t.Fatalf("gateway %d: %v", i, err)
+		}
+	}
+	overflow := newSubnetTestDevice(t, db, owner, "overflow")
+	extra := "192.168.99.0/24"
+	if err := db.SetPersonalSubnetRoute(t.Context(), overflow, &extra); !errors.Is(err, ErrSubnetConflict) {
+		t.Fatalf("exceeded catalog capacity: %v", err)
+	}
+	renew := "192.168.0.0/24"
+	if err := db.SetPersonalSubnetRoute(t.Context(), first, &renew); err != nil {
+		t.Fatalf("renew at capacity: %v", err)
+	}
+	expectSubnetCount(t, db, overflow, maxAccountSubnets)
+}
+
+func TestPersonalSubnetCatalogDeadlineUsesEarliestExpiry(t *testing.T) {
+	db := roomTestDB(t)
+	owner := roomTestUser(t, db, "subnet-ttl")
+	gateway := newSubnetTestDevice(t, db, owner, "gateway")
+	consumer := newSubnetTestDevice(t, db, owner, "consumer")
+	prefix := "172.18.1.14/32"
+	if err := db.SetPersonalSubnetRoute(t.Context(), gateway, &prefix); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ update, id string }{
+		{fmt.Sprintf("UPDATE devices SET last_seen=unixepoch()-5 WHERE id=? RETURNING last_seen+%d", DeviceOnlineTTL), gateway.DeviceID},
+		{`UPDATE device_credentials SET expires_at=unixepoch()+8 WHERE device_id=? RETURNING expires_at`, gateway.DeviceID},
+		{`UPDATE personal_subnet_routes SET expires_at=unixepoch()+6 WHERE device_id=? RETURNING expires_at`, gateway.DeviceID},
+		{`UPDATE device_credentials SET expires_at=unixepoch()+4 WHERE device_id=? RETURNING expires_at`, consumer.DeviceID},
+	} {
+		var deadline int64
+		if err := db.QueryRow(tc.update, tc.id).Scan(&deadline); err != nil {
+			t.Fatal(err)
+		}
+		routes, err := db.ListPersonalSubnetRoutes(t.Context(), consumer)
+		if err != nil || len(routes) != 1 || routes[0].ExpiresAt != deadline || routes[0].Remaining <= 0 || routes[0].Remaining > DeviceOnlineTTL {
+			t.Fatalf("invalid effective lease deadline: want %d, got %+v, %v", deadline, routes, err)
+		}
+	}
 }

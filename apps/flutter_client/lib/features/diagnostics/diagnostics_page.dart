@@ -27,6 +27,7 @@ import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_scaffold.dart';
 import '../../shared/widgets/status_badge.dart';
+import 'diagnostics/subnet_routing_panel.dart';
 import 'diagnostics_model.dart';
 
 part 'diagnostics/actions.dart';
@@ -268,6 +269,20 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           settingsStore: settingsStore,
           statusStore: statusStore,
           capabilities: _capabilities,
+        ),
+      );
+      children.add(const SizedBox(height: AppTokens.space14));
+    }
+
+    // A route advertisement alone does not mean this host accepted it.
+    // Legacy daemons and room instances do not have a personal subnet panel.
+    if (snapshot != null && snapshot.subnetRouting != null) {
+      children.add(
+        SubnetRoutingPanel(
+          snapshot: snapshot,
+          stale: !statusStore.healthReachable ||
+              statusStore.snapshotStale ||
+              statusStore.statusSnapshotTimedOut,
         ),
       );
       children.add(const SizedBox(height: AppTokens.space14));

@@ -268,6 +268,7 @@ async fn handle_connection(mut stream: TcpStream, context: DiagnosticsContext) -
                 path = "/status",
                 "authenticated status request entered the snapshot handler"
             );
+            let subnet_status = context.subnet_status.clone();
             let snapshot_started = std::time::Instant::now();
             match timeout(
                 DIAGNOSTICS_SNAPSHOT_TIMEOUT,
@@ -278,8 +279,9 @@ async fn handle_connection(mut stream: TcpStream, context: DiagnosticsContext) -
                 Ok(snapshot) => {
                     let snapshot_ms = snapshot_started.elapsed().as_micros() as u64 / 1_000;
                     let serialization_started = std::time::Instant::now();
-                    let body =
-                        serde_json::to_string_pretty(&StatusResponse::from_snapshot(snapshot))?;
+                    let mut response = StatusResponse::from_snapshot(snapshot);
+                    response.subnet_routing = subnet_status.as_ref().map(|status| status.view());
+                    let body = serde_json::to_string_pretty(&response)?;
                     let serialization_ms =
                         serialization_started.elapsed().as_micros() as u64 / 1_000;
                     let write_started = std::time::Instant::now();

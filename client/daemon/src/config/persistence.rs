@@ -137,6 +137,7 @@ impl Config {
             network: NetworkConfig {
                 traversal: Default::default(),
                 network_id: network_id.to_string(),
+                subnet: None,
                 peer_trust: PeerTrustConfig::default(),
                 manual: false,
                 virtual_ip: "10.20.0.1".to_string(),

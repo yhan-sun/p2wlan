@@ -60,6 +60,11 @@ pub(crate) mod relay_runtime;
 mod request_carriage;
 pub mod rooms;
 pub mod route;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod subnet_os;
+mod subnet_policy;
+mod subnet_runtime;
+mod subnet_status;
 pub mod tasks;
 mod traffic_pacer;
 pub mod transport;

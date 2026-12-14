@@ -30,17 +30,22 @@ func (s *Server) personalSubnetRoutes(w http.ResponseWriter, r *http.Request) {
 	session := database.SubnetRouteSession{
 		DeviceID: claims.DeviceID, CredentialID: claims.CredentialID, RegistrationSeq: seq,
 	}
-	if r.Method == http.MethodGet {
+	var prefix *string
+	switch r.Method {
+	case http.MethodGet, http.MethodHead:
 		routes, err := s.db.ListPersonalSubnetRoutes(r.Context(), session)
 		if err != nil {
 			subnetRouteError(w, err)
 			return
 		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"routes": routes})
 		return
-	}
-	var prefix *string
-	if r.Method == http.MethodPut {
+	case http.MethodPut:
 		var input struct {
 			Prefix *string `json:"prefix"`
 		}
@@ -51,6 +56,12 @@ func (s *Server) personalSubnetRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		prefix = input.Prefix
+	case http.MethodDelete:
+		// Only an explicit DELETE withdraws this gateway's lease.
+	default:
+		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
 	}
 	if err := s.db.SetPersonalSubnetRoute(r.Context(), session, prefix); err != nil {
 		subnetRouteError(w, err)
@@ -69,6 +80,8 @@ func subnetRouteError(w http.ResponseWriter, err error) {
 		status, code = http.StatusBadRequest, "subnet_invalid_prefix"
 	case errors.Is(err, database.ErrSubnetForbidden):
 		status, code = http.StatusForbidden, "subnet_forbidden"
+	case errors.Is(err, database.ErrSubnetGatewayOffline):
+		status, code = http.StatusConflict, "subnet_gateway_offline"
 	case errors.Is(err, database.ErrSubnetConflict):
 		status, code = http.StatusConflict, "subnet_overlap_or_limit"
 	}

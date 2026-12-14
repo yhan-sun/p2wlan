@@ -36,7 +36,7 @@ impl OriginalRoomSendGuard<'_> {
             (None, None) => true,
             (Some(snapshot), Some(original)) => snapshot.as_ref().is_some_and(|current| {
                 std::sync::Arc::ptr_eq(&current.live, &original.live)
-                    && original.live.load(std::sync::atomic::Ordering::Acquire)
+                    && original.live.is_current()
                     && now < original.expires_at
                     && now < current.expires_at
             }),
@@ -69,7 +69,7 @@ impl RoomAuthorization {
             Err(TryLockError::Poisoned(_)) => return Err(MissingOriginal),
         };
         let current = snapshot.as_ref().ok_or(MissingOriginal)?;
-        if !current.live.load(std::sync::atomic::Ordering::Acquire)
+        if !current.live.is_current()
             || Instant::now() >= current.expires_at
             || current.local_ip != local_ip
             || current.peers.get(peer_id).is_none_or(|ip| ip != peer_ip)

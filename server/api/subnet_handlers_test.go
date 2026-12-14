@@ -90,8 +90,20 @@ func TestPersonalSubnetRoutesHTTP(t *testing.T) {
 	}
 	get(consumer, consumerSeq, true)
 	get(other, otherSeq, false)
+	// Go's ServeMux matches HEAD to GET. A metadata check must never withdraw.
+	if res := request("HEAD", path, gateway, seq, "", 200); res.Body.Len() != 0 {
+		t.Fatal("HEAD returned a response body")
+	}
+	get(consumer, consumerSeq, true)
 	request("DELETE", path, other, otherSeq, "", 204)
 	get(consumer, consumerSeq, true)
 	request("DELETE", path, gateway, seq, "", 204)
 	get(consumer, consumerSeq, false)
+	if _, err := db.Exec("UPDATE devices SET online=0"); err != nil {
+		t.Fatal(err)
+	}
+	res := request("PUT", path, gateway, seq, body, 409)
+	if !strings.Contains(res.Body.String(), "subnet_gateway_offline") {
+		t.Fatalf("wrong offline error: %s", res.Body.String())
+	}
 }

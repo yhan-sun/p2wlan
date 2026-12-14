@@ -875,6 +875,15 @@ impl PeerManager {
         self.connections.read().await.get(node_id).cloned()
     }
 
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) fn subnet_peer_current(&self, id: &str, registration_seq: u64) -> bool {
+        self.connections.try_read().is_ok_and(|peers| {
+            peers
+                .get(id)
+                .is_some_and(|peer| peer.registration_seq == registration_seq)
+        })
+    }
+
     /// Look up the node ID for a virtual IP.
     pub async fn resolve_virtual_ip(&self, virtual_ip: &str) -> Option<String> {
         self.ip_to_node_snapshot.borrow().get(virtual_ip).cloned()

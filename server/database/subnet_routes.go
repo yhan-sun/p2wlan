@@ -13,9 +13,10 @@ const (
 )
 
 var (
-	ErrSubnetInvalid   = errors.New("subnet must be a canonical RFC1918 IPv4 prefix outside the overlay")
-	ErrSubnetForbidden = errors.New("subnet routes require a current personal device session")
-	ErrSubnetConflict  = errors.New("subnet overlaps another active route or account limit was reached")
+	ErrSubnetInvalid        = errors.New("subnet must be a canonical RFC1918 IPv4 prefix outside personal and room overlays")
+	ErrSubnetGatewayOffline = errors.New("subnet gateway is offline")
+	ErrSubnetForbidden      = errors.New("subnet routes require a current personal device session")
+	ErrSubnetConflict       = errors.New("subnet overlaps another active route or account limit was reached")
 )
 
 var privateSubnetBlocks = [...]netip.Prefix{
@@ -54,7 +55,7 @@ func validPersonalSubnet(raw, overlay string) (netip.Prefix, error) {
 		return netip.Prefix{}, ErrSubnetInvalid
 	}
 	vpn, err := netip.ParsePrefix(overlay)
-	if err != nil || !vpn.Addr().Is4() || vpn.Overlaps(p) {
+	if err != nil || !vpn.Addr().Is4() || vpn.Overlaps(p) || roomSubnetPool.Overlaps(p) {
 		return netip.Prefix{}, ErrSubnetInvalid
 	}
 	for _, block := range privateSubnetBlocks {
@@ -67,18 +68,20 @@ func validPersonalSubnet(raw, overlay string) (netip.Prefix, error) {
 
 type personalSubnetActor struct {
 	account, platform, overlay string
-	now                        int64
+	now, credentialExpiry      int64
+	online                     bool
 }
 
 func loadPersonalSubnetActor(ctx context.Context, tx *sql.Tx, s SubnetRouteSession) (personalSubnetActor, error) {
 	var a personalSubnetActor
 	var seq int64
-	err := tx.QueryRowContext(ctx, `SELECT d.user_id,d.platform,n.cidr,unixepoch(),d.registration_seq
+	err := tx.QueryRowContext(ctx, `SELECT d.user_id,d.platform,n.cidr,unixepoch(),d.registration_seq,
+		c.expires_at,d.online=1 AND d.last_seen+?>unixepoch()
 		FROM devices d JOIN networks n ON n.id=d.network_id
 		JOIN device_credentials c ON c.device_id=d.id AND c.id=?
 		WHERE d.id=? AND d.network_id='default' AND d.registration_incarnation>0
-		AND c.revoked=0 AND c.expires_at>unixepoch()`, s.CredentialID, s.DeviceID).
-		Scan(&a.account, &a.platform, &a.overlay, &a.now, &seq)
+		AND c.revoked=0 AND c.expires_at>unixepoch()`, DeviceOnlineTTL, s.CredentialID, s.DeviceID).
+		Scan(&a.account, &a.platform, &a.overlay, &a.now, &seq, &a.credentialExpiry, &a.online)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrSubnetForbidden
 	}
@@ -92,13 +95,13 @@ func loadPersonalSubnetActor(ctx context.Context, tx *sql.Tx, s SubnetRouteSessi
 }
 
 func activePersonalSubnetRoutes(ctx context.Context, tx *sql.Tx, a personalSubnetActor) ([]SubnetRouteLease, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.prefix,r.device_id,r.registration_seq,min(r.expires_at,c.expires_at,d.last_seen+?)
+	rows, err := tx.QueryContext(ctx, `SELECT r.prefix,r.device_id,r.registration_seq,min(r.expires_at,c.expires_at,d.last_seen+?,?)
 		FROM personal_subnet_routes r JOIN devices d ON d.id=r.device_id
 		JOIN device_credentials c ON c.id=r.credential_id AND c.device_id=d.id
 		WHERE d.user_id=? AND d.network_id='default' AND d.registration_seq=r.registration_seq
 		AND d.registration_incarnation>0 AND d.online=1 AND d.last_seen>?
 		AND c.revoked=0 AND c.expires_at>? AND r.expires_at>?
-		ORDER BY r.prefix,r.device_id LIMIT ?`, DeviceOnlineTTL, a.account, a.now-DeviceOnlineTTL, a.now, a.now, maxAccountSubnets+1)
+		ORDER BY r.prefix,r.device_id LIMIT ?`, DeviceOnlineTTL, a.credentialExpiry, a.account, a.now-DeviceOnlineTTL, a.now, a.now, maxAccountSubnets+1)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +135,9 @@ func (db *DB) ListPersonalSubnetRoutes(ctx context.Context, s SubnetRouteSession
 }
 
 func (db *DB) SetPersonalSubnetRoute(ctx context.Context, s SubnetRouteSession, prefix *string) error {
-	tx, err := db.BeginTx(ctx, nil)
+	// Acquire the SQLite write lock before reading the reservation snapshot,
+	// including when multiple DB handles share the same control database.
+	tx, err := db.beginRoomWriteContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -149,6 +154,9 @@ func (db *DB) SetPersonalSubnetRoute(ctx context.Context, s SubnetRouteSession, 
 	}
 	if a.platform != "linux" && a.platform != "openwrt" {
 		return ErrSubnetForbidden
+	}
+	if !a.online {
+		return ErrSubnetGatewayOffline
 	}
 	p, err := validPersonalSubnet(*prefix, a.overlay)
 	if err != nil {

@@ -5,6 +5,7 @@ impl Daemon {
         network_inbound_rx: crate::dataplane_resources::EncryptedRxReceiver,
         capture_setup: Option<crate::os_request_capture::CaptureSetup>,
         tun_worker_ready: Option<tokio::sync::oneshot::Sender<()>>,
+        subnet: Option<crate::subnet_runtime::PreparedSubnet>,
     ) -> Result<()> {
         let local_sources = if self.config.network.network_id.starts_with("room-") {
             tokio::task::spawn_blocking(|| {
@@ -44,6 +45,26 @@ impl Daemon {
                     })
                     .await;
             }
+            let subnet_policy =
+                subnet.and_then(|subnet| subnet.policy.map(|policy| (policy, subnet.status)));
+            #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+            if let Some((policy, status)) = &subnet_policy {
+                self.task_manager
+                    .spawn(
+                        "subnet-routing",
+                        false,
+                        crate::subnet_runtime::run(
+                            self.config.clone(),
+                            self.control.clone(),
+                            self.peers.clone(),
+                            policy.clone(),
+                            status.clone(),
+                            tun.name().to_string(),
+                            self.shutdown_rx.clone(),
+                        ),
+                    )
+                    .await;
+            }
             let track_registered_reads = tun.tracks_registered_reads();
             let peers = self.peers.clone();
             let transport = self.transport.clone();
@@ -58,6 +79,9 @@ impl Daemon {
                 .with_overlay_cidr(&self.config.network.cidr)
                 .with_room_authorization(room_authorization)
                 .with_local_source_addresses(local_sources);
+            if let Some((policy, _)) = subnet_policy {
+                dataplane = dataplane.with_subnet_policy(policy);
+            }
 
             let outbound_transport = transport.clone();
             self.task_manager

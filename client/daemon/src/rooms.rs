@@ -19,13 +19,13 @@ struct RoomSnapshot {
     local_ip: String,
     peers: HashMap<String, String>,
     expires_at: Instant,
-    live: Arc<AtomicBool>,
+    live: Arc<LiveSendScope>,
 }
 
 /// A queue entry may never inherit a renewed lease or a later re-authorization.
 #[derive(Debug, Clone)]
 pub struct RoomSendPermit {
-    live: Arc<AtomicBool>,
+    live: Arc<LiveSendScope>,
     expires_at: Instant,
 }
 
@@ -36,9 +36,55 @@ impl PartialEq for RoomSendPermit {
 }
 impl Eq for RoomSendPermit {}
 
+/// Existing socket queues carry this revocation token through Direct and Relay.
+pub(crate) struct LiveSendScope {
+    alive: AtomicBool,
+    current: Option<Box<dyn Fn() -> bool + Send + Sync>>,
+}
+
+impl std::fmt::Debug for LiveSendScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveSendScope").finish_non_exhaustive()
+    }
+}
+
+impl LiveSendScope {
+    fn room() -> Self {
+        Self {
+            alive: AtomicBool::new(true),
+            current: None,
+        }
+    }
+
+    #[cfg(any(test, all(target_os = "linux", not(target_env = "ohos"))))]
+    pub(crate) fn guarded(current: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            alive: AtomicBool::new(true),
+            current: Some(Box::new(current)),
+        }
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.alive.store(false, Ordering::Release);
+    }
+
+    fn is_current(&self) -> bool {
+        self.alive.load(Ordering::Acquire) && self.current.as_ref().is_none_or(|f| f())
+    }
+}
+
 impl RoomSendPermit {
+    pub(crate) fn scoped(live: Arc<LiveSendScope>, expires_at: Instant) -> Self {
+        Self { live, expires_at }
+    }
+
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+    pub(crate) fn scope(&self) -> Arc<LiveSendScope> {
+        self.live.clone()
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
-        self.live.load(Ordering::Acquire) && Instant::now() < self.expires_at
+        Instant::now() < self.expires_at && self.live.is_current()
     }
 }
 
@@ -64,7 +110,7 @@ impl RoomAuthorization {
     pub fn invalidate(&self) {
         if let Ok(mut snapshot) = self.snapshot.lock() {
             if let Some(old) = snapshot.take() {
-                old.live.store(false, Ordering::Release);
+                old.live.invalidate();
             }
         }
     }
@@ -123,10 +169,10 @@ impl RoomAuthorization {
                 old.live.clone()
             }
             Some(old) => {
-                old.live.store(false, Ordering::Release);
-                Arc::new(AtomicBool::new(true))
+                old.live.invalidate();
+                Arc::new(LiveSendScope::room())
             }
-            None => Arc::new(AtomicBool::new(true)),
+            None => Arc::new(LiveSendScope::room()),
         };
         if snapshot
             .as_ref()

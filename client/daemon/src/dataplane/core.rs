@@ -122,6 +122,7 @@ pub struct DataPlane<T> {
     acl: Option<Arc<RwLock<AclEngine>>>,
     local_node_id: Option<String>,
     overlay_v4: Option<Ipv4Cidr>,
+    subnet_policy: Option<Arc<SubnetPolicy>>,
     room_authorization: Option<Arc<crate::rooms::RoomAuthorization>>,
     local_source_addresses: std::collections::HashSet<Ipv4Addr>,
     #[cfg(target_os = "android")]
@@ -294,6 +295,7 @@ where
             acl: None,
             local_node_id: None,
             overlay_v4: None,
+            subnet_policy: None,
             room_authorization: None,
             local_source_addresses: std::collections::HashSet::new(),
             #[cfg(target_os = "android")]
@@ -692,7 +694,9 @@ where
             gate.reached.notify_one();
             gate.release.notified().await;
         }
-        let Some(peer_id) = self.peers.resolve_virtual_ip(&dst_ip).await else {
+        let Some((peer_id, subnet_permit, next_hop)) =
+            self.resolve_outbound(&src_ip, &dst_ip).await
+        else {
             trace!("Dropping packet for unknown virtual IP {dst_ip} ({protocol})");
             self.record_room_drop(
                 crate::rooms::RoomDropReason::UnknownVirtualIp,
@@ -704,7 +708,7 @@ where
             return Ok(());
         };
 
-        let mut routed_packet = if src_ip == self.tun.address() {
+        let mut routed_packet = if src_ip == self.tun.address() || subnet_permit.is_some() {
             if let Some(capture) = self.resource_capture() {
                 let routed = packet[..total_len].to_vec();
                 let _ = capture.observe_vec(
@@ -752,7 +756,9 @@ where
                 })
             }
         });
-        let room_authorization = if let Some(original) = original_room {
+        let room_authorization = if subnet_permit.is_some() {
+            subnet_permit
+        } else if let Some(original) = original_room {
             match original {
                 Ok(permit) => permit,
                 Err(_) => {
@@ -842,7 +848,7 @@ where
         let mut routed = OutboundPacket {
             room_authorization,
             peer_id: peer_id.clone(),
-            dst_ip: dst_ip.clone(),
+            dst_ip: next_hop.unwrap_or_else(|| dst_ip.clone()),
             packet,
             trace: Some(DataplaneTxTrace {
                 sampled,
@@ -1012,7 +1018,12 @@ where
         if !self.room_allows(&packet.peer_id, &src_ip, &dst_ip) {
             return Ok(());
         }
-        if dst_ip != self.tun.address() {
+        let subnet_permit = match self.classify_subnet_inbound(&src_ip, &dst_ip, &packet, &peer) {
+            SubnetInbound::Overlay => None,
+            SubnetInbound::Routed(permit) => Some(permit),
+            SubnetInbound::Deny => return Ok(()),
+        };
+        if subnet_permit.is_none() && dst_ip != self.tun.address() {
             self.record_room_drop(
                 crate::rooms::RoomDropReason::UnexpectedDestination,
                 "rx",
@@ -1029,7 +1040,7 @@ where
             return Ok(());
         }
 
-        let source_was_normalized = src_ip != peer.virtual_ip;
+        let source_was_normalized = src_ip != peer.virtual_ip && subnet_permit.is_none();
         if source_was_normalized {
             match self.normalize_inbound_source(
                 inbound_packet.bytes(),
@@ -1125,15 +1136,25 @@ where
             .as_deref()
             .and_then(PacketIngressEvidence::kernel)
             .and_then(|original| original.write_context(&self.peers, inbound_packet.bytes()));
-        let written = match kernel_write {
-            Some(context) => {
-                self.tun
-                    .write_with_context(inbound_packet.bytes(), context)
-                    .await
+        let written = if let Some(permit) = &subnet_permit {
+            let Some(count) = self
+                .write_subnet_checked(inbound_packet.bytes(), permit)
+                .await?
+            else {
+                return Ok(());
+            };
+            count
+        } else {
+            match kernel_write {
+                Some(context) => {
+                    self.tun
+                        .write_with_context(inbound_packet.bytes(), context)
+                        .await
+                }
+                None => self.tun.write(inbound_packet.bytes()).await,
             }
-            None => self.tun.write(inbound_packet.bytes()).await,
-        }
-        .map_err(|e| DaemonError::Network(format!("TUN write failed: {e}")))?;
+            .map_err(|e| DaemonError::Network(format!("TUN write failed: {e}")))?
+        };
         let tun_write_completed = std::time::Instant::now();
 
         if written != inbound_packet.bytes().len() {

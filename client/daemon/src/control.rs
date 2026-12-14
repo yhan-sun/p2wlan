@@ -36,6 +36,8 @@ mod network_change;
 use network_change::ControlNetworkChanges;
 mod http;
 pub(crate) mod remote_wake;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub(crate) mod subnet;
 mod timing;
 pub(crate) use hard_hard_signal::HardHardStartAckDelivery;
 pub(crate) use timing::ControlTimingHint;
