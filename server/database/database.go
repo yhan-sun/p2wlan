@@ -107,6 +107,11 @@ func New(path string) (*DB, error) {
 		return nil, fmt.Errorf("migrate remote wake: %w", err)
 	}
 
+	if err := migratePersonalSubnetRoutes(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate personal subnet routes: %w", err)
+	}
+
 	return &DB{db}, nil
 }
 

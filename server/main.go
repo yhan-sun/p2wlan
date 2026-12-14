@@ -238,6 +238,7 @@ func registerDeviceControlRoutes(mux *http.ServeMux, authService *auth.Service, 
 	// Authoritative daemon path telemetry route.
 	mux.HandleFunc("POST /api/v1/telemetry/paths", anySessionAuth(apiServer.SubmitPathTelemetry))
 	apiServer.RegisterWakeRoutes(mux)
+	apiServer.RegisterSubnetRoutes(mux)
 
 	// Device-authenticated WebSocket wake-up channel. Signal payloads remain
 	// durable in the database and are consumed through GET /api/v1/signals.
