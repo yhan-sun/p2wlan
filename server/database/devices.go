@@ -3,7 +3,6 @@ package database
 import (
 	"database/sql"
 	"fmt"
-	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -413,7 +412,7 @@ func (db *DB) registerDeviceWithOptions(userID, networkID, publicKey, deviceName
 
 		virtualIP := existing.VirtualIP
 		if strings.TrimSpace(requestedVirtualIP) != "" && requestedVirtualIP != existing.VirtualIP {
-			virtualIP, err = db.reserveVirtualIP(tx, networkID, requestedVirtualIP, existing.ID)
+			virtualIP, err = db.reserveVirtualIP(tx, networkID, userID, requestedVirtualIP, existing.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -475,7 +474,7 @@ func (db *DB) registerDeviceWithOptions(userID, networkID, publicKey, deviceName
 	}
 	now := time.Now().Unix()
 
-	virtualIP, err := db.reserveVirtualIP(tx, networkID, requestedVirtualIP, "")
+	virtualIP, err := db.reserveVirtualIP(tx, networkID, userID, requestedVirtualIP, "")
 	if err != nil {
 		return nil, err
 	}
@@ -518,111 +517,6 @@ func (db *DB) GetDeviceByPublicKey(networkID, publicKey string) (*Device, error)
 	d.Online = online == 1
 	d.RelayRTTMS = nullInt64Ptr(relayRTTMS)
 	return &d, nil
-}
-
-func nextIP(ip net.IP) net.IP {
-	next := make(net.IP, len(ip))
-	copy(next, ip)
-	for i := len(next) - 1; i >= 0; i-- {
-		next[i]++
-		if next[i] > 0 {
-			break
-		}
-	}
-	return next
-}
-
-func networkIP(ipnet *net.IPNet) net.IP {
-	base := ipnet.IP.To4()
-	if base == nil {
-		base = ipnet.IP
-	}
-	network := make(net.IP, len(base))
-	copy(network, base)
-	return network
-}
-
-func broadcastIP(ipnet *net.IPNet) net.IP {
-	base := networkIP(ipnet)
-	broadcast := make(net.IP, len(base))
-	for i := range broadcast {
-		broadcast[i] = base[i] | ^ipnet.Mask[i]
-	}
-	return broadcast
-}
-
-// reserveVirtualIP validates a requested IP or finds the next available IP in a network.
-func (db *DB) reserveVirtualIP(tx *sql.Tx, networkID, requestedIP, excludeDeviceID string) (string, error) {
-	var cidr string
-	err := tx.QueryRow(`SELECT cidr FROM networks WHERE id = ?`, networkID).Scan(&cidr)
-	if err != nil {
-		return "", fmt.Errorf("query network cidr: %w", err)
-	}
-
-	_, ipnet, err := net.ParseCIDR(cidr)
-	if err != nil {
-		return "", fmt.Errorf("parse network cidr '%s': %w", cidr, err)
-	}
-
-	network := networkIP(ipnet)
-	broadcast := broadcastIP(ipnet)
-	requestedIP = strings.TrimSpace(requestedIP)
-	if requestedIP != "" {
-		ip := net.ParseIP(requestedIP).To4()
-		if ip == nil {
-			return "", fmt.Errorf("virtual_ip must be an IPv4 address")
-		}
-		if !ipnet.Contains(ip) {
-			return "", fmt.Errorf("virtual_ip %s is outside network CIDR %s", ip.String(), cidr)
-		}
-		if ip.Equal(network) || ip.Equal(broadcast) {
-			return "", fmt.Errorf("virtual_ip %s cannot be the network or broadcast address", ip.String())
-		}
-		var existingID string
-		err := tx.QueryRow(`SELECT id FROM devices WHERE network_id = ? AND virtual_ip = ? LIMIT 1`, networkID, ip.String()).Scan(&existingID)
-		if err == nil && existingID != excludeDeviceID {
-			return "", fmt.Errorf("virtual_ip %s is already assigned", ip.String())
-		}
-		if err != nil && err != sql.ErrNoRows {
-			return "", err
-		}
-		return ip.String(), nil
-	}
-
-	rows, err := tx.Query(`SELECT virtual_ip FROM devices WHERE network_id = ?`, networkID)
-	if err != nil {
-		return "", fmt.Errorf("query allocated IPs: %w", err)
-	}
-	defer rows.Close()
-
-	allocated := make(map[string]bool)
-	for rows.Next() {
-		var vip string
-		if err := rows.Scan(&vip); err != nil {
-			return "", err
-		}
-		allocated[vip] = true
-	}
-
-	curr := nextIP(network) // Network address (skip)
-	curr = nextIP(curr)     // Start from .2
-	for ipnet.Contains(curr) {
-		if curr.Equal(broadcast) {
-			break
-		}
-		ipStr := curr.String()
-		if !allocated[ipStr] {
-			return ipStr, nil
-		}
-		curr = nextIP(curr)
-	}
-
-	return "", fmt.Errorf("IP address pool exhausted for network %s", networkID)
-}
-
-// assignVirtualIP finds the next available virtual IP in a network.
-func (db *DB) assignVirtualIP(tx *sql.Tx, networkID string) (string, error) {
-	return db.reserveVirtualIP(tx, networkID, "", "")
 }
 
 // DeviceOnlineTTL is how long a device remains "online" without a last_seen update.
@@ -812,8 +706,8 @@ func (db *DB) UpdateDeviceSettings(deviceID, deviceName, virtualIP string) error
 	}
 	defer tx.Rollback()
 
-	var networkID, currentName, currentIP string
-	if err := tx.QueryRow(`SELECT network_id, device_name, virtual_ip FROM devices WHERE id = ?`, deviceID).Scan(&networkID, &currentName, &currentIP); err != nil {
+	var networkID, userID, currentName, currentIP string
+	if err := tx.QueryRow(`SELECT network_id, user_id, device_name, virtual_ip FROM devices WHERE id = ?`, deviceID).Scan(&networkID, &userID, &currentName, &currentIP); err != nil {
 		return err
 	}
 	if deviceName == "" {
@@ -822,7 +716,7 @@ func (db *DB) UpdateDeviceSettings(deviceID, deviceName, virtualIP string) error
 	if virtualIP == "" {
 		virtualIP = currentIP
 	} else {
-		virtualIP, err = db.reserveVirtualIP(tx, networkID, virtualIP, deviceID)
+		virtualIP, err = db.reserveVirtualIP(tx, networkID, userID, virtualIP, deviceID)
 		if err != nil {
 			return err
 		}

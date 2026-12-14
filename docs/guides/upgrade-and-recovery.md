@@ -51,4 +51,4 @@ sudo p2wlan-server rollback --version server-vX.Y.Z
 sudo p2wlan-server check --service all
 ```
 
-若新版本已迁移或修改过数据库 schema，请同时配合回滚前的数据库快照一并恢复，避免旧版本无法读取新数据结构。
+若新版本已迁移或修改过数据库 schema，请同时配合回滚前的数据库快照一并恢复，避免旧版本无法读取新数据结构。启用按账号分配个人虚拟 IP 后，不同账号可以复用 IP；回退到要求全服地址唯一的版本时，必须先恢复升级前的数据库快照。

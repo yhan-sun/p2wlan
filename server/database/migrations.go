@@ -116,7 +116,6 @@ func migrate(db *sql.DB) error {
 		PRIMARY KEY (from_node_id, to_node_id)
 	);
 
-	CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_net_ip ON devices(network_id, virtual_ip);
 	CREATE UNIQUE INDEX IF NOT EXISTS idx_devices_net_pubkey ON devices(network_id, public_key);
 
 	-- Stage 2: authorization and device identity
@@ -166,6 +165,10 @@ func migrate(db *sql.DB) error {
 	`
 
 	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+
+	if err := migrateDeviceAddressIndexes(db); err != nil {
 		return err
 	}
 

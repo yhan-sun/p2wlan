@@ -819,7 +819,7 @@ func (db *DB) AssignRoomDeviceIPIfChanged(actorID, roomID, deviceID, ip string) 
 	if ip == "" {
 		return false, ErrRoomInvalid
 	}
-	reserved, err := db.reserveVirtualIP(tx, roomID, ip, deviceID)
+	reserved, err := db.reserveVirtualIP(tx, roomID, "", ip, deviceID)
 	if err != nil {
 		return false, fmt.Errorf("%w: %s", ErrRoomIPConflict, err)
 	}
