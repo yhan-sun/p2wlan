@@ -649,7 +649,8 @@ class AppStrings {
   String get subnetUnsupportedDetail => _t('subnetUnsupportedDetail');
   String get subnetDisabledDetail => _t('subnetDisabledDetail');
   String get subnetWaitingDetail => _t('subnetWaitingDetail');
-  String subnetClientDetail(String gateway) => _f('subnetClientDetail', [gateway]);
+  String subnetClientDetail(String gateway) =>
+      _f('subnetClientDetail', [gateway]);
   String get subnetGatewayDetail => _t('subnetGatewayDetail');
   String get subnetConflictDetail => _t('subnetConflictDetail');
   String get subnetLocalConflictDetail => _t('subnetLocalConflictDetail');

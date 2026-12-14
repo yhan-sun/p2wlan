@@ -280,7 +280,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       children.add(
         SubnetRoutingPanel(
           snapshot: snapshot,
-          stale: !statusStore.healthReachable ||
+          stale:
+              !statusStore.healthReachable ||
               statusStore.snapshotStale ||
               statusStore.statusSnapshotTimedOut,
         ),

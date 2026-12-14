@@ -566,11 +566,14 @@ const Map<String, String> appStringsEn = {
   'subnetWaitingDetail': 'Waiting for the route. Check that the gateway is online and sharing this subnet.',
   'subnetClientDetail': 'Gateway: {0}. Use the LAN IP of the remote device.',
   'subnetGatewayDetail': 'This device is the gateway, sharing the subnet with devices on the same account.',
-  'subnetConflictDetail': 'The route overlaps another network. Choose a different subnet.',
+  'subnetConflictDetail':
+      'The route overlaps another network. Choose a different subnet.',
   'subnetLocalConflictDetail': 'This subnet overlaps your local network. Switch networks or change the remote subnet.',
-  'subnetVpnConflictDetail': 'Another VPN already uses this subnet. Check its route settings.',
+  'subnetVpnConflictDetail':
+      'Another VPN already uses this subnet. Check its route settings.',
   'subnetOfflineDetail': 'The gateway is offline. Check its network connection and make sure P2WLAN is running.',
-  'subnetStaleDetail': 'The route could not be verified. Check again for the latest status.',
+  'subnetStaleDetail':
+      'The route could not be verified. Check again for the latest status.',
   'subnetPermissionDetail': 'Cannot configure the route. Check network management permissions on this device.',
   'routeInstalled': 'Installed',
   'routeConflict': 'Conflict',

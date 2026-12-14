@@ -550,9 +550,11 @@ const Map<String, String> appStringsJa = {
   'subnetClientDetail': 'ゲートウェイ：{0}。接続先の LAN 内の IP アドレスを使用できます。',
   'subnetGatewayDetail': 'このデバイスがゲートウェイとして、同じアカウントのデバイスとサブネットを共有しています。',
   'subnetConflictDetail': 'ネットワーク範囲が重複しています。別のサブネットを選択してください。',
-  'subnetLocalConflictDetail': 'ローカルネットワークと重複しています。ネットワークを切り替えるか、接続先のサブネットを変更してください。',
+  'subnetLocalConflictDetail':
+      'ローカルネットワークと重複しています。ネットワークを切り替えるか、接続先のサブネットを変更してください。',
   'subnetVpnConflictDetail': '別の VPN ルートと重複しています。VPN のルート設定を確認してください。',
-  'subnetOfflineDetail': 'ゲートウェイがオフラインです。ゲートウェイのネットワーク接続と P2WLAN の起動状態を確認してください。',
+  'subnetOfflineDetail':
+      'ゲートウェイがオフラインです。ゲートウェイのネットワーク接続と P2WLAN の起動状態を確認してください。',
   'subnetStaleDetail': 'ルートが有効か確認できません。もう一度確認してください。',
   'subnetPermissionDetail': 'ルートを設定できません。ネットワークの管理権限を確認してください。',
   'routeInstalled': '適用済み',
