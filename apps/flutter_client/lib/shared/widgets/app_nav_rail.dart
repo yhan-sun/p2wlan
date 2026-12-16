@@ -168,6 +168,7 @@ class _CompactRailStatus extends StatefulWidget {
 
 class _CompactRailStatusState extends State<_CompactRailStatus> {
   late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
+  bool _focused = false;
 
   void _onHoverChanged() => setState(() {});
 
@@ -189,11 +190,12 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
       builder: (context, _) {
         final (tone, label, detail) = _status(strings, widget.statusStore);
         final colors = P2WlanColors.of(context);
+        final radius = BorderRadius.circular(AppTokens.radiusMd);
         final dotColor = switch (tone) {
-          StatusTone.good => colors.successDot,
+          StatusTone.good => colors.connected,
           StatusTone.warn => colors.warningDot,
           StatusTone.bad => colors.dangerDot,
-          StatusTone.neutral => colors.neutralDot,
+          StatusTone.neutral => colors.disconnected,
         };
         return Container(
           key: const Key('compact-sidebar-status'),
@@ -212,33 +214,52 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
               label: '$label, $detail',
               hint: strings.openTroubleshooting,
               button: true,
-              child: AnimatedContainer(
-                duration: AppMotion.feedbackDurationOf(context),
-                curve: AppMotion.curve,
-                color: _hover.value ? colors.hoverSurface : colors.surfaceMuted,
+              child: SizedBox(
                 height: 48,
                 child: Material(
                   type: MaterialType.transparency,
                   child: InkWell(
                     onTap: widget.onTap,
+                    onFocusChange: (focused) =>
+                        setState(() => _focused = focused),
                     hoverColor: Colors.transparent,
+                    focusColor: Colors.transparent,
                     mouseCursor: SystemMouseCursors.click,
                     onHover: _hover.update,
-                    child: Center(
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          DesktopIcon(
-                            'activity',
-                            size: AppTokens.iconMd,
-                            color: colors.textSecondary,
-                          ),
-                          PositionedDirectional(
-                            end: -4,
-                            top: -2,
-                            child: _StatusDot(color: dotColor),
-                          ),
-                        ],
+                    child: AnimatedContainer(
+                      key: const Key('compact-sidebar-status-target'),
+                      duration: AppMotion.feedbackDurationOf(context),
+                      curve: AppMotion.curve,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.space8,
+                        vertical: AppTokens.space6,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: radius,
+                        color: _hover.value
+                            ? colors.hoverSurface
+                            : colors.surfaceMuted,
+                        border: Border.all(
+                          width: 2,
+                          color: _focused ? colors.focus : Colors.transparent,
+                        ),
+                      ),
+                      child: Center(
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            DesktopIcon(
+                              'activity',
+                              size: AppTokens.iconMd,
+                              color: colors.textSecondary,
+                            ),
+                            PositionedDirectional(
+                              end: -4,
+                              top: -2,
+                              child: _StatusDot(color: dotColor),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

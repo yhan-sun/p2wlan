@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation_model.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
@@ -55,6 +57,80 @@ String _jwtFor(String userId) =>
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': userId})))}.b';
 
 void main() {
+  for (final dark in [false, true]) {
+    testWidgets(
+      'compact status keeps a visible keyboard focus ring dark=$dark',
+      (tester) async {
+        final settings = SettingsStore(
+          settingsFile: File('/test-settings-not-written.json'),
+          tokenRepository: InMemorySecureTokenRepository(),
+        );
+        final status = StatusStore(
+          settingsStore: settings,
+          diagnosticsApi: _OfflineDiagnosticsApi(),
+          enableEventPolling: false,
+        );
+        addTearDown(() {
+          status.dispose();
+          settings.dispose();
+        });
+        var activations = 0;
+        final theme = dark ? AppTheme.darkTheme : AppTheme.lightTheme;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: AppNavRail(
+                selected: P2WlanSection.home,
+                iconOnly: true,
+                strings: AppStrings.fromCode('en'),
+                statusStore: status,
+                onSelect: (_) {},
+                onFooterTap: () => activations++,
+              ),
+            ),
+          ),
+        );
+        final target = find.byKey(const Key('compact-sidebar-status-target'));
+        final bounds = tester.getRect(target);
+        BorderSide ring() =>
+            ((tester.widget<AnimatedContainer>(target).decoration!
+                            as BoxDecoration)
+                        .border!
+                    as Border)
+                .top;
+        expect(ring().color, Colors.transparent);
+        // Home, Devices, Rooms, Settings, then the status shortcut.
+        for (int i = 0; i < 5; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        final colors = theme.extension<P2WlanColors>()!;
+        expect(ring().color, colors.focus);
+        expect(ring().width, 2);
+        expect(tester.getRect(target), bounds);
+        expect(
+          tester.widget<AnimatedContainer>(target).duration,
+          Duration.zero,
+        );
+        final first = colors.focus.computeLuminance();
+        final second = colors.surfaceMuted.computeLuminance();
+        final contrast = first >= second
+            ? (first + .05) / (second + .05)
+            : (second + .05) / (first + .05);
+        expect(contrast, greaterThanOrEqualTo(3));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(activations, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   testWidgets(
     'AppNavRail and DesktopSidebar both surface connected parallel rooms when primary daemon is offline',
     (tester) async {
