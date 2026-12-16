@@ -11,7 +11,7 @@ import 'package:p2wlan_flutter_client/core/update/update_service.dart';
 
 void main() {
   testWidgets(
-    'automatic update check runs once and does not repeat the banner',
+    'foreground checks repeat, but dismissed updates stay dismissed',
     (tester) async {
       final tempDir = await tester.runAsync(
         () => Directory.systemTemp.createTemp('p2wlan_update_app_test_'),
@@ -59,6 +59,7 @@ void main() {
           autoStartPolling: false,
           settingsStore: settingsStore,
           updateService: service,
+          automaticUpdateInterval: const Duration(minutes: 1),
         ),
       );
       for (var attempt = 0; attempt < 30; attempt += 1) {
@@ -90,6 +91,23 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('automatic-update-banner')), findsOneWidget);
+      await tester.tap(
+        find.byKey(const Key('automatic-update-dismiss-button')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(transport.calls, 2);
+      expect(find.byKey(const Key('automatic-update-banner')), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(minutes: 1));
+      expect(transport.calls, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(minutes: 1));
+      await tester.pumpAndSettle();
+      expect(transport.calls, 3);
+      expect(find.byKey(const Key('automatic-update-banner')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

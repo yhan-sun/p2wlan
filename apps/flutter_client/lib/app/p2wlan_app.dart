@@ -24,6 +24,7 @@ import '../core/presentation/network_overview.dart';
 import '../core/traffic/traffic_history_store.dart';
 import '../shared/widgets/traffic_history_scope.dart';
 import '../core/update/update_models.dart';
+import '../core/update/update_preparation.dart';
 import '../core/update/update_service.dart';
 import '../features/auth/login_page.dart';
 import '../core/rooms/room_profiles.dart';
@@ -45,6 +46,7 @@ class P2WlanApp extends StatefulWidget {
     this.trafficHistoryStore,
     this.updateService,
     this.autoCheckForUpdates = true,
+    this.automaticUpdateInterval = const Duration(hours: 6),
     this.enableDesktopTray = false,
     this.enableDesktopTaskbarStatus = false,
     this.connectAfterLoginStartup = false,
@@ -62,6 +64,7 @@ class P2WlanApp extends StatefulWidget {
   final TrafficHistoryStore? trafficHistoryStore;
   final UpdateService? updateService;
   final bool autoCheckForUpdates;
+  final Duration automaticUpdateInterval;
   final bool enableDesktopTray;
   final bool enableDesktopTaskbarStatus;
 
@@ -87,8 +90,13 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
   var _authenticated = false;
   var _reauthenticating = false;
   late final UpdateService _updateService;
+  final _updatePreparation = ClientUpdatePreparation();
   UpdateCheckResult? _automaticUpdateResult;
   var _automaticUpdateCheckStarted = false;
+  var _checkingAutomatically = false;
+  var _canCheckInCurrentLifecycle = true;
+  String? _dismissedUpdateTag;
+  Timer? _automaticUpdateTimer;
 
   @override
   void initState() {
@@ -114,8 +122,11 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     _trafficHistory =
         widget.trafficHistoryStore ?? TrafficHistoryStore(persistent: false);
     _statusStore.addListener(_recordTraffic);
+    _statusStore.addListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.addListener(_recordTraffic);
+    _statusStore.parallelRooms.addListener(_maybePrepareClientUpdate);
     _settingsStore.addListener(_recordTraffic);
+    _settingsStore.addListener(_maybePrepareClientUpdate);
     _roomLinkSubscription = widget.roomLinks?.listen((uri) {
       if (uri.scheme != 'p2wlan' ||
           uri.host != 'join' ||
@@ -131,7 +142,9 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _canCheckInCurrentLifecycle = state == AppLifecycleState.resumed;
     _statusStore.updateAppLifecycleState(state);
+    if (_canCheckInCurrentLifecycle) _maybePrepareClientUpdate();
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_trafficHistory.flush());
@@ -254,9 +267,18 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_runAutomaticUpdateCheck());
     });
+    if (widget.automaticUpdateInterval > Duration.zero) {
+      _automaticUpdateTimer = Timer.periodic(widget.automaticUpdateInterval, (
+        _,
+      ) {
+        if (mounted) unawaited(_runAutomaticUpdateCheck());
+      });
+    }
   }
 
   Future<void> _runAutomaticUpdateCheck() async {
+    if (_checkingAutomatically || !_canCheckInCurrentLifecycle) return;
+    _checkingAutomatically = true;
     late final UpdateCheckResult result;
     try {
       result = await _updateService.check();
@@ -264,17 +286,43 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
       // Update checks are deliberately non-critical. A transport or plugin
       // failure must never escape the startup task or affect the shell.
       return;
+    } finally {
+      _checkingAutomatically = false;
     }
     if (!mounted || !_capabilities.canOpenExternalUrls || !result.hasUpdate) {
       return;
     }
+    _updatePreparation.setOffer(result);
+    _maybePrepareClientUpdate();
     final latestTag = result.update!.version.tag;
-    if (_automaticUpdateResult?.update?.version.tag == latestTag) return;
+    if (_dismissedUpdateTag == latestTag ||
+        _automaticUpdateResult?.update?.version.tag == latestTag) {
+      return;
+    }
     setState(() => _automaticUpdateResult = result);
+  }
+
+  void _maybePrepareClientUpdate() {
+    final offer = _updatePreparation.offer;
+    bool allowed() =>
+        mounted &&
+        _canCheckInCurrentLifecycle &&
+        _settingsStore.settings.autoDownloadClientUpdates &&
+        !_statusStore.daemonBusy &&
+        !_statusStore.daemonStarting &&
+        !_statusStore.daemonReachable &&
+        !_statusStore.startupCatalogSettling &&
+        !_statusStore.speedTestRunning &&
+        !_statusStore.parallelRooms.hasSessions &&
+        !_statusStore.parallelRooms.busy;
+    if (offer != null && allowed()) {
+      unawaited(_updatePreparation.prepare(offer, automaticAllowed: allowed));
+    }
   }
 
   void _dismissAutomaticUpdate() {
     if (!mounted) return;
+    _dismissedUpdateTag = _automaticUpdateResult?.update?.version.tag;
     setState(() => _automaticUpdateResult = null);
   }
 
@@ -285,7 +333,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final opened = await _updateService.openRelease(update);
     if (!mounted) return;
     if (opened) {
-      setState(() => _automaticUpdateResult = null);
+      _dismissAutomaticUpdate();
       return;
     }
     showAppNotice(
@@ -409,12 +457,17 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _automaticUpdateTimer?.cancel();
+    _settingsStore.removeListener(_maybePrepareClientUpdate);
+    _updatePreparation.dispose();
     unawaited(_roomLinkSubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_desktopTrayController?.dispose());
     _desktopWindowStatusController?.dispose();
     _statusStore.removeListener(_recordTraffic);
+    _statusStore.removeListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.removeListener(_recordTraffic);
+    _statusStore.parallelRooms.removeListener(_maybePrepareClientUpdate);
     _settingsStore.removeListener(_recordTraffic);
     // Normal desktop exit awaits flush in beforeQuit; other hosts still get
     // a final best-effort checkpoint when the widget is removed.
@@ -467,7 +520,10 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                       ),
                     ],
                   );
-            return AppStringsScope(strings: strings, child: frame);
+            return ClientUpdatePreparationScope(
+              preparation: _updatePreparation,
+              child: AppStringsScope(strings: strings, child: frame),
+            );
           },
           home: AppStringsScope(
             strings: strings,

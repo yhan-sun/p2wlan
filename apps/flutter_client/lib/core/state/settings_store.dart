@@ -477,6 +477,10 @@ class SettingsStore extends ChangeNotifier {
     (current) => current.copyWith(languageCode: languageCode),
   );
 
+  Future<void> updateAutoDownloadClientUpdates(bool enabled) => _mutateSettings(
+    (current) => current.copyWith(autoDownloadClientUpdates: enabled),
+  );
+
   Future<void> updateThemeMode(String themeMode) =>
       _mutateSettings((current) => current.copyWith(themeMode: themeMode));
 
