@@ -12,8 +12,8 @@ a supported public client.
 The split is:
 
 - Flutter: desktop/mobile UI, settings, status, peer views, and lifecycle
-  controls. It exits normally when its window is closed in the default desktop
-  flow.
+  controls. The packaged desktop app hides its window on close when the
+  built-in tray is active; use the tray's Quit action to exit the app.
 - Rust `p2wlan-tray`: tiny native tray process for idle status, opening the
   Flutter UI on demand, and quick daemon controls without keeping WebView or
   Flutter UI memory resident.
