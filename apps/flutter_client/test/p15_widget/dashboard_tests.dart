@@ -1260,9 +1260,10 @@ void _registerDashboardTests() {
     await tester.pumpAndSettle();
     // Home hands the selected peer to the real Devices page. The list owns
     // the detail surface, so actions such as speed test are identical from
-    // either entry point.
+    // either entry point. At this width the device list remains interactive.
     expect(find.byType(NodesPage), findsOneWidget);
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const Key('peer-detail-header')), findsOneWidget);
     expect(
       find.byKey(const Key('node-detail-speedtest-peer-direct-001')),
       findsOneWidget,
