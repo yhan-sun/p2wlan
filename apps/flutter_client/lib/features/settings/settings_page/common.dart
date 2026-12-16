@@ -325,8 +325,10 @@ class _SettingsGroup extends StatelessWidget {
     required this.children,
     this.subtitle,
     this.headingStatus,
+    this.showTitle = true,
   });
   final String title;
+  final bool showTitle;
   final String? subtitle;
   final String? headingStatus;
   final List<Widget> children;
@@ -385,10 +387,12 @@ class _SettingsGroup extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            heading,
-            const SizedBox(height: AppTokens.space6),
-            const Divider(height: 1),
-            const SizedBox(height: AppTokens.space4),
+            if (showTitle || subtitle != null || headingStatus != null) heading,
+            if (showTitle || subtitle != null) ...[
+              const SizedBox(height: AppTokens.space6),
+              const Divider(height: 1),
+              const SizedBox(height: AppTokens.space4),
+            ],
             ...children,
           ],
         ),

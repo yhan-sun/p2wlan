@@ -458,7 +458,13 @@ class _CategoryDetailView extends StatelessWidget {
           excluding: state._saving,
           child: AbsorbPointer(
             absorbing: state._saving,
-            child: _categoryContent(category, state, strings, credentialState),
+            child: _categoryContent(
+              category,
+              state,
+              strings,
+              credentialState,
+              hasCategoryTitle: showHeader,
+            ),
           ),
         ),
       ],
@@ -558,13 +564,15 @@ Widget _categoryContent(
   SettingsCategory category,
   _SettingsPageState state,
   AppStrings strings,
-  String credentialState,
-) {
+  String credentialState, {
+  required bool hasCategoryTitle,
+}) {
   return switch (category) {
     SettingsCategory.general || SettingsCategory.appearance => _GeneralSection(
       state: state,
       strings: strings,
       appearance: category == SettingsCategory.appearance,
+      hasCategoryTitle: hasCategoryTitle,
     ),
     SettingsCategory.accountNetwork => _AccountSection(
       state: state,

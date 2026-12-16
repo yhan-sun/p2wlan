@@ -167,6 +167,13 @@ void _registerSettingsPhase6Tests() {
 
       expect(find.byKey(const Key('settings-theme-select')), findsNothing);
       await _openCategory(tester, 'Appearance');
+      expect(
+        find.descendant(
+          of: find.byKey(const PageStorageKey('settings-appearance')),
+          matching: find.text('Appearance'),
+        ),
+        findsOneWidget,
+      );
       final themeControl = find.byKey(const ValueKey('settings-theme-select'));
       expect(
         tester.getCenter(themeControl).dx,
@@ -304,6 +311,9 @@ void _registerSettingsPhase6Tests() {
         );
         final previousPosition = tester.getTopLeft(close);
         await _openCategory(tester, 'Appearance');
+        expect(find.text('Appearance'), findsOneWidget);
+        final mode = find.text('Theme Mode');
+        final modePosition = tester.getTopLeft(mode);
         await tester.tap(find.text('Dark').hitTestable());
         await tester.pump();
         await _waitFor(
@@ -316,6 +326,7 @@ void _registerSettingsPhase6Tests() {
         );
         final confirmation = find.bySemanticsLabel('Theme saved');
         expect(confirmation, findsOneWidget);
+        expect(tester.getTopLeft(mode), modePosition);
         expect(
           tester
               .getSemantics(confirmation)

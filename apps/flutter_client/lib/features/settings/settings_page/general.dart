@@ -5,16 +5,19 @@ class _GeneralSection extends StatelessWidget {
     required this.state,
     required this.strings,
     required this.appearance,
+    required this.hasCategoryTitle,
   });
   final _SettingsPageState state;
   final AppStrings strings;
   final bool appearance;
+  final bool hasCategoryTitle;
 
   @override
   Widget build(BuildContext context) {
     final settings = state.widget.settingsStore.settings;
     final saving = state._saving;
     final desktop = _usesDesktopSettings(context);
+    final showGroupTitle = !appearance || !hasCategoryTitle;
     final savedMessage = switch (state._immediateSaved) {
       'language' when !appearance => strings.languageSaved,
       'theme' when appearance => strings.themeSaved,
@@ -65,7 +68,8 @@ class _GeneralSection extends StatelessWidget {
           title: appearance
               ? strings.appearanceLabel
               : strings.settingsPreferencesGroup,
-          headingStatus: desktop ? savedMessage : null,
+          showTitle: showGroupTitle,
+          headingStatus: desktop && showGroupTitle ? savedMessage : null,
           children: [
             if (!appearance)
               _PreferenceRow(
@@ -127,6 +131,8 @@ class _GeneralSection extends StatelessWidget {
             ],
             if (!desktop && state._immediateSaved == 'theme')
               _PreferenceSaved(message: strings.themeSaved),
+            if (desktop && !showGroupTitle && savedMessage != null)
+              _PreferenceSaved(message: savedMessage),
             if (state._failedPreference case final failed?
                 when !desktop || (failed.$1 == 'theme') == appearance) ...[
               const SizedBox(height: 12),
@@ -213,6 +219,7 @@ class _PreferenceSaved extends StatelessWidget {
   final String message;
   @override
   Widget build(BuildContext context) => Semantics(
+    container: true,
     liveRegion: true,
     child: Padding(
       padding: const EdgeInsets.only(top: 8),
