@@ -494,7 +494,9 @@ class _DesktopConnection extends StatelessWidget {
       NetworkDisplayState.stale => (
         StatusTone.warn,
         strings.homeLastKnownConnection,
-        strings.homeStaleNote,
+        store.healthReachable
+            ? strings.homeStaleNote
+            : strings.issueCannotReachServiceDetail,
       ),
       NetworkDisplayState.unavailable => (
         StatusTone.warn,

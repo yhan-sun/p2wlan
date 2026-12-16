@@ -692,9 +692,9 @@ class StatusStore extends ChangeNotifier {
       if (!acceptsLifecycle()) return;
       _lastHealthError = null;
       _lastStatusError = null;
-      _statusSnapshotTimedOut = false;
       _healthReachable = health;
       if (!health) {
+        _statusSnapshotTimedOut = false;
         _consecutiveHealthFailures += 1;
         if (throttleMetrics &&
             _snapshot != null &&
@@ -722,7 +722,6 @@ class StatusStore extends ChangeNotifier {
         }
         if (!acceptsLifecycle()) return;
         final fetchedAt = DateTime.now();
-        _statusSnapshotTimedOut = false;
         if (_accountRequiresRestart &&
             _canControlLocalDaemon &&
             _matchesRetiredSession(snapshot)) {
@@ -780,6 +779,7 @@ class StatusStore extends ChangeNotifier {
         _accountRequiresRestart = false;
         _clearRetiredSessionIdentity();
         _snapshot = snapshot;
+        _statusSnapshotTimedOut = false;
         _primaryStartWitness?.observe(snapshot, generation);
         _routeHealthy = routeHealthy;
         if (routeVerifiedAt != null) _lastRouteVerificationAt = routeVerifiedAt;

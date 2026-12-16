@@ -291,6 +291,8 @@ class _PulsingStatusStore extends StatusStore {
   @override
   bool get snapshotStale => staleOverride ?? super.snapshotStale;
   @override
+  bool get healthReachable => snapshotOverride != null || super.healthReachable;
+  @override
   bool get online => snapshotOverride != null || super.online;
   @override
   Map<String, PeerTransferRate> get peerDirectionalTransferRates =>

@@ -161,11 +161,13 @@ String? _dashboardIssueMessage({
   if (startupCatalogSettling) return null;
   if (!daemonAvailable) return null;
   if (snapshotStale) return null;
+  // A skipped status request is a consequence of failed health, not a
+  // second problem. The raw HTTP details remain in Troubleshooting.
+  if (!healthReachable && healthError != null) {
+    return strings.issueCannotReachServiceDetail;
+  }
   if (!statusReachable && statusError != null) {
     return strings.statusMessage(statusError) ?? statusError;
-  }
-  if (!healthReachable && healthError != null) {
-    return strings.statusMessage(healthError) ?? healthError;
   }
   final status = _networkStatus(
     snapshot,

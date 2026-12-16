@@ -1225,6 +1225,101 @@ void _registerDashboardTests() {
     expect(opened, isTrue);
   });
 
+  testWidgets(
+    'Desktop Home keeps timed-out status stale until new data arrives',
+    (tester) async {
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final api = _IntermittentHomeDiagnosticsApi(snapshot);
+      final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+      addTearDown(stores.dispose);
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await stores.statusStore.refresh();
+      await tester.pumpWidget(
+        _DesignSystemHost(
+          dark: false,
+          child: DashboardPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final heading = find.byKey(const Key('home-connection-heading'));
+      final strings = AppStrings.fromCode('en');
+      final onlinePeer = find.byKey(
+        const Key('home-device-row-["primary","peer-direct-001"]'),
+      );
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLocalNetworkConnected,
+      );
+      expect(onlinePeer, findsOneWidget);
+
+      final timedOut = api.nextStatus = Completer<DiagnosticsSnapshot>();
+      final firstRefresh = stores.statusStore.refresh(silent: true);
+      await tester.pump();
+      timedOut.completeError(
+        const DiagnosticsApiException(
+          'Snapshot read timed out',
+          reasonCode: 'status_snapshot_timeout',
+        ),
+      );
+      await firstRefresh;
+      await tester.pumpAndSettle();
+      expect(stores.statusStore.healthReachable, isTrue);
+      expect(stores.statusStore.statusSnapshotTimedOut, isTrue);
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLastKnownConnection,
+      );
+      expect(onlinePeer, findsNothing);
+
+      final fresh = api.nextStatus = Completer<DiagnosticsSnapshot>();
+      final secondRefresh = stores.statusStore.refresh(silent: true);
+      await tester.pump();
+      expect(stores.statusStore.statusSnapshotTimedOut, isTrue);
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLastKnownConnection,
+      );
+      fresh.complete(snapshot);
+      await secondRefresh;
+      await tester.pumpAndSettle();
+      expect(stores.statusStore.statusSnapshotTimedOut, isFalse);
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLocalNetworkConnected,
+      );
+      expect(onlinePeer, findsOneWidget);
+
+      api.health = false;
+      await stores.statusStore.refresh(silent: true);
+      await tester.pumpAndSettle();
+      expect(stores.statusStore.snapshot, isNotNull);
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLastKnownConnection,
+      );
+      expect(onlinePeer, findsNothing);
+      expect(find.text(strings.issueCannotReachServiceDetail), findsOneWidget);
+      expect(find.textContaining('GET /status'), findsNothing);
+
+      api.health = true;
+      await stores.statusStore.refresh(silent: true);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(heading).data,
+        strings.homeLocalNetworkConnected,
+      );
+      expect(onlinePeer, findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets('Shell: View all devices opens the Devices section', (
     tester,
   ) async {
@@ -1900,4 +1995,18 @@ class _ManualLaunchDaemon extends _FakeDaemonController {
     message: 'Use the manual launch command.',
     manualCommand: command,
   );
+}
+
+class _IntermittentHomeDiagnosticsApi extends _FakeDiagnosticsApi {
+  _IntermittentHomeDiagnosticsApi(DiagnosticsSnapshot snapshot)
+    : super(health: true, snapshot: snapshot);
+
+  Completer<DiagnosticsSnapshot>? nextStatus;
+
+  @override
+  Future<DiagnosticsSnapshot> fetchStatus(String url) {
+    final reply = nextStatus;
+    nextStatus = null;
+    return reply?.future ?? super.fetchStatus(url);
+  }
 }

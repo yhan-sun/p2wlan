@@ -26,7 +26,10 @@ class NetworkOverview {
     final settings = store.settingsStore.settings;
     final primary = store.snapshot;
     final primaryStale =
-        store.snapshotStale || primary?.hasFreshPeerSnapshot == false;
+        store.snapshotStale ||
+        primary?.hasFreshPeerSnapshot == false ||
+        (primary != null &&
+            (!store.healthReachable || store.statusSnapshotTimedOut));
     // If two owners temporarily report the same room during migration, a
     // fresh parallel catalog takes precedence over a cached primary catalog.
     // Do not relabel cached state as current or attach its rates to the room.
