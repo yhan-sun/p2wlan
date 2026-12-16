@@ -1,7 +1,6 @@
 part of '../settings_page.dart';
 
-/// Choose by looking at the actual app palettes. Compact layouts keep the
-/// same selection model through the standard adaptive segmented control.
+/// Keep the same three visual choices when the window or type gets narrow.
 class _DesktopThemeOptions extends StatelessWidget {
   const _DesktopThemeOptions({
     required this.strings,
@@ -32,67 +31,111 @@ class _DesktopThemeOptions extends StatelessWidget {
         const SizedBox(height: AppTokens.space16),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 576),
-          child: Row(
-            key: const ValueKey('settings-theme-select'),
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: AppTokens.space12,
-            children: [
-              for (final entry in [
-                (AppThemeMode.system, strings.themeSystem),
-                (AppThemeMode.light, strings.themeLight),
-                (AppThemeMode.dark, strings.themeDark),
-              ])
-                Expanded(
-                  child: Semantics(
-                    selected: selected == entry.$1,
-                    inMutuallyExclusiveGroup: true,
-                    child: OutlinedButton(
-                      key: ValueKey('settings-palette-${entry.$1.code}'),
-                      onPressed: onChanged == null
-                          ? null
-                          : () => onChanged!(entry.$1.code),
-                      style: OutlinedButton.styleFrom(
-                        alignment: AlignmentDirectional.topStart,
-                        padding: const EdgeInsets.all(AppTokens.space10),
-                        foregroundColor: selected == entry.$1
-                            ? theme.colorScheme.primary
-                            : colors.textPrimary,
-                        side: BorderSide(
-                          color: selected == entry.$1
-                              ? theme.colorScheme.primary
-                              : colors.border,
-                          width: selected == entry.$1 ? 1.5 : 1,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(
-                              AppTokens.radiusSm,
-                            ),
-                            child: CustomPaint(
-                              painter: _PaletteSample(entry.$1),
-                              child: const AspectRatio(aspectRatio: 1.85),
-                            ),
-                          ),
-                          const SizedBox(height: AppTokens.space8),
-                          Row(
-                            children: [
-                              Expanded(child: Text(entry.$2)),
-                              if (selected == entry.$1)
-                                const Icon(Icons.check_rounded, size: 16),
-                            ],
-                          ),
-                        ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked =
+                  constraints.maxWidth < 560 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 18;
+              return Flex(
+                key: const ValueKey('settings-theme-select'),
+                direction: stacked ? Axis.vertical : Axis.horizontal,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: stacked
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.start,
+                spacing: stacked ? AppTokens.space8 : AppTokens.space12,
+                children: [
+                  for (final entry in [
+                    (AppThemeMode.system, strings.themeSystem),
+                    (AppThemeMode.light, strings.themeLight),
+                    (AppThemeMode.dark, strings.themeDark),
+                  ])
+                    Flexible(
+                      key: ValueKey(entry.$1),
+                      flex: stacked ? 0 : 1,
+                      fit: FlexFit.tight,
+                      child: _DesktopThemeOption(
+                        mode: entry.$1,
+                        label: entry.$2,
+                        selected: selected == entry.$1,
+                        compact: stacked,
+                        onPressed: onChanged == null
+                            ? null
+                            : () => onChanged!(entry.$1.code),
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DesktopThemeOption extends StatelessWidget {
+  const _DesktopThemeOption({
+    required this.mode,
+    required this.label,
+    required this.selected,
+    required this.compact,
+    required this.onPressed,
+  });
+
+  final AppThemeMode mode;
+  final String label;
+  final bool selected;
+  final bool compact;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final primary = Theme.of(context).colorScheme.primary;
+    final preview = ClipRRect(
+      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      child: CustomPaint(
+        key: ValueKey('settings-palette-preview-${mode.code}'),
+        painter: _PaletteSample(mode),
+        child: const AspectRatio(aspectRatio: 1.85),
+      ),
+    );
+    final caption = Row(
+      children: [
+        Expanded(child: Text(label)),
+        if (selected) const Icon(Icons.check_rounded, size: 16),
+      ],
+    );
+    return Semantics(
+      selected: selected,
+      inMutuallyExclusiveGroup: true,
+      child: OutlinedButton(
+        key: ValueKey('settings-palette-${mode.code}'),
+        onPressed: onPressed,
+        style: OutlinedButton.styleFrom(
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsets.all(AppTokens.space10),
+          foregroundColor: selected ? primary : colors.textPrimary,
+          side: BorderSide(
+            color: selected ? primary : colors.border,
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: compact
+            ? Row(
+                spacing: AppTokens.space12,
+                children: [
+                  SizedBox(width: 76, child: preview),
+                  Expanded(child: caption),
+                ],
+              )
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppTokens.space8,
+                children: [preview, caption],
+              ),
+      ),
     );
   }
 }

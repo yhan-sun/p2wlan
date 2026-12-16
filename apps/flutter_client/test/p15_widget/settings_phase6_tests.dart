@@ -273,16 +273,43 @@ void _registerSettingsPhase6Tests() {
         findsOneWidget,
       );
       await _openCategory(tester, '外观');
-      expect(
-        tester.widget<SegmentedButton<String>>(theme).direction,
-        Axis.vertical,
+
+      final system = find.byKey(const ValueKey('settings-palette-system'));
+      final light = find.byKey(const ValueKey('settings-palette-light'));
+      final dark = find.byKey(const ValueKey('settings-palette-dark'));
+      for (final textScale in [2.0, 1.0]) {
+        tester.platformDispatcher.textScaleFactorTestValue = textScale;
+        await tester.pumpAndSettle();
+        expect(tester.widget<Flex>(theme).direction, Axis.vertical);
+        expect(
+          tester.getTopLeft(system).dy,
+          lessThan(tester.getTopLeft(light).dy),
+        );
+        expect(
+          tester.getTopLeft(light).dy,
+          lessThan(tester.getTopLeft(dark).dy),
+        );
+        for (final mode in ['system', 'light', 'dark']) {
+          final preview = find.byKey(
+            ValueKey('settings-palette-preview-$mode'),
+          );
+          expect(preview, findsOneWidget);
+          expect(tester.getSize(preview).width, 76);
+        }
+        await tester.ensureVisible(dark);
+        await tester.pumpAndSettle();
+        expect(dark.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(dark);
+      await _waitFor(
+        tester,
+        () => stores.settingsStore.settings.themeMode == 'dark',
       );
-      tester.platformDispatcher.textScaleFactorTestValue = 1;
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<SegmentedButton<String>>(theme).direction,
-        Axis.horizontal,
+      await _waitForSaveComplete(
+        tester,
+        const ValueKey('settings-theme-select'),
       );
+      expect(find.bySemanticsLabel('主题设置已保存'), findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;

@@ -15,7 +15,6 @@ class _PreferenceRow extends StatelessWidget {
     this.showDivider = true,
     this.inlineControl = false,
     this.controlHasLabel = false,
-    this.widenStackedControl = false,
   });
 
   final String label;
@@ -31,7 +30,6 @@ class _PreferenceRow extends StatelessWidget {
   final bool showDivider;
   final bool inlineControl;
   final bool controlHasLabel;
-  final bool widenStackedControl;
 
   @override
   Widget build(BuildContext context) {
@@ -151,19 +149,7 @@ class _PreferenceRow extends StatelessWidget {
                     const SizedBox(height: AppTokens.space12),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: widenStackedControl
-                          ? ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: largeText
-                                    ? 420
-                                    : _settingsControlWidth,
-                              ),
-                              child: SizedBox(
-                                width: double.infinity,
-                                child: trailingContent,
-                              ),
-                            )
-                          : trailingContent,
+                      child: trailingContent,
                     ),
                   ],
                 );

@@ -31,15 +31,7 @@ class _GeneralSection extends StatelessWidget {
           (AppThemeMode.dark.code, strings.themeDark),
         ];
         final scaler = MediaQuery.textScalerOf(context);
-        final vertical = desktop
-            ? scaler.scale(14) >= 26 ||
-                  !_horizontalThemeFits(
-                    context,
-                    constraints.maxWidth,
-                    options,
-                    scaler,
-                  )
-            : constraints.maxWidth < 360 || scaler.scale(14) > 18;
+        final vertical = constraints.maxWidth < 360 || scaler.scale(14) > 18;
         // Recreate the render object when changing between bounded and
         // shrink-wrapped layouts. SegmentedButton keeps its initial expansion.
         return KeyedSubtree(
@@ -94,24 +86,10 @@ class _GeneralSection extends StatelessWidget {
             if (!desktop && state._immediateSaved == 'language')
               _PreferenceSaved(message: strings.languageSaved),
             if (appearance)
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxWidth >= 560 &&
-                      MediaQuery.textScalerOf(context).scale(14) <= 18) {
-                    return _DesktopThemeOptions(
-                      strings: strings,
-                      selected: AppThemeMode.fromCode(settings.themeMode),
-                      onChanged: saving ? null : state._saveThemeMode,
-                    );
-                  }
-                  return _PreferenceRow(
-                    label: strings.themeMode,
-                    subtitle: strings.themeModeHelper,
-                    trailing: themeControl,
-                    widenStackedControl: true,
-                    showDivider: false,
-                  );
-                },
+              _DesktopThemeOptions(
+                strings: strings,
+                selected: AppThemeMode.fromCode(settings.themeMode),
+                onChanged: saving ? null : state._saveThemeMode,
               )
             else if (!desktop) ...[
               const SizedBox(height: AppTokens.space16),
@@ -181,36 +159,6 @@ class _GeneralSection extends StatelessWidget {
           ),
       ],
     );
-  }
-
-  bool _horizontalThemeFits(
-    BuildContext context,
-    double width,
-    List<(String, String)> options,
-    TextScaler scaler,
-  ) {
-    final theme = Theme.of(context);
-    final style = theme.segmentedButtonTheme.style;
-    final labelStyle =
-        style?.textStyle?.resolve({}) ?? theme.textTheme.labelLarge;
-    final direction = Directionality.of(context);
-    final horizontalPadding =
-        style?.padding?.resolve({})?.resolve(direction).horizontal ?? 24;
-    final painter = TextPainter(
-      textDirection: direction,
-      textScaler: scaler,
-      maxLines: 1,
-    );
-    var widest = 0.0;
-    for (final (_, label) in options) {
-      painter.text = TextSpan(text: label, style: labelStyle);
-      painter.layout();
-      if (painter.width > widest) widest = painter.width;
-    }
-    painter.dispose();
-    // Flutter distributes the bounded control evenly between its options.
-    return width >=
-        (widest.ceilToDouble() + horizontalPadding + 4) * options.length;
   }
 }
 
