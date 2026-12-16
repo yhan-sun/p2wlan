@@ -19,7 +19,8 @@ class _DeveloperSection extends StatelessWidget {
     final clientBuild = daemon.clientBuildInfo;
     final daemonBuild = daemon.lastDaemonBuildInfo;
     final canControl = state._capabilities.canControlLocalDaemon;
-    final updateResult = state._updateCheckResult;
+    final preparation = ClientUpdatePreparationScope.maybeOf(context);
+    final updateResult = state._updateCheckResult ?? preparation?.offer;
     final nativeBuildInfo = state._nativeBuildInfo;
     final vpnEngineStatus = state._vpnEngineStatus;
     final details = <(String, String)>[
@@ -131,6 +132,17 @@ class _DeveloperSection extends StatelessWidget {
                     icon: const Icon(Icons.open_in_new_rounded, size: 16),
                     label: Text(strings.viewNewVersion),
                   ),
+                ),
+              if (desktop &&
+                  state._capabilities.canOpenExternalUrls &&
+                  preparation?.available == true)
+                _UpdatePackageActions(
+                  key: ValueKey(updateResult?.update?.version.tag),
+                  release: updateResult?.hasUpdate == true
+                      ? updateResult
+                      : null,
+                  preparation: preparation!,
+                  store: state.widget.settingsStore,
                 ),
               if (updateResult?.status == UpdateCheckStatus.networkError ||
                   updateResult?.status == UpdateCheckStatus.invalidRelease)

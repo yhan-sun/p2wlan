@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+from client_update import PUBLIC_KEY, SIDECARS, audit_sidecars
 from release_assets import LEGACY_PAYLOADS, LEGACY_PRIMARY, PAYLOADS, PRIMARY, manifest_schema
 
 MANIFEST_NAME = "RELEASE-MANIFEST.json"
@@ -85,6 +87,9 @@ def verify(
         errors.append("manifest files is not an object")
         files = {}
 
+    signed = schema == 3 and any(name in files for name in SIDECARS)
+    if signed:
+        payloads = (*payloads, *SIDECARS)
     expected_payloads = set(payloads)
     manifest_payloads = set(files)
     for name in sorted(expected_payloads - manifest_payloads):
@@ -170,7 +175,14 @@ def verify(
         if manifest_digest is not None and manifest_asset.get("digest") != f"sha256:{manifest_digest}":
             errors.append("release manifest asset digest does not match downloaded manifest")
 
+    if signed and not errors:
+        try:
+            audit_sidecars(manifest_path.parent, expected_tag, files, os.environ.get(PUBLIC_KEY, ""))
+        except (OSError, ValueError) as exc:
+            errors.append(f"client update verification failed: {exc}")
+
     report = {
+        "client_update_verified": signed and not errors,
         "tag": expected_tag,
         "source_sha": tag_commit,
         "published_at": release.get("published_at"),

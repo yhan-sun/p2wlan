@@ -5,6 +5,7 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'username_settings.dart';
 
@@ -24,6 +25,7 @@ import '../../core/platform/windows_startup_registration.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
+import '../../core/update/update_preparation.dart';
 import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
 import '../../shared/layout/app_breakpoints.dart';
@@ -47,6 +49,7 @@ part 'settings_page/application.dart';
 part 'settings_page/advanced.dart';
 part 'settings_page/developer.dart';
 part 'settings_page/actions.dart';
+part 'settings_page/update_package.dart';
 part 'settings_page/validation.dart';
 
 typedef _SettingsStatusProjection = ({
