@@ -16,15 +16,15 @@ import 'device_type_icon.dart';
 import 'sidebar_item.dart' show SidebarHoverIntent;
 import 'status_badge.dart';
 
-const _previewBreakpoint = 390.0;
-const _previewAddressWidth = 106.0;
-const _previewPathWidth = 88.0;
-const _previewRttWidth = 56.0;
+const _previewBreakpoint = 450.0;
+const _previewAddressWidth = 136.0;
+const _previewPathWidth = 96.0;
+const _previewRttWidth = 76.0;
 const _previewActionWidth = 28.0;
 const _previewCopyWidth = 40.0;
 const _previewQuickMenuWidth = 40.0;
 const _copyFeedbackDuration = Duration(seconds: 2);
-const _catalogColumnBreakpoint = 590.0;
+const _catalogColumnBreakpoint = 540.0;
 const _catalogPadding = AppTokens.space16;
 const _catalogMenuSize = 32.0;
 const _catalogActionSize = 24.0;
@@ -35,7 +35,11 @@ bool _showPreviewColumns(
   required bool showCopy,
 }) =>
     width >=
-        _previewBreakpoint +
+        _previewBreakpoint *
+                (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(
+                  1,
+                  1.3,
+                ) +
             (showCopy
                 ? _previewCopyWidth +
                       _previewQuickMenuWidth -
@@ -43,9 +47,19 @@ bool _showPreviewColumns(
                 : 0) &&
     MediaQuery.textScalerOf(context).scale(13) <= 17;
 
+/// Header and rows must switch columns at the exact same content width.
+double _columnScale(BuildContext context) =>
+    (MediaQuery.textScalerOf(context).scale(13) / 13).clamp(1.0, 1.3);
+
 bool _showCatalogColumns(BuildContext context, double width) =>
-    width >= _catalogColumnBreakpoint &&
+    width >= _catalogColumnBreakpoint * _columnScale(context) &&
     MediaQuery.textScalerOf(context).scale(13) <= 17;
+
+bool _showStatus(BuildContext context, double width) =>
+    width >= 664 * _columnScale(context);
+
+bool _showLastSeen(BuildContext context, double width) =>
+    width >= 842 * _columnScale(context) && _showCatalogColumns(context, width);
 
 /// Column labels for a group of [DesktopDeviceRow]s. Narrow windows keep the
 /// same metrics in each row's second line.
@@ -92,7 +106,12 @@ class DesktopDeviceListHeader extends StatelessWidget {
               child: _CatalogColumns(
                 identity: Text(identityLabel ?? strings.deviceName),
                 address: Text(strings.virtualIp),
-                status: Text(strings.trayStatus),
+                status: _showStatus(context, constraints.maxWidth)
+                    ? Text(strings.trayStatus)
+                    : null,
+                lastSeen: _showLastSeen(context, constraints.maxWidth)
+                    ? Text(strings.lastSeen)
+                    : null,
                 path: Text(strings.connectionMethod),
                 latency: const Text('RTT'),
                 wide: true,
@@ -449,6 +468,12 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         }
         return CallbackShortcuts(
           bindings: {
+            if (widget.catalog && !_menuOpen) ...{
+              const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+                  _focusNode.focusInDirection(TraversalDirection.down),
+              const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                  _focusNode.focusInDirection(TraversalDirection.up),
+            },
             if (hasMenu) ...{
               const SingleActivator(LogicalKeyboardKey.contextMenu): _openMenu,
               const SingleActivator(LogicalKeyboardKey.f10, shift: true):
@@ -490,9 +515,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         horizontal: AppTokens.space8,
         vertical: AppTokens.space4,
       ),
-      constraints: BoxConstraints(
-        minHeight: MediaQuery.sizeOf(context).width < 900 ? 47 : 54,
-      ),
+      constraints: const BoxConstraints(minHeight: 48),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final columns = _showPreviewColumns(
@@ -598,6 +621,7 @@ class _CatalogColumns extends StatelessWidget {
     required this.identity,
     required this.address,
     required this.status,
+    required this.lastSeen,
     required this.path,
     required this.latency,
     required this.wide,
@@ -606,7 +630,8 @@ class _CatalogColumns extends StatelessWidget {
 
   final Widget identity;
   final Widget address;
-  final Widget status;
+  final Widget? status;
+  final Widget? lastSeen;
   final Widget path;
   final Widget latency;
   final bool wide;
@@ -622,14 +647,20 @@ class _CatalogColumns extends StatelessWidget {
         ],
       );
     }
+    final scale = _columnScale(context);
     return Row(
       spacing: AppTokens.space8,
       children: [
         Expanded(child: identity),
-        SizedBox(width: 116, child: address),
-        SizedBox(width: 126, child: status),
-        SizedBox(width: 84, child: path),
-        SizedBox(width: 50, child: latency),
+        SizedBox(width: 118 * scale + _catalogActionSize, child: address),
+        if (status != null)
+          SizedBox(
+            width: (lastSeen == null ? 138 : 100) * scale,
+            child: status,
+          ),
+        SizedBox(width: 90 * scale, child: path),
+        SizedBox(width: 75 * scale, child: latency),
+        if (lastSeen != null) SizedBox(width: 118 * scale, child: lastSeen),
         SizedBox(width: _catalogMenuSize, child: tail),
       ],
     );
@@ -690,7 +721,6 @@ class _CatalogDeviceRow extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: _metricStyle(theme, colors),
     );
-    final status = _CatalogDeviceStatus(item: item);
     final path = _CatalogDevicePath(item: item);
     final latency = _DeviceValue(
       value: item.online ? formatLatency(peer.latencyMs) : '—',
@@ -698,10 +728,16 @@ class _CatalogDeviceRow extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);
+        final ownStatus = wide && _showStatus(context, constraints.maxWidth);
+        final ownLastSeen = _showLastSeen(context, constraints.maxWidth);
+        final status = _CatalogDeviceStatus(
+          item: item,
+          inlineTime: !ownLastSeen,
+        );
         return AnimatedContainer(
           duration: AppMotion.feedbackDurationOf(context),
           curve: AppMotion.curve,
-          constraints: const BoxConstraints(minHeight: 54),
+          constraints: const BoxConstraints(minHeight: 48),
           decoration: BoxDecoration(
             color: highlighted
                 ? colors.selectedSurface
@@ -722,7 +758,7 @@ class _CatalogDeviceRow extends StatelessWidget {
           ),
           padding: const EdgeInsets.symmetric(
             horizontal: _catalogPadding,
-            vertical: AppTokens.space8,
+            vertical: AppTokens.space4,
           ),
           child: _CatalogColumns(
             wide: wide,
@@ -762,6 +798,7 @@ class _CatalogDeviceRow extends StatelessWidget {
                             color: colors.textMuted,
                           ),
                         ),
+                      if (wide && !ownStatus) status,
                       if (!wide)
                         Wrap(
                           spacing: AppTokens.space12,
@@ -789,7 +826,8 @@ class _CatalogDeviceRow extends StatelessWidget {
                 ),
               ],
             ),
-            status: status,
+            status: ownStatus ? status : null,
+            lastSeen: ownLastSeen ? _LastSeen(item: item) : null,
             path: path,
             latency: latency,
             tail: menu,
@@ -855,27 +893,22 @@ class _CatalogDeviceIcon extends StatelessWidget {
         ? 'smartphone'
         : 'laptop';
     return Container(
-      width: 34,
-      height: 34,
-      decoration: BoxDecoration(
-        color: item.online ? colors.selectedSurface : colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-      ),
+      width: 24,
+      height: 26,
       alignment: Alignment.center,
       child: DesktopIcon(
         icon,
         key: Key('node-device-icon-${item.peer.nodeId}'),
-        size: 17,
-        color: item.online
-            ? Theme.of(context).colorScheme.primary
-            : colors.textMuted,
+        size: 18,
+        color: item.online ? colors.textSecondary : colors.textMuted,
       ),
     );
   }
 }
 
 class _CatalogDeviceStatus extends StatelessWidget {
-  const _CatalogDeviceStatus({required this.item});
+  const _CatalogDeviceStatus({required this.item, required this.inlineTime});
+  final bool inlineTime;
 
   final NetworkPeerSnapshot item;
 
@@ -889,14 +922,8 @@ class _CatalogDeviceStatus extends StatelessWidget {
         : (strings.offline, StatusTone.neutral);
     final badge = StatusBadge(label: label, tone: tone, compact: true);
     if (!item.current || item.online) return badge;
-    final seen = item.peer.lastSeenAt;
-    final elapsed = seen == null ? null : DateTime.now().difference(seen);
-    final colors = P2WlanColors.of(context);
-    final relative = _relativeLastSeen(strings, elapsed);
     final error = item.peer.lastError?.trim();
-    final lastSeenLabel = elapsed == null || elapsed.isNegative
-        ? '${strings.lastSeen}: ${strings.unavailable}'
-        : '${strings.lastSeen}: $relative';
+    final colors = P2WlanColors.of(context);
     // Keep the status and its timestamp together even if the row's other
     // metadata wraps. Ellipsis leaves the full timestamp in the tooltip.
     return Row(
@@ -904,23 +931,7 @@ class _CatalogDeviceStatus extends StatelessWidget {
       spacing: AppTokens.space4,
       children: [
         badge,
-        Flexible(
-          child: Tooltip(
-            message: lastSeenLabel,
-            excludeFromSemantics: true,
-            child: Text(
-              relative,
-              key: Key('node-last-seen-${item.peer.nodeId}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              semanticsLabel: lastSeenLabel,
-              style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                color: colors.textMuted,
-                fontFeatures: AppTokens.tabularFontFeatures,
-              ),
-            ),
-          ),
-        ),
+        if (inlineTime) Flexible(child: _LastSeen(item: item)),
         if (error != null && error.isNotEmpty)
           Tooltip(
             message: error,
@@ -935,8 +946,37 @@ class _CatalogDeviceStatus extends StatelessWidget {
   }
 }
 
-String _relativeLastSeen(AppStrings strings, Duration? elapsed) =>
-    strings.relativeLastSeen(elapsed);
+class _LastSeen extends StatelessWidget {
+  const _LastSeen({required this.item});
+
+  final NetworkPeerSnapshot item;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStringsScope.of(context);
+    final seen = item.peer.lastSeenAt;
+    final elapsed = seen == null ? null : DateTime.now().difference(seen);
+    final relative = strings.relativeLastSeen(elapsed);
+    final label = elapsed == null || elapsed.isNegative
+        ? '${strings.lastSeen}: ${strings.unavailable}'
+        : '${strings.lastSeen}: $relative';
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: Text(
+        relative,
+        key: Key('node-last-seen-${item.peer.nodeId}'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        semanticsLabel: label,
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+          color: P2WlanColors.of(context).textMuted,
+          fontFeatures: AppTokens.tabularFontFeatures,
+        ),
+      ),
+    );
+  }
+}
 
 class _CatalogDevicePath extends StatelessWidget {
   const _CatalogDevicePath({required this.item});
@@ -948,36 +988,26 @@ class _CatalogDevicePath extends StatelessWidget {
     if (!item.online) return const _DeviceValue(value: '—');
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
-    final (label, text, background) = item.peer.isDirectVerified
-        ? (strings.p2pDirectLabel, colors.direct, colors.selectedSurface)
+    final (label, text) = item.peer.isDirectVerified
+        ? (strings.p2pDirectLabel, colors.direct)
         : item.peer.isRelayVerified
-        ? (strings.relayChipLabel, colors.relay, colors.warningSurface)
-        : (strings.probing, colors.probing, colors.surfaceMuted);
+        ? (strings.relayChipLabel, colors.relay)
+        : (strings.probing, colors.probing);
     final error = item.peer.lastError?.trim();
-    final chip = Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space8,
-        vertical: AppTokens.space2,
-      ),
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(100),
-      ),
-      child: Text(
-        label,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.labelSmall!
-            .copyWith(color: text, fontWeight: FontWeight.w600),
-      ),
+    final path = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelSmall!
+          .copyWith(color: text, fontWeight: FontWeight.w600),
     );
     return Align(
       alignment: AlignmentDirectional.centerStart,
       widthFactor: 1,
       heightFactor: 1,
       child: error == null || error.isEmpty
-          ? chip
-          : Tooltip(message: error, child: chip),
+          ? path
+          : Tooltip(message: error, child: path),
     );
   }
 }

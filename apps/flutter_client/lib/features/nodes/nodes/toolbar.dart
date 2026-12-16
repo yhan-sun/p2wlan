@@ -39,7 +39,7 @@ class _NodeToolbar extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
     final controlHeight = desktop
-        ? AppTokens.space40
+        ? AppTokens.desktopControlHeight
         : AppTokens.minTouchTarget;
     final search = ConstrainedBox(
       constraints: BoxConstraints(minHeight: controlHeight),
@@ -68,6 +68,11 @@ class _NodeToolbar extends StatelessWidget {
               ? null
               : IconButton(
                   key: const Key('nodes-search-clear'),
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints.tightFor(
+                    width: controlHeight,
+                    height: controlHeight,
+                  ),
                   tooltip: strings.clearSearch,
                   onPressed: onClearSearch,
                   visualDensity: desktop
@@ -75,12 +80,16 @@ class _NodeToolbar extends StatelessWidget {
                       : VisualDensity.standard,
                   icon: const Icon(Icons.close_rounded, size: 17),
                 ),
+          suffixIconConstraints: BoxConstraints(
+            minWidth: controlHeight,
+            minHeight: controlHeight,
+          ),
           isDense: true,
           filled: desktop ? true : null,
           fillColor: desktop ? colors.surfaceElevated : colors.surfaceMuted,
           contentPadding: EdgeInsets.symmetric(
             horizontal: AppTokens.space12,
-            vertical: desktop ? AppTokens.space8 : AppTokens.space12,
+            vertical: desktop ? AppTokens.space6 : AppTokens.space12,
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(AppTokens.radiusSm),
@@ -91,7 +100,8 @@ class _NodeToolbar extends StatelessWidget {
         ),
       ),
     );
-    final sortButton = _MenuButton<_NodeSort>(
+    Widget sortButton({bool iconOnly = false}) => _MenuButton<_NodeSort>(
+      iconOnly: iconOnly,
       buttonKey: const Key('nodes-sort-button'),
       icon: Icons.sort_rounded,
       tooltip: _sortLabel(strings, sort),
@@ -129,16 +139,55 @@ class _NodeToolbar extends StatelessWidget {
             filter: filter,
             onChanged: onFilterChanged,
           );
+          final extraFilter = !_desktopNodeFilters.contains(filter);
+          final pathFilter = PopupMenuButton<_NodeFilter>(
+            key: const Key('nodes-path-filter'),
+            tooltip: extraFilter
+                ? _filterLabel(strings, filter)
+                : strings.filter,
+            initialValue: extraFilter ? filter : null,
+            icon: Icon(
+              extraFilter
+                  ? Icons.filter_alt_rounded
+                  : Icons.filter_alt_outlined,
+              size: 18,
+              color: extraFilter
+                  ? theme.colorScheme.primary
+                  : colors.textSecondary,
+            ),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 160),
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(controlHeight),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            popUpAnimationStyle: AppMotion.dialogStyleOf(context),
+            onSelected: onFilterChanged,
+            itemBuilder: (_) => [
+              for (final option in _NodeFilter.values.where(
+                (item) => !_desktopNodeFilters.contains(item),
+              ))
+                CheckedPopupMenuItem(
+                  key: Key('nodes-filter-${option.name}'),
+                  value: option,
+                  checked: filter == option,
+                  child: Text(_filterLabel(strings, option)),
+                ),
+            ],
+          );
           final scaledLabel = MediaQuery.textScalerOf(context).scale(13);
-          if (constraints.maxWidth >= 516 * (scaledLabel / 13).clamp(1, 1.3) &&
-              scaledLabel <= 17) {
+          final effectiveWidth =
+              constraints.maxWidth / (scaledLabel / 13).clamp(1, 1.3);
+          if (effectiveWidth >= 512 && scaledLabel <= 17) {
             return Row(
               children: [
                 Expanded(child: search),
                 const SizedBox(width: AppTokens.space12),
                 segment,
-                const SizedBox(width: AppTokens.space12),
-                sortButton,
+                const SizedBox(width: AppTokens.space4),
+                pathFilter,
+                const SizedBox(width: AppTokens.space4),
+                sortButton(iconOnly: effectiveWidth < 620),
                 ?wakeButton,
               ],
             );
@@ -151,7 +200,8 @@ class _NodeToolbar extends StatelessWidget {
               Wrap(
                 spacing: AppTokens.space12,
                 runSpacing: AppTokens.space8,
-                children: [segment, sortButton, ?wakeButton],
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [segment, pathFilter, sortButton(), ?wakeButton],
               ),
             ],
           );
@@ -198,7 +248,7 @@ class _NodeToolbar extends StatelessWidget {
               ),
           ],
         ),
-        sortButton,
+        sortButton(),
       ],
     );
     return LayoutBuilder(
@@ -262,7 +312,10 @@ class _DeviceStatusSegment extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     final scaledLabel = MediaQuery.textScalerOf(context).scale(13);
     final fixedSize = scaledLabel <= 17
-        ? Size(62 * (scaledLabel / 13).clamp(1, 1.3), 32)
+        ? Size(
+            66 * (scaledLabel / 13).clamp(1, 1.3),
+            AppTokens.desktopControlHeight - 4,
+          )
         : null;
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -271,7 +324,7 @@ class _DeviceStatusSegment extends StatelessWidget {
         border: Border.all(color: border),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space4),
+        padding: const EdgeInsets.all(1),
         child: Wrap(
           spacing: AppTokens.space2,
           runSpacing: AppTokens.space2,
@@ -283,7 +336,7 @@ class _DeviceStatusSegment extends StatelessWidget {
                   key: Key('nodes-filter-${item.name}'),
                   onPressed: () => onChanged(item),
                   style: TextButton.styleFrom(
-                    minimumSize: const Size(62, 32),
+                    minimumSize: const Size(56, 28),
                     fixedSize: fixedSize,
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppTokens.space8,
@@ -329,6 +382,7 @@ class _DeviceStatusSegment extends StatelessWidget {
 class _MenuButton<T> extends StatelessWidget {
   const _MenuButton({
     required this.buttonKey,
+    this.iconOnly = false,
     required this.tooltip,
     required this.icon,
     required this.initialValue,
@@ -339,6 +393,7 @@ class _MenuButton<T> extends StatelessWidget {
   });
 
   final Key buttonKey;
+  final bool iconOnly;
   final String tooltip;
   final IconData icon;
   final T initialValue;
@@ -356,6 +411,7 @@ class _MenuButton<T> extends StatelessWidget {
     return PopupMenuButton<T>(
       key: buttonKey,
       tooltip: tooltip,
+      popUpAnimationStyle: AppMotion.dialogStyleOf(context),
       initialValue: initialValue,
       onSelected: onSelected,
       itemBuilder: itemBuilder,
@@ -367,61 +423,76 @@ class _MenuButton<T> extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
         side: BorderSide(color: colors.border),
       ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight: desktop ? AppTokens.space40 : AppTokens.minTouchTarget,
-          minWidth: desktop ? 120 : AppTokens.minTouchTarget,
-          maxWidth: fixedWidth ? 120 : double.infinity,
-        ),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: Container(
-            decoration: desktop
-                ? BoxDecoration(
-                    color: colors.surfaceElevated,
-                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    border: Border.all(color: DesktopCard.borderOf(context)),
-                  )
-                : null,
-            padding: EdgeInsets.symmetric(
-              horizontal: desktop ? AppTokens.space12 : AppTokens.space8,
-              vertical: desktop ? AppTokens.space8 : AppTokens.space12,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: desktop
-                  ? MainAxisAlignment.center
-                  : MainAxisAlignment.start,
-              children: [
-                if (desktop)
-                  DesktopIcon(
-                    'chevron-down',
-                    size: 14,
-                    color: colors.textPrimary,
-                  )
-                else
-                  Icon(
-                    icon,
-                    size: 16,
-                    color: theme.colorScheme.onSurfaceVariant,
+      icon: iconOnly ? Icon(icon, size: 18) : null,
+      style: iconOnly
+          ? IconButton.styleFrom(
+              minimumSize: const Size.square(AppTokens.desktopControlHeight),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            )
+          : null,
+      child: iconOnly
+          ? null
+          : ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: desktop
+                    ? AppTokens.desktopControlHeight
+                    : AppTokens.minTouchTarget,
+                minWidth: desktop ? 120 : AppTokens.minTouchTarget,
+                maxWidth: fixedWidth ? 120 : double.infinity,
+              ),
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: Container(
+                  decoration: desktop
+                      ? BoxDecoration(
+                          color: colors.surfaceElevated,
+                          borderRadius: BorderRadius.circular(
+                            AppTokens.radiusSm,
+                          ),
+                          border: Border.all(
+                            color: DesktopCard.borderOf(context),
+                          ),
+                        )
+                      : null,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: desktop ? AppTokens.space12 : AppTokens.space8,
+                    vertical: desktop ? AppTokens.space6 : AppTokens.space12,
                   ),
-                const SizedBox(width: AppTokens.space6),
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: fixedWidth ? 1 : null,
-                    overflow: fixedWidth ? TextOverflow.ellipsis : null,
-                    style: theme.textTheme.bodySmall!.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: colors.textPrimary,
-                    ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: desktop
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.start,
+                    children: [
+                      if (desktop)
+                        DesktopIcon(
+                          'chevron-down',
+                          size: 14,
+                          color: colors.textPrimary,
+                        )
+                      else
+                        Icon(
+                          icon,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      const SizedBox(width: AppTokens.space6),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: fixedWidth ? 1 : null,
+                          overflow: fixedWidth ? TextOverflow.ellipsis : null,
+                          style: theme.textTheme.bodySmall!.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: colors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

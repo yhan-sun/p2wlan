@@ -95,9 +95,6 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 )
               : null,
         );
-        final components = representative?.isRunning == true
-            ? _DesktopNetworkComponents(scope: representative!)
-            : null;
         return PageScaffold(
           scrollController: widget.scrollController,
           title: strings.shellHomeTitle,
@@ -113,13 +110,11 @@ class _DesktopHomeState extends State<_DesktopHome> {
               focus: focus,
               representative: representative,
             ),
-            SizedBox(
-              height: MediaQuery.sizeOf(context).width < 900
-                  ? AppTokens.space12
-                  : AppTokens.space20,
-            ),
-            devicePreview,
-            const SizedBox(height: AppTokens.space20),
+            if (running.isNotEmpty || overview.hasRooms) ...[
+              const SizedBox(height: AppTokens.space12),
+              devicePreview,
+            ],
+            const SizedBox(height: AppTokens.space16),
             _DesktopLiveMetrics(
               counts: counts,
               peers: peers,
@@ -128,10 +123,14 @@ class _DesktopHomeState extends State<_DesktopHome> {
                   trafficScopes.every((scope) => scope.isRunning),
               rate: rate,
             ),
-            if (components != null) ...[
-              const SizedBox(height: AppTokens.space16),
-              components,
-            ],
+            if (running.isNotEmpty &&
+                trafficScopes.length == 1 &&
+                trafficScopes.single.isPrimary)
+              _NetworkActivity(
+                scope: trafficScopes.single,
+                store: store,
+                rate: rate,
+              ),
             const SizedBox(height: AppTokens.space16),
             if (trafficScopes.any((scope) => scope.snapshot != null))
               _DesktopTrafficSummary(
@@ -142,17 +141,39 @@ class _DesktopHomeState extends State<_DesktopHome> {
             else
               _TrafficHistoryEntry(statusStore: store, selectedId: selectedId),
             const SizedBox(height: AppTokens.space16),
-            _DesktopHomeDiagnostics(
-              key: _diagnosticsAnchor,
-              controller: _diagnostics,
-              diagnosticPeer: _diagnosticPeer,
-              scopes: scopes,
-              peers: peers,
-              representative: representative,
-              onOpenTroubleshooting: page.onOpenTroubleshooting,
-              onOpenRoom: page.onOpenRoom,
-              onOpenDevices: page.onOpenDevices,
-            ),
+            if (running.isEmpty && !overview.hasRooms)
+              Wrap(
+                spacing: AppTokens.space12,
+                runSpacing: AppTokens.space8,
+                children: [
+                  if (page.onOpenDevices != null)
+                    TextButton.icon(
+                      key: const Key('home-view-all-devices'),
+                      onPressed: page.onOpenDevices,
+                      label: Text(strings.openDevices),
+                      icon: const Icon(Icons.devices_outlined, size: 16),
+                    ),
+                  if (page.onOpenTroubleshooting != null)
+                    TextButton.icon(
+                      key: const Key('home-offline-troubleshooting'),
+                      onPressed: page.onOpenTroubleshooting,
+                      icon: const Icon(Icons.monitor_heart_outlined, size: 16),
+                      label: Text(strings.openTroubleshooting),
+                    ),
+                ],
+              )
+            else
+              _DesktopHomeDiagnostics(
+                key: _diagnosticsAnchor,
+                controller: _diagnostics,
+                diagnosticPeer: _diagnosticPeer,
+                scopes: scopes,
+                peers: peers,
+                representative: representative,
+                onOpenTroubleshooting: page.onOpenTroubleshooting,
+                onOpenRoom: page.onOpenRoom,
+                onOpenDevices: page.onOpenDevices,
+              ),
           ],
         );
       },
@@ -313,6 +334,9 @@ class _DesktopConnection extends StatelessWidget {
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
         : '';
+    final nat = representative?.isRunning == true
+        ? representative?.snapshot?.natProfile
+        : null;
     final connection = Semantics(
       liveRegion: true,
       child: Row(
@@ -366,6 +390,8 @@ class _DesktopConnection extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ip,
+                        if (nat != null)
+                          _InlineNat(snapshot: representative!.snapshot!),
                         if (online && deviceName.isNotEmpty)
                           Text(
                             '·  $deviceName',
@@ -390,13 +416,10 @@ class _DesktopConnection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DesktopCard(
-          borderColor: online ? colors.successBorder : null,
-          padding: const EdgeInsets.all(AppTokens.space16),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: MediaQuery.sizeOf(context).width < 900 ? 0 : 60,
-            ),
+            constraints: const BoxConstraints(minHeight: 52),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
@@ -642,16 +665,16 @@ class _ConnectionScopeLabel extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        color: colors.selectedSurface,
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        color: colors.surfaceMuted,
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         child: Text(
           label,
           style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colors.successText,
-            fontSize: 11,
+            color: colors.textSecondary,
+            fontSize: 12,
             fontWeight: FontWeight.w600,
           ),
         ),

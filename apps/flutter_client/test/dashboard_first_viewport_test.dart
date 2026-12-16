@@ -87,6 +87,10 @@ class _Status extends StatusStore {
       );
   DiagnosticsSnapshot? primary;
   Map<String, PeerTransferRate> rates = const {};
+  DateTime? sampledAt;
+
+  @override
+  DateTime? get peerTransferSampleAt => sampledAt;
 
   @override
   Map<String, PeerTransferRate> get peerDirectionalTransferRates => rates;
@@ -193,6 +197,64 @@ Widget _host(_Fixture fixture, bool phone, {TrafficHistoryStore? history}) {
 }
 
 void main() {
+  testWidgets('Home charts distinct samples only and clears stale readings', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1180, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('primary')))!;
+    addTearDown(fixture.dispose);
+    final store = fixture.status;
+    final raw = {
+      ...store.primary!.raw,
+      'nat_profile': {
+        'mapping_behavior': 'endpoint_independent',
+        'filtering_behavior': 'address_dependent',
+      },
+    };
+    await tester.pumpWidget(_host(fixture, false));
+    final chart = find.byKey(const Key('home-activity-plot'));
+    final nat = find.byKey(const Key('home-inline-nat'));
+    CustomPainter painter() => tester.widget<CustomPaint>(chart).painter!;
+    expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
+    expect(chart, findsNothing);
+    expect(nat, findsNothing);
+
+    const reading = PeerTransferRate(
+      uploadBytesPerSecond: 1024,
+      downloadBytesPerSecond: 2048,
+    );
+    store
+      ..sampledAt = DateTime.utc(2026)
+      ..rates = const {'peer-9-1': reading, 'peer-9-2': reading}
+      ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+    await tester.pump();
+    expect(nat, findsOneWidget);
+    expect(find.textContaining('100%', findRichText: true), findsOneWidget);
+    expect(find.textContaining('上传  2 KB/s'), findsOneWidget);
+    expect(find.textContaining('下载  4 KB/s'), findsOneWidget);
+    final first = painter();
+    store.updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+    await tester.pump();
+    expect(painter().shouldRepaint(first), isFalse);
+    store
+      ..sampledAt = DateTime.utc(2026, 1, 1, 0, 0, 1)
+      ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+    await tester.pump();
+    expect(painter().shouldRepaint(first), isTrue);
+
+    store.updatePrimary(
+      DiagnosticsSnapshot.fromJson({...raw, 'peer_snapshot_stale': true}),
+    );
+    await tester.pump();
+    expect(chart, findsNothing);
+    expect(nat, findsNothing);
+    expect(find.textContaining('100%', findRichText: true), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('desktop Home diagnoses the selected verified path', (
     tester,
   ) async {

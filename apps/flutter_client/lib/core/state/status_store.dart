@@ -201,6 +201,12 @@ class StatusStore extends ChangeNotifier {
   DateTime? get speedTestStartedAt => _speedTestStartedAt;
   Map<String, int> get peerTransferRatesBytesPerSecond =>
       Map.unmodifiable(_peerTransferRatesBytesPerSecond);
+
+  /// Actual counter sampling instant, not a refresh timestamp. It may refer
+  /// to the first (baseline-only) sample or a stale snapshot. Consumers must
+  /// independently require fresh scope data and measured directional rates.
+  DateTime? get peerTransferSampleAt => _lastPeerTrafficSampleAt;
+
   Map<String, PeerTransferRate> get peerDirectionalTransferRates =>
       Map.unmodifiable(_peerDirectionalTransferRates);
 

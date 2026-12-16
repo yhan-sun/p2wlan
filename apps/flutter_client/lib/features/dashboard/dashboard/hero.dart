@@ -210,7 +210,20 @@ class _NetworkHero extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (hasSnapshot) ...[
-          _VirtualIpBlock(virtualIp: snapshot!.virtualIp),
+          Wrap(
+            spacing: AppTokens.space12,
+            runSpacing: AppTokens.space4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _VirtualIpBlock(
+                virtualIp: snapshot!.virtualIp,
+                stale: status == _NetworkStatus.stale,
+              ),
+              if (status != _NetworkStatus.stale &&
+                  snapshot!.natProfile != null)
+                _InlineNat(snapshot: snapshot!),
+            ],
+          ),
           if (status == _NetworkStatus.stale) ...[
             const SizedBox(height: AppTokens.space6),
             const _StaleNote(),

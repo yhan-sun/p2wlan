@@ -37,11 +37,13 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
     final summary = current == 0
         ? strings.unavailable
         : [
-            if (snapshot != null)
+            if (snapshot != null && !snapshot.health.controlConnected)
               '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
             if (roomSummary) strings.homeActiveNetworksCount(current),
             if (peers.isNotEmpty)
-              strings.homeConfirmedLinksRatio(confirmed, peers.length),
+              strings.homeConfirmedLinksRatio(confirmed, peers.length)
+            else if (current > 0 && !roomSummary)
+              strings.noDevicesOnline,
           ].join(' · ');
     return DesktopCard(
       padding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
@@ -99,16 +101,17 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
                 value: _overlayLabel(strings, tone),
               ),
           ],
-          ValueListenableBuilder(
-            valueListenable: diagnosticPeer,
-            builder: (context, selectedId, _) => _DesktopPathDiagnostics(
-              peers: peers,
-              scopes: scopes,
-              representative: snapshot,
-              selectedId: selectedId,
-              onSelected: (id) => diagnosticPeer.value = id,
+          if (peers.isNotEmpty)
+            ValueListenableBuilder(
+              valueListenable: diagnosticPeer,
+              builder: (context, selectedId, _) => _DesktopPathDiagnostics(
+                peers: peers,
+                scopes: scopes,
+                representative: snapshot,
+                selectedId: selectedId,
+                onSelected: (id) => diagnosticPeer.value = id,
+              ),
             ),
-          ),
           if (onOpenTroubleshooting != null)
             Align(
               alignment: AlignmentDirectional.centerStart,
@@ -122,91 +125,6 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
                 label: Text(strings.openTroubleshooting),
               ),
             ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Plain-language component readout for the same scope as the connection
-/// banner. Diagnosis remains available separately below the traffic summary.
-class _DesktopNetworkComponents extends StatelessWidget {
-  const _DesktopNetworkComponents({required this.scope});
-
-  final NetworkScopeSnapshot scope;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    final colors = P2WlanColors.of(context);
-    final theme = Theme.of(context);
-    final snapshot = scope.snapshot;
-    final overlay = snapshot == null ? null : _overlayTone(snapshot);
-    final online = scope.peers.where((item) => item.online).toList();
-    final reachable = online.where((item) => item.available).length;
-    final fields = [
-      (
-        strings.componentControlServer,
-        snapshot == null
-            ? strings.unavailable
-            : _controlStatusLabel(strings, snapshot),
-        snapshot == null
-            ? StatusTone.neutral
-            : snapshot.health.controlConnected
-            ? StatusTone.good
-            : StatusTone.warn,
-      ),
-      (
-        strings.componentOverlayRoute,
-        overlay == null ? strings.unavailable : _overlayLabel(strings, overlay),
-        overlay ?? StatusTone.neutral,
-      ),
-      (
-        strings.componentPeerConnectivity,
-        strings.homeReachableRatio(reachable, online.length),
-        online.isEmpty
-            ? StatusTone.neutral
-            : reachable == online.length
-            ? StatusTone.good
-            : StatusTone.warn,
-      ),
-    ];
-    return DesktopCard(
-      key: const Key('home-components-panel'),
-      padding: const EdgeInsets.fromLTRB(16, 15, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              strings.networkComponents,
-              style: theme.textTheme.titleMedium,
-            ),
-          ),
-          const SizedBox(height: AppTokens.space10),
-          Text(
-            scope.isPrimary && scope.roomId == null
-                ? strings.homePrimaryNetworkSession
-                : networkScopeLabel(strings, scope),
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 11,
-              color: colors.textMuted,
-            ),
-          ),
-          const SizedBox(height: AppTokens.space6),
-          for (final (label, value, tone) in fields) ...[
-            Divider(height: 1, color: colors.divider),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: MediaQuery.sizeOf(context).width < 900 ? 46 : 55,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: _ComponentRow(label: label, value: value, tone: tone),
-              ),
-            ),
-          ],
         ],
       ),
     );

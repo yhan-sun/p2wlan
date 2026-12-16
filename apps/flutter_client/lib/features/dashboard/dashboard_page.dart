@@ -35,6 +35,7 @@ import '../../shared/widgets/device_type_icon.dart';
 import '../rooms/room_strings.dart';
 
 part 'dashboard/actions.dart';
+part 'dashboard/activity.dart';
 part 'dashboard/components.dart';
 part 'dashboard/devices.dart';
 part 'dashboard/desktop_overview.dart';

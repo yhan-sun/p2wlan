@@ -57,6 +57,18 @@ class _DesktopDevices extends StatelessWidget {
           const SizedBox(height: AppTokens.space12),
         ],
         state._toolbar(allPeers, overview.hasRooms, desktop: true),
+        if (!_desktopNodeFilters.contains(state._filter))
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const Key('nodes-clear-path-filter'),
+              onPressed: state._clearPeerFilter,
+              icon: const Icon(Icons.close_rounded, size: 14),
+              label: Text(
+                '${_filterLabel(strings, state._filter)} · ${visiblePeers.length}',
+              ),
+            ),
+          ),
         if (primaryStale) ...[
           const SizedBox(height: AppTokens.space8),
           Row(
@@ -84,6 +96,9 @@ class _DesktopDevices extends StatelessWidget {
             snapshotStale: primaryStale,
             daemonReachable: state.widget.statusStore.daemonReachable,
             onEdit: () => state._editLocalNode(snapshot),
+            onCopy: snapshot?.virtualIp.trim().isNotEmpty == true
+                ? () => state._copy(snapshot!.virtualIp.trim(), 'local:ip')
+                : null,
           ),
         ],
         if (overview.hasRooms)
@@ -92,7 +107,7 @@ class _DesktopDevices extends StatelessWidget {
             selectedId: selectedScopeId,
             onOpenRoom: state.widget.onOpenRoom,
           ),
-        const SizedBox(height: AppTokens.space16),
+        const SizedBox(height: AppTokens.space12),
         _DesktopCatalogHeading(
           items: allPeers,
           scopeConnections: overview.hasRooms && selectedScopeId == null,
@@ -143,7 +158,7 @@ class _DesktopDevices extends StatelessWidget {
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   horizontalPadding,
-                  AppTokens.space20,
+                  AppTokens.space12,
                   horizontalPadding,
                   AppTokens.space24,
                 ),
@@ -290,6 +305,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
     required this.snapshotStale,
     required this.daemonReachable,
     required this.onEdit,
+    required this.onCopy,
   });
 
   final DiagnosticsSnapshot? snapshot;
@@ -297,6 +313,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
   final bool snapshotStale;
   final bool daemonReachable;
   final VoidCallback onEdit;
+  final VoidCallback? onCopy;
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +325,9 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
     final (status, tone) = snapshotStale
         ? (strings.stale, StatusTone.warn)
         : snapshot != null
-        ? (strings.online, StatusTone.good)
+        ? snapshot!.health.controlConnected
+              ? (strings.online, StatusTone.good)
+              : (strings.needsAttention, StatusTone.warn)
         : daemonReachable
         ? (strings.unavailable, StatusTone.neutral)
         : (strings.offline, StatusTone.neutral);
@@ -322,16 +341,7 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
     final identity = Row(
       spacing: AppTokens.space12,
       children: [
-        Container(
-          width: 40,
-          height: 40,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: colors.selectedSurface,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
-          child: DesktopIcon('monitor', size: 20, color: primary),
-        ),
+        DesktopIcon('monitor', size: 20, color: colors.textSecondary),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -380,6 +390,22 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
                       ),
                     ),
                   ),
+                  if (onCopy != null)
+                    IconButton(
+                      key: const Key('node-local-copy-ip'),
+                      tooltip:
+                          '${strings.thisDeviceTitle} · ${strings.copyVirtualIp}',
+                      onPressed: onCopy,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 24,
+                        height: 24,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const DesktopIcon('copy', size: 14),
+                    ),
                 ],
               ),
             ],
@@ -404,13 +430,12 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
       icon: const DesktopIcon('pencil', size: 14),
       label: Text(strings.editDeviceButton),
     );
-    return DesktopCard(
+    return Container(
       key: const Key('nodes-local-row'),
-      borderColor: tone == StatusTone.good ? colors.successBorder : null,
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space16,
-        vertical: AppTokens.space12,
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: colors.divider)),
       ),
+      padding: const EdgeInsets.only(bottom: AppTokens.space12),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
         child: LayoutBuilder(

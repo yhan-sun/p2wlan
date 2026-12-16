@@ -50,7 +50,7 @@ String _rowPathLabel(AppStrings strings, PeerSnapshot peer) {
   if (peer.path == 'probing' || peer.path == 'direct_trial') {
     return strings.probing;
   }
-  if (peer.path == 'relay') return strings.relay;
+  if (peer.isRelayVerified) return strings.relay;
   if (peer.path == 'direct' && peer.isDirectVerified) return strings.direct;
   return strings.probing;
 }
@@ -119,22 +119,19 @@ List<NetworkPeerSnapshot> _applySort(
   List<NetworkPeerSnapshot> peers,
   _NodeSort sort,
 ) {
-  final sorted = [...peers];
+  // Preserve each scope's order, and never re-sort the default view on RTT.
+  // Filter before sorting; only the explicit, mutable sorts need a copy.
   switch (sort) {
     case _NodeSort.recommended:
-      // Scopes each retain their owner's stable order. Partition the combined
-      // catalog once so a cached/offline row in one room cannot precede a
-      // current online row in another; RTT changes never reorder either set.
       return [
-        ...sorted.where((item) => item.online),
-        ...sorted.where((item) => !item.online),
+        ...peers.where((item) => item.online),
+        ...peers.where((item) => !item.online),
       ];
     case _NodeSort.name:
-      sorted.sort((a, b) => _compareByName(a.peer, b.peer));
+      return [...peers]..sort((a, b) => _compareByName(a.peer, b.peer));
     case _NodeSort.latency:
-      sorted.sort((a, b) => _compareByLatency(a.peer, b.peer));
+      return [...peers]..sort(_compareByLatency);
   }
-  return sorted;
 }
 
 int _compareByName(PeerSnapshot left, PeerSnapshot right) {
@@ -145,9 +142,11 @@ int _compareByName(PeerSnapshot left, PeerSnapshot right) {
 
 /// Verified latency ascending; peers without a verified latency sort last.
 /// Probe RTT is never treated as a latency for sorting.
-int _compareByLatency(PeerSnapshot left, PeerSnapshot right) {
-  final leftLatency = left.latencyMs;
-  final rightLatency = right.latencyMs;
+int _compareByLatency(NetworkPeerSnapshot a, NetworkPeerSnapshot b) {
+  final left = a.peer;
+  final right = b.peer;
+  final leftLatency = a.online ? left.latencyMs : null;
+  final rightLatency = b.online ? right.latencyMs : null;
   if (leftLatency == null && rightLatency == null) {
     return _compareByName(left, right);
   }

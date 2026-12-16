@@ -2,6 +2,70 @@ part of '../p15_widget_test.dart';
 
 void _registerNodesDetailTests() {
   testWidgets(
+    'Nodes filter by path, traverse rows and dismiss the side inspector',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final stores = (await tester.runAsync(
+        () => _makeStores(
+          api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+        ),
+      ))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+      await tester.pumpWidget(
+        _TestApp(
+          child: NodesPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      final direct = find.byKey(const Key('node-row-peer-direct-001'));
+      final relay = find.byKey(const Key('node-row-peer-relay-002'));
+      expect(tester.getSize(direct).height, lessThanOrEqualTo(52));
+      expect(find.text('Last seen'), findsOneWidget);
+      tester.widget<InkWell>(direct).focusNode!.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(tester.widget<InkWell>(relay).focusNode!.hasPrimaryFocus, isTrue);
+      await tester.tap(find.byKey(const Key('nodes-path-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('nodes-filter-relay')));
+      await tester.pumpAndSettle();
+      expect(direct, findsNothing);
+      expect(relay, findsOneWidget);
+      await tester.tap(find.byKey(const Key('nodes-clear-path-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(direct);
+      await tester.pumpAndSettle();
+      final header = find.byKey(const Key('peer-detail-header'));
+      expect(tester.getTopLeft(header).dx, greaterThan(800));
+      expect(
+        find.descendant(
+          of: header,
+          matching: find.byKey(
+            const Key('node-detail-copy-ip-peer-direct-001'),
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Jitter'), findsOneWidget);
+      expect(find.text('Packet loss'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(header, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'Nodes desktop rows copy addresses and open the diagnostics inspector from the keyboard',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);

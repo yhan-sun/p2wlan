@@ -23,6 +23,34 @@ class _DesktopLiveMetrics extends StatelessWidget {
         ? null
         : (latency[(latency.length - 1) ~/ 2] + latency[middle]) / 2;
     final measured = rate;
+    // The control can stop while this page is mounted. Keep inactive path
+    // readings compact but explicitly unknown rather than reporting zero.
+    if (!complete && counts.online == 0) {
+      return Wrap(
+        spacing: AppTokens.space16,
+        runSpacing: AppTokens.space4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            strings.homeConnectToSeeOnlineDevices,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          for (final (key, label) in [
+            ('direct', strings.direct),
+            ('relay', strings.relay),
+          ])
+            Row(
+              key: Key('home-live-$key'),
+              mainAxisSize: MainAxisSize.min,
+              spacing: AppTokens.space6,
+              children: [
+                Text(label, style: Theme.of(context).textTheme.bodySmall),
+                const Text('—'),
+              ],
+            ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -58,7 +86,11 @@ class _DesktopLiveMetrics extends StatelessWidget {
                 key: const Key('home-live-direct'),
                 label: strings.direct,
                 reading: _countLabel(counts.direct),
-                unit: strings.homeDeviceUnit,
+                unit: [
+                  strings.homeDeviceUnit,
+                  if (complete && counts.online > 0)
+                    '· ${(counts.direct * 100 / counts.online).round()}%',
+                ].where((value) => value.isNotEmpty).join(' '),
                 detail: strings.homePeerToPeerPath,
                 color: counts.direct > 0 ? colors.direct : null,
               ),
@@ -103,8 +135,7 @@ class _DesktopLiveMetrics extends StatelessWidget {
             ];
             return DecoratedBox(
               decoration: BoxDecoration(
-                color: colors.surfaceMuted,
-                borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                border: Border(top: BorderSide(color: colors.divider)),
               ),
               child: Wrap(
                 spacing: gap,
@@ -306,12 +337,12 @@ class _DesktopTrafficSummary extends StatelessWidget {
     final historical = scopes.any((scope) => !scope.isRunning);
     final counters = _scopeCounters(scopes);
     final theme = Theme.of(context);
-    return DesktopCard(
+    return Container(
       key: const Key('home-traffic-panel'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space16,
-        vertical: AppTokens.space10,
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: colors.divider)),
       ),
+      padding: const EdgeInsets.only(top: AppTokens.space8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -324,23 +355,6 @@ class _DesktopTrafficSummary extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.probing.withValues(alpha: 0.10),
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    ),
-                    child: SizedBox.square(
-                      dimension: 32,
-                      child: Center(
-                        child: DesktopIcon(
-                          'arrow-up-down',
-                          size: 16,
-                          color: colors.probing,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppTokens.space10),
                   Flexible(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

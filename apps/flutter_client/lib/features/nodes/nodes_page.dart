@@ -274,11 +274,15 @@ class _NodesPageState extends State<NodesPage> {
                     item,
             ];
             final query = _searchController.text;
-            final filter = _visibleFilter(desktop);
+            final matching = _applySearch(allPeers, query);
             final visiblePeers = _applySort(
-              _applySearch(allPeers, query),
+              _filter == _NodeFilter.all
+                  ? matching
+                  : matching
+                        .where((item) => _networkFilterMatches(_filter, item))
+                        .toList(growable: false),
               _sort,
-            ).where((item) => _networkFilterMatches(filter, item)).toList();
+            );
             final showPrimary =
                 (selectedId == null ||
                     selectedId == NetworkOverview.primaryScopeId) &&
@@ -444,7 +448,7 @@ class _NodesPageState extends State<NodesPage> {
   }) => _NodeToolbar(
     searchController: _searchController,
     searchFocusNode: _searchFocusNode,
-    filter: _visibleFilter(desktop),
+    filter: _filter,
     sort: _sort,
     totalCount: allPeers.length,
     onlineCount: allPeers.where((item) => item.online).length,
@@ -464,11 +468,6 @@ class _NodesPageState extends State<NodesPage> {
         ? _openWakeCatalog
         : null,
   );
-
-  _NodeFilter _visibleFilter(bool desktop) =>
-      desktop && !_desktopNodeFilters.contains(_filter)
-      ? _NodeFilter.all
-      : _filter;
 
   void _clearPeerSearch() => setState(_searchController.clear);
 
@@ -562,8 +561,19 @@ class _NodesPageState extends State<NodesPage> {
 
   Future<void> _copy(String value, String key) async {
     if (value.trim().isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: value));
-    if (!mounted) return;
+    final store = widget.statusStore;
+    final revision = store.sessionRevision;
+    bool isCurrent() =>
+        widget.statusStore == store && store.sessionRevision == revision;
+    try {
+      await Clipboard.setData(ClipboardData(text: value));
+    } catch (_) {
+      if (mounted && isCurrent()) {
+        _showSnack(stringsOf(context).copyFailedRetry);
+      }
+      return;
+    }
+    if (!mounted || !isCurrent()) return;
     setState(() => _copiedKey = key);
     showAppNotice(context, content: Text(stringsOf(context).copied));
     _copyFeedbackTimer?.cancel();
@@ -776,6 +786,7 @@ class _NodesPageState extends State<NodesPage> {
             child: _MobilePeerDetails(
               peer: peer,
               strings: strings,
+              showDiagnostics: showDiagnostics,
               statusStore: widget.statusStore,
               networkId: networkId,
               copiedKey: _copiedKey,
@@ -795,15 +806,17 @@ class _NodesPageState extends State<NodesPage> {
       context: context,
       barrierDismissible: true,
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.25),
-      transitionDuration: AppMotion.durationOf(context),
+      barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.14),
+      transitionDuration: AppMotion.navigationDurationOf(context),
       transitionBuilder: (context, animation, _, child) {
-        final progress = animation.drive(CurveTween(curve: AppMotion.curve));
+        final progress = animation.drive(
+          CurveTween(curve: AppMotion.revealCurve),
+        );
         return FadeTransition(
           opacity: progress,
           child: SlideTransition(
             position: progress.drive(
-              Tween(begin: const Offset(0.016, 0), end: Offset.zero),
+              Tween(begin: const Offset(0.12, 0), end: Offset.zero),
             ),
             child: child,
           ),

@@ -102,6 +102,14 @@ class _TrafficOverviewSection extends StatelessWidget {
               ),
             ],
           ),
+          if (scopes.length == 1 &&
+              scopes.single.isPrimary &&
+              scopes.single.isRunning)
+            _NetworkActivity(
+              scope: scopes.single,
+              store: statusStore,
+              rate: _scopeRate(scopes.single, statusStore),
+            ),
           const SizedBox(height: 8),
           TrafficTotals(counters: counters, keyPrefix: 'home-traffic-current'),
           const SizedBox(height: 10),
