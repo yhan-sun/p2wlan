@@ -74,13 +74,7 @@ class DesktopSidebar extends StatelessWidget {
                         child: SidebarItem(
                           key: ValueKey('sidebar-${section.name}'),
                           icon: section.icon,
-                          desktopIcon: switch (section) {
-                            P2WlanSection.home => 'home',
-                            P2WlanSection.devices => 'monitor',
-                            P2WlanSection.interconnect => 'users',
-                            P2WlanSection.settings => 'settings',
-                            P2WlanSection.troubleshooting => 'activity',
-                          },
+                          desktopIcon: section.desktopIcon,
                           label: strings.sectionLabel(section.name),
                           selected: selected == section,
                           shortcut: shortcuts[section],

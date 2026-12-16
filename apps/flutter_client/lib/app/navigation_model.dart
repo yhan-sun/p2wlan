@@ -13,15 +13,18 @@ import 'package:flutter/material.dart';
 ///
 /// "Hide complexity, don't remove capability."
 enum P2WlanSection {
-  home(Icons.home_outlined),
-  devices(Icons.devices_outlined),
-  interconnect(Icons.lan_outlined),
-  troubleshooting(Icons.monitor_heart_outlined),
-  settings(Icons.settings_outlined);
+  home(Icons.home_outlined, 'home'),
+  devices(Icons.devices_outlined, 'monitor'),
+  interconnect(Icons.lan_outlined, 'users'),
+  troubleshooting(Icons.monitor_heart_outlined, 'activity'),
+  settings(Icons.settings_outlined, 'settings');
 
-  const P2WlanSection(this.icon);
+  const P2WlanSection(this.icon, this.desktopIcon);
 
   final IconData icon;
+
+  /// Stable SVG identity as the desktop sidebar expands and collapses.
+  final String desktopIcon;
 
   /// Primary user-level destinations, in display order.
   static const List<P2WlanSection> primary = [

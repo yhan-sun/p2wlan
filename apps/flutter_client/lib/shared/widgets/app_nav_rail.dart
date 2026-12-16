@@ -76,6 +76,7 @@ class AppNavRail extends StatelessWidget {
                       SidebarItem(
                         key: ValueKey(section),
                         icon: section.icon,
+                        desktopIcon: iconOnly ? section.desktopIcon : null,
                         shortcut: shortcuts[section],
                         iconOnly: iconOnly,
                         selected: selected == section,

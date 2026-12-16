@@ -21,6 +21,8 @@ import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/features/settings/settings_page.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/sidebar_item.dart';
 
 Finder _shellContent() => find.byKey(const Key('shell-page-content'));
 
@@ -404,6 +406,29 @@ void main() {
         expect(tester.takeException(), isNull);
       }),
     );
+    testWidgets(
+      'desktop navigation keeps the same artwork on both sides of the rail breakpoint',
+      (tester) => _asDesktop(() async {
+        await mount(tester);
+        for (final width in [760.0, 759.0]) {
+          await tester.binding.setSurfaceSize(Size(width, 600));
+          await tester.pumpAndSettle();
+          final artwork = find.descendant(
+            of: find.byType(SidebarItem),
+            matching: find.byType(DesktopIcon),
+          );
+          expect(
+            tester.widgetList<DesktopIcon>(artwork).map((item) => item.name),
+            ['home', 'monitor', 'users', 'settings'],
+          );
+          if (width < 760) {
+            expect(find.byTooltip('Devices  Ctrl+2'), findsOneWidget);
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }),
+    );
+
     testWidgets(
       'desktop accelerators work from a fresh window',
       (tester) => _asDesktop(() async {
