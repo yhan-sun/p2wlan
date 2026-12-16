@@ -24,6 +24,7 @@
 - [兼容性参考](reference/compatibility.md)
 - [发布契约](reference/release-contract.md)
 - [路径可观测性](reference/path-observability.md)
+- [界面设计与验收规范](reference/ui-design.md)
 
 ## 设计与架构
 
