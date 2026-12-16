@@ -103,12 +103,21 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   var _advancedExpanded = false;
   var _roomsExpanded = false;
   final _advancedKey = GlobalKey();
+  final _advancedFocus = FocusNode(debugLabel: 'Advanced diagnostics');
+
+  @override
+  void dispose() {
+    _advancedFocus.dispose();
+    super.dispose();
+  }
 
   void _openAdvanced() {
     setState(() => _advancedExpanded = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_advancedExpanded) return;
       final target = _advancedKey.currentContext;
-      if (mounted && target != null) {
+      if (target != null) {
+        _advancedFocus.requestFocus();
         Scrollable.ensureVisible(
           target,
           duration: MediaQuery.disableAnimationsOf(context)
@@ -203,19 +212,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               _ChecksPanel(checks: model.checks),
             ],
             const SizedBox(height: AppTokens.space14),
-            KeyedSubtree(
-              key: _advancedKey,
-              child: _AdvancedDisclosure(
-                open: _advancedExpanded,
-                onToggle: () =>
-                    setState(() => _advancedExpanded = !_advancedExpanded),
-                children: _buildAdvancedChildren(
-                  statusStore: statusStore,
-                  snapshot: snapshot,
-                  links: model.links,
-                  canLocal: canLocal,
-                  showSupportTools: model.issues.isEmpty,
-                ),
+            _AdvancedDisclosure(
+              headingKey: _advancedKey,
+              focusNode: _advancedFocus,
+              open: _advancedExpanded,
+              onToggle: () =>
+                  setState(() => _advancedExpanded = !_advancedExpanded),
+              children: _buildAdvancedChildren(
+                statusStore: statusStore,
+                snapshot: snapshot,
+                links: model.links,
+                canLocal: canLocal,
+                showSupportTools: model.issues.isEmpty,
               ),
             ),
           ],

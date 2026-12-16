@@ -6,11 +6,15 @@ part of '../diagnostics_page.dart';
 /// collapsed), so nothing inside runs until the user expands it.
 class _AdvancedDisclosure extends StatelessWidget {
   const _AdvancedDisclosure({
+    required this.headingKey,
+    required this.focusNode,
     required this.open,
     required this.onToggle,
     required this.children,
   });
 
+  final Key headingKey;
+  final FocusNode focusNode;
   final bool open;
   final VoidCallback onToggle;
   final List<Widget> children;
@@ -25,69 +29,75 @@ class _AdvancedDisclosure extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: const Key('diagnostics-advanced'),
-            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-            onTap: onToggle,
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTokens.space16,
-                vertical: AppTokens.space14,
-              ),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-                border: Border.all(color: theme.colorScheme.outlineVariant),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        Semantics(
+          key: headingKey,
+          container: true,
+          button: true,
+          expanded: open,
+          child: Material(
+            color: theme.colorScheme.surfaceContainerHighest,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+              side: BorderSide(color: theme.colorScheme.outlineVariant),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const Key('diagnostics-advanced'),
+              focusNode: focusNode,
+              onTap: onToggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTokens.space16,
+                  vertical: AppTokens.space14,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            strings.advancedDiagnostics,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: theme.colorScheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            strings.advancedDiagnosticsSubtitle,
+                            style: TextStyle(
+                              fontSize: 12,
+                              height: 1.35,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppTokens.space12),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          strings.advancedDiagnostics,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: theme.colorScheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          strings.advancedDiagnosticsSubtitle,
+                          trailingLabel,
                           style: TextStyle(
                             fontSize: 12,
-                            height: 1.35,
-                            color: theme.colorScheme.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colorScheme.primary,
                           ),
+                        ),
+                        const SizedBox(width: AppTokens.space4),
+                        Icon(
+                          open ? Icons.expand_less : Icons.expand_more,
+                          size: 20,
+                          color: theme.colorScheme.primary,
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: AppTokens.space12),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        trailingLabel,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: AppTokens.space4),
-                      Icon(
-                        open ? Icons.expand_less : Icons.expand_more,
-                        size: 20,
-                        color: theme.colorScheme.primary,
-                      ),
-                    ],
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

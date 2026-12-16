@@ -1,6 +1,135 @@
 part of '../p15_widget_test.dart';
 
 void _registerDiagnosticsTests() {
+  testWidgets(
+    'Diagnostics View details transfers focus to the opened disclosure',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 520);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final semantics = tester.ensureSemantics();
+      try {
+        final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+        final failing = _mutateSnapshot(snapshot, (raw) {
+          (raw['health']['critical_tasks'] as List<dynamic>)[0]['error'] =
+              'Network task failed';
+          return _clearPeerErrors(raw);
+        });
+        final stores = (await tester.runAsync(
+          () => _makeStores(
+            api: _FakeDiagnosticsApi(health: true, snapshot: failing),
+          ),
+        ))!;
+        addTearDown(stores.dispose);
+        await stores.statusStore.refresh();
+        await tester.pumpWidget(
+          _TestApp(
+            child: DiagnosticsPage(
+              statusStore: stores.statusStore,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              permissionCheck: _noopPermissionCheck,
+              logPreviewLoader: _noopLogPreviewLoader,
+            ),
+          ),
+        );
+
+        final action = find
+            .widgetWithText(OutlinedButton, 'View details')
+            .first;
+        final disclosure = find.byKey(const Key('diagnostics-advanced'));
+        expect(disclosure, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(disclosure)
+              .getSemanticsData()
+              .flagsCollection
+              .isExpanded,
+          Tristate.isFalse,
+        );
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .getSemantics(disclosure)
+              .getSemanticsData()
+              .flagsCollection
+              .isExpanded,
+          Tristate.isTrue,
+        );
+        expect(disclosure.hitTestable(), findsOneWidget);
+        expect(
+          tester.widget<InkWell>(disclosure).focusNode?.hasPrimaryFocus,
+          isTrue,
+        );
+        expect(tester.getTopLeft(disclosure).dy, lessThan(72));
+        expect(find.text('Runtime details'), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.text('Runtime details'), findsNothing);
+        expect(
+          tester
+              .getSemantics(disclosure)
+              .getSemanticsData()
+              .flagsCollection
+              .isExpanded,
+          Tristate.isFalse,
+        );
+        expect(
+          tester.widget<InkWell>(disclosure).focusNode?.hasPrimaryFocus,
+          isTrue,
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+
+  testWidgets('Diagnostics checks stack readable text at narrow 200 percent', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final clean = _mutateSnapshot(snapshot, _clearPeerErrors);
+    final stores = (await tester.runAsync(
+      () =>
+          _makeStores(api: _FakeDiagnosticsApi(health: true, snapshot: clean)),
+    ))!;
+    addTearDown(stores.dispose);
+    await stores.statusStore.refresh();
+    await tester.pumpWidget(
+      _TestApp(
+        child: DiagnosticsPage(
+          statusStore: stores.statusStore,
+          capabilities: PlatformCapabilities.fromPlatform('android'),
+        ),
+      ),
+    );
+    final title = find.text('P2WLAN service');
+    final value = find.text('Running normally');
+    await tester.ensureVisible(title);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(value).dx,
+      closeTo(tester.getTopLeft(title).dx, 1),
+    );
+    expect(
+      tester.getTopLeft(value).dy,
+      greaterThan(tester.getBottomLeft(title).dy),
+    );
+    expect(tester.getSize(title).width, greaterThan(240));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('healthy page: system status + checks, no redundant issues card', (
     tester,
   ) async {

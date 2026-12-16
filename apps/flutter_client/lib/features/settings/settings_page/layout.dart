@@ -329,26 +329,11 @@ class _CategoryDetailView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final statusSensitive =
-        category == SettingsCategory.about ||
-        category == SettingsCategory.advancedNetwork ||
-        category == SettingsCategory.developer ||
-        state.widget.statusStore.primaryConfigurationPending;
-    if (!statusSensitive) return _buildDetail(context);
-    return AnimatedBuilder(
-      animation: state._statusViewNotifier,
-      builder: (context, _) => _buildDetail(context),
-    );
-  }
-
-  Widget _buildDetail(BuildContext context) {
     final desktop = _usesDesktopSettings(context);
     // Flutter adds a desktop scrollbar inside the viewport's trailing edge.
     final endInset = desktop ? AppTokens.space16 : AppTokens.space2;
     final dirty =
         state._categoryDirty(category) || state._savingCategory == category;
-    final content = _categoryContent(category, state, strings, credentialState);
-    final subtitle = _categorySubtitle(category, strings);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -367,79 +352,12 @@ class _CategoryDetailView extends StatelessWidget {
             ),
           ),
         Expanded(
-          child: ListView(
-            key: PageStorageKey('settings-${category.name}'),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsetsDirectional.fromSTEB(
-              AppTokens.space2,
-              AppTokens.space2,
-              endInset,
-              desktop ? AppTokens.space4 : AppTokens.space16,
-            ),
-            children: [
-              // Keep Back reachable while long descriptions and forms scroll,
-              // including short windows with accessibility text scaling.
-              if ((showHeader || desktop) &&
-                  subtitle != null &&
-                  subtitle.isNotEmpty)
-                Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    start: onBack == null
-                        ? 0
-                        : _DetailHeader.leadingExtent(desktop: desktop),
-                    bottom: AppTokens.space12,
-                  ),
-                  child: Text(
-                    subtitle,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              if (state._formErrorCategory == category &&
-                  state._formError != null) ...[
-                _SettingsErrorNotice(message: state._formError!),
-                const SizedBox(height: AppTokens.space12),
-              ],
-              if (state._currentRestartPhase !=
-                      LocalConnectionRestartPhase.idle &&
-                  !(state._currentRestartPhase ==
-                          LocalConnectionRestartPhase.complete &&
-                      state
-                          .widget
-                          .statusStore
-                          .primaryConfigurationPending)) ...[
-                LocalConnectionRestartFeedback(
-                  phase: state._currentRestartPhase,
-                  serviceReachable: state.widget.statusStore.healthReachable,
-                  configurationPending:
-                      state.widget.statusStore.primaryConfigurationPending,
-                  busy: state._saving || state.widget.statusStore.daemonBusy,
-                  onRetry: state._restartDaemonToApply,
-                  onDismiss: () => state._updateState(
-                    () =>
-                        state._restartPhase = LocalConnectionRestartPhase.idle,
-                  ),
-                ),
-                const SizedBox(height: AppTokens.space12),
-              ],
-              if (state.widget.statusStore.primaryConfigurationPending &&
-                  (state._currentRestartPhase ==
-                          LocalConnectionRestartPhase.idle ||
-                      state._currentRestartPhase ==
-                          LocalConnectionRestartPhase.complete)) ...[
-                _PendingRestartNotice(
-                  busy: state._saving || state.widget.statusStore.daemonBusy,
-                  canRestart: state._capabilities.canControlLocalDaemon,
-                  onRestart: state._restartDaemonToApply,
-                ),
-                const SizedBox(height: AppTokens.space12),
-              ],
-              ExcludeFocus(
-                excluding: state._saving,
-                child: AbsorbPointer(absorbing: state._saving, child: content),
-              ),
-            ],
+          // Keep the category switcher and its FocusNode outside the listener.
+          // The filtered projection also lets a restart notice appear while
+          // editing a non-network category, without relocating key focus.
+          child: ListenableBuilder(
+            listenable: state._statusViewNotifier,
+            builder: (context, _) => _buildBody(context, desktop, endInset),
           ),
         ),
         _SettingsSaveSlot(
@@ -463,6 +381,79 @@ class _CategoryDetailView extends StatelessWidget {
                   ),
                 )
               : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBody(BuildContext context, bool desktop, double endInset) {
+    final subtitle = _categorySubtitle(category, strings);
+    return ListView(
+      key: PageStorageKey('settings-${category.name}'),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsetsDirectional.fromSTEB(
+        AppTokens.space2,
+        AppTokens.space2,
+        endInset,
+        desktop ? AppTokens.space4 : AppTokens.space16,
+      ),
+      children: [
+        // Keep Back reachable while long descriptions and forms scroll,
+        // including short windows with accessibility text scaling.
+        if ((showHeader || desktop) && subtitle != null && subtitle.isNotEmpty)
+          Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: onBack == null
+                  ? 0
+                  : _DetailHeader.leadingExtent(desktop: desktop),
+              bottom: AppTokens.space12,
+            ),
+            child: Text(
+              subtitle,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (state._formErrorCategory == category &&
+            state._formError != null) ...[
+          _SettingsErrorNotice(message: state._formError!),
+          const SizedBox(height: AppTokens.space12),
+        ],
+        if (state._currentRestartPhase != LocalConnectionRestartPhase.idle &&
+            !(state._currentRestartPhase ==
+                    LocalConnectionRestartPhase.complete &&
+                state.widget.statusStore.primaryConfigurationPending)) ...[
+          LocalConnectionRestartFeedback(
+            phase: state._currentRestartPhase,
+            serviceReachable: state.widget.statusStore.healthReachable,
+            configurationPending:
+                state.widget.statusStore.primaryConfigurationPending,
+            busy: state._saving || state.widget.statusStore.daemonBusy,
+            onRetry: state._restartDaemonToApply,
+            onDismiss: () => state._updateState(
+              () => state._restartPhase = LocalConnectionRestartPhase.idle,
+            ),
+          ),
+          const SizedBox(height: AppTokens.space12),
+        ],
+        if (state.widget.statusStore.primaryConfigurationPending &&
+            (state._currentRestartPhase == LocalConnectionRestartPhase.idle ||
+                state._currentRestartPhase ==
+                    LocalConnectionRestartPhase.complete)) ...[
+          _PendingRestartNotice(
+            busy: state._saving || state.widget.statusStore.daemonBusy,
+            canRestart: state._capabilities.canControlLocalDaemon,
+            onRestart: state._restartDaemonToApply,
+          ),
+          const SizedBox(height: AppTokens.space12),
+        ],
+        ExcludeFocus(
+          excluding: state._saving,
+          child: AbsorbPointer(
+            absorbing: state._saving,
+            child: _categoryContent(category, state, strings, credentialState),
+          ),
         ),
       ],
     );
@@ -790,7 +781,11 @@ class _SettingsCategoryPickerState extends State<_SettingsCategoryPicker> {
                   borderRadius: BorderRadius.circular(5),
                 ),
               ),
-              onPressed: () => widget.onSelect(category),
+              onPressed: () {
+                if (!mounted) return;
+                widget.onSelect(category);
+                _focus.requestFocus();
+              },
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

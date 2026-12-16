@@ -34,50 +34,65 @@ class _CheckRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = _tonePanelColors(context, _severityTone(check.severity));
+    final title = Text(
+      check.title,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: theme.colorScheme.onSurface,
+      ),
+    );
+    Text value(TextAlign align) => Text(
+      check.value,
+      textAlign: align,
+      style: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+        color: colors.text,
+        fontFeatures: AppTokens.tabularFontFeatures,
+      ),
+    );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(
-              switch (check.severity) {
-                DiagnosticSeverity.good => Icons.check_circle_outline,
-                DiagnosticSeverity.warning ||
-                DiagnosticSeverity.bad => Icons.warning_amber_rounded,
-                DiagnosticSeverity.neutral => Icons.help_outline_rounded,
-              },
-              size: 18,
-              color: colors.text,
-            ),
-          ),
-          const SizedBox(width: AppTokens.space10),
-          Expanded(
-            child: Text(
-              check.title,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: theme.colorScheme.onSurface,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stacked =
+              constraints.maxWidth <
+              MediaQuery.textScalerOf(context).scale(13) * 21;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  switch (check.severity) {
+                    DiagnosticSeverity.good => Icons.check_circle_outline,
+                    DiagnosticSeverity.warning ||
+                    DiagnosticSeverity.bad => Icons.warning_amber_rounded,
+                    DiagnosticSeverity.neutral => Icons.help_outline_rounded,
+                  },
+                  size: 18,
+                  color: colors.text,
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: AppTokens.space12),
-          Expanded(
-            flex: 2,
-            child: Text(
-              check.value,
-              textAlign: TextAlign.end,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.text,
-                fontFeatures: AppTokens.tabularFontFeatures,
-              ),
-            ),
-          ),
-        ],
+              const SizedBox(width: AppTokens.space10),
+              if (stacked)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: AppTokens.space4,
+                    children: [title, value(TextAlign.start)],
+                  ),
+                )
+              else ...[
+                Expanded(flex: 2, child: title),
+                const SizedBox(width: AppTokens.space12),
+                Expanded(flex: 3, child: value(TextAlign.end)),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

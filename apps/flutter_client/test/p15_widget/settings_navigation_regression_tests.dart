@@ -11,6 +11,49 @@ void _registerSettingsNavigationRegressionTests() {
   }
 
   testWidgets(
+    'Compact settings returns keyboard focus to the same picker after selecting a category',
+    (tester) => onDesktop(() async {
+      final stores = await _pumpSettingsShell(tester, const Size(751, 617));
+      addTearDown(stores.dispose);
+      final picker = find.byKey(const Key('settings-category-picker'));
+      final trigger = tester.widget<OutlinedButton>(picker).focusNode!;
+      trigger.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-picker-general')),
+        findsOneWidget,
+      );
+      for (var index = 0; index < 3; index++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const PageStorageKey('settings-advancedNetwork')),
+        findsOneWidget,
+      );
+      expect(tester.widget<OutlinedButton>(picker).focusNode, same(trigger));
+      expect(trigger.hasPrimaryFocus, isTrue);
+
+      // Enter immediately reopens the same menu without tabbing back from
+      // the shell navigation or refocusing the control with the pointer.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-picker-advancedNetwork')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(trigger.hasPrimaryFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    }),
+  );
+
+  testWidgets(
     'Settings navigation keeps the category rail reachable after scrolling and preserves drafts',
     (tester) => onDesktop(() async {
       final stores = await _pumpSettingsShell(tester, const Size(900, 700));
