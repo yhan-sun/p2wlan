@@ -89,6 +89,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
   /// the originating section so dismissing that detail returns to Home rather
   /// than leaving the shell on the intermediate Devices section.
   P2WlanSection? _peerDetailsReturnSection;
+  VoidCallback? _closeDeviceInspector;
 
   /// Last primary (bottom-bar) section, kept so the mobile bar keeps a valid
   /// selection while a secondary section (troubleshooting) is open — no fake
@@ -663,6 +664,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         initialPeerId: _pendingPeerId,
         onInitialPeerOpened: _consumePendingPeer,
         onPeerDetailsClosed: _handlePeerDetailsClosed,
+        onInspectorCloseChanged: (close) => _closeDeviceInspector = close,
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
         onOpenRoomDevice: _openRoomDevice,
@@ -852,6 +854,11 @@ class _P2WlanShellState extends State<P2WlanShell> {
   }
 
   void _handleSystemBack() {
+    final closeInspector = _closeDeviceInspector;
+    if (_section == P2WlanSection.devices && closeInspector != null) {
+      closeInspector();
+      return;
+    }
     // Medium-width Settings categories are in-place details, so they unwind
     // before the shell moves between primary sections. Compact mobile
     // categories are real routes and are popped by Navigator first.

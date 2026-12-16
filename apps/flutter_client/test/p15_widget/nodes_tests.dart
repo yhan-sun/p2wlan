@@ -1203,7 +1203,7 @@ void _registerNodesTests() {
     // Clicking a row opens the detail surface on demand.
     await tester.tap(find.byKey(const Key('node-row-node-relay')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byKey(const Key('nodes-detail-pane')), findsOneWidget);
     expect(find.text('relay-nas'), findsWidgets);
     await tester.tap(find.byKey(const Key('nodes-detail-close')));
     await tester.pumpAndSettle();
@@ -1255,7 +1255,7 @@ void _registerNodesTests() {
       ),
     );
 
-    final detail = find.byType(Dialog);
+    final detail = find.byKey(const Key('nodes-detail-pane'));
 
     // The first level has no technical metadata and no inspector.
     expect(find.byKey(const Key('nodes-detail-pane')), findsNothing);
@@ -1353,7 +1353,7 @@ void _registerNodesTests() {
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
 
-    // Expanded: no persistent pane; row tap still opens the dialog.
+    // Expanded: row tap docks details without replacing the catalog.
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     await tester.pumpWidget(
@@ -1368,8 +1368,8 @@ void _registerNodesTests() {
     expect(find.byKey(const Key('nodes-detail-pane')), findsNothing);
     await tester.tap(find.byKey(const Key('node-row-node-relay')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
-    expect(find.byKey(const Key('nodes-detail-pane')), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const Key('nodes-detail-pane')), findsOneWidget);
     await tester.tap(find.byKey(const Key('nodes-detail-close')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -1465,7 +1465,7 @@ void _registerNodesTests() {
     // selection to become stale when its contents change.
     await tester.tap(find.byKey(const Key('node-row-node-relay')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byKey(const Key('nodes-detail-pane')), findsOneWidget);
     expect(find.text('relay-nas'), findsWidgets);
     await tester.tap(find.byKey(const Key('nodes-detail-close')));
     await tester.pumpAndSettle();

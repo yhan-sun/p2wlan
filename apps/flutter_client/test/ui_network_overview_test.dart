@@ -26,6 +26,7 @@ import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/shared/network_overview_presentation.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/desktop_device_row.dart';
 
 const _roomOne = 'room-00000000000000000000000000000001';
 const _roomTwo = 'room-00000000000000000000000000000002';
@@ -166,21 +167,22 @@ Future<_Harness> _harness({int rooms = 2}) async {
   return _Harness(directory, settings, store);
 }
 
-Widget _app(Widget child, {double textScale = 1}) => AppStringsScope(
-  strings: AppStrings.fromCode('en'),
-  child: MaterialApp(
-    theme: AppTheme.lightTheme,
-    home: Scaffold(
-      body: Builder(
-        builder: (context) => MediaQuery(
-          data: MediaQuery.of(context)
-              .copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child,
+Widget _app(Widget child, {double textScale = 1, String language = 'en'}) =>
+    AppStringsScope(
+      strings: AppStrings.fromCode(language),
+      child: MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child,
+            ),
+          ),
         ),
       ),
-    ),
-  ),
-);
+    );
 
 void main() {
   String? trafficText(WidgetTester tester, String key) =>
@@ -1320,45 +1322,71 @@ void main() {
     );
   }
 
-  testWidgets(
-    'desktop devices and home preserve full path metrics at 200 percent text',
-    (tester) async {
-      tester.view.physicalSize = const Size(800, 1100);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
-      addTearDown(harness.dispose);
-      harness.store.primary = _snapshot(harness.settings.settings.networkId, 9);
-      for (final child in <Widget>[
-        NodesPage(settingsStore: harness.settings, statusStore: harness.store),
-        DashboardPage(
-          settingsStore: harness.settings,
-          statusStore: harness.store,
-        ),
-      ]) {
-        // Match the shell content width after the sidebar and divider.
-        await tester.pumpWidget(
-          _app(
-            Row(
-              children: [
-                const SizedBox(width: DesktopSidebar.width + 1),
-                Expanded(child: child),
-              ],
+  for (final language in ['en', 'ja', 'ko']) {
+    testWidgets(
+      'desktop $language preserves full path metrics at 200 percent text',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+        addTearDown(harness.dispose);
+        harness.store.primary = _snapshot(
+          harness.settings.settings.networkId,
+          9,
+        );
+        for (final width in [680.0, 800.0, 1440.0]) {
+          tester.view.physicalSize = Size(width, 1100);
+          for (final child in <Widget>[
+            NodesPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
             ),
-            textScale: 2,
-          ),
-        );
-        expect(tester.takeException(), isNull);
-        final latency = find.textContaining('12 ms');
-        expect(latency, findsOneWidget);
-        expect(
-          tester.widget<Text>(latency).overflow,
-          isNot(TextOverflow.ellipsis),
-        );
-      }
-    },
-  );
+            DashboardPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+            ),
+          ]) {
+            await tester.pumpWidget(
+              _app(
+                Row(
+                  children: [
+                    SizedBox(
+                      width: width < 760 ? 57 : DesktopSidebar.width + 1,
+                    ),
+                    Expanded(child: child),
+                  ],
+                ),
+                textScale: 2,
+                language: language,
+              ),
+            );
+            expect(tester.takeException(), isNull);
+            for (final label in [
+              '12 ms',
+              AppStrings.fromCode(language).p2pDirectLabel,
+            ]) {
+              final deviceRow = find.byType(DesktopDeviceRow);
+              final reading = find.descendant(
+                of: deviceRow,
+                matching: find.text(label),
+              );
+              expect(reading, findsOneWidget);
+              expect(
+                tester.renderObject<RenderParagraph>(reading).didExceedMaxLines,
+                isFalse,
+              );
+              expect(
+                tester.widget<Text>(reading).overflow,
+                isNot(TextOverflow.ellipsis),
+              );
+            }
+          }
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 
   for (final platform in ['android', 'macos']) {
     testWidgets('narrow $platform at large text keeps local device and IP', (

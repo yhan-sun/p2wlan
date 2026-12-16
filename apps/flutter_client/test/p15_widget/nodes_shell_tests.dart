@@ -67,7 +67,8 @@ void _registerNodesShellTests() {
 
     await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const Key('nodes-detail-pane')), findsOneWidget);
     await tester.tap(find.byKey(const Key('nodes-detail-close')));
     await tester.pumpAndSettle();
     expect(find.byType(NodesPage), findsOneWidget);
@@ -87,7 +88,8 @@ void _registerNodesShellTests() {
 
     await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byKey(const Key('nodes-detail-pane')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -109,7 +111,7 @@ void _registerNodesShellTests() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('full shell at 1200x800 keeps Devices list + dialog', (
+  testWidgets('full shell at 1200x800 docks detail without covering Devices', (
     tester,
   ) async {
     await pumpShell(tester, const Size(1200, 800));
@@ -119,11 +121,46 @@ void _registerNodesShellTests() {
     expect(find.byType(DesktopSidebar), findsOneWidget);
     expect(find.byKey(const Key('nodes-detail-pane')), findsNothing);
 
-    // Selecting a peer opens the detail dialog.
+    // Selecting a peer keeps both the catalog and the detail interactive.
     await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
     await tester.pumpAndSettle();
-    expect(find.byType(Dialog), findsWidgets);
-    expect(find.byKey(const Key('nodes-detail-pane')), findsNothing);
+    expect(find.byType(Dialog), findsNothing);
+    final pane = find.byKey(const Key('nodes-detail-pane'));
+    expect(pane, findsOneWidget);
+    final relay = find.byKey(const Key('node-row-peer-relay-002'));
+    expect(relay.hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(relay).right,
+      lessThanOrEqualTo(tester.getRect(pane).left),
+    );
+    await tester.tap(relay);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('node-detail-copy-ip-peer-relay-002')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('node-detail-copy-ip-peer-direct-001')),
+      findsNothing,
+    );
+
+    await tester.binding.setSurfaceSize(const Size(800, 700));
+    await tester.pumpAndSettle();
+    expect(pane, findsOneWidget);
+    expect(relay.hitTestable(), findsNothing);
+    expect(
+      find.byKey(const Key('node-detail-copy-ip-peer-relay-002')),
+      findsOneWidget,
+    );
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    await tester.pumpAndSettle();
+    expect(relay.hitTestable(), findsOneWidget);
+
+    // The in-page Inspector is popped before the shell is allowed to leave Devices.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(pane, findsNothing);
+    expect(find.byType(NodesPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

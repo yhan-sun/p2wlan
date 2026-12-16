@@ -55,7 +55,7 @@ class _DetailLine extends StatelessWidget {
               ],
             );
           }
-          if (constraints.maxWidth < 340 ||
+          if (constraints.maxWidth < 300 ||
               MediaQuery.textScalerOf(context).scale(12) > 16) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -120,7 +120,7 @@ class _ConnectionSummary extends StatelessWidget {
             borderRadius: BorderRadius.circular(AppTokens.radiusSm),
           ),
           child:
-              constraints.maxWidth < 330 ||
+              constraints.maxWidth < 300 ||
                   MediaQuery.textScalerOf(context).scale(12) > 16
               ? Column(
                   children: [
@@ -1026,12 +1026,14 @@ class DeviceDetailsDialog extends StatelessWidget {
     this.onSpeedTest,
     this.fullScreen = false,
     this.desktopInspector = false,
+    this.onCloseInspector,
     this.showDiagnostics = false,
   }) : assert(peer != null || content != null);
 
   final PeerSnapshot? peer;
   final bool fullScreen;
   final bool desktopInspector;
+  final VoidCallback? onCloseInspector;
   final bool showDiagnostics;
   final Widget? content;
   final Widget? contextHeader;
@@ -1088,8 +1090,18 @@ class DeviceDetailsDialog extends StatelessWidget {
       onEdit: onEdit,
       onDelete: onDelete == null
           ? null
-          : (selected) =>
-                _closeDetailOnRemoved(context, () => onDelete!(selected)),
+          : (selected) async {
+              final close = onCloseInspector;
+              if (close == null) {
+                return _closeDetailOnRemoved(
+                  context,
+                  () => onDelete!(selected),
+                );
+              }
+              final removed = await onDelete!(selected);
+              if (removed && context.mounted) close();
+              return removed;
+            },
       onSpeedTest: onSpeedTest,
       inspector: desktopInspector,
       speedTestInHeader: desktopInspector && !fullScreen,
@@ -1147,6 +1159,7 @@ class DeviceDetailsDialog extends StatelessWidget {
     }
 
     final scrollContent = SingleChildScrollView(
+      primary: onCloseInspector == null ? null : false,
       padding: const EdgeInsets.all(AppTokens.space20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1195,6 +1208,72 @@ class DeviceDetailsDialog extends StatelessWidget {
       );
     }
 
+    final panelHeader = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 10, 12),
+      child: Row(
+        children: [
+          if (!desktopInspector)
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: colors.selectedSurface,
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+              ),
+              child: Icon(
+                Icons.devices_rounded,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          if (!desktopInspector) const SizedBox(width: AppTokens.space10),
+          Expanded(
+            child: Text(
+              strings.deviceDetails,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          if (desktopInspector) ...[
+            speedShortcut(),
+            const SizedBox(width: AppTokens.space4),
+          ],
+          IconButton(
+            key: const Key('nodes-detail-close'),
+            tooltip: strings.close,
+            onPressed: onCloseInspector ?? () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded, size: 20),
+          ),
+        ],
+      ),
+    );
+    if (onCloseInspector != null) {
+      return AppStringsScope(
+        strings: strings,
+        child: Material(
+          key: const Key('nodes-detail-pane'),
+          color: colors.surfaceElevated,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: BorderDirectional(
+                start: BorderSide(color: colors.divider),
+              ),
+            ),
+            child: FocusTraversalGroup(
+              child: Column(
+                children: [
+                  panelHeader,
+                  Divider(height: 1, color: colors.divider),
+                  Expanded(child: scrollContent),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return AppStringsScope(
       strings: strings,
       child: Dialog(
@@ -1238,50 +1317,7 @@ class DeviceDetailsDialog extends StatelessWidget {
               child: Column(
                 mainAxisSize: alignAtEdge ? MainAxisSize.max : MainAxisSize.min,
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 10, 12),
-                    child: Row(
-                      children: [
-                        if (!desktopInspector)
-                          Container(
-                            width: 34,
-                            height: 34,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: colors.selectedSurface,
-                              borderRadius: BorderRadius.circular(
-                                AppTokens.radiusSm,
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.devices_rounded,
-                              size: 18,
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
-                        if (!desktopInspector)
-                          const SizedBox(width: AppTokens.space10),
-                        Expanded(
-                          child: Text(
-                            strings.deviceDetails,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                        ),
-                        if (desktopInspector) ...[
-                          speedShortcut(),
-                          const SizedBox(width: AppTokens.space4),
-                        ],
-                        IconButton(
-                          key: const Key('nodes-detail-close'),
-                          tooltip: strings.close,
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close_rounded, size: 20),
-                        ),
-                      ],
-                    ),
-                  ),
+                  panelHeader,
                   Divider(height: 1, color: colors.divider),
                   Flexible(child: scrollContent),
                 ],

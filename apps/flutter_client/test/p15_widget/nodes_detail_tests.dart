@@ -143,12 +143,13 @@ void _registerNodesDetailTests() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      final dialog = find.byType(Dialog);
+      final pane = find.byKey(const Key('nodes-detail-pane'));
       final header = find.byKey(const Key('peer-detail-header'));
-      expect(dialog, findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
+      expect(pane, findsOneWidget);
       expect(tester.getTopLeft(header).dx, greaterThan(800));
       expect(
-        find.descendant(of: dialog, matching: find.text('Node ID')),
+        find.descendant(of: pane, matching: find.text('Node ID')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

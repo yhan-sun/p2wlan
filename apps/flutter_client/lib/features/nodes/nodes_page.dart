@@ -60,6 +60,7 @@ part 'nodes/speed_test_mobile.dart';
 part 'nodes/remote_only.dart';
 part 'nodes/network_scope.dart';
 part 'nodes/desktop_devices.dart';
+part 'nodes/docked_inspector.dart';
 
 class NodesPage extends StatefulWidget {
   const NodesPage({
@@ -72,6 +73,7 @@ class NodesPage extends StatefulWidget {
     this.initialPeerId,
     this.onInitialPeerOpened,
     this.onPeerDetailsClosed,
+    this.onInspectorCloseChanged,
     this.onOpenRooms,
     this.onOpenRoom,
     this.onOpenRoomDevice,
@@ -101,6 +103,10 @@ class NodesPage extends StatefulWidget {
   /// The shell uses this to restore the section that originally opened a
   /// Home preview detail without changing the canonical detail flow.
   final VoidCallback? onPeerDetailsClosed;
+
+  /// A desktop pane has no Navigator route. The shell consumes system Back
+  /// here before leaving Devices; narrow dialogs and mobile routes pop first.
+  final ValueChanged<VoidCallback?>? onInspectorCloseChanged;
   final VoidCallback? onOpenRooms;
   final ValueChanged<String>? onOpenRoom;
   final void Function(String roomId, String deviceId)? onOpenRoomDevice;
@@ -124,6 +130,8 @@ class _NodesPageState extends State<NodesPage> {
   String? _openedInitialPeerId;
   var _initialPeerOpenScheduled = false;
   String? _selectedDesktopPeerId;
+  _InspectorSelection? _inspector;
+  double _desktopContentWidth = 0;
   late final ScrollController _scrollController;
 
   @override
@@ -164,6 +172,7 @@ class _NodesPageState extends State<NodesPage> {
   @override
   void dispose() {
     _saveUiState();
+    if (_inspector != null) widget.onInspectorCloseChanged?.call(null);
     _scrollController.dispose();
     widget.statusStore.removeListener(_pruneHiddenPeers);
     _searchController.dispose();
@@ -237,6 +246,11 @@ class _NodesPageState extends State<NodesPage> {
     _scheduleInitialPeerOpen();
     return CallbackShortcuts(
       bindings: {
+        if (_inspector != null)
+          const SingleActivator(
+            LogicalKeyboardKey.escape,
+            includeRepeats: false,
+          ): _closeDockedInspector,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
             _focusSearch,
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
@@ -288,7 +302,7 @@ class _NodesPageState extends State<NodesPage> {
                     selectedId == NetworkOverview.primaryScopeId) &&
                 scopes.any((scope) => scope.isPrimary);
             if (desktop) {
-              return _DesktopDevices(
+              final catalog = _DesktopDevices(
                 state: this,
                 overview: overview,
                 scopes: scopes,
@@ -302,6 +316,7 @@ class _NodesPageState extends State<NodesPage> {
                     showPrimary && (!overview.hasRooms || snapshot != null),
                 primaryStale: showPrimary && primaryStale,
               );
+              return _deviceWorkspace(context, catalog, allPeers);
             }
             return PageScaffold(
               scrollController: _scrollController,
@@ -435,10 +450,14 @@ class _NodesPageState extends State<NodesPage> {
       NetworkScopePicker(
         overview: overview,
         selectedId: selectedId,
-        onChanged: (id) => setState(() {
-          _selectedScopeId = id;
-          _saveUiState();
-        }),
+        onChanged: (id) {
+          // Selecting a scope is deliberate navigation within Devices.
+          _clearDockedInspector(notifyClosed: false, restoreFocus: false);
+          setState(() {
+            _selectedScopeId = id;
+            _saveUiState();
+          });
+        },
       );
 
   Widget _toolbar(
@@ -534,6 +553,12 @@ class _NodesPageState extends State<NodesPage> {
     final mobile =
         !capabilities.canUseSystemTray ||
         MediaQuery.sizeOf(context).width < 600;
+    if (!mobile &&
+        capabilities.canActAsLocalVpnNode &&
+        (_inspector != null || _hasSplitSpace(context, _desktopContentWidth))) {
+      _openDockedInspector(peer, showDiagnostics: showDiagnostics);
+      return;
+    }
     if (!mobile) setState(() => _selectedDesktopPeerId = peer.nodeId);
     unawaited(
       _openPeerAndNotify(
@@ -541,6 +566,147 @@ class _NodesPageState extends State<NodesPage> {
         mobile: mobile,
         showDiagnostics: showDiagnostics,
       ),
+    );
+  }
+
+  void _openDockedInspector(
+    PeerSnapshot peer, {
+    required bool showDiagnostics,
+  }) {
+    final store = widget.statusStore;
+    final snapshot = store.snapshot;
+    if (snapshot == null ||
+        !snapshot.peers.any((item) => item.nodeId == peer.nodeId)) {
+      return;
+    }
+    final selection = _InspectorSelection(
+      nodeId: peer.nodeId,
+      networkId: snapshot.networkId,
+      store: store,
+      ownerRevision: store.sessionRevision,
+      accountKey: accountSessionKey(widget.settingsStore.settings),
+      showDiagnostics: showDiagnostics,
+      restoreFocus: FocusManager.instance.primaryFocus,
+    );
+    setState(() {
+      _inspector = selection;
+      _selectedDesktopPeerId = peer.nodeId;
+    });
+    widget.onInspectorCloseChanged?.call(_closeDockedInspector);
+  }
+
+  void _closeDockedInspector() =>
+      _clearDockedInspector(notifyClosed: true, restoreFocus: true);
+
+  void _clearDockedInspector({
+    required bool notifyClosed,
+    required bool restoreFocus,
+  }) {
+    final selection = _inspector;
+    if (selection == null) return;
+    widget.onInspectorCloseChanged?.call(null);
+    setState(() {
+      _inspector = null;
+      _selectedDesktopPeerId = null;
+    });
+    if (restoreFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _inspector != null) return;
+        final oldFocus = selection.restoreFocus;
+        if (oldFocus?.context != null && oldFocus!.canRequestFocus) {
+          oldFocus.requestFocus();
+        } else {
+          _searchFocusNode.requestFocus();
+        }
+      });
+    }
+    if (notifyClosed) widget.onPeerDetailsClosed?.call();
+  }
+
+  bool _ownsInspector(_InspectorSelection selection) =>
+      mounted &&
+      identical(_inspector, selection) &&
+      identical(selection.store, widget.statusStore) &&
+      selection.ownerRevision == widget.statusStore.sessionRevision &&
+      selection.accountKey ==
+          accountSessionKey(widget.settingsStore.settings) &&
+      selection.networkId == widget.statusStore.snapshot?.networkId;
+
+  Widget _deviceWorkspace(
+    BuildContext context,
+    Widget catalog,
+    List<NetworkPeerSnapshot> allPeers,
+  ) {
+    final selection = _inspector;
+    final selected = selection != null && _ownsInspector(selection)
+        ? allPeers
+              .where(
+                (item) =>
+                    item.isPrimary && item.peer.nodeId == selection.nodeId,
+              )
+              .firstOrNull
+        : null;
+    if (selection != null && selected == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(_inspector, selection)) return;
+        _clearDockedInspector(notifyClosed: false, restoreFocus: false);
+      });
+    }
+    bool acceptsAction() {
+      if (selection == null || selected == null || !_ownsInspector(selection)) {
+        return false;
+      }
+      return NetworkOverview.read(widget.statusStore).peers.any(
+        (item) =>
+            item.isPrimary &&
+            item.current &&
+            item.peer.nodeId == selected.peer.nodeId &&
+            item.networkGeneration == selected.networkGeneration &&
+            item.runtimeIncarnation == selected.runtimeIncarnation &&
+            item.processId == selected.processId,
+      );
+    }
+
+    return _DeviceWorkspace(
+      catalog: catalog,
+      onLayout: (width) => _desktopContentWidth = width,
+      inspector: selected == null || selection == null
+          ? null
+          : DeviceDetailsDialog(
+              key: ValueKey((
+                selection.networkId,
+                selection.nodeId,
+                selection.showDiagnostics,
+              )),
+              peer: selected.peer,
+              strings: stringsOf(context),
+              networkId: selection.networkId,
+              current: selected.current,
+              transferBytesPerSecond: selected.transferBytesPerSecond,
+              copiedKey: _copiedKey,
+              busyPeerId: _busyPeerId,
+              onCopy: (value, key) async {
+                if (_ownsInspector(selection)) await _copy(value, key);
+              },
+              onEdit: selected.current
+                  ? (peer) async {
+                      if (acceptsAction()) {
+                        await _editPeer(peer, acceptsPeer: acceptsAction);
+                      }
+                    }
+                  : null,
+              onDelete: selected.current
+                  ? (peer) async =>
+                        acceptsAction() &&
+                        await _deletePeer(peer, acceptsPeer: acceptsAction)
+                  : null,
+              onSpeedTest: (peer) async {
+                if (acceptsAction()) await _showSpeedTest(peer);
+              },
+              onCloseInspector: _closeDockedInspector,
+              desktopInspector: true,
+              showDiagnostics: selection.showDiagnostics,
+            ),
     );
   }
 
@@ -715,7 +881,10 @@ class _NodesPageState extends State<NodesPage> {
   /// Removes a device from the control plane. Returns true only when the
   /// control-plane deletion succeeded and the peer is now hidden; false when
   /// the user cancelled or the deletion failed.
-  Future<bool> _deletePeer(PeerSnapshot peer) async {
+  Future<bool> _deletePeer(
+    PeerSnapshot peer, {
+    bool Function()? acceptsPeer,
+  }) async {
     if (_busyPeerId != null) return false;
     final strings = stringsOf(context);
     final settings = widget.settingsStore.settings;
@@ -741,7 +910,12 @@ class _NodesPageState extends State<NodesPage> {
         ],
       ),
     );
-    if (confirmed != true || !_acceptsAccount(settings)) return false;
+    if (confirmed != true ||
+        !_acceptsAccount(settings) ||
+        acceptsPeer?.call() == false ||
+        _busyPeerId != null) {
+      return false;
+    }
     setState(() => _busyPeerId = peer.nodeId);
     try {
       await _controlApi.deleteDevice(

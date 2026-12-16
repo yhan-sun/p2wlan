@@ -535,7 +535,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             overflow: columns ? TextOverflow.ellipsis : TextOverflow.clip,
             style: metricStyle,
           );
-          final path = _CatalogDevicePath(item: item);
+          final path = _CatalogDevicePath(item: item, wrap: !columns);
           final menuWidth = widget.showCopy
               ? _previewQuickMenuWidth
               : _previewActionWidth;
@@ -571,11 +571,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                       Wrap(
                         spacing: AppTokens.space8,
                         crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          address,
-                          SizedBox(width: _previewPathWidth, child: path),
-                          latency,
-                        ],
+                        children: [address, path, latency],
                       ),
                   ],
                 ),
@@ -721,13 +717,13 @@ class _CatalogDeviceRow extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: _metricStyle(theme, colors),
     );
-    final path = _CatalogDevicePath(item: item);
     final latency = _DeviceValue(
       value: item.online ? formatLatency(peer.latencyMs) : '—',
     );
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);
+        final path = _CatalogDevicePath(item: item, wrap: !wide);
         final ownStatus = wide && _showStatus(context, constraints.maxWidth);
         final ownLastSeen = _showLastSeen(context, constraints.maxWidth);
         final status = _CatalogDeviceStatus(
@@ -979,9 +975,10 @@ class _LastSeen extends StatelessWidget {
 }
 
 class _CatalogDevicePath extends StatelessWidget {
-  const _CatalogDevicePath({required this.item});
+  const _CatalogDevicePath({required this.item, this.wrap = false});
 
   final NetworkPeerSnapshot item;
+  final bool wrap;
 
   @override
   Widget build(BuildContext context) {
@@ -996,8 +993,8 @@ class _CatalogDevicePath extends StatelessWidget {
     final error = item.peer.lastError?.trim();
     final path = Text(
       label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+      maxLines: wrap ? null : 1,
+      overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
       style: Theme.of(context).textTheme.labelSmall!
           .copyWith(color: text, fontWeight: FontWeight.w600),
     );
