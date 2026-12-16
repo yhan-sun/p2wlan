@@ -27,7 +27,6 @@ import '../../core/state/status_store.dart';
 import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
 import '../../shared/layout/app_breakpoints.dart';
-import '../../shared/widgets/app_back_button.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/desktop_card.dart';
@@ -212,6 +211,15 @@ class _SettingsPageState extends State<SettingsPage> {
   /// Null = the settings root. In the desktop rail layout it always maps to a
   /// concrete category (defaulting to the first visible one). Not persisted.
   SettingsCategory? _selectedCategory;
+  var _expandedSettings = false;
+  final _overviewEntryFocus = <SettingsCategory, FocusNode>{};
+  final _categoryBackFocus = FocusNode(debugLabel: 'Back to settings');
+
+  FocusNode _overviewFocusFor(SettingsCategory category) =>
+      _overviewEntryFocus.putIfAbsent(
+        category,
+        () => FocusNode(debugLabel: 'Settings category: ${category.name}'),
+      );
 
   /// Lets the touch layout distinguish in-place details from its wide rail.
   var _lastLayoutWidth = double.infinity;
@@ -410,6 +418,10 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final focus in _fieldFocus.values) {
       focus.dispose();
     }
+    _categoryBackFocus.dispose();
+    for (final focus in _overviewEntryFocus.values) {
+      focus.dispose();
+    }
     _diagnosticsUrlController.dispose();
     _controlServerController.dispose();
     _authTokenController.dispose();
@@ -430,14 +442,44 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   bool _handleBackRequest() {
-    if (!mounted ||
-        _usesDesktopSettings(context) ||
-        _lastLayoutWidth >= _settingsTouchSidebarBreakpoint ||
-        _selectedCategory == null) {
-      return false;
-    }
+    final category = _selectedCategory;
+    if (!mounted || _expandedSettings || category == null) return false;
     _updateState(() => _selectedCategory = null);
+    _restoreOverviewFocus(category);
     return true;
+  }
+
+  void _restoreOverviewFocus(SettingsCategory category) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _expandedSettings ||
+          _selectedCategory != null ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      final target = _overviewEntryFocus[category];
+      if (target?.context != null) target!.requestFocus();
+    });
+  }
+
+  void _selectInlineCategory(SettingsCategory category) {
+    if (_selectedCategory == category) return;
+    final keyboardInitiated =
+        !_expandedSettings &&
+        _overviewEntryFocus[category]?.hasFocus == true &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    if (!_expandedSettings) FocusManager.instance.primaryFocus?.unfocus();
+    _updateState(() => _selectedCategory = category);
+    if (keyboardInitiated) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            !_expandedSettings &&
+            _selectedCategory == category &&
+            _categoryBackFocus.context != null) {
+          _categoryBackFocus.requestFocus();
+        }
+      });
+    }
   }
 
   Future<void> _openMobileCategory(SettingsCategory category) async {
@@ -458,9 +500,13 @@ class _SettingsPageState extends State<SettingsPage> {
       if (mounted) widget.onOpenTroubleshooting?.call();
       return;
     }
-    // The route edits the same controllers/state as this page. Refresh the
-    // root summaries after returning without manufacturing an in-page detail.
-    if (mounted) _updateState(() {});
+    // Its route and keyboard state belong to Navigator; the category's
+    // draft still belongs to this settings page.
+    await route.completed;
+    if (mounted) {
+      _updateState(() {});
+      _restoreOverviewFocus(category);
+    }
   }
 
   /// Describes credential state for display without ever revealing the token.
@@ -473,7 +519,11 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Short summary shown on a category row so the settings home answers "find
   /// a setting" without opening every detail.
-  String _categorySummary(SettingsCategory category, AppStrings strings) {
+  String _categorySummary(
+    SettingsCategory category,
+    AppStrings strings, {
+    required bool desktop,
+  }) {
     final settings = widget.settingsStore.settings;
     final theme = switch (AppThemeMode.fromCode(settings.themeMode)) {
       AppThemeMode.system => strings.themeSystem,
@@ -482,7 +532,8 @@ class _SettingsPageState extends State<SettingsPage> {
     };
     return switch (category) {
       SettingsCategory.general =>
-        '${strings.languageLabel(settings.languageCode)} · $theme',
+        '${strings.languageLabel(settings.languageCode)} · '
+            '${desktop ? strings.deviceName : theme}',
       SettingsCategory.appearance => theme,
       SettingsCategory.about => _developerSummary(strings),
       SettingsCategory.accountNetwork => _accountSummary(strings),
@@ -490,7 +541,13 @@ class _SettingsPageState extends State<SettingsPage> {
         _usesDefaultNetworkSettings
             ? strings.settingsSummaryDefaultAuto
             : strings.settingsSummaryCustomMtu(settings.mtu),
-      SettingsCategory.developer => _developerSummary(strings),
+      SettingsCategory.developer =>
+        desktop
+            ? [
+                strings.diagnosticsOverview,
+                if (_capabilities.canOpenLocalLogs) strings.settingsLogsGroup,
+              ].join(' · ')
+            : _developerSummary(strings),
     };
   }
 
@@ -594,13 +651,24 @@ class _SettingsPageState extends State<SettingsPage> {
           _capabilities,
           desktop: desktop,
         );
-        final selected = _normalizeSelection(categories);
         final expanded = desktop
             ? MediaQuery.sizeOf(context).width >=
                       AppBreakpoints.desktopSidebarMinWidth &&
                   constraints.maxWidth >= _settingsDesktopSidebarBreakpoint &&
                   MediaQuery.textScalerOf(context).scale(14) <= 20
-            : constraints.maxWidth >= _settingsTouchSidebarBreakpoint;
+            : _capabilities.canUseSystemTray &&
+                  constraints.maxWidth >= _settingsTouchSidebarBreakpoint;
+        if (_expandedSettings &&
+            !expanded &&
+            _selectedCategory == null &&
+            _categoryHasDraft(categories.first)) {
+          // The implicit General detail contained an active draft. Treat it
+          // as a selection on resize, not as a new visit to compact Settings.
+          _selectedCategory = categories.first;
+        }
+        _expandedSettings = expanded;
+        final selected = _normalizeSelection(categories);
+        final showOverviewHeading = expanded || selected == null;
         final horizontalInset = desktop
             ? AppTokens.desktopPageGutter(constraints.maxWidth)
             : isNarrow
@@ -613,7 +681,7 @@ class _SettingsPageState extends State<SettingsPage> {
           padding: EdgeInsets.fromLTRB(
             horizontalInset,
             desktop
-                ? expanded
+                ? showOverviewHeading
                       ? AppTokens.space16
                       : widget.desktopDetailTopInset
                 : isNarrow
@@ -634,7 +702,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (widget.showHeader &&
-                      (desktop ? expanded : selected == null && !expanded)) ...[
+                      (desktop
+                          ? showOverviewHeading
+                          : selected == null && !expanded)) ...[
                     PageHeading(
                       title: strings.settings,
                       subtitle: strings.settingsSubtitle,
@@ -653,14 +723,10 @@ class _SettingsPageState extends State<SettingsPage> {
                             !_capabilities.canUseSystemTray) {
                           _openMobileCategory(category);
                         } else {
-                          if (_selectedCategory != category) {
-                            FocusManager.instance.primaryFocus?.unfocus();
-                            _updateState(() => _selectedCategory = category);
-                          }
+                          _selectInlineCategory(category);
                         }
                       },
-                      onBack: () =>
-                          _updateState(() => _selectedCategory = null),
+                      onBack: _handleBackRequest,
                       strings: strings,
                       credentialState: credentialState,
                       state: this,
@@ -676,7 +742,7 @@ class _SettingsPageState extends State<SettingsPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (desktop ? expanded : selected == null) overviewHeader,
+            if (showOverviewHeading) overviewHeader,
             Expanded(key: const ValueKey('settings-page-body'), child: body),
           ],
         );

@@ -68,6 +68,14 @@ bool _usesDesktopSettings(BuildContext context) =>
 enum _SettingsLayout { expanded, rootDetail }
 
 extension _PreferenceCopy on AppStrings {
+  String get backToSettingsOverview => switch (appLanguage) {
+    AppLanguage.english => 'Back to settings',
+    AppLanguage.simplifiedChinese => '返回设置',
+    AppLanguage.traditionalChinese => '返回設定',
+    AppLanguage.japanese => '設定に戻る',
+    AppLanguage.korean => '설정으로 돌아가기',
+  };
+
   String get appearanceLabel => switch (appLanguage) {
     AppLanguage.english => 'Appearance',
     AppLanguage.simplifiedChinese => '外观',

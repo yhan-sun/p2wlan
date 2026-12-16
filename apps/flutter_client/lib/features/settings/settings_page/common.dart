@@ -234,54 +234,85 @@ class _SettingsSurface extends StatelessWidget {
   }
 }
 
-/// A category page title ("← General" on root/detail, plain on desktop).
+/// A fixed, in-content route back to the settings overview. The category
+/// and its description share an edge so the depth remains clear when scrolling.
 class _DetailHeader extends StatelessWidget {
-  const _DetailHeader({required this.title, this.onBack, this.trailing});
-
-  static double leadingExtent({required bool desktop}) =>
-      _backSize(desktop) + _backGap(desktop);
-
-  static double _backSize(bool desktop) =>
-      desktop ? AppTokens.desktopControlHeight : AppTokens.minTouchTarget;
-
-  static double _backGap(bool desktop) =>
-      desktop ? AppTokens.space4 : AppTokens.space8;
+  const _DetailHeader({
+    required this.title,
+    this.onBack,
+    this.backFocus,
+    this.trailing,
+  });
 
   final String title;
   final VoidCallback? onBack;
+  final FocusNode? backFocus;
   final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final strings = AppStringsScope.of(context);
     final desktop = _usesDesktopSettings(context);
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (onBack != null) ...[
-          SizedBox.square(
-            dimension: _backSize(desktop),
-            child: AppBackButton(
-              key: const Key('settings-category-back'),
-              onPressed: onBack,
-            ),
+        if (onBack != null || trailing != null) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: onBack == null
+                      ? null
+                      : Semantics(
+                          label: strings.backToSettingsOverview,
+                          child: Tooltip(
+                            message: strings.backToSettingsOverview,
+                            excludeFromSemantics: true,
+                            child: TextButton.icon(
+                              key: const Key('settings-category-back'),
+                              focusNode: backFocus,
+                              onPressed: onBack,
+                              icon: const BackButtonIcon(),
+                              label: ExcludeSemantics(
+                                child: Text(strings.settings),
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsetsDirectional.fromSTEB(
+                                  0,
+                                  4,
+                                  8,
+                                  4,
+                                ),
+                                minimumSize: const Size(
+                                  0,
+                                  AppTokens.desktopControlHeight,
+                                ),
+                                alignment: AlignmentDirectional.centerStart,
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              if (trailing != null) ...[
+                const SizedBox(width: AppTokens.space8),
+                trailing!,
+              ],
+            ],
           ),
-          SizedBox(width: _backGap(desktop)),
+          const SizedBox(height: AppTokens.space6),
         ],
-        Expanded(
-          child: Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: desktop
-                  ? theme.textTheme.titleLarge
-                  : theme.textTheme.titleMedium,
-            ),
+        Semantics(
+          header: true,
+          child: Text(
+            title,
+            style: desktop
+                ? theme.textTheme.titleLarge
+                : theme.textTheme.titleMedium,
           ),
         ),
-        if (trailing != null) ...[
-          const SizedBox(width: AppTokens.space6),
-          trailing!,
-        ],
       ],
     );
   }

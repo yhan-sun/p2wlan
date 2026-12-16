@@ -6,6 +6,7 @@ class _SettingsTapSurface extends StatefulWidget {
   const _SettingsTapSurface({
     required this.child,
     required this.onTap,
+    this.focusNode,
     this.interactionKey,
     this.selected = false,
     this.radius = 12,
@@ -13,6 +14,7 @@ class _SettingsTapSurface extends StatefulWidget {
 
   final Widget child;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
   final Key? interactionKey;
   final bool selected;
   final double radius;
@@ -57,6 +59,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         key: widget.interactionKey,
+        focusNode: widget.focusNode,
         excludeFromSemantics: true,
         onTap: widget.onTap,
         onHover: _hover.update,

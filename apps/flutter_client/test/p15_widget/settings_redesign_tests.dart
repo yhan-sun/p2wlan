@@ -277,11 +277,13 @@ void _registerSettingsRedesignTests() {
       await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(532, 600);
       await tester.pumpAndSettle();
-      final picker = find.byKey(const Key('settings-category-picker'));
-      expect(picker, findsOneWidget);
-      await tester.tap(picker);
+      final back = find.byKey(const Key('settings-category-back'));
+      expect(back.hitTestable(), findsOneWidget);
+      await tester.tap(back);
       await tester.pumpAndSettle();
-      final generalItem = find.byKey(const ValueKey('settings-picker-general'));
+      final generalItem = find.byKey(
+        const ValueKey('settings-category-card-general'),
+      );
       expect(
         find.descendant(
           of: generalItem,
@@ -289,17 +291,11 @@ void _registerSettingsRedesignTests() {
         ),
         findsOneWidget,
       );
-      await tester.tap(
-        find.byKey(const ValueKey('settings-picker-accountNetwork')),
-      );
-      await tester.pumpAndSettle();
+      await _openCategory(tester, 'Account & Connection');
       expect(device, findsNothing);
       expect(find.byKey(const Key('settings-save-button')), findsNothing);
       expect(stores.settingsStore.settings.deviceName, originalName);
-      await tester.tap(picker);
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('settings-picker-general')));
-      await tester.pumpAndSettle();
+      await _openCategory(tester, 'General');
       expect(
         tester.widget<TextField>(device).controller!.text,
         'Kept as a draft',

@@ -135,9 +135,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
     await tester.pumpAndSettle();
-    final header = find.byKey(const Key('settings-category-picker'));
+    final header = find.byKey(const Key('desktop-page-heading'));
     expect(find.text(strings.settingsSectionGeneral), findsOneWidget);
-    expect(tester.getRect(header).bottom, lessThan(80));
+    expect(header, findsOneWidget);
+    expect(tester.getRect(header).bottom, lessThan(95));
     expect(
       find.descendant(
         of: header,
@@ -430,7 +431,7 @@ void main() {
   );
 
   testWidgets(
-    'compact desktop settings detail uses only the category heading',
+    'compact desktop settings starts with categories and returns through a clear Back action',
     (tester) async {
       tester.view.physicalSize = const Size(751, 617);
       tester.view.devicePixelRatio = 1;
@@ -457,49 +458,48 @@ void main() {
       await tester.pumpAndSettle();
 
       final heading = find.byKey(const Key('desktop-page-heading'));
-      final settings = find.byKey(const Key('desktop-settings-overview'));
+      final settings = find.byKey(
+        const PageStorageKey('settings-overview-list'),
+      );
       final refresh = find.byKey(const Key('shell-refresh'));
       final back = find.byKey(const Key('settings-category-back'));
-      final picker = find.byKey(const Key('settings-category-picker'));
+      final account = find.byKey(
+        const ValueKey('settings-category-card-accountNetwork'),
+      );
+      final removedPicker = find.byKey(const Key('settings-category-picker'));
       await tester.tap(find.byKey(const ValueKey(P2WlanSection.settings)));
       await tester.pumpAndSettle();
-      expect(settings, findsNothing);
-      expect(heading, findsNothing);
-      expect(find.text(strings.shellSettingsSubtitle), findsNothing);
+      expect(settings.hitTestable(), findsOneWidget);
+      expect(heading, findsOneWidget);
       expect(back, findsNothing);
-      expect(picker, findsOneWidget);
       expect(refresh, findsOneWidget);
+      expect(removedPicker, findsNothing);
+      expect(find.text('Device name'), findsNothing);
+      await tester.tap(account);
+      await tester.pumpAndSettle();
+
+      expect(heading, findsNothing);
+      expect(settings, findsNothing);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Back to settings'), findsOneWidget);
+      expect(find.text(strings.settingsSectionAccountNetwork), findsOneWidget);
+      expect(removedPicker, findsNothing);
+      expect(refresh, findsOneWidget);
+      expect(tester.getCenter(back).dx, lessThan(tester.getCenter(refresh).dx));
       expect(
-        tester.getCenter(refresh).dy,
-        closeTo(tester.getCenter(picker).dy, 1),
+        tester.getCenter(back).dy,
+        closeTo(tester.getCenter(refresh).dy, 1),
       );
-      expect(tester.getRect(picker).top, lessThan(55));
       final calls = status.refreshCalls;
       await tester.tap(refresh);
       await tester.pumpAndSettle();
       expect(status.refreshCalls, calls + 1);
-      expect(find.text(strings.settingsCategories), findsOneWidget);
-      final trigger = tester.widget<OutlinedButton>(picker);
-      trigger.focusNode!.requestFocus();
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.tap(back);
       await tester.pumpAndSettle();
-      final currentItem = find.byKey(const ValueKey('settings-picker-general'));
-      expect(currentItem, findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(currentItem, findsNothing);
-      expect(trigger.focusNode!.hasFocus, isTrue);
-      await tester.tap(picker);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('settings-picker-accountNetwork')),
-      );
-      await tester.pumpAndSettle();
-      expect(heading, findsNothing);
-      expect(find.text(strings.settingsSectionAccountNetwork), findsOneWidget);
-      expect(picker, findsOneWidget);
-      expect(settings, findsNothing);
+      expect(back, findsNothing);
+      expect(heading, findsOneWidget);
+      expect(account.hitTestable(), findsOneWidget);
+      expect(refresh, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

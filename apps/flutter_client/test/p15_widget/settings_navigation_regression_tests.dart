@@ -11,44 +11,46 @@ void _registerSettingsNavigationRegressionTests() {
   }
 
   testWidgets(
-    'Compact settings returns keyboard focus to the same picker after selecting a category',
+    'Compact settings opens the list and restores the same row with keyboard Back',
     (tester) => onDesktop(() async {
       final stores = await _pumpSettingsShell(tester, const Size(751, 617));
       addTearDown(stores.dispose);
-      final picker = find.byKey(const Key('settings-category-picker'));
-      final trigger = tester.widget<OutlinedButton>(picker).focusNode!;
-      trigger.requestFocus();
+      final overview = find.byKey(
+        const PageStorageKey('settings-overview-list'),
+      );
+      final row = find.byKey(
+        const ValueKey('settings-category-card-advancedNetwork'),
+      );
+      final back = find.byKey(const Key('settings-category-back'));
+      final detail = find.byKey(
+        const PageStorageKey('settings-advancedNetwork'),
+      );
+      expect(overview.hitTestable(), findsOneWidget);
+      expect(detail, findsNothing);
+      expect(back, findsNothing);
+
+      final rowFocus = tester.widget<InkWell>(row).focusNode!;
+      rowFocus.requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('settings-picker-general')),
-        findsOneWidget,
-      );
-      for (var index = 0; index < 3; index++) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-        await tester.pump();
-      }
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const PageStorageKey('settings-advancedNetwork')),
-        findsOneWidget,
-      );
-      expect(tester.widget<OutlinedButton>(picker).focusNode, same(trigger));
-      expect(trigger.hasPrimaryFocus, isTrue);
+      expect(detail, findsOneWidget);
+      expect(overview, findsNothing);
+      final backFocus = tester.widget<TextButton>(back).focusNode!;
+      expect(backFocus.hasPrimaryFocus, isTrue);
 
-      // Enter immediately reopens the same menu without tabbing back from
-      // the shell navigation or refocusing the control with the pointer.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('settings-picker-advancedNetwork')),
-        findsOneWidget,
-      );
+      expect(overview.hitTestable(), findsOneWidget);
+      expect(detail, findsNothing);
+      expect(rowFocus.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(detail, findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      expect(trigger.hasPrimaryFocus, isTrue);
+      expect(overview.hitTestable(), findsOneWidget);
+      expect(rowFocus.hasPrimaryFocus, isTrue);
       expect(tester.takeException(), isNull);
     }),
   );
@@ -120,7 +122,7 @@ void _registerSettingsNavigationRegressionTests() {
       await tester.drag(detail, const Offset(0, -1200));
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const Key('settings-category-picker')).hitTestable(),
+        find.byKey(const Key('settings-category-back')).hitTestable(),
         findsOneWidget,
       );
       await _openCategory(tester, 'General');
@@ -153,7 +155,25 @@ void _registerSettingsNavigationRegressionTests() {
       await tester.binding.setSurfaceSize(const Size(700, 600));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('settings-category-rail')), findsNothing);
-      expect(find.byKey(const Key('settings-category-picker')), findsOneWidget);
+      final back = find.byKey(const Key('settings-category-back'));
+      final overview = find.byKey(
+        const PageStorageKey('settings-overview-list'),
+      );
+      expect(back.hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(overview.hitTestable(), findsOneWidget);
+      expect(back, findsNothing);
+      final draft = find.descendant(
+        of: find.byKey(
+          const ValueKey('settings-category-card-advancedNetwork'),
+        ),
+        matching: find.text('Unsaved changes'),
+      );
+      expect(draft, findsOneWidget);
+      expect(find.text('Discard unsaved changes?'), findsNothing);
+
+      // A second Back leaves the section and preserves the existing guard.
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Discard unsaved changes?'), findsOneWidget);
@@ -168,4 +188,86 @@ void _registerSettingsNavigationRegressionTests() {
       expect(tester.takeException(), isNull);
     }),
   );
+
+  testWidgets(
+    'Narrowing wide settings keeps an edit made in the default General detail',
+    (tester) => onDesktop(() async {
+      final stores = await _pumpSettingsShell(tester, const Size(1280, 900));
+      addTearDown(stores.dispose);
+      final device = _settingsTextField('Device name');
+      expect(device, findsOneWidget);
+      await tester.enterText(device, 'Default General draft');
+      await tester.pumpAndSettle();
+      const compact = Size(700, 600);
+      tester.view.physicalSize = compact;
+      await tester.binding.setSurfaceSize(compact);
+      await tester.pumpAndSettle();
+      final back = find.byKey(const Key('settings-category-back'));
+      expect(back.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<TextField>(device).controller!.text,
+        'Default General draft',
+      );
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('settings-category-card-general')),
+          matching: find.text('Unsaved changes'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Discard unsaved changes?'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }),
+  );
+
+  testWidgets('Android keeps its settings route and draft across rotation', (
+    tester,
+  ) async {
+    final stores = await _pumpSettingsShell(
+      tester,
+      const Size(360, 800),
+      capabilities: PlatformCapabilities.fromPlatform('android'),
+    );
+    addTearDown(stores.dispose);
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      await _openCategory(tester, 'General');
+      final device = _settingsTextField('Device name');
+      await tester.enterText(device, 'Android rotation draft');
+      await tester.pumpAndSettle();
+      final route = find.byKey(const Key('settings-mobile-category-page'));
+      expect(route, findsOneWidget);
+      const landscape = Size(960, 480);
+      tester.view.physicalSize = landscape;
+      await tester.binding.setSurfaceSize(landscape);
+      await tester.pumpAndSettle();
+      expect(route, findsOneWidget);
+      expect(
+        tester.widget<TextField>(device).controller!.text,
+        'Android rotation draft',
+      );
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(route, findsNothing);
+      final overview = find.byKey(
+        const PageStorageKey('settings-overview-list'),
+      );
+      expect(overview.hitTestable(), findsOneWidget);
+      expect(find.byKey(const Key('settings-category-rail')), findsNothing);
+      expect(find.text('Unsaved changes'), findsOneWidget);
+
+      await _openCategory(tester, 'General');
+      expect(route, findsOneWidget);
+      expect(
+        tester.widget<TextField>(device).controller!.text,
+        'Android rotation draft',
+      );
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 }

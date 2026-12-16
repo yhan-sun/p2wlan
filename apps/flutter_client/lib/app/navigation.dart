@@ -188,13 +188,19 @@ class _P2WlanShellState extends State<P2WlanShell> {
                     (constraints.maxHeight < 680 &&
                         MediaQuery.textScalerOf(context).scale(14) > 18),
               )
-            : useBottomNav
-            ? _buildBody(showPageHeader: false)
             : Row(
                 children: [
-                  _buildNavigation(strings, useDesktopSidebar),
-                  const VerticalDivider(width: 1),
-                  Expanded(child: _buildBody(showPageHeader: true)),
+                  if (!useBottomNav) ...[
+                    _buildNavigation(strings, useDesktopSidebar),
+                    const VerticalDivider(width: 1),
+                  ],
+                  // Rotation changes the chrome, not the live page. In
+                  // particular, a mobile Settings route edits the same state
+                  // as its overview even while that overview is offstage.
+                  Expanded(
+                    key: const Key('mobile-shell-content'),
+                    child: _buildBody(showPageHeader: !useBottomNav),
+                  ),
                 ],
               );
         return PopScope<Object?>(

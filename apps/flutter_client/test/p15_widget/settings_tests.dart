@@ -54,20 +54,6 @@ Future<void> _openCategory(WidgetTester tester, String label) async {
     await tester.tap(find.byKey(const Key('settings-category-back')));
     await tester.pumpAndSettle();
   }
-  final picker = find.byKey(const Key('settings-category-picker'));
-  if (picker.evaluate().isNotEmpty) {
-    await tester.tap(picker);
-    await tester.pumpAndSettle();
-    final item = find.descendant(
-      of: find.byType(MenuItemButton),
-      matching: find.text(label),
-    );
-    await tester.ensureVisible(item);
-    await tester.pumpAndSettle();
-    await tester.tap(item);
-    await tester.pumpAndSettle();
-    return;
-  }
   final rail = find.byKey(const Key('settings-category-rail'));
   final category = rail.evaluate().isNotEmpty
       ? find.descendant(of: rail, matching: find.text(label))

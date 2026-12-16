@@ -258,7 +258,7 @@ void _registerSettingsPhase6Tests() {
       await tester.pumpAndSettle();
       expect(close.hitTestable(), findsOneWidget);
       expect(
-        find.byKey(const Key('settings-category-picker')).hitTestable(),
+        find.byKey(const Key('settings-category-back')).hitTestable(),
         findsOneWidget,
       );
       expect(
@@ -400,7 +400,7 @@ void _registerSettingsPhase6Tests() {
         find.byKey(const Key('settings-mobile-category-back')),
         findsOneWidget,
       );
-      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(find.byTooltip('Back to settings'), findsOneWidget);
       expect(find.byType(NavigationBar), findsNothing);
       expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
       expect(find.text('Device name'), findsOneWidget);
