@@ -30,6 +30,7 @@ class DiagnosticsSnapshot {
     this.networkGeneration = 0,
     this.uptimeMs = 0,
     this.readyPhase = 'unknown',
+    this.subnetRouting,
     this.roomDataPlane,
   });
 
@@ -81,11 +82,15 @@ class DiagnosticsSnapshot {
   final List<PeerSnapshot> peers;
   final PeerManagerStatsSnapshot stats;
   final HealthSnapshot health;
+  final SubnetRoutingSnapshot? subnetRouting;
   final RoomDataPlaneSnapshot? roomDataPlane;
 
   factory DiagnosticsSnapshot.fromJson(JsonMap json) {
     return DiagnosticsSnapshot(
       raw: json,
+      subnetRouting: json['network_id'] == defaultNetworkId
+          ? SubnetRoutingSnapshot.parse(json['subnet_routing'])
+          : null,
       roomDataPlane: RoomDataPlaneSnapshot.parse(json['room_dataplane']),
       contractVersion: _contractVersion(json),
       version: _string(json['version']),

@@ -95,7 +95,7 @@ impl RoomAuthorization {
         let Some(snapshot) = snapshot.as_ref() else {
             return Some(RoomDropReason::AuthorizationMissing);
         };
-        if snapshot.expires_at <= Instant::now() || !snapshot.live.load(Ordering::Acquire) {
+        if snapshot.expires_at <= Instant::now() || !snapshot.live.is_current() {
             return Some(RoomDropReason::AuthorizationExpired);
         }
         if snapshot.local_ip != local_ip {
@@ -158,9 +158,7 @@ impl RoomAuthorization {
             return;
         };
         let Some(_) = snapshot.as_ref().filter(|s| {
-            s.expires_at > Instant::now()
-                && s.live.load(Ordering::Acquire)
-                && s.peers.contains_key(peer_id)
+            s.expires_at > Instant::now() && s.live.is_current() && s.peers.contains_key(peer_id)
         }) else {
             return;
         };
@@ -191,7 +189,7 @@ impl RoomAuthorization {
         let snapshot = snapshot.as_deref().and_then(Option::as_ref);
         let state = match snapshot {
             None => "missing",
-            Some(s) if s.expires_at <= now || !s.live.load(Ordering::Acquire) => "expired",
+            Some(s) if s.expires_at <= now || !s.live.is_current() => "expired",
             Some(s) if s.local_ip != expected_local_ip => "local_ip_mismatch",
             Some(_) => "valid",
         };

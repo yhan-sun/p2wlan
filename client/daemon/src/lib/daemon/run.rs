@@ -203,6 +203,11 @@ impl Daemon {
         );
         // Initialize TUN using the resolved IP details
         let tun = self.init_tun_with(&virtual_ip, &netmask, self.config.tun_mtu())?;
+        let subnet = crate::subnet_runtime::PreparedSubnet::prepare(
+            &self.config,
+            tun.is_some(),
+            os_capture_setup.is_some(),
+        );
         if let Some(ref tun) = tun {
             self.route_manager.set_interface(tun.name().to_string());
         }
@@ -523,7 +528,8 @@ impl Daemon {
             )
             .with_room_authorization(self.control.room_authorization().await)
             .with_resource_capture(self.resource_capture.clone())
-            .with_wake_status(self.control.wake_status());
+            .with_wake_status(self.control.wake_status())
+            .with_subnet_status(subnet.as_ref().map(|subnet| subnet.status.clone()));
             let shutdown_rx = self.shutdown_rx.clone();
             let (diagnostics_ready_tx, diagnostics_ready_rx) = tokio::sync::oneshot::channel();
             self.task_manager
@@ -578,6 +584,7 @@ impl Daemon {
             network_inbound_rx,
             os_capture_setup,
             tun_worker_ready_tx,
+            subnet,
         )
         .await?;
 

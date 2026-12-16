@@ -14,6 +14,9 @@ use std::path::Path;
 
 use crate::error::{DaemonError, Result};
 
+mod subnet;
+pub use subnet::SubnetConfig;
+
 include!("config/types.rs");
 mod transport;
 pub use transport::{CompressionMode, FecMode, MtuMode, RelayTransportMode, TransportConfig};

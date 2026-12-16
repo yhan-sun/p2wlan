@@ -256,6 +256,8 @@ pub struct StatusResponse {
     pub contract_version: u32,
     #[serde(flatten)]
     pub snapshot: DiagnosticsSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet_routing: Option<crate::subnet_status::SubnetStatusView>,
 }
 
 impl StatusResponse {
@@ -263,6 +265,7 @@ impl StatusResponse {
         Self {
             contract_version: DIAGNOSTICS_CONTRACT_VERSION,
             snapshot,
+            subnet_routing: None,
         }
     }
 }
@@ -423,6 +426,7 @@ pub struct PermissionPreflightResponse {
 /// Shared state needed to build diagnostics responses.
 #[derive(Clone)]
 pub struct DiagnosticsContext {
+    subnet_status: Option<Arc<crate::subnet_status::SubnetStatus>>,
     wake_status: Arc<crate::control::remote_wake::WakeStatus>,
     resource_capture: Option<Arc<crate::dataplane_resources::RuntimeResourceCapture>>,
     room_authorization: Option<Arc<crate::rooms::RoomAuthorization>>,
@@ -464,6 +468,14 @@ pub struct DiagnosticsContext {
 }
 
 impl DiagnosticsContext {
+    pub(crate) fn with_subnet_status(
+        mut self,
+        status: Option<Arc<crate::subnet_status::SubnetStatus>>,
+    ) -> Self {
+        self.subnet_status = status;
+        self
+    }
+
     pub(crate) fn with_wake_status(
         mut self,
         status: Arc<crate::control::remote_wake::WakeStatus>,
@@ -509,6 +521,7 @@ impl DiagnosticsContext {
         runtime_incarnation: Option<u64>,
     ) -> Self {
         Self {
+            subnet_status: None,
             wake_status: Arc::new(crate::control::remote_wake::WakeStatus::default()),
             room_authorization: None,
             resource_capture: None,

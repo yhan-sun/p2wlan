@@ -24,6 +24,10 @@ mod ingress_evidence;
 pub(crate) use ingress_evidence::PacketIngressEvidence;
 
 include!("dataplane/core.rs");
+include!("dataplane/subnet.rs");
+#[cfg(test)]
+#[path = "dataplane/subnet_tests.rs"]
+mod subnet_tests;
 include!("dataplane/normalization.rs");
 include!("dataplane/logging.rs");
 include!("dataplane/profiling.rs");

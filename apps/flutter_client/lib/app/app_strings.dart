@@ -640,6 +640,24 @@ class AppStrings {
   String get virtualNetworkUp => _t('virtualNetworkUp');
   String get virtualNetworkDown => _t('virtualNetworkDown');
   String get routeUnknown => _t('routeUnknown');
+  String get subnetRouting => _t('subnetRouting');
+  String get subnetUnsupported => _t('subnetUnsupported');
+  String get subnetDisabled => _t('subnetDisabled');
+  String get subnetWaiting => _t('subnetWaiting');
+  String get subnetActive => _t('subnetActive');
+  String get subnetPermission => _t('subnetPermission');
+  String get subnetUnsupportedDetail => _t('subnetUnsupportedDetail');
+  String get subnetDisabledDetail => _t('subnetDisabledDetail');
+  String get subnetWaitingDetail => _t('subnetWaitingDetail');
+  String subnetClientDetail(String gateway) =>
+      _f('subnetClientDetail', [gateway]);
+  String get subnetGatewayDetail => _t('subnetGatewayDetail');
+  String get subnetConflictDetail => _t('subnetConflictDetail');
+  String get subnetLocalConflictDetail => _t('subnetLocalConflictDetail');
+  String get subnetVpnConflictDetail => _t('subnetVpnConflictDetail');
+  String get subnetOfflineDetail => _t('subnetOfflineDetail');
+  String get subnetStaleDetail => _t('subnetStaleDetail');
+  String get subnetPermissionDetail => _t('subnetPermissionDetail');
   String get routeInstalled => _t('routeInstalled');
   String get routeConflict => _t('routeConflict');
   String get routeMissing => _t('routeMissing');

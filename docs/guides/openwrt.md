@@ -1,6 +1,6 @@
 # OpenWrt 路由器节点
 
-OpenWrt 包包含 CLI、daemon、procd 服务和 sysupgrade 配置保留规则。它让路由器本机加入 P2WLAN；不会自动发布 LAN 子网、修改 WAN 防火墙或启用 LAN 转发。需要图形界面的用户仍使用桌面客户端，当前没有 LuCI 插件。
+OpenWrt 包包含 CLI、daemon、procd 服务和 sysupgrade 配置保留规则。它让路由器本机加入 P2WLAN。默认不发布 LAN 子网、不修改 WAN 防火墙，也不启用 LAN 转发。需要图形界面的用户仍使用桌面客户端，当前没有 LuCI 插件。
 
 ## 兼容范围
 
@@ -50,7 +50,7 @@ logread -e p2wlan
 
 升级时先 `p2wlan down`，将上面的 `VERSION` 改为目标版本并重新运行原生安装器，再 `p2wlan up`。`p2wlan update` 会拒绝在 musl/OpenWrt 上安装普通 Linux 的 glibc 包。JSON 配置不随包覆盖，UCI 配置属于包管理器的 conffile；`/lib/upgrade/keep.d/p2wlan` 保留 `/etc/p2wlan/`。跨固件升级仍需自行备份配置，并确认新固件属于兼容范围。
 
-TUN 设备由 daemon 创建并分配地址；不要同时让 netifd 为同一设备分配地址或删除路由。需要通过虚拟网访问路由器上的业务端口时，应为自己的防火墙配置添加最小范围的接口和端口规则。此包不自动开放管理端口，也不提供全 LAN 子网路由。
+TUN 设备由 daemon 创建并分配地址；不要同时让 netifd 为同一设备分配地址或删除路由。需要通过虚拟网访问路由器上的业务端口时，应为自己的防火墙配置添加最小范围的接口和端口规则。此包不自动开放管理端口。需要同账号远程访问时，可按下文显式配置子网网关。
 
 默认防火墙可能拒绝未归属 zone 的 TUN 入站流量。需要允许其他节点 ping 路由器时，可按现有配置在 `/etc/config/firewall` 中合并下面的独立 zone 和 IPv4 ICMP 规则。默认个人网络接口为 `p2wlan0`，房间接口为 `p2r` 加房间 profile 摘要；`p2r+` 匹配这些房间接口。自定义接口名时应相应修改 `device`；已有同名 zone 时先合并规则，避免重复定义。语法见 [OpenWrt 防火墙配置](https://openwrt.org/docs/guide-user/firewall/firewall_configuration)。
 
@@ -84,3 +84,25 @@ python3 scripts/openwrt/build.py --series 25.12 --arch arm64 --tag v0.1.170 --wo
 ```
 
 `--series` 可为 `24.10` 或 `25.12`，`--arch` 可为 `arm64` 或 `x64`，tag 必须与当前源码版本一致。构建器会校验 `scripts/openwrt/targets.json` 中固定的官方 SDK、内核与 rootfs 摘要，使用静态 musl 工具链编译并打包，并在对应内核的 QEMU 环境中完成安装与 TUN/procd 验证。
+
+
+## 个人网络子网网关（Linux / OpenWrt）
+
+子网网关让同账号的 Linux 客户端用远端设备原有的局域网 IPv4 地址访问它。目标设备不用安装 P2WLAN。首版只接受一个 RFC1918 前缀，可使用单设备的 `/32`；不支持好友房间、出口节点、IPv6 或网段重叠。不复制广播，也不桥接局域网。
+
+先让网关与访问端正常登录同一账号的默认个人网络，并使用支持子网租约的 Control（生产环境使用 HTTPS）。记录网关的设备 ID（诊断状态中的 `node_id`，不是它的虚拟 IP）。停止两端 daemon 之后，在各自 daemon JSON 配置的现有 `network` 对象内加入 `subnet` 键。例如，网关侧：
+
+```json
+{"subnet":{"role":"gateway","prefix":"192.168.50.0/24","lan_interface":"br-lan"}}
+```
+
+访问端使用相同前缀，并指定该网关的设备 ID：
+
+```json
+{"subnet":{"role":"client","prefix":"192.168.50.0/24","gateway_device_id":"替换为网关设备 ID"}}
+```
+
+- 网关需要可用的 `ip`（支持 JSON 路由查询）与 `nft`、现有 IPv4 转发权限，以及指向该前缀的直连 LAN 接口。P2WLAN 不修改全局转发开关或替换 OpenWrt 的 fw4 规则；管理员应在已有防火墙中只准许所需的 TUN→LAN 转发及已建立连接的回包。
+- 子网流量在网关出 LAN 前使用源地址转换，目标设备看到的是网关的 LAN 地址。此功能不开放网关本机的 LAN 管理入口。
+- 重新启动两端后，查看「故障排查 → 高级」的子网状态。路由和租约均有效才显示启用；看不到网关、租约过期或网络重叠时不要把流量当作可达。
+- 要禁用，停止 daemon，删除 `network.subnet` 再启动。访问端遇到临时租约丢失时，已安装的专用 TUN 路由可以短时继续拦住目标流量，授权失效的报文会被丢弃。

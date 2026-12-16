@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -137,11 +138,15 @@ func migrateRooms(db *sql.DB) error {
 }
 
 func (db *DB) beginRoomWrite() (*sql.Tx, error) {
-	tx, err := db.Begin()
+	return db.beginRoomWriteContext(context.Background())
+}
+
+func (db *DB) beginRoomWriteContext(ctx context.Context) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(`UPDATE room_write_lock SET revision = revision + 1 WHERE id = 1`); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE room_write_lock SET revision = revision + 1 WHERE id = 1`); err != nil {
 		tx.Rollback()
 		return nil, err
 	}
@@ -256,6 +261,10 @@ func (db *DB) CreateRoom(ownerID, name, password string) (*Room, error) {
 	return &Room{ID: id, Code: code, Name: name, CIDR: cidr, OwnerID: ownerID, CreatedAt: now, Revision: 1, Role: "owner", DeviceControlsVersion: 1}, nil
 }
 
+// Reserve the entire room pool, including /24s not yet allocated, so a
+// personal subnet cannot shadow a room started after route publication.
+var roomSubnetPool = netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 21, 0, 0}), 16)
+
 func allocateRoomSubnet(tx *sql.Tx, now int64) (string, error) {
 	rows, err := tx.Query(`SELECT cidr FROM networks UNION SELECT cidr FROM room_subnets WHERE network_id IS NOT NULL OR reusable_after > ?`, now)
 	if err != nil {
@@ -281,7 +290,9 @@ func allocateRoomSubnet(tx *sql.Tx, now int64) (string, error) {
 		return "", err
 	}
 	for i := 1; i <= 256; i++ {
-		candidate := netip.PrefixFrom(netip.AddrFrom4([4]byte{10, 21, byte(i % 256), 0}), 24)
+		addr := roomSubnetPool.Addr().As4()
+		addr[2] = byte(i % 256)
+		candidate := netip.PrefixFrom(netip.AddrFrom4(addr), 24)
 		conflict := false
 		for _, prefix := range occupied {
 			if candidate.Overlaps(prefix) {
