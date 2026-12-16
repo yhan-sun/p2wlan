@@ -21,6 +21,12 @@ on:
       - 'docs/reference/release-contract.md'
   release:
     types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        description: Client release tag to audit
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -46,7 +52,7 @@ jobs:
   audit:
     name: Audit published client release
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      inputs.tag != '' ||
       (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-22.04
     env:

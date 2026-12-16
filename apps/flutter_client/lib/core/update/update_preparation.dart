@@ -34,10 +34,19 @@ class ClientUpdatePreparation extends ChangeNotifier {
       _staged?.update.version.tag == tag ? _staged : null;
 
   void setOffer(UpdateCheckResult result) {
-    final tag = result.update?.version.tag;
-    if (_disposed || !result.hasUpdate || tag == _offer?.update?.version.tag) {
+    if (_disposed) return;
+    if (result.status == UpdateCheckStatus.upToDate && _offer != null) {
+      _offer = null;
+      _failedTag = null;
+      _attemptedAutomatically = null;
+      if (!_handedOff) unawaited(_discard(_staged));
+      _staged = null;
+      _handedOff = false;
+      notifyListeners();
       return;
     }
+    final tag = result.update?.version.tag;
+    if (!result.hasUpdate || tag == _offer?.update?.version.tag) return;
     _offer = result;
     notifyListeners();
   }
@@ -48,7 +57,12 @@ class ClientUpdatePreparation extends ChangeNotifier {
   }) async {
     final target = _target;
     final tag = result.update?.version.tag;
-    bool stillAllowed() => !_disposed && (automaticAllowed?.call() ?? true);
+    final discoveredTag = _offer?.update?.version.tag;
+    bool stillAllowed() =>
+        !_disposed &&
+        (discoveredTag == null ||
+            _offer?.update?.version.tag == discoveredTag) &&
+        (automaticAllowed?.call() ?? true);
     if (!available ||
         !stillAllowed() ||
         target == null ||

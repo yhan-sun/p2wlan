@@ -906,3 +906,12 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --draft=false \
             --latest=true
+
+  audit-published:
+    name: Audit uploaded client release
+    needs: publish
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-post-publish-audit.yml
+    with:
+      tag: ${{ github.ref_name }}

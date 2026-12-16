@@ -125,7 +125,7 @@ class SignedClientUpdate {
   final UpdateByteStream _transport;
   final Directory? tempRoot;
 
-  bool get configured => _key != null;
+  bool get configured => _key?.any((byte) => byte != 0) == true;
 
   static Uri assetUri(ClientReleaseVersion version, String asset) => Uri.https(
     'github.com',
@@ -139,7 +139,8 @@ class SignedClientUpdate {
     final announced = release.update;
     final installed = release.currentVersion;
     final key = _key;
-    if (key == null ||
+    if (!configured ||
+        key == null ||
         !release.hasUpdate ||
         announced == null ||
         installed == null ||
@@ -330,6 +331,7 @@ class SignedClientUpdate {
         final request = await client.getUrl(uri).timeout(timeout);
         request.followRedirects = false;
         request.headers.set(HttpHeaders.userAgentHeader, 'P2WLAN updater');
+        request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
         final response = await request.close().timeout(timeout);
         if (response.statusCode == HttpStatus.ok &&
             response.compressionState ==

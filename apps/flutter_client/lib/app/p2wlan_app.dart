@@ -289,10 +289,15 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     } finally {
       _checkingAutomatically = false;
     }
-    if (!mounted || !_capabilities.canOpenExternalUrls || !result.hasUpdate) {
+    if (!mounted || !_capabilities.canOpenExternalUrls) return;
+    _updatePreparation.setOffer(result);
+    if (!result.hasUpdate) {
+      if (result.status == UpdateCheckStatus.upToDate &&
+          _automaticUpdateResult != null) {
+        setState(() => _automaticUpdateResult = null);
+      }
       return;
     }
-    _updatePreparation.setOffer(result);
     _maybePrepareClientUpdate();
     final latestTag = result.update!.version.tag;
     if (_dismissedUpdateTag == latestTag ||

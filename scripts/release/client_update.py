@@ -88,6 +88,9 @@ def sign_verified_set(directory: Path, tag: str, files: dict[str, Any], app_vers
     private = os.environ.pop(PRIVATE_KEY, "")
     if any((directory / name).exists() or (directory / name).is_symlink() for name in SIDECARS):
         raise ValueError("candidate provided reserved client update sidecars")
+    public = os.environ.get(PUBLIC_KEY, "")
+    if bool(private) != bool(public):
+        raise ValueError("configure both client update keys, or leave both unset")
     if not private:
         print("Client update signing not configured; omitting both sidecars")
         return
@@ -101,8 +104,21 @@ def sign_verified_set(directory: Path, tag: str, files: dict[str, Any], app_vers
     with tempfile.TemporaryDirectory() as temp:
         index = Path(temp) / INDEX
         index.write_bytes(data)
+        # Match the actual public key derived from the PKCS#8 key, rather than
+        # relying only on a signature verification to establish key identity.
+        try:
+            derived = subprocess.run(
+                ["openssl", "pkey", "-pubout", "-outform", "DER", "-passin", "pass:"],
+                input=key, capture_output=True, env={"PATH": os.environ["PATH"]},
+                check=True, timeout=15,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            raise ValueError("cannot derive a client update public key") from None
+        raw_public = _decode(public, PUBLIC_KEY)
+        if len(raw_public) != 32 or derived != ED25519_SPKI + raw_public:
+            raise ValueError("client update private and public keys do not match")
         sig = _openssl("-sign", "-inkey", "/dev/stdin", "-passin", "pass:", "-in", str(index), private=key)
-        _verify(index, sig, os.environ.get(PUBLIC_KEY, ""))
+        _verify(index, sig, public)
     for name, content in ((INDEX, data), (SIGNATURE, base64.b64encode(sig))):
         with (directory / name).open("xb") as stream:
             stream.write(content)

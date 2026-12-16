@@ -133,7 +133,7 @@ class SignedUpdateTests(unittest.TestCase):
         self.assertEqual(self.audit()[0], [])
 
     def test_malformed_or_mismatched_key_never_silently_downgrades(self):
-        for env in ({PRIVATE_KEY: "invalid"}, {PUBLIC_KEY: ""}, {PUBLIC_KEY: keys()[1]},
+        for env in ({PRIVATE_KEY: "invalid"}, {PRIVATE_KEY: ""}, {PUBLIC_KEY: ""}, {PUBLIC_KEY: keys()[1]},
                     {PUBLIC_KEY: "bad"}, {PRIVATE_KEY: base64.b64encode(b"not a key").decode()}):
             self.build(fail=True, **env)
             self.assertFalse(any((self.directory / name).exists() for name in SIDECARS))
