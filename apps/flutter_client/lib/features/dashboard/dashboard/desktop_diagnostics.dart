@@ -45,88 +45,98 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
             else if (current > 0 && !roomSummary)
               strings.noDevicesOnline,
           ].join(' · ');
-    return DesktopCard(
-      padding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
-      child: ExpansionTile(
-        controller: controller,
-        key: Key(
-          roomSummary
-              ? 'home-room-connections-details'
-              : 'home-connection-details',
-        ),
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: const EdgeInsets.only(bottom: AppTokens.space16),
-        minTileHeight: AppTokens.desktopControlHeight,
-        shape: const Border(),
-        collapsedShape: const Border(),
-        expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-        leading: Icon(
-          Icons.monitor_heart_outlined,
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      side: BorderSide(color: DesktopCard.borderOf(context)),
+    );
+    // One Material owns the surface, border and interaction across the full
+    // header. Keep insets inside the tile rather than around its InkWell.
+    return ExpansionTile(
+      controller: controller,
+      key: Key(
+        roomSummary
+            ? 'home-room-connections-details'
+            : 'home-connection-details',
+      ),
+      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
+      childrenPadding: const EdgeInsetsDirectional.fromSTEB(
+        AppTokens.space16,
+        0,
+        AppTokens.space16,
+        AppTokens.space16,
+      ),
+      minTileHeight: AppTokens.desktopControlHeight,
+      backgroundColor: colors.surfaceElevated,
+      collapsedBackgroundColor: colors.surfaceElevated,
+      shape: shape,
+      collapsedShape: shape,
+      clipBehavior: Clip.antiAlias,
+      expansionAnimationStyle: AppMotion.expansionStyleOf(context),
+      leading: Icon(
+        Icons.monitor_heart_outlined,
+        color: colors.textSecondary,
+        size: AppTokens.iconMd,
+      ),
+      title: Text(
+        strings.homeConnectionDiagnostics,
+        style: theme.textTheme.titleSmall,
+      ),
+      subtitle: Text(
+        summary,
+        key: const Key('home-connection-details-summary'),
+        style: theme.textTheme.bodySmall?.copyWith(
           color: colors.textSecondary,
-          size: AppTokens.iconMd,
+          fontFeatures: AppTokens.tabularFontFeatures,
         ),
-        title: Text(
-          strings.homeConnectionDiagnostics,
-          style: theme.textTheme.titleSmall,
-        ),
-        subtitle: Text(
-          summary,
-          key: const Key('home-connection-details-summary'),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.textSecondary,
-            fontFeatures: AppTokens.tabularFontFeatures,
+      ),
+      children: [
+        if (roomSummary)
+          for (final scope in scopes)
+            if (!scope.isPrimary || scope.state != NetworkDisplayState.stopped)
+              _DesktopDiagnosticScope(
+                scope: scope,
+                onOpen: scope.roomId != null && onOpenRoom != null
+                    ? () => onOpenRoom!(scope.roomId!)
+                    : scope.isPrimary
+                    ? onOpenDevices
+                    : null,
+              ),
+        if (snapshot != null) ...[
+          _DesktopDiagnosticField(
+            label: strings.componentControlServer,
+            value: _controlStatusLabel(strings, snapshot),
           ),
-        ),
-        children: [
-          if (roomSummary)
-            for (final scope in scopes)
-              if (!scope.isPrimary ||
-                  scope.state != NetworkDisplayState.stopped)
-                _DesktopDiagnosticScope(
-                  scope: scope,
-                  onOpen: scope.roomId != null && onOpenRoom != null
-                      ? () => onOpenRoom!(scope.roomId!)
-                      : scope.isPrimary
-                      ? onOpenDevices
-                      : null,
-                ),
-          if (snapshot != null) ...[
+          if (_overlayTone(snapshot) case final tone?)
             _DesktopDiagnosticField(
-              label: strings.componentControlServer,
-              value: _controlStatusLabel(strings, snapshot),
-            ),
-            if (_overlayTone(snapshot) case final tone?)
-              _DesktopDiagnosticField(
-                label: strings.componentOverlayRoute,
-                value: _overlayLabel(strings, tone),
-              ),
-          ],
-          if (peers.isNotEmpty)
-            ValueListenableBuilder(
-              valueListenable: diagnosticPeer,
-              builder: (context, selectedId, _) => _DesktopPathDiagnostics(
-                peers: peers,
-                scopes: scopes,
-                representative: snapshot,
-                selectedId: selectedId,
-                onSelected: (id) => diagnosticPeer.value = id,
-              ),
-            ),
-          if (onOpenTroubleshooting != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TextButton.icon(
-                onPressed: onOpenTroubleshooting,
-                icon: const Icon(
-                  Icons.arrow_forward_rounded,
-                  size: AppTokens.iconSm,
-                ),
-                iconAlignment: IconAlignment.end,
-                label: Text(strings.openTroubleshooting),
-              ),
+              label: strings.componentOverlayRoute,
+              value: _overlayLabel(strings, tone),
             ),
         ],
-      ),
+        if (peers.isNotEmpty)
+          ValueListenableBuilder(
+            valueListenable: diagnosticPeer,
+            builder: (context, selectedId, _) => _DesktopPathDiagnostics(
+              peers: peers,
+              scopes: scopes,
+              representative: snapshot,
+              selectedId: selectedId,
+              onSelected: (id) => diagnosticPeer.value = id,
+            ),
+          ),
+        if (onOpenTroubleshooting != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: onOpenTroubleshooting,
+              icon: const Icon(
+                Icons.arrow_forward_rounded,
+                size: AppTokens.iconSm,
+              ),
+              iconAlignment: IconAlignment.end,
+              label: Text(strings.openTroubleshooting),
+            ),
+          ),
+      ],
     );
   }
 }

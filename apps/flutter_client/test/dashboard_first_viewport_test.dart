@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
@@ -23,6 +25,7 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/core/traffic/traffic_history_store.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/desktop_card.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 
 String _roomId(int number) => 'room-${number.toString().padLeft(32, '0')}';
@@ -171,9 +174,19 @@ Future<_Fixture> _fixture(String state) async {
   return _Fixture(directory, settings, status);
 }
 
-Widget _host(_Fixture fixture, bool phone, {TrafficHistoryStore? history}) {
+Widget _host(
+  _Fixture fixture,
+  bool phone, {
+  TrafficHistoryStore? history,
+  TargetPlatform? platform,
+  Brightness brightness = Brightness.light,
+}) {
   Widget child = MaterialApp(
-    theme: AppTheme.lightTheme,
+    theme:
+        (brightness == Brightness.dark
+                ? AppTheme.darkTheme
+                : AppTheme.lightTheme)
+            .copyWith(platform: platform),
     home: AppStringsScope(
       strings: AppStrings.fromCode('zh'),
       child: P2WlanShell(
@@ -197,6 +210,116 @@ Widget _host(_Fixture fixture, bool phone, {TrafficHistoryStore? history}) {
 }
 
 void main() {
+  testWidgets('Desktop diagnostic surface responds in its horizontal gutter', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('primary')))!;
+    addTearDown(fixture.dispose);
+    await tester.pumpWidget(
+      _host(fixture, false, platform: TargetPlatform.macOS),
+    );
+    final details = find.byKey(const Key('home-connection-details'));
+    await tester.ensureVisible(details);
+    await tester.pumpAndSettle();
+    final tile = tester.widget<ExpansionTile>(details);
+    final header = tester.getRect(details);
+    final enclosingCard = find.ancestor(
+      of: details,
+      matching: find.byType(DesktopCard),
+    );
+    final cardEdge = enclosingCard.evaluate().isEmpty
+        ? header.left
+        : tester.getRect(enclosingCard).left;
+    final gutter = Offset(cardEdge + 6, header.center.dy);
+    await tester.tapAt(gutter);
+    await tester.pumpAndSettle();
+
+    expect(tile.controller!.isExpanded, isTrue);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'Desktop diagnostic feedback reaches the rounded card edge in $brightness',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final fixture = (await tester.runAsync(() => _fixture('primary')))!;
+        addTearDown(fixture.dispose);
+        final surface = GlobalKey();
+        await tester.pumpWidget(
+          RepaintBoundary(
+            key: surface,
+            child: _host(
+              fixture,
+              false,
+              platform: TargetPlatform.macOS,
+              brightness: brightness,
+            ),
+          ),
+        );
+        final details = find.byKey(const Key('home-connection-details'));
+        await tester.ensureVisible(details);
+        await tester.pumpAndSettle();
+        final legacyPadding = find.ancestor(
+          of: details,
+          matching: find.byType(DesktopCard),
+        );
+        final card = tester.getRect(
+          legacyPadding.evaluate().isEmpty ? details : legacyPadding,
+        );
+        final nearEdge = Offset(card.left + 8, card.center.dy);
+        final centerGap = Offset(card.left + 49, card.center.dy);
+        final outsideCorner = card.topLeft + const Offset(2, 2);
+
+        Future<List<int>> pixels() async {
+          final boundary =
+              surface.currentContext!.findRenderObject()
+                  as RenderRepaintBoundary;
+          return (await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            try {
+              final bytes = (await image.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              ))!;
+              return [
+                for (final point in [nearEdge, centerGap, outsideCorner])
+                  bytes.getUint32(
+                    (point.dy.floor() * image.width + point.dx.floor()) * 4,
+                  ),
+              ];
+            } finally {
+              image.dispose();
+            }
+          }))!;
+        }
+
+        final idle = await pixels();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: centerGap);
+        await mouse.moveTo(centerGap);
+        await tester.pumpAndSettle();
+        final hovered = await pixels();
+        expect(hovered[0], isNot(idle[0]), reason: 'no blank gutter');
+        expect(hovered[0], hovered[1], reason: 'continuous hover surface');
+        expect(hovered[2], idle[2], reason: 'the rounded corner stays clipped');
+
+        await mouse.moveTo(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        expect(await pixels(), idle, reason: 'hover clears without a flash');
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets('Home charts distinct samples only and clears stale readings', (
     tester,
   ) async {
