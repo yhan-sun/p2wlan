@@ -35,7 +35,7 @@ test('all literal relationship-page labels and state messages have English trans
 test('connection task flow and diagnostic disclosures have English translations', () => {
   setLocale('en-US')
   const keys = new Set()
-  for (const filename of ['ConnectionWorkspace', 'ConnectionsPage', 'ConnectionTopology', 'ConnectionDrawer']) {
+  for (const filename of ['ConnectionWorkspace', 'ConnectionsPage', 'ConnectionTopology', 'ConnectionDrawer', 'connectionPresentation']) {
     const source = ts.createSourceFile(filename, readFileSync(`src/features/connections/${filename}.tsx`, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
     const collect = (node) => {
       if (ts.isStringLiteral(node) && /\p{Script=Han}/u.test(node.text)) keys.add(node.text)

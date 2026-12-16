@@ -1,8 +1,8 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
-import { ChevronLeft, ChevronRight, CircleAlert, Info, Network, Search, X } from 'lucide-react'
-import { lazy, useEffect, useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { ChevronLeft, ChevronRight, CircleAlert, Info, Network, Search, SlidersHorizontal, X } from 'lucide-react'
+import { lazy, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigationType } from 'react-router-dom'
 import { AsyncView } from '../../AsyncView'
 import { SnapshotExport } from '../../SnapshotExport'
 import { adminApi } from '../../api'
@@ -12,7 +12,7 @@ import { QueryStatus, useAutoRefresh } from '../../refresh'
 import type { AdminConnection } from '../../types'
 import { ConnectionDrawer } from './ConnectionDrawer'
 import { CONNECTION_PAGE_SIZE, closeConnectionDetailSearch, connectionDetailIsOpen, isolateConnectionSearch, lastAvailableConnectionPage, readConnectionSearch, readDirectionOnlySearch, selectConnectionSearch, updateConnectionSearch, type ConnectionIdentity } from './connectionNavigation'
-import { ConnectionDirection, ConnectionMobileCard, ErrorBlock, FreshnessBadge, LoadingBlock, PathBadge, formatAgo, formatMilliseconds, reasonLabel } from './connectionPresentation'
+import { ConnectionDirection, ConnectionMobileCard, ErrorBlock, LoadingBlock, ObservedPath, formatAgo, formatMilliseconds, formatRTT, isSnapshot, pathLabel, reasonLabel } from './connectionPresentation'
 import { useConnectionSearchParams } from './useConnectionSearch'
 
 const PAGE_SIZE = CONNECTION_PAGE_SIZE
@@ -22,10 +22,16 @@ const ConnectionTopology = lazy(() => import('./ConnectionTopology').then((modul
 export function ConnectionsPage() {
   const [searchParams, setSearchParams] = useConnectionSearchParams()
   const location = useLocation()
+  const navigationType = useNavigationType()
+  const resultsPanel = useRef<HTMLElement>(null)
   const { view, query: committedQuery, networkId, accountId, deviceId, path, freshness, page, showStale: showStaleTopology, selected } = readConnectionSearch(searchParams)
   const directionOnly = readDirectionOnlySearch(searchParams)
   const directionQueryKey = directionOnly ? ['direction', directionOnly.reporting_device_id, directionOnly.remote_device_id] : []
   const [query, setQuery] = useState(committedQuery)
+  const filterPanelId = useId()
+  const filterToggle = useRef<HTMLButtonElement>(null)
+  const searchField = useRef<HTMLInputElement>(null)
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [composing, setComposing] = useState(false)
   const searchPending = composing || query.trim() !== committedQuery
   const offset = (page - 1) * PAGE_SIZE
@@ -34,7 +40,13 @@ export function ConnectionsPage() {
 
   // The URL owns committed filters; local text is only the debounce draft.
   // Back/forward navigation replaces the draft before it can overwrite the URL.
-  useEffect(() => setQuery(committedQuery), [committedQuery, searchParams])
+  // A filter change with the same q can finish after the next keystroke.
+  // Reset on a changed q or history traversal, not on unrelated URL edits.
+  const previousQuery = useRef(committedQuery)
+  useEffect(() => {
+    if (navigationType === 'POP' || committedQuery !== previousQuery.current) setQuery(committedQuery)
+    previousQuery.current = committedQuery
+  }, [location.key, navigationType, committedQuery])
 
   useEffect(() => {
     if (composing || query.trim() === committedQuery) return
@@ -51,8 +63,15 @@ export function ConnectionsPage() {
   const selectConnection = (connection: ConnectionIdentity | null) => {
     setSearchParams((current) => selectConnectionSearch(current, connection), { replace: !connection })
   }
+  const changePage = (next: number) => {
+    // Keep focus at the start of results even when cached pages swap instantly.
+    resultsPanel.current?.focus({ preventScroll: true })
+    resultsPanel.current?.scrollIntoView({ block: 'start' })
+    setSearchParams((current) => updateConnectionSearch(current, { page: String(next) }))
+  }
   const clearConnectionFilters = () => {
     setQuery('')
+    searchField.current?.focus()
     changeFilter({
       q: null, network_id: null, account_id: null, user_id: null, device_id: null,
       path: null, freshness: null, page: null, show_stale: null, view: null, tab: 'all',
@@ -115,7 +134,13 @@ export function ConnectionsPage() {
   const selectedNetwork = networkItems.find((network) => network.id === networkId)
   const activeItems = (view === 'table' ? result.data?.items : topology.data?.items) ?? []
   const hasConnectionFilters = Boolean(committedQuery || networkId || accountId || deviceId || path || freshness || directionOnly)
-  const emptySnapshot = tableRefreshInterval === false || result.fetchStatus === 'paused' || result.isFetching || Boolean(result.error)
+  const snapshot = isSnapshot(result, tableRefreshInterval)
+  const emptySnapshot = snapshot || result.isFetching
+  const applied = [
+    { key: 'network_id', label: tr('Network'), value: selectedNetwork?.name || networkId },
+    { key: 'path', label: tr('路径'), value: path ? pathLabel(path) : '' },
+    { key: 'freshness', label: tr('观测新鲜度'), value: freshness && tr(freshness === 'fresh' ? 'Fresh' : 'Stale / reporter offline') },
+  ].filter((filter) => filter.value)
   const accountConnection = activeItems.find((connection) => connection.reporting_user_id === accountId || connection.remote_user_id === accountId)
   const accountName = accountConnection?.reporting_user_id === accountId ? accountConnection.reporting_username : accountConnection?.remote_username
   const deviceConnection = activeItems.find((connection) => connection.reporting_device_id === deviceId || connection.remote_device_id === deviceId)
@@ -124,12 +149,12 @@ export function ConnectionsPage() {
   const columns = useMemo<ColumnDef<AdminConnection, unknown>[]>(() => [
     { id: 'direction', header: '方向', cell: ({ row }) => <ConnectionDirection connection={row.original} /> },
     { id: 'network', header: 'Network', cell: ({ row }) => <span className="connection-network-name" title={row.original.network_name}>{row.original.network_name}</span> },
-    { id: 'path', header: '路径与状态', cell: ({ row }) => <div className="connection-path-cell"><PathBadge connection={row.original} /><FreshnessBadge connection={row.original} /></div> },
-    { id: 'rtt', header: 'RTT', cell: ({ row }) => row.original.last_validation_rtt_ms === undefined ? '—' : `${row.original.last_validation_rtt_ms} ms` },
+    { id: 'path', header: '路径与状态', cell: ({ row }) => <div className="connection-path-cell"><ObservedPath connection={row.original} snapshot={snapshot} /></div> },
+    { id: 'rtt', header: 'RTT', cell: ({ row }) => formatRTT(row.original.last_validation_rtt_ms) },
     { id: 'age', header: 'Age', cell: ({ row }) => <span title={formatMilliseconds(row.original.path_age_ms)}>{formatMilliseconds(row.original.path_age_ms)}</span> },
     { id: 'reason', header: '原因', cell: ({ row }) => <span className="connection-reason" title={reasonLabel(row.original.transition_reason)}>{reasonLabel(row.original.transition_reason)}</span> },
-    { id: 'observed', header: 'Observed', cell: ({ row }) => formatAgo(row.original.received_at) },
-  ], [])
+    { id: 'observed', header: 'Observed', cell: ({ row }) => <div className="connection-observed"><span>{formatAgo(row.original.received_at)}</span><ChevronRight size={14} aria-hidden /></div> },
+  ], [snapshot])
 
   const table = useReactTable({
     data: result.data?.items ?? [],
@@ -140,32 +165,52 @@ export function ConnectionsPage() {
 
   return <div className="page-stack connections-page">
     <h3 className="sr-only">{tr(view === 'topology' ? '连接拓扑' : '全部观测')}</h3>
-    <div className="connections-toolbar">
-      <label className="search-field connections-search"><Search size={16} /><input value={query}
+    <div className="connections-toolbar observation-toolbar">
+      <label className="search-field connections-search"><Search size={16} /><input ref={searchField} value={query}
         onChange={(event) => setQuery(event.target.value)}
         onCompositionStart={() => setComposing(true)}
-        onCompositionEnd={(event) => { setQuery(event.currentTarget.value); setComposing(false) }} placeholder={tr("搜索设备、账号或网络")} aria-label={tr("搜索连接")} /></label>
-      <label className="connection-filter"><span>{tr('Network')}</span><select className="select-field" value={networkId} onChange={(event) => changeFilter({ network_id: event.target.value })} aria-label={tr("按网络过滤")}>
-        <option value="">{tr("全部网络")}</option>
-        {networkId && !selectedNetwork && <option value={networkId}>{networkId}</option>}
-        {networkItems.map((network) => <option key={network.id} value={network.id}>{network.name}</option>)}
-      </select></label>
-      <label className="connection-filter"><span>{tr('路径')}</span><select className="select-field" value={path} onChange={(event) => changeFilter({ path: event.target.value })} aria-label={tr("按路径过滤")}>
-        <option value="">{tr("全部路径")}</option>
-        <option value="direct">{tr("Direct")}</option>
-        <option value="relay">{tr("Relay")}</option>
-        <option value="none">{tr("None")}</option>
-      </select></label>
-      <label className="connection-filter"><span>{tr('观测新鲜度')}</span><select className="select-field" value={freshness} onChange={(event) => changeFilter({ freshness: event.target.value, show_stale: null, view: null, tab: view === 'topology' ? 'topology' : 'all' })} aria-label={tr("按观测新鲜度过滤")}>
-        <option value="">{tr("全部观测")}</option>
-        <option value="fresh">{tr("Fresh")}</option>
-        <option value="stale">{tr("Stale / reporter offline")}</option>
-      </select></label>
-      {networks.hasNextPage && <button
-        className="button secondary compact"
-        onClick={() => networks.fetchNextPage()}
-        disabled={networks.isFetchingNextPage}
-      >{networks.isFetchingNextPage ? tr('加载中…') : tr('加载更多网络')}</button>}
+        onCompositionEnd={(event) => { setQuery(event.currentTarget.value); setComposing(false) }} placeholder={tr("搜索连接")} title={tr("搜索设备、账号或网络")} aria-label={tr("搜索连接")} /></label>
+      {view === 'table' && <button type="button" ref={filterToggle} className="button secondary observation-filter-toggle"
+        aria-expanded={filtersOpen} aria-controls={filterPanelId} onClick={() => setFiltersOpen(!filtersOpen)}>
+        <SlidersHorizontal size={15} aria-hidden />{tr('筛选')}{applied.length > 0 && <span>{applied.length}</span>}
+      </button>}
+      <div id={filterPanelId} className="observation-filters" onKeyDown={(event) => {
+        if (event.key === 'Escape' && filtersOpen && filterToggle.current?.offsetWidth) {
+          setFiltersOpen(false)
+          filterToggle.current.focus()
+        }
+      }}>
+        <label className="connection-filter"><span>{tr('Network')}</span><select className="select-field" value={networkId} onChange={(event) => changeFilter({ network_id: event.target.value })} aria-label={tr("按网络过滤")}>
+          <option value="">{tr("全部网络")}</option>
+          {networkId && !selectedNetwork && <option value={networkId}>{networkId}</option>}
+          {networkItems.map((network) => <option key={network.id} value={network.id}>{network.name}</option>)}
+        </select></label>
+        <label className="connection-filter"><span>{tr('路径')}</span><select className="select-field" value={path} onChange={(event) => changeFilter({ path: event.target.value })} aria-label={tr("按路径过滤")}>
+          <option value="">{tr("全部路径")}</option>
+          <option value="direct">{tr("Direct")}</option>
+          <option value="relay">{tr("Relay")}</option>
+          <option value="none">{tr("None")}</option>
+        </select></label>
+        <label className="connection-filter"><span>{tr('观测新鲜度')}</span><select className="select-field" value={freshness} onChange={(event) => changeFilter({ freshness: event.target.value, show_stale: null, view: null, tab: view === 'topology' ? 'topology' : 'all' })} aria-label={tr("按观测新鲜度过滤")}>
+          <option value="">{tr("全部观测")}</option>
+          <option value="fresh">{tr("Fresh")}</option>
+          <option value="stale">{tr("Stale / reporter offline")}</option>
+        </select></label>
+        {networks.hasNextPage && <button
+          className="button secondary compact"
+          onClick={() => networks.fetchNextPage()}
+          disabled={networks.isFetchingNextPage}
+        >{networks.isFetchingNextPage ? tr('加载中…') : tr('加载更多网络')}</button>}
+      </div>
+      {view === 'table' && applied.length > 0 && <div className="connection-scope-chips observation-filter-summary">
+        {applied.map(({ key, label, value }) => <button type="button" key={key} className="connection-scope-chip"
+          aria-label={`${tr('清除筛选')}: ${label} · ${value}`} onClick={() => {
+            filterToggle.current?.focus()
+            changeFilter({ [key]: null })
+          }}>
+          <span>{value}</span><X size={13} aria-hidden />
+        </button>)}
+      </div>}
     </div>
 
     {(accountId || deviceId) && <div className="connection-scope-chips" aria-label={tr('连接筛选范围')}>
@@ -183,7 +228,7 @@ export function ConnectionsPage() {
       {activeItems.length > 0 && <SnapshotExport items={activeItems} filename="connections" total={view === 'table' ? result.data?.total : topology.data?.total} scope={{ network_id: networkId, account_id: accountId, device_id: deviceId, q: committedQuery, path, freshness, view, page: view === 'table' ? page : 1, ...(directionOnly ? { reporting_device_id: directionOnly.reporting_device_id, remote_device_id: directionOnly.remote_device_id } : {}) }} />}
     </div>}
 
-    {view === 'table' ? <section className="panel-v2 connections-panel">
+    {view === 'table' ? <section ref={resultsPanel} tabIndex={-1} aria-label={tr('全部观测')} className="panel-v2 connections-panel">
       {searchPending ? <LoadingBlock label={tr('正在应用筛选…')} /> : correctingPage ? <LoadingBlock label={tr('正在调整分页…')} /> : result.data ? result.data.items.length === 0 ? <div className="connections-empty-state">
         <Network size={24} aria-hidden />
         <h3>{tr(emptySnapshot ? '上次快照中没有连接观测' : hasConnectionFilters ? '没有匹配的连接观测' : '尚无连接观测')}</h3>
@@ -213,11 +258,12 @@ export function ConnectionsPage() {
             key={`${connection.network_id}:${connection.reporting_device_id}:${connection.remote_device_id}`}
             connection={connection}
             onSelect={selectConnection}
+            snapshot={snapshot}
           />)}
         </div>
-        <div className="pagination-v2"><span>{result.data.items.length === 0 ? 0 : offset + 1}{tr("–")}{result.data.items.length === 0 ? 0 : Math.min(result.data.total, offset + result.data.items.length)} {tr("/ ")}{result.data.total}</span><div>
-          <button className="button secondary compact" disabled={offset === 0} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page - 1) }))}><ChevronLeft size={15} />{tr("上一页")}</button>
-          <button className="button secondary compact" disabled={offset + PAGE_SIZE >= result.data.total} onClick={() => setSearchParams((current) => updateConnectionSearch(current, { page: String(page + 1) }))}>{tr("下一页")}<ChevronRight size={15} /></button>
+        <div className="pagination-v2"><span role="status">{result.data.items.length === 0 ? 0 : offset + 1}{tr("–")}{result.data.items.length === 0 ? 0 : Math.min(result.data.total, offset + result.data.items.length)} {tr("/ ")}{result.data.total}</span><div>
+          <button className="button secondary compact" disabled={offset === 0} onClick={() => changePage(page - 1)}><ChevronLeft size={15} />{tr("上一页")}</button>
+          <button className="button secondary compact" disabled={offset + PAGE_SIZE >= result.data.total} onClick={() => changePage(page + 1)}>{tr("下一页")}<ChevronRight size={15} /></button>
         </div></div>
       </> : result.fetchStatus === 'paused' ? null : result.isPending ? <LoadingBlock label={tr("正在读取连接观测…")} /> : result.error ? <ErrorBlock error={result.error} /> : <ErrorBlock error={new Error('控制面未返回连接列表。')} />}
     </section> : <section className="panel-v2 connections-panel topology-mode">

@@ -1,4 +1,4 @@
-import { ArrowDownRight, ChevronRight, CircleAlert } from 'lucide-react'
+import { ArrowRight, ChevronRight, CircleAlert } from 'lucide-react'
 import { getLocale, tr } from '../../i18n'
 import type { AdminConnection } from '../../types'
 import { transitionReasonLabel } from './connectionLabels'
@@ -37,7 +37,7 @@ export function formatDate(unix?: number): string {
 }
 
 export function formatMilliseconds(value?: number): string {
-  if (value === undefined) return '—'
+  if (value == null) return '—'
   if (value < 1000) return `${value} ms`
   const seconds = Math.round(value / 100) / 10
   if (seconds < 60) return getLocale() === 'zh-CN' ? `${seconds} 秒` : `${seconds} s`
@@ -46,7 +46,8 @@ export function formatMilliseconds(value?: number): string {
 }
 
 export function pathLabel(path?: string | null): string {
-  if (!path) return tr('None')
+  if (path === null || path === 'none') return tr('无路径')
+  if (!path) return tr('未知')
   if (path === 'direct') return tr('Direct')
   if (path === 'relay') return tr('Relay')
   return tr(path.replaceAll('_', ' '))
@@ -56,16 +57,29 @@ export function reasonLabel(reason: string): string {
   return transitionReasonLabel(reason, getLocale())
 }
 
-export function PathBadge({ connection }: { connection: AdminConnection }) {
-  const path = connection.current_path || 'none'
-  return <span className={`connection-path-badge ${path} ${connection.fresh ? '' : 'stale'}`}>
-    <span />{pathLabel(connection.current_path)}
-  </span>
+export function formatRTT(value?: number | null) {
+  return value == null ? '—' : `${value} ms`
 }
 
-export function FreshnessBadge({ connection }: { connection: AdminConnection }) {
-  const label = connection.fresh ? tr('Fresh') : connection.freshness === 'reporter_offline' ? tr('Reporter offline') : tr('Stale')
-  return <span className={`connection-freshness ${connection.fresh ? 'fresh' : 'stale'}`}>{label}</span>
+export function isSnapshot(query: { fetchStatus: string; error: unknown }, interval: number | false) {
+  return interval === false || query.fetchStatus === 'paused' || Boolean(query.error)
+}
+
+// The lease at observation time and the ability to refresh that observation
+// are independent. A retained row must not look like a new live reading.
+export function ObservedPath({ connection, snapshot }: { connection: AdminConnection; snapshot: boolean }) {
+  const path = connection.current_path
+  const knownPath = path === 'direct' || path === 'relay' || path === null || path === 'none'
+  const state = connection.fresh ? snapshot ? 'snapshot' : 'fresh' : 'stale'
+  const label = connection.fresh ? tr(snapshot ? '快照时有效' : 'Fresh')
+    : connection.freshness === 'reporter_offline' ? tr('Reporter offline')
+      : connection.freshness === 'stale' ? tr('Stale') : tr('未知')
+  return <>
+    <span className={`connection-path-badge ${knownPath ? path || 'none' : 'unknown'} ${state}`}>
+      <span />{knownPath ? pathLabel(path) : tr('未知')}
+    </span>
+    <span className={`connection-freshness ${state}`}>{label}</span>
+  </>
 }
 
 export function ConnectionDirection({ connection }: { connection: AdminConnection }) {
@@ -74,7 +88,7 @@ export function ConnectionDirection({ connection }: { connection: AdminConnectio
       <strong title={connection.reporting_device_name}>{connection.reporting_device_name}</strong>
       <span>{connection.reporting_username}</span>
     </div>
-    <ArrowDownRight size={15} aria-hidden />
+    <ArrowRight size={15} aria-hidden />
     <div>
       <strong title={connection.remote_device_name}>{connection.remote_device_name}</strong>
       <span>{connection.remote_username}</span>
@@ -82,32 +96,29 @@ export function ConnectionDirection({ connection }: { connection: AdminConnectio
   </div>
 }
 
-export function ConnectionMobileCard({ connection, onSelect }: {
+export function ConnectionMobileCard({ connection, onSelect, snapshot }: {
+  snapshot: boolean
   connection: AdminConnection
   onSelect: (connection: AdminConnection) => void
 }) {
   return <button
     type="button"
     className="connection-mobile-card"
-    aria-label={getLocale() === 'zh-CN'
-      ? `查看 ${connection.reporting_device_name} 到 ${connection.remote_device_name} 的连接详情`
-      : `View connection details from ${connection.reporting_device_name} to ${connection.remote_device_name}`}
     onClick={() => onSelect(connection)}
   >
+    <span className="sr-only">{tr('连接详情')}:</span>
     <span className="connection-mobile-direction">
       <span><strong>{connection.reporting_device_name}</strong><small>{connection.reporting_username}</small></span>
-      <ArrowDownRight size={16} aria-hidden />
+      <ArrowRight size={16} aria-hidden /><span className="sr-only"> → </span>
       <span><strong>{connection.remote_device_name}</strong><small>{connection.remote_username}</small></span>
     </span>
     <span className="connection-mobile-context">
       <strong>{connection.network_name}</strong>
-      <span><PathBadge connection={connection} /><FreshnessBadge connection={connection} /></span>
+      <span><ObservedPath connection={connection} snapshot={snapshot} /></span>
     </span>
     <span className="connection-mobile-facts">
-      <span><small>{tr("验证 RTT")}</small><strong>{connection.last_validation_rtt_ms === undefined ? '—' : `${connection.last_validation_rtt_ms} ms`}</strong></span>
-      <span><small>{tr("Path age")}</small><strong>{formatMilliseconds(connection.path_age_ms)}</strong></span>
+      <span><small>{tr("验证 RTT")}</small><strong>{formatRTT(connection.last_validation_rtt_ms)}</strong></span>
       <span><small>{tr("最后观测")}</small><strong>{formatAgo(connection.received_at)}</strong></span>
-      <span><small>{tr("最近原因")}</small><strong title={connection.transition_reason}>{reasonLabel(connection.transition_reason)}</strong></span>
     </span>
     <ChevronRight className="connection-mobile-chevron" size={16} aria-hidden />
   </button>

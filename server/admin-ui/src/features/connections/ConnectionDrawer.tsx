@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Clock3, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router-dom'
 import { CopyValue } from '../../CopyValue'
@@ -12,7 +12,7 @@ import type { AdminConnectionTransition } from '../../types'
 import { useOverlay } from '../../useOverlay'
 import { lifecycleLabel } from './connectionLabels'
 import { connectionWorkspaceSearch, selectConnectionSearch, updateConnectionSearch, type ConnectionIdentity } from './connectionNavigation'
-import { ErrorBlock, FreshnessBadge, LoadingBlock, PathBadge, formatAgo, formatDate, formatMilliseconds, pathLabel, reasonLabel } from './connectionPresentation'
+import { ErrorBlock, LoadingBlock, ObservedPath, formatAgo, formatDate, formatMilliseconds, formatRTT, isSnapshot, pathLabel, reasonLabel } from './connectionPresentation'
 import { trendWindowForTimestamp } from './trends'
 import { useConnectionSearchParams } from './useConnectionSearch'
 
@@ -90,6 +90,9 @@ export function ConnectionDrawer({
   }))
   const graphScope = updateConnectionSearch(connectionWorkspaceSearch(drawerParams, 'topology'), { network_id: connection.network_id, detail: 'closed' })
   const identity = current ?? connection
+  const from = identity.reporting_device_name || identity.reporting_device_id
+  const to = identity.remote_device_name || identity.remote_device_id
+  const network = identity.network_name || identity.network_id
   const history = useQuery({
     queryKey: ['connection-transitions', connection.network_id, connection.reporting_device_id, connection.remote_device_id],
     queryFn: ({ signal }) => adminApi.connectionTransitions(
@@ -126,7 +129,9 @@ export function ConnectionDrawer({
   }
   useOverlay(true, onClose)
 
-  useEffect(() => {
+  // Close before the portal leaves the document. A passive cleanup runs
+  // too late for the native dialog to return focus to the triggering row.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     // The native modal owns focus containment, background inertness and restore.
@@ -151,8 +156,8 @@ export function ConnectionDrawer({
     <header ref={drawerHeader} className="connection-drawer-head">
       <div>
         <span>{tr("Directional connection")}</span>
-        <h2 id="connection-drawer-title">{identity.reporting_device_name || identity.reporting_device_id} → {identity.remote_device_name || identity.remote_device_id}</h2>
-        <p>{identity.network_name || identity.network_id}</p>
+        <h2 id="connection-drawer-title"><span title={from}>{from}</span> → <span title={to}>{to}</span></h2>
+        <p title={network}>{network}</p>
       </div>
       <button autoFocus className="icon-button-v2" onClick={onClose} aria-label={tr("关闭连接详情")}><X size={17} /></button>
     </header>
@@ -167,11 +172,11 @@ export function ConnectionDrawer({
         : exact.isError ? <ErrorBlock error={exact.error} />
           : <div className="connection-empty-inline" role="status">{tr('该连接观测已不存在，请关闭详情并刷新列表。')}</div>
         : <><div className="connection-state-hero">
-        <div><PathBadge connection={current} /><FreshnessBadge connection={current} /></div>
+        <div><ObservedPath connection={current} snapshot={isSnapshot(exact, refetchInterval)} /></div>
         <Link className="button secondary compact" to={`/connections?${graphScope}`} state={resourceOrigin}>{tr('在拓扑中定位')}</Link>
       </div>
       <dl className="connection-detail-metrics">
-        <div><dt>{tr('验证 RTT')}</dt><dd>{current.last_validation_rtt_ms === undefined ? '—' : `${current.last_validation_rtt_ms} ms`}</dd></div>
+        <div><dt>{tr('验证 RTT')}</dt><dd>{formatRTT(current.last_validation_rtt_ms)}</dd></div>
         <div><dt>{tr('Path age')}</dt><dd>{formatMilliseconds(current.path_age_ms)}</dd></div>
         <div><dt>{tr('Last observed')}</dt><dd>{formatAgo(current.received_at)}</dd></div>
       </dl>
@@ -180,7 +185,7 @@ export function ConnectionDrawer({
       <h3 className="connection-detail-heading">{tr('反向观测')}</h3>
       <section className="connection-direction-comparison" aria-label={tr('双向观测对照')}>
         <div><strong>{current.remote_device_name} → {current.reporting_device_name}</strong>
-          {reverseConnection ? <><span><PathBadge connection={reverseConnection} /> <FreshnessBadge connection={reverseConnection} /></span><small>{tr('恢复状态')}：{reverseConnection.recovery_state || tr('未上报')}</small><small>{tr('服务端接收于')} {formatDate(reverseConnection.received_at)}</small><button type="button" className="button secondary compact" onClick={reverseDirection}>{tr('查看反向详情')}</button></>
+          {reverseConnection ? <><span className="connection-reverse-status"><ObservedPath connection={reverseConnection} snapshot={isSnapshot(reverse, refetchInterval)} /></span><small>{tr('恢复状态')}：{reverseConnection.recovery_state || tr('未上报')}</small><small>{tr('服务端接收于')} {formatDate(reverseConnection.received_at)}</small><button type="button" className="button secondary compact" onClick={reverseDirection}>{tr('查看反向详情')}</button></>
             : <span>{tr(reverse.fetchStatus === 'paused' ? '反向观测更新已暂停' : reverse.isPending ? '正在读取反向观测…' : reverse.error ? '无法读取反向观测' : '没有反向观测；不等同于路径断开。')}</span>}
         </div>
       </section>

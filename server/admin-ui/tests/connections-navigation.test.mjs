@@ -280,6 +280,29 @@ test('direction rows group path and freshness without repeating internal network
   assert.equal((html.match(/<th>/g) ?? []).length, 7)
 })
 
+test('collapsed filters expose removable values and topology keeps an immediate network picker', (t) => {
+  const { client } = pageClient(t)
+  const html = renderPage(client, '/connections?network_id=n&path=relay&freshness=stale')
+  assert.match(html, /observation-filter-toggle" aria-expanded="false" aria-controls="/)
+  assert.match(html, /observation-filter-summary/)
+  assert.match(html, /aria-label="清除筛选: 网络 · Test network"/)
+  assert.match(html, /aria-label="清除筛选: 路径 · 中继"/)
+  assert.match(html, /aria-label="清除筛选: 观测新鲜度 · /)
+  const topology = renderPage(client, '/connections?tab=topology')
+  assert.doesNotMatch(topology, /observation-filter-toggle/)
+  assert.match(topology, /aria-label="按网络过滤"/)
+})
+
+test('unknown telemetry is distinct from an explicit no-path and a measured zero', (t) => {
+  const { client } = pageClient(t, 0, 2, [
+    { ...connection, current_path: null, last_validation_rtt_ms: 0, fresh: false, freshness: 'reporter_offline' },
+    { ...connection, remote_device_id: 'c', current_path: undefined, last_validation_rtt_ms: null, fresh: false, freshness: undefined },
+  ])
+  const rows = renderPage(client).match(/<tbody>(.*?)<\/tbody>/s)[1].split('</tr>')
+  assert.match(rows[0], /无路径.*?上报端离线.*?>0 ms<\/td>/s)
+  assert.match(rows[1], /未知.*?未知.*?>—<\/td>/s)
+})
+
 test('background errors keep the last list visible while explicitly labelling the cache', async (t) => {
   const { client, key } = pageClient(t)
   await assert.rejects(client.fetchQuery({ queryKey: key, staleTime: 0, queryFn: () => Promise.reject(new Error('Test outage')) }))
@@ -287,6 +310,8 @@ test('background errors keep the last list visible while explicitly labelling th
   assert.match(html, /Device A/)
   assert.match(html, /刷新失败/)
   assert.match(html, /缓存快照/)
+  assert.equal((html.match(/connection-freshness snapshot">快照时有效/g) ?? []).length, 2)
+  assert.doesNotMatch(html, /connection-freshness fresh/)
 })
 
 test('a directory snapshot cannot replace the connection snapshot update time', (t) => {
@@ -314,6 +339,8 @@ test('offline polling retains the list and displays a paused snapshot warning', 
   assert.match(html, /Device A/)
   assert.match(html, /当前离线，更新已暂停/)
   assert.match(html, /缓存快照/)
+  assert.equal((html.match(/connection-freshness snapshot">快照时有效/g) ?? []).length, 2)
+  assert.doesNotMatch(html, /connection-freshness fresh/)
 })
 
 test('a shrinking result never renders an inverted page range or false empty result', (t) => {

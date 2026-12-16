@@ -181,9 +181,9 @@
 :root[data-theme='dark'] .network-graph-heading { background: var(--surface); color: var(--text); }
 :root[data-theme='dark'] .connection-drawer-head h2,
 :root[data-theme='dark'] .connection-drawer-head p,
-:root[data-theme='dark'] .connection-drawer-head span { color: var(--text); }
+:root[data-theme='dark'] .connection-drawer-head > div > span { color: var(--text); }
 :root[data-theme='dark'] .connection-drawer-head p,
-:root[data-theme='dark'] .connection-drawer-head span { color: var(--text-3); }
+:root[data-theme='dark'] .connection-drawer-head > div > span { color: var(--text-3); }
 :root[data-theme='dark'] .connection-stale-note,
 :root[data-theme='dark'] .topology-truth,
 :root[data-theme='dark'] .truth-notice { color: var(--warning-text); background: var(--warning-soft); border-color: var(--warning-border); }

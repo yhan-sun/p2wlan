@@ -162,6 +162,8 @@ export const adminMessages: Record<string, string> = {
   "技术信息": "Technical details",
   "网络 ID": "Network ID",
   "设备 ID": "Device ID",
+  "筛选": "Filters",
+  "快照时有效": "Fresh at snapshot",
   "清除筛选": "Clear filters",
   "没有符合条件的房间": "No matching rooms",
   "没有符合条件的网络": "No matching networks",

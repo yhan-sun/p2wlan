@@ -339,7 +339,7 @@ h2, h3, p { overflow-wrap: anywhere; }
   .mobile-nav-open .mobile-nav-backdrop { opacity: 1; visibility: visible; }
   .app-layout .topbar-v2 { min-height: 60px; flex-wrap: nowrap; gap: 12px; padding: 0 16px; }
   .topbar-location > span, .topbar-location > svg { display: none; }
-  .topbar-location strong { font-size: 14px; }
+  .topbar-location strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar-readonly { margin-left: auto; }
   .topbar-spacer { display: none; }
   .page-content { padding: 24px var(--page-padding) 36px; }
