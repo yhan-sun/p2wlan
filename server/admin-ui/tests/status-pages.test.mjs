@@ -63,3 +63,49 @@ test('missing uptime or a missing counter is unknown, while known zero is not', 
   assert.match(html, /待处理信令<\/span><strong>—<\/strong>/)
   assert.match(html, /活动隧道<\/span><strong>0<\/strong>/)
 })
+
+const dashboardKey = ['connection-health', 'dashboard', 3600]
+const alert = {
+  reporting_device_id: 'from-1', remote_device_id: 'to-2', network_id: 'lan-3',
+  severity: 'warning', signals: ['no_active_path'], received_at: 1700000000,
+}
+const attention = { ...health, alerts: [alert], alerts_total: 8 }
+
+test('overview leads with the full alert count and preserves the selected direction, not just the preview length', (t) => {
+  const html = render(t, Dashboard, [[dashboardKey, { data: attention }], [['overview'], { data: overview }]])
+  assert.match(html, /连接提醒.*?data-active="true">8<.*?最近 1 小时.*?更新于.*?<time/)
+  assert.match(html, /href="\/connections\?tab=health&amp;selected_network_id=lan-3&amp;reporting_device_id=from-1&amp;remote_device_id=to-2"/)
+  assert.match(html, /from-1.*?至.*?to-2.*?在线但无活动路径.*?overview-resources.*?overview-accounts-panel/)
+  assert.match(html, /href="\/connections\?tab=all"/)
+  assert.match(html, /href="\/devices\?status=online"/)
+  assert.match(html, /href="\/devices\?status=offline"/)
+})
+
+test('failed refresh keeps actionable cached alerts but never gives them a live timestamp or active count', (t) => {
+  const html = render(t, Dashboard, [
+    [dashboardKey, { data: attention, error: new Error('Connection unavailable') }],
+    [['overview'], { data: overview }],
+  ])
+  assert.match(html, /连接提醒快照.*?data-active="false">8<.*?以下为缓存快照，不能确认当前状态。.*?from-1/)
+  assert.doesNotMatch(html, /更新于|data-active="true"/)
+  assert.equal((html.match(/>重试</g) || []).length, 1)
+})
+
+test('offline snapshot, missing observations and expired observations have distinct empty states', (t) => {
+  const paused = render(t, Dashboard, [[dashboardKey, { data: health, fetchStatus: 'paused' }]])
+  assert.match(paused, /当前离线，更新已暂停。.*?上次快照中没有待关注提醒/)
+  const empty = render(t, Dashboard, [[dashboardKey, { data: { ...health, summary: { total_observations: 0, fresh_observations: 0 } } }]])
+  assert.match(empty, /尚无连接观测.*?href="\/devices"/)
+  const expired = render(t, Dashboard, [[dashboardKey, { data: { ...health, summary: { ...health.summary, fresh_observations: 0 } } }]])
+  assert.match(expired, /暂无有效期内的观测.*?保留的记录无法确认当前连接状态。/)
+  for (const html of [paused, empty, expired]) assert.doesNotMatch(html, /当前范围没有待关注提醒/)
+})
+
+test('a failed initial health query is not zero alerts or an all-clear; inventory still works', (t) => {
+  const html = render(t, Dashboard, [
+    [dashboardKey, { error: new Error('No health data') }], [['overview'], { data: overview }],
+  ])
+  assert.match(html, /No health data.*?href="\/devices\?status=online"/)
+  assert.doesNotMatch(html, /overview-count|当前范围没有待关注提醒|尚无连接观测|更新于/)
+  assert.equal((html.match(/>重试</g) || []).length, 1)
+})

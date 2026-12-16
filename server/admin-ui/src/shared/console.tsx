@@ -22,7 +22,7 @@ export function formatAgo(unix?: number): string {
   }
   if (seconds < 86400 * 30) {
     const count = Math.floor(seconds / 86400)
-    return locale === 'zh-CN' ? `${count} 天前` : `${count} days ago`
+    return locale === 'zh-CN' ? `${count} 天前` : count === 1 ? '1 day ago' : `${count} days ago`
   }
   return new Intl.DateTimeFormat(locale, { month: '2-digit', day: '2-digit', year: 'numeric' }).format(new Date(unix * 1000))
 }
