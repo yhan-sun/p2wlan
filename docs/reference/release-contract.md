@@ -18,6 +18,13 @@
 - 自 `v0.1.170` 起，客户端 manifest（schema 3）同步包含 OpenWrt 24.10 IPK 与 25.12 APK 的全架构原生包。
 - Android 正式签名与凭据只在受保护的发布环境中生效。
 
+### 客户端更新签名
+
+- 在仓库 Actions 变量 `P2WLAN_CLIENT_UPDATE_PUBLIC_KEY` 中配置 Ed25519 的 32 字节原始公钥，在受保护的 `release-signing` 环境 Secret `P2WLAN_CLIENT_UPDATE_PRIVATE_KEY` 中配置同一密钥对的未加密 PKCS#8 PEM 私钥。两者均为单行标准 Base64（保留填充）。公钥只随 Android、macOS、Windows 和 Linux 桌面正式构建嵌入；私钥只交给发布前的清单校验步骤，不放入源码、构建参数或产物。
+- `verify_release_set.py --sign-client-update-if-configured` 校验整套候选产物后，从已核实的 Android arm64 APK、macOS 双架构 DMG、Windows x64 安装程序和 Linux x64 桌面归档生成 `CLIENT-UPDATE-v1.json`；只接受与应用版本一致的稳定标签 `vX.Y.Z` 和不超过 512 MiB 的非空包。OpenSSL 3+ 对文件原始字节签名，64 字节签名以标准 Base64 保存为 `CLIENT-UPDATE-v1.json.sig`，验签通过后将两份文件的长度与摘要一并纳入 `RELEASE-MANIFEST.json`。
+- 未配置私钥时仍可发布常规安装包，不提供更新清单和签名；私钥格式错误、公钥缺失或不匹配、候选包夹带更新文件时中止签发。发布后审计在存在更新文件时要求完整的一对，使用独立配置的公钥验签，并比对公开资产摘要、字节数和版本。
+- 首次启用或更换信任公钥需要通过可信渠道分发嵌入该公钥的客户端。清单签名不代替平台代码签名、系统安装权限或用户授权。
+
 ## 服务端发布产物（`server-vX.Y.Z`）
 
 每次服务端发布默认提供：

@@ -10,7 +10,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+from client_update import sign_verified_set
 from release_assets import PAYLOADS, PRIMARY
+from verify_release_identity import flutter_version
 
 EXPECTED = PAYLOADS
 
@@ -40,6 +42,7 @@ def main() -> int:
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--tag", required=True)
+    parser.add_argument("--sign-client-update-if-configured", action="store_true")
     args = parser.parse_args()
 
     errors: list[str] = []
@@ -51,7 +54,7 @@ def main() -> int:
     files: dict[str, dict[str, int | str]] = {}
     for name in EXPECTED:
         path = args.directory / name
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             errors.append(f"missing release asset: {name}")
             continue
         files[name] = {"bytes": path.stat().st_size, "sha256": digest(path)}
@@ -61,13 +64,13 @@ def main() -> int:
         "p2wlan-linux-x64-cli.tar.gz.sha256",
     ):
         checksum = args.directory / checksum_name
-        if not checksum.is_file():
+        if checksum_name not in files:
             continue
         fields = checksum.read_text(encoding="utf-8").strip().split()
         target = checksum_name.removesuffix(".sha256")
         if len(fields) < 2 or fields[1].lstrip("*") != target:
             errors.append(f"invalid checksum record: {checksum_name}")
-        elif not (args.directory / target).is_file():
+        elif target not in files:
             errors.append(f"checksum target is missing: {target}")
         elif fields[0] != digest(args.directory / target):
             errors.append(f"checksum mismatch: {checksum_name}")
@@ -75,9 +78,9 @@ def main() -> int:
     for name, (platform, arch) in PRIMARY.items():
         artifact = args.directory / name
         metadata_path = args.directory / f"{name}.metadata.json"
-        if not artifact.is_file():
+        if name not in files:
             continue
-        if not metadata_path.is_file():
+        if metadata_path.is_symlink() or not metadata_path.is_file():
             errors.append(f"missing artifact metadata: {metadata_path.name}")
             continue
         metadata = read_metadata(metadata_path, errors)
@@ -110,13 +113,23 @@ def main() -> int:
             print(f"- {error}")
         return 1
 
+    output = args.directory / "RELEASE-MANIFEST.json"
+    if output.is_symlink():
+        print("FAIL release set: manifest output must not be a symlink")
+        return 1
+    if args.sign_client_update_if_configured:
+        try:
+            sign_verified_set(args.directory, args.tag, files, flutter_version())
+        except (OSError, ValueError) as exc:
+            print(f"FAIL release set: {exc}")
+            return 1
+
     manifest = {
         "schema_version": 3,
         "tag": args.tag,
         "source_sha": args.source_sha,
         "files": files,
     }
-    output = args.directory / "RELEASE-MANIFEST.json"
     output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(f"PASS release set ({len(files)} public assets); manifest={output}")
     return 0

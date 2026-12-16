@@ -28,6 +28,7 @@ SCOPED_WRITE_ALLOWLIST = {
         "publish the server image bound to an immutable server-v* tag and source SHA"
 }
 PRODUCTION_SECRET_NAMES = {
+    "P2WLAN_CLIENT_UPDATE_PRIVATE_KEY",
     "ANDROID_KEYSTORE_BASE64",
     "ANDROID_KEYSTORE_PASSWORD",
     "ANDROID_KEY_ALIAS",

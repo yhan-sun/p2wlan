@@ -6,6 +6,7 @@ on:
     paths:
       - 'scripts/release/verify_published_release.py'
       - 'scripts/release/release_assets.py'
+      - 'scripts/release/client_update.py'
       - 'scripts/release/test_verify_published_release.py'
       - '.github/workflows/release-post-publish-audit.yml'
       - 'docs/reference/release-contract.md'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'scripts/release/verify_published_release.py'
       - 'scripts/release/release_assets.py'
+      - 'scripts/release/client_update.py'
       - 'scripts/release/test_verify_published_release.py'
       - '.github/workflows/release-post-publish-audit.yml'
       - 'docs/reference/release-contract.md'
@@ -109,12 +111,15 @@ jobs:
           gh release download "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern RELEASE-MANIFEST.json \
+            --pattern CLIENT-UPDATE-v1.json \
+            --pattern CLIENT-UPDATE-v1.json.sig \
             --dir "$WORK"
           test -f "$WORK/RELEASE-MANIFEST.json"
 
       - name: Verify release assets against manifest and tag
         shell: bash
         env:
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
           TAG: ${{ steps.identity.outputs.tag }}
           TAG_COMMIT: ${{ steps.identity.outputs.tag_commit }}
           WORK: ${{ steps.identity.outputs.work }}

@@ -183,6 +183,7 @@ jobs:
         working-directory: apps/flutter_client
         env:
           P2WLAN_ANDROID_ABIS: arm64-v8a
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
         run: >
           bash ../../scripts/release/build_flutter_client.sh apk
           --release
@@ -333,6 +334,8 @@ jobs:
 
       - name: Build macOS release app
         working-directory: apps/flutter_client
+        env:
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
         run: >
           bash ../../scripts/release/build_flutter_client.sh macos
           --release
@@ -454,6 +457,8 @@ jobs:
 
       - name: Build Linux release bundle
         working-directory: apps/flutter_client
+        env:
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
         run: >
           bash ../../scripts/release/build_flutter_client.sh linux
           --release
@@ -543,6 +548,8 @@ jobs:
 
       - name: Build Windows release bundle
         working-directory: apps/flutter_client
+        env:
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
         run: >
           bash ../../scripts/release/build_flutter_client.sh windows
           --release
@@ -815,6 +822,7 @@ jobs:
 
   publish:
     name: Publish complete client release
+    environment: release-signing
     if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.flutter-android.result == 'success' && needs.flutter-ios.result == 'success' && needs.flutter-macos.result == 'success' && needs.flutter-linux.result == 'success' && needs.flutter-windows.result == 'success' && needs.linux-cli.result == 'success' && needs.openwrt.result == 'success' }}
     needs:
       - flutter-android
@@ -841,12 +849,15 @@ jobs:
 
       - name: Verify complete release set and write manifest
         env:
+          P2WLAN_CLIENT_UPDATE_PUBLIC_KEY: ${{ vars.P2WLAN_CLIENT_UPDATE_PUBLIC_KEY }}
+          P2WLAN_CLIENT_UPDATE_PRIVATE_KEY: ${{ secrets.P2WLAN_CLIENT_UPDATE_PRIVATE_KEY }}
           P2WLAN_RELEASE_SHA: ${{ github.sha }}
           P2WLAN_RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           python3 scripts/release/verify_release_set.py \
             --directory release-assets \
+            --sign-client-update-if-configured \
             --source-sha "$P2WLAN_RELEASE_SHA" \
             --tag "$P2WLAN_RELEASE_TAG"
 

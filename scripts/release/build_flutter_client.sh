@@ -157,4 +157,13 @@ if [[ "${1:-}" == windows ]]; then
   # the packaged Windows client; the patch script refuses unknown source.
   python3 "$ROOT_DIR/scripts/release/patch_tray_manager_windows.py" "$PWD"
 fi
+# Only official client release jobs supply the pinned raw Ed25519 public key.
+update_key="${P2WLAN_CLIENT_UPDATE_PUBLIC_KEY:-}"
+if [[ -n "$update_key" ]]; then
+  if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]]; then
+    echo "Invalid client update public key encoding" >&2
+    exit 1
+  fi
+  DEFINES+=("--dart-define=P2WLAN_CLIENT_UPDATE_PUBLIC_KEY=$update_key")
+fi
 flutter build "$@" "${DEFINES[@]}"
