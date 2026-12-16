@@ -80,6 +80,21 @@ class _Status extends StatusStore {
 
   int listeners = 0;
   int revision = 0;
+  DateTime? sampledAt;
+  bool stale = false;
+
+  void setSample(DateTime? sample, {bool stale = false}) {
+    sampledAt = sample;
+    this.stale = stale;
+    notifyListeners();
+  }
+
+  @override
+  DateTime? get lastSuccessfulStatusAt => sampledAt;
+
+  @override
+  bool get snapshotStale => stale;
+
   final _snapshot = DiagnosticsSnapshot.fromJson({
     'network_id': 'demo-network',
     'virtual_ip': '10.20.0.2',
@@ -426,6 +441,68 @@ void main() {
           }
           expect(tester.takeException(), isNull);
         }
+      }),
+    );
+
+    testWidgets(
+      'freshness appears and expires without moving toolbar controls or losing focus',
+      (tester) => _asDesktop(() async {
+        final harness = await mount(tester);
+        await tester.binding.setSurfaceSize(const Size(1440, 900));
+        await tester.pumpAndSettle();
+        final refresh = find.byKey(const Key('shell-refresh'));
+        final diagnostics = find.byTooltip('Open troubleshooting  Ctrl+D');
+        final initialRefreshBounds = tester.getRect(refresh);
+        final initialDiagnosticBounds = tester.getRect(diagnostics);
+        final icon = find.descendant(
+          of: refresh,
+          matching: find.byType(DesktopIcon),
+        );
+        final focus = Focus.of(tester.element(icon));
+        focus.requestFocus();
+        await tester.pump();
+        expect(focus.hasFocus, isTrue);
+
+        final sample = DateTime(2026, 12, 16, 9, 50);
+        final label = find.byKey(const Key('shell-last-sampled'));
+        expect(label, findsNothing);
+        for (final entry in [
+          (sample, false),
+          (sample.add(const Duration(hours: 2)), false),
+          (sample, true),
+        ]) {
+          harness.status.setSample(entry.$1, stale: entry.$2);
+          await tester.pump();
+          expect(label, entry.$2 ? findsNothing : findsOneWidget);
+          expect(tester.getRect(refresh), initialRefreshBounds);
+          expect(tester.getRect(diagnostics), initialDiagnosticBounds);
+          expect(FocusManager.instance.primaryFocus, same(focus));
+          expect(tester.takeException(), isNull);
+        }
+      }),
+    );
+
+    testWidgets(
+      'desktop labels troubleshooting when copy fits and keeps the icon when constrained',
+      (tester) => _asDesktop(() async {
+        await mount(tester);
+        await tester.binding.setSurfaceSize(const Size(980, 620));
+        await tester.pumpAndSettle();
+        final diagnostics = find.byTooltip('Open troubleshooting  Ctrl+D');
+        expect(diagnostics, findsOneWidget);
+        final label = find.descendant(
+          of: diagnostics,
+          matching: find.text('Open troubleshooting'),
+        );
+        expect(label, findsOneWidget);
+
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.binding.setSurfaceSize(const Size(680, 500));
+        await tester.pumpAndSettle();
+        expect(diagnostics, findsOneWidget);
+        expect(label, findsNothing);
+        expect(tester.takeException(), isNull);
       }),
     );
 

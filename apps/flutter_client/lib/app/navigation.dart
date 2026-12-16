@@ -371,7 +371,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
                           statusStore: widget.statusStore,
                           tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
                           desktop: true,
-                          showSampleTime: false,
                           onRefresh: _refresh,
                         )
                       : null,
@@ -425,28 +424,57 @@ class _P2WlanShellState extends State<P2WlanShell> {
           builder: (context, constraints) {
             final compact = constraints.maxWidth < 440;
             final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
+            final diagnosing = _section == P2WlanSection.troubleshooting;
+            final headingStyle = theme.textTheme.headlineSmall!.copyWith(
+              color: colors.textPrimary,
+              fontSize: shortWindow || compact
+                  ? 22
+                  : AppTokens.desktopTitleSize,
+              fontWeight: FontWeight.w600,
+            );
             final heading = Semantics(
               header: true,
               hint: subtitle,
               child: Text(
                 title,
-                maxLines: !shortWindow && (compact || largeText) ? 2 : 1,
+                maxLines: compact || largeText ? 2 : 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  color: colors.textPrimary,
-                  fontSize: shortWindow || compact
-                      ? 22
-                      : AppTokens.desktopTitleSize,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: headingStyle,
               ),
             );
+            final titleWidth = _textWidth(context, title, headingStyle);
+            const gap = AppTokens.space12;
+            const actionSize = AppTokens.desktopControlHeight;
+            const actionPadding = EdgeInsets.symmetric(
+              horizontal: AppTokens.space10,
+              vertical: AppTokens.space6,
+            );
+            final actionStyle = theme.textButtonTheme.style?.textStyle?.resolve(
+              {},
+            );
+            final labelWidth =
+                _textWidth(context, strings.openTroubleshooting, actionStyle) +
+                actionPadding.horizontal +
+                AppTokens.iconSm +
+                AppTokens.space8;
+            final availableForDetails =
+                constraints.maxWidth - titleWidth - gap - actionSize;
+            final showLabel =
+                !diagnosing && availableForDetails >= labelWidth + gap;
+            final showDiagnostics = !diagnosing && (showLabel || !compact);
+            // Allocate freshness text from the space not needed by the title
+            // or actions. A new/stale sample can never move either button.
+            final availableForSample =
+                availableForDetails -
+                (showDiagnostics ? (showLabel ? labelWidth : actionSize) : 0) -
+                (diagnosing ? actionSize + AppTokens.space8 : 0) -
+                gap;
             return ConstrainedBox(
               key: const Key('desktop-page-heading'),
               constraints: const BoxConstraints(minHeight: 44),
               child: Row(
                 children: [
-                  if (_section == P2WlanSection.troubleshooting) ...[
+                  if (diagnosing) ...[
                     AppBackButton(onPressed: _handleSystemBack),
                     const SizedBox(width: AppTokens.space8),
                   ],
@@ -455,17 +483,30 @@ class _P2WlanShellState extends State<P2WlanShell> {
                         ? DragToMoveArea(child: heading)
                         : heading,
                   ),
-                  const SizedBox(width: AppTokens.space12),
-                  if (_section != P2WlanSection.troubleshooting && !compact)
+                  if (!largeText && !shortWindow && availableForSample >= 128)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: availableForSample.clamp(128, 200).toDouble(),
+                      ),
+                      child: _ShellSampleTime(
+                        statusStore: widget.statusStore,
+                        forRooms: rooms,
+                        roomsSampledAt: _roomsSampledAt,
+                      ),
+                    ),
+                  const SizedBox(width: gap),
+                  if (showDiagnostics)
                     Tooltip(
+                      key: const Key('shell-desktop-diagnostics'),
                       message:
                           '${strings.openTroubleshooting}  ${_shortcutLabel('D')}',
-                      child: !largeText && constraints.maxWidth >= 760
+                      child: showLabel
                           ? TextButton.icon(
                               onPressed: () =>
                                   _select(P2WlanSection.troubleshooting),
                               style: TextButton.styleFrom(
                                 foregroundColor: colors.textSecondary,
+                                padding: actionPadding,
                               ),
                               icon: const DesktopIcon(
                                 'activity',
@@ -483,10 +524,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
                     statusStore: widget.statusStore,
                     tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
                     desktop: true,
-                    showSampleTime: !compact && !largeText && !shortWindow,
                     onRefresh: _refresh,
                     forRooms: rooms,
-                    roomsSampledAt: _roomsSampledAt,
                     roomsRefreshing: _roomsRefreshRequested,
                   ),
                 ],
@@ -496,6 +535,18 @@ class _P2WlanShellState extends State<P2WlanShell> {
         ),
       ),
     );
+  }
+
+  double _textWidth(BuildContext context, String text, TextStyle? style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width.ceilToDouble();
+    painter.dispose();
+    return width;
   }
 
   Widget _buildNavigation(AppStrings strings, bool useDesktopSidebar) {
@@ -1035,21 +1086,17 @@ class _ShellRefresh extends StatelessWidget {
   const _ShellRefresh({
     required this.statusStore,
     required this.tooltip,
-    this.showSampleTime = false,
     this.desktop = false,
     this.onRefresh,
     this.forRooms = false,
-    this.roomsSampledAt,
     this.roomsRefreshing = false,
   });
 
   final StatusStore statusStore;
   final String tooltip;
-  final bool showSampleTime;
   final bool desktop;
   final VoidCallback? onRefresh;
   final bool forRooms;
-  final DateTime? roomsSampledAt;
   final bool roomsRefreshing;
 
   @override
@@ -1060,9 +1107,10 @@ class _ShellRefresh extends StatelessWidget {
       final refreshing = forRooms
           ? roomsRefreshing
           : statusStore.refreshActivityVisible;
-      final refresh = IconButton(
+      final strings = AppStringsScope.of(context);
+      return IconButton(
         key: const Key('shell-refresh'),
-        tooltip: tooltip,
+        tooltip: refreshing ? strings.refreshing : tooltip,
         onPressed: refreshing ? null : onRefresh ?? statusStore.refresh,
         style: desktop
             ? IconButton.styleFrom(
@@ -1117,32 +1165,46 @@ class _ShellRefresh extends StatelessWidget {
           ),
         ),
       );
+    },
+  );
+}
+
+class _ShellSampleTime extends StatelessWidget {
+  const _ShellSampleTime({
+    required this.statusStore,
+    required this.forRooms,
+    this.roomsSampledAt,
+  });
+
+  final StatusStore statusStore;
+  final bool forRooms;
+  final DateTime? roomsSampledAt;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: statusStore,
+    builder: (context, _) {
       final sampledAt = forRooms
           ? roomsSampledAt
           : statusStore.snapshot == null || statusStore.snapshotStale
           ? null
           : statusStore.lastSuccessfulStatusAt;
-      if (!showSampleTime || sampledAt == null) {
-        return refresh;
-      }
+      if (sampledAt == null) return const SizedBox.shrink();
+
       final strings = AppStringsScope.of(context);
       final time = MaterialLocalizations.of(context).formatTimeOfDay(
         TimeOfDay.fromDateTime(sampledAt.toLocal()),
         alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
       );
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            strings.updatedAtTime(time),
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: P2WlanColors.of(context).textMuted,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
-          ),
-          const SizedBox(width: AppTokens.space8),
-          refresh,
-        ],
+      return Text(
+        strings.updatedAtTime(time),
+        key: const Key('shell-last-sampled'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: P2WlanColors.of(context).textMuted,
+          fontFeatures: AppTokens.tabularFontFeatures,
+        ),
       );
     },
   );
