@@ -17,7 +17,7 @@ abstract final class AppTheme {
         : desktop
         ? AppTokens.colorDesktopCanvas
         : AppTokens.colorBg;
-    final primary = dark ? AppTokens.colorDarkAccent : AppTokens.colorAccent;
+    final primary = colors.focus;
     final onPrimary = dark ? canvas : colors.surfaceElevated;
     final scheme = ColorScheme(
       brightness: brightness,
@@ -69,7 +69,7 @@ abstract final class AppTheme {
       return ButtonStyle(
         foregroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
-              ? colors.textMuted
+              ? colors.disabled
               : foreground,
         ),
         backgroundColor: WidgetStateProperty.resolveWith(
@@ -100,13 +100,14 @@ abstract final class AppTheme {
           }
           return Colors.transparent;
         }),
+        iconSize: WidgetStatePropertyAll(desktop ? 18 : 22),
         minimumSize: WidgetStatePropertyAll(Size.square(controlHeight)),
         padding: WidgetStatePropertyAll(
           icon
-              ? const EdgeInsets.all(AppTokens.space8)
+              ? EdgeInsets.all(desktop ? AppTokens.space6 : AppTokens.space8)
               : EdgeInsets.symmetric(
                   horizontal: AppTokens.space12,
-                  vertical: desktop ? AppTokens.space8 : AppTokens.space10,
+                  vertical: desktop ? AppTokens.space6 : AppTokens.space10,
                 ),
         ),
         tapTargetSize: desktop ? MaterialTapTargetSize.shrinkWrap : null,
@@ -160,6 +161,14 @@ abstract final class AppTheme {
         fillColor: colors.surface,
         hoverColor: colors.hoverSurface,
         isDense: desktop,
+        prefixIconConstraints: BoxConstraints(
+          minHeight: controlHeight,
+          minWidth: controlHeight,
+        ),
+        suffixIconConstraints: BoxConstraints(
+          minHeight: controlHeight,
+          minWidth: controlHeight,
+        ),
         contentPadding: EdgeInsets.symmetric(
           horizontal: AppTokens.space12,
           vertical: desktop ? AppTokens.space8 : AppTokens.space12,
@@ -215,8 +224,71 @@ abstract final class AppTheme {
         checkmarkColor: primary,
         padding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
       ),
+      tooltipTheme: TooltipThemeData(
+        waitDuration: const Duration(milliseconds: 500),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.space10,
+          vertical: AppTokens.space6,
+        ),
+        constraints: const BoxConstraints(maxWidth: 320),
+        decoration: BoxDecoration(
+          color: colors.consoleSurface,
+          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+          border: Border.all(color: colors.consoleBorder),
+        ),
+        textStyle: controlText.copyWith(
+          color: colors.consoleText,
+          fontSize: desktop ? 12 : 14,
+        ),
+      ),
+      menuTheme: MenuThemeData(
+        style: MenuStyle(
+          backgroundColor: WidgetStatePropertyAll(colors.surfaceElevated),
+          surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          elevation: const WidgetStatePropertyAll(AppTokens.elevationMenu),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.all(AppTokens.space4),
+          ),
+          shape: WidgetStatePropertyAll(shape),
+          side: WidgetStatePropertyAll(BorderSide(color: colors.border)),
+        ),
+      ),
+      menuButtonTheme: MenuButtonThemeData(
+        style: button(foreground: colors.textPrimary),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        materialTapTargetSize: desktop
+            ? MaterialTapTargetSize.shrinkWrap
+            : MaterialTapTargetSize.padded,
+        visualDensity: desktop ? VisualDensity.compact : VisualDensity.standard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusXs),
+        ),
+        side: WidgetStateBorderSide.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) return BorderSide.none;
+          if (states.contains(WidgetState.disabled)) {
+            return BorderSide(color: colors.borderStrong);
+          }
+          return BorderSide(
+            color: states.contains(WidgetState.focused)
+                ? primary
+                : colors.textSecondary,
+            width: 1.5,
+          );
+        }),
+      ),
       dialogTheme: DialogThemeData(
         elevation: AppTokens.elevationDialog,
+        titleTextStyle: controlText.copyWith(
+          fontWeight: FontWeight.w600,
+          fontSize: desktop ? 17 : 20,
+          color: colors.textPrimary,
+        ),
+        contentTextStyle: controlText.copyWith(
+          fontWeight: FontWeight.w400,
+          height: 1.5,
+          color: colors.textSecondary,
+        ),
         backgroundColor: colors.surfaceElevated,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
@@ -234,6 +306,19 @@ abstract final class AppTheme {
         ),
       ),
       switchTheme: SwitchThemeData(
+        materialTapTargetSize: desktop
+            ? MaterialTapTargetSize.shrinkWrap
+            : MaterialTapTargetSize.padded,
+        overlayColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return Colors.transparent;
+          if (states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.pressed)) {
+            return primary.withValues(alpha: .18);
+          }
+          return states.contains(WidgetState.hovered)
+              ? primary.withValues(alpha: .09)
+              : Colors.transparent;
+        }),
         mouseCursor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
               ? SystemMouseCursors.basic
@@ -284,8 +369,11 @@ abstract final class AppTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: colors.surface,
         elevation: AppTokens.elevationFlat,
-        indicatorColor: colors.selectedSurface,
-        height: 64,
+        indicatorColor: primary,
+        indicatorShape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+        ),
+        height: AppTokens.mobileNavHeight,
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
             fontSize: 12,
@@ -300,7 +388,7 @@ abstract final class AppTheme {
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
             color: states.contains(WidgetState.selected)
-                ? primary
+                ? onPrimary
                 : colors.textSecondary,
             size: 22,
           ),
@@ -317,7 +405,7 @@ abstract final class AppTheme {
   static const _desktopTypography = TextTheme(
     headlineSmall: TextStyle(
       fontFeatures: AppTokens.tabularFontFeatures,
-      fontSize: 24,
+      fontSize: AppTokens.desktopTitleSize,
       height: 1.25,
       fontWeight: FontWeight.w600,
       letterSpacing: -.35,

@@ -8,6 +8,7 @@ import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
 import 'app_motion.dart';
+import 'desktop_icon.dart';
 import 'sidebar_item.dart';
 import 'status_badge.dart';
 
@@ -33,7 +34,7 @@ class AppNavRail extends StatelessWidget {
   static const expandedWidth = 156.0;
 
   /// Compact desktop width: icon buttons and a bottom status entry.
-  static const compactWidth = 56.0;
+  static const compactWidth = AppTokens.desktopRailWidth;
 
   /// Current section; secondary/non-primary sections render no selection.
   final P2WlanSection? selected;
@@ -222,7 +223,23 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
                     hoverColor: Colors.transparent,
                     mouseCursor: SystemMouseCursors.click,
                     onHover: _hover.update,
-                    child: Center(child: _StatusDot(color: dotColor)),
+                    child: Center(
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          DesktopIcon(
+                            'activity',
+                            size: AppTokens.iconMd,
+                            color: colors.textSecondary,
+                          ),
+                          PositionedDirectional(
+                            end: -4,
+                            top: -2,
+                            child: _StatusDot(color: dotColor),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),

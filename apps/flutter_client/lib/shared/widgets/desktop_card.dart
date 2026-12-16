@@ -25,18 +25,11 @@ class DesktopCard extends StatelessWidget {
     BuildContext context, {
     Color? borderColor,
   }) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return BoxDecoration(
+      // Status belongs to the content, not a full-width background tint.
       color: P2WlanColors.of(context).surfaceElevated,
       border: Border.all(color: borderColor ?? borderOf(context)),
       borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      boxShadow: [
-        BoxShadow(
-          color: dark ? const Color(0x28000000) : const Color(0x0A102B20),
-          offset: const Offset(0, 2),
-          blurRadius: dark ? 5 : 8,
-        ),
-      ],
     );
   }
 

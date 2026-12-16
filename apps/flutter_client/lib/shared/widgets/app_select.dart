@@ -197,6 +197,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
     required BuildContext anchorContext,
     required P2WlanColors colors,
   }) async {
+    if (_menuOpen || widget.onChanged == null) return;
     setState(() => _menuOpen = true);
     try {
       final nextValue = _usesMobileSheet(context)
@@ -206,7 +207,10 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
               anchorContext: anchorContext,
               colors: colors,
             );
-      if (nextValue != null && nextValue != widget.value) {
+      if (mounted &&
+          nextValue != null &&
+          nextValue != widget.value &&
+          widget.options.any((option) => option.value == nextValue)) {
         widget.onChanged?.call(nextValue);
       }
     } finally {
@@ -236,6 +240,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
     return showModalBottomSheet<T>(
       context: context,
       useRootNavigator: true,
+      sheetAnimationStyle: AppMotion.panelStyleOf(context),
       isScrollControlled: true,
       useSafeArea: true,
       backgroundColor: Colors.transparent,
@@ -280,6 +285,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
       context: context,
       useRootNavigator: true,
       position: position,
+      popUpAnimationStyle: AppMotion.menuStyleOf(context),
       color: colors.surfaceElevated,
       surfaceTintColor: Colors.transparent,
       elevation: desktop ? AppTokens.elevationMenu : 10,
@@ -317,8 +323,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
                 Expanded(
                   child: Text(
                     option.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    softWrap: true,
                     style: TextStyle(
                       color: option.value == widget.value
                           ? Theme.of(context).colorScheme.primary
@@ -407,7 +412,8 @@ class _AppSelectPopoverItemState<T> extends State<_AppSelectPopoverItem<T>> {
             mouseCursor: SystemMouseCursors.click,
             borderRadius: radius,
             hoverColor: widget.hoverColor,
-            focusColor: widget.hoverColor,
+            focusColor: Theme.of(context).colorScheme.primary
+                .withValues(alpha: .16),
             splashColor: widget.splashColor,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: widget.minHeight),

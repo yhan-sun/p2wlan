@@ -22,7 +22,7 @@ import 'package:p2wlan_flutter_client/features/settings/settings_page.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
 
-Finder _shellEntrance() => find.byKey(const Key('shell-page-entrance'));
+Finder _shellContent() => find.byKey(const Key('shell-page-content'));
 
 Widget _motionHost({
   required Object identity,
@@ -39,15 +39,22 @@ Widget _motionHost({
   ),
 );
 
-Opacity _opacity(WidgetTester tester, {Finder? entrance}) =>
-    tester.widget<Opacity>(
-      find
-          .descendant(
-            of: entrance ?? find.byType(AppEntrance),
-            matching: find.byType(Opacity),
-          )
-          .first,
-    );
+// Check the very first frame: no page-wide fade/translation, even with
+// motion enabled. Stronger than merely requiring non-zero opacity.
+void _expectStationaryPage(WidgetTester tester, Type pageType) {
+  final viewport = tester.widget<ClipRect>(_shellContent());
+  final active = viewport.child! as KeyedSubtree;
+  expect(active.child.runtimeType, pageType);
+  final page = find.byType(pageType);
+  expect(page, findsOneWidget);
+  expect(tester.getRect(page), tester.getRect(_shellContent()));
+}
+
+Opacity _opacity(WidgetTester tester) => tester.widget<Opacity>(
+  find
+      .descendant(of: find.byType(AppEntrance), matching: find.byType(Opacity))
+      .first,
+);
 
 double _offset(WidgetTester tester) => tester
     .widget<Transform>(
@@ -167,6 +174,8 @@ void main() {
       late Duration duration;
       late Duration feedback;
       late AnimationStyle expansion;
+      late AnimationStyle menu;
+      late AnimationStyle panel;
       await tester.pumpWidget(
         MediaQuery(
           data: MediaQueryData(disableAnimations: reduced),
@@ -175,6 +184,8 @@ void main() {
               duration = AppMotion.durationOf(context);
               feedback = AppMotion.feedbackDurationOf(context);
               expansion = AppMotion.expansionStyleOf(context);
+              menu = AppMotion.menuStyleOf(context);
+              panel = AppMotion.panelStyleOf(context);
               return const SizedBox();
             },
           ),
@@ -187,6 +198,16 @@ void main() {
       expect(
         feedback,
         reduced ? Duration.zero : const Duration(milliseconds: 110),
+      );
+      expect(menu.duration, reduced ? Duration.zero : AppTokens.durationMedium);
+      expect(
+        menu.reverseDuration,
+        reduced ? Duration.zero : AppTokens.durationDismiss,
+      );
+      expect(panel.duration, reduced ? Duration.zero : AppTokens.durationPanel);
+      expect(
+        panel.reverseDuration,
+        reduced ? Duration.zero : AppTokens.durationMedium,
       );
       expect(expansion.duration, duration);
       expect(
@@ -318,21 +339,18 @@ void main() {
       (tester) => _asDesktop(() async {
         final harness = await mount(tester);
         expect(find.byType(DashboardPage), findsOneWidget);
-        expect(_opacity(tester, entrance: _shellEntrance()).opacity, 1);
-        final bounds = tester.getRect(_shellEntrance());
+        _expectStationaryPage(tester, DashboardPage);
+        final bounds = tester.getRect(_shellContent());
         _select(tester, P2WlanSection.devices);
         await tester.pump();
         expect(find.byType(DashboardPage), findsNothing);
         expect(find.byType(NodesPage), findsOneWidget);
-        expect(
-          _opacity(tester, entrance: _shellEntrance()).opacity,
-          greaterThan(0),
-        );
+        _expectStationaryPage(tester, NodesPage);
         final currentListeners = harness.status.listeners;
         await tester.pump(AppTokens.durationNavigation);
         expect(harness.status.listeners, currentListeners);
-        expect(tester.getRect(_shellEntrance()), bounds);
-        expect(_opacity(tester, entrance: _shellEntrance()).opacity, 1);
+        expect(tester.getRect(_shellContent()), bounds);
+        _expectStationaryPage(tester, NodesPage);
         expect(tester.takeException(), isNull);
       }),
     );
@@ -362,7 +380,7 @@ void main() {
         await tester.pump();
         expect(find.byType(RoomsPage), findsNothing);
         expect(find.byType(DashboardPage), findsOneWidget);
-        expect(_shellEntrance(), findsOneWidget);
+        expect(_shellContent(), findsOneWidget);
         await tester.pumpAndSettle();
         expect(FocusManager.instance.primaryFocus, isNot(same(focus)));
         expect(tester.takeException(), isNull);
@@ -376,15 +394,13 @@ void main() {
         _select(tester, P2WlanSection.devices);
         await tester.pump();
         final previous = tester.state(find.byType(NodesPage));
-        expect(_opacity(tester, entrance: _shellEntrance()).opacity, 1);
-        expect(_offset(tester), 0);
+        _expectStationaryPage(tester, NodesPage);
         harness.status.revision++;
         await tester.pumpWidget(_shell(harness, reduceMotion: true));
         expect(find.byType(NodesPage), findsOneWidget);
         expect(tester.state(find.byType(NodesPage)), isNot(same(previous)));
         expect(find.byType(DashboardPage), findsNothing);
-        expect(_opacity(tester, entrance: _shellEntrance()).opacity, 1);
-        expect(_offset(tester), 0);
+        _expectStationaryPage(tester, NodesPage);
         expect(tester.takeException(), isNull);
       }),
     );
@@ -401,7 +417,34 @@ void main() {
       }),
     );
     testWidgets(
-      'keyboard navigation retains its navigation focus during the entrance',
+      'diagnostics shortcut respects unsaved settings and keeps editing in context',
+      (tester) => _asDesktop(() async {
+        await mount(tester, reduced: true);
+        await tester.binding.setSurfaceSize(const Size(1280, 800));
+        _select(tester, P2WlanSection.settings);
+        await tester.pumpAndSettle();
+        final settings = find.byType(SettingsPage);
+        final before = tester.state(settings);
+        final strings = AppStrings.fromCode('en');
+        expect(
+          find.byTooltip('${strings.openTroubleshooting}  Ctrl+D'),
+          findsOneWidget,
+        );
+        tester.widget<SettingsPage>(settings).onDirtyChanged!(true);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(find.text(strings.discardSettingsTitle), findsOneWidget);
+        await tester.tap(find.text(strings.continueEditing));
+        await tester.pumpAndSettle();
+        expect(tester.state(settings), same(before));
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(tester.takeException(), isNull);
+      }),
+    );
+    testWidgets(
+      'keyboard navigation retains its focus across a page change',
       (tester) => _asDesktop(() async {
         await mount(tester);
         final label = find.descendant(

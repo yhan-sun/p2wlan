@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/app_tokens.dart';
 import 'app_motion.dart';
 
 final _activeNotices = Expando<VoidCallback>();
@@ -148,10 +149,12 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
                       IgnorePointer(
                         child: Material(
                           color: colors.surfaceContainerHigh,
-                          elevation: 8,
+                          elevation: AppTokens.elevationMenu,
                           shadowColor: colors.shadow.withValues(alpha: .16),
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(
+                              AppTokens.radiusLg,
+                            ),
                             side: BorderSide(color: colors.outlineVariant),
                           ),
                           child: Semantics(
@@ -169,7 +172,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
                                   Icon(
                                     Icons.info_outline_rounded,
                                     color: colors.primary,
-                                    size: 22,
+                                    size: AppTokens.iconMd,
                                   ),
                                   const SizedBox(width: 12),
                                   Flexible(

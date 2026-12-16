@@ -31,7 +31,6 @@ import '../features/onboarding/onboarding_page.dart';
 import '../shared/widgets/app_motion.dart';
 import '../shared/widgets/windows_window_controls.dart';
 import 'app_constants.dart';
-import 'app_tokens.dart';
 import 'navigation.dart';
 
 class P2WlanApp extends StatefulWidget {
@@ -446,7 +445,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeMode,
-          themeAnimationDuration: AppTokens.durationNavigation,
+          themeAnimationDuration: AppMotion.navigationDurationOf(context),
           themeAnimationCurve: AppMotion.curve,
           builder: (context, child) {
             final content = TrafficHistoryScope(

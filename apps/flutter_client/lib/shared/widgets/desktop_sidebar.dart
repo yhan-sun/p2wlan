@@ -8,7 +8,6 @@ import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
 import 'app_motion.dart';
-import 'desktop_card.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
 import 'status_badge.dart';
@@ -29,7 +28,7 @@ class DesktopSidebar extends StatelessWidget {
     this.shortcuts = const {},
   });
 
-  static const width = 192.0;
+  static const width = AppTokens.desktopSidebarWidth;
 
   final P2WlanSection? selected;
   final AppStrings strings;
@@ -52,26 +51,42 @@ class DesktopSidebar extends StatelessWidget {
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.space16,
+                  horizontal: AppTokens.space12,
                 ),
                 children: [
-                  for (final section in P2WlanSection.primary) ...[
-                    SidebarItem(
-                      key: ValueKey('sidebar-${section.name}'),
-                      icon: section.icon,
-                      desktopIcon: switch (section) {
-                        P2WlanSection.home => 'home',
-                        P2WlanSection.devices => 'monitor',
-                        P2WlanSection.interconnect => 'users',
-                        P2WlanSection.settings => 'settings',
-                        P2WlanSection.troubleshooting => 'activity',
-                      },
-                      label: strings.sectionLabel(section.name),
-                      selected: selected == section,
-                      shortcut: shortcuts[section],
-                      onTap: () => onSelect(section),
-                    ),
-                    const SizedBox(height: 5),
+                  for (final (index, group)
+                      in P2WlanSection.sidebarGroups.indexed) ...[
+                    if (index > 0)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(
+                          vertical: AppTokens.space8,
+                        ),
+                        child: Divider(
+                          indent: AppTokens.space12,
+                          endIndent: AppTokens.space12,
+                        ),
+                      ),
+                    for (final section in group)
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: AppTokens.space4,
+                        ),
+                        child: SidebarItem(
+                          key: ValueKey('sidebar-${section.name}'),
+                          icon: section.icon,
+                          desktopIcon: switch (section) {
+                            P2WlanSection.home => 'home',
+                            P2WlanSection.devices => 'monitor',
+                            P2WlanSection.interconnect => 'users',
+                            P2WlanSection.settings => 'settings',
+                            P2WlanSection.troubleshooting => 'activity',
+                          },
+                          label: strings.sectionLabel(section.name),
+                          selected: selected == section,
+                          shortcut: shortcuts[section],
+                          onTap: () => onSelect(section),
+                        ),
+                      ),
                   ],
                 ],
               ),
@@ -98,10 +113,15 @@ class _SidebarBrandHeader extends StatelessWidget {
     final theme = Theme.of(context);
     return Padding(
       key: const Key('desktop-sidebar-brand'),
-      padding: const EdgeInsets.fromLTRB(22, 18, AppTokens.space16, 26),
+      padding: const EdgeInsets.fromLTRB(
+        AppTokens.space20,
+        AppTokens.space8,
+        AppTokens.space16,
+        AppTokens.space16,
+      ),
       child: Row(
         children: [
-          const SidebarBrandMark(size: 34),
+          const SidebarBrandMark(),
           const SizedBox(width: AppTokens.space10),
           Expanded(
             // The wordmark is an identifier, not a navigation label. Keep
@@ -113,8 +133,10 @@ class _SidebarBrandHeader extends StatelessWidget {
                 strings.appName,
                 maxLines: 1,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontSize: 17,
+                  color: theme.brightness == Brightness.dark
+                      ? theme.colorScheme.primary
+                      : AppTokens.colorAccent,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -161,25 +183,24 @@ class _SidebarFooterState extends State<_SidebarFooter> {
     return AnimatedBuilder(
       animation: Listenable.merge([statusStore, statusStore.parallelRooms]),
       builder: (context, _) {
-        final (tone, label, detail) = networkOverviewStatus(
-          strings,
-          NetworkOverview.read(statusStore),
-        );
+        final overview = NetworkOverview.read(statusStore);
+        final (tone, label, detail) = networkOverviewStatus(strings, overview);
         final colors = P2WlanColors.of(context);
         final (dotColor, dotBackground) = switch (tone) {
-          StatusTone.good => (colors.successDot, colors.successSurface),
+          StatusTone.good => (colors.connected, colors.successSurface),
           StatusTone.warn => (colors.warningDot, colors.warningSurface),
           StatusTone.bad => (colors.dangerDot, colors.dangerSurface),
-          StatusTone.neutral => (colors.neutralDot, colors.neutralSurface),
+          StatusTone.neutral => (
+            overview.isStarting ? colors.connecting : colors.disconnected,
+            colors.neutralSurface,
+          ),
         };
         final radius = BorderRadius.circular(AppTokens.radiusMd);
         final border = _focused
             ? theme.colorScheme.primary
-            : _hover.value
-            ? colors.successBorder
-            : DesktopCard.borderOf(context);
+            : Colors.transparent;
         return Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+          padding: const EdgeInsets.all(AppTokens.space12),
           child: Semantics(
             label: '$label, $detail',
             hint: strings.openTroubleshooting,
@@ -189,9 +210,7 @@ class _SidebarFooterState extends State<_SidebarFooter> {
               duration: AppMotion.feedbackDurationOf(context),
               curve: AppMotion.revealCurve,
               decoration: BoxDecoration(
-                color: _hover.value
-                    ? colors.selectedSurface
-                    : colors.surfaceElevated,
+                color: _hover.value ? colors.hoverSurface : colors.surfaceMuted,
                 border: Border.all(color: border),
                 borderRadius: radius,
               ),
@@ -270,7 +289,11 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                               ),
                               if (MediaQuery.textScalerOf(context).scale(13) <=
                                   18)
-                                const DesktopIcon('chevron-right', size: 14),
+                                DesktopIcon(
+                                  'chevron-right',
+                                  size: 14,
+                                  color: colors.textSecondary,
+                                ),
                             ],
                           ),
                         ),

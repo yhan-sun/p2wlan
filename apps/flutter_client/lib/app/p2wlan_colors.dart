@@ -11,6 +11,7 @@ import 'app_tokens.dart';
 @immutable
 class P2WlanColors extends ThemeExtension<P2WlanColors> {
   const P2WlanColors({
+    required this.focus,
     required this.textPrimary,
     required this.textSecondary,
     required this.textMuted,
@@ -95,19 +96,27 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
   final Color consoleText;
 
   Color get progress => probing;
+  // Semantic names keep interaction states separate from transport quality.
+  Color get connected => successDot;
+  Color get disconnected => neutralDot;
+  Color get connecting => probing;
+  Color get reconnecting => warningDot;
+  Color get disabled => textMuted;
+  final Color focus;
 
   static const light = P2WlanColors(
+    focus: AppTokens.colorAction,
     textPrimary: AppTokens.colorTextPrimary,
     textSecondary: AppTokens.colorTextSecondary,
     textMuted: AppTokens.colorTextMuted,
     border: AppTokens.colorBorder,
-    borderStrong: Color(0xFFBAC4BB),
+    borderStrong: Color(0xFFC1CAC6),
     divider: AppTokens.colorBorderSubtle,
     surface: AppTokens.colorSurface,
     surfaceElevated: Color(0xFFFFFFFF),
     surfaceMuted: AppTokens.colorSurfaceSubtle,
-    selectedSurface: Color(0xFFE2EBE5),
-    hoverSurface: Color(0xFFECEFEA),
+    selectedSurface: Color(0xFFDDEEE8),
+    hoverSurface: Color(0xFFE9ECEE),
     direct: AppTokens.colorGoodText,
     relay: Color(0xFF8A5A24),
     probing: AppTokens.colorProgress,
@@ -134,6 +143,7 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
   );
 
   static const dark = P2WlanColors(
+    focus: AppTokens.colorDarkAccent,
     textPrimary: AppTokens.colorDarkTextPrimary,
     textSecondary: AppTokens.colorDarkTextSecondary,
     textMuted: AppTokens.colorDarkTextMuted,
@@ -141,10 +151,10 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
     borderStrong: Color(0xFF505D54),
     divider: AppTokens.colorDarkBorderSubtle,
     surface: AppTokens.colorDarkSurface,
-    surfaceElevated: Color(0xFF2A312D),
+    surfaceElevated: Color(0xFF222825),
     surfaceMuted: AppTokens.colorDarkSurfaceSubtle,
-    selectedSurface: Color(0xFF2A3A34),
-    hoverSurface: Color(0xFF2D3631),
+    selectedSurface: Color(0xFF233D34),
+    hoverSurface: Color(0xFF2A302F),
     direct: AppTokens.colorDarkGoodText,
     relay: Color(0xFFE5B170),
     probing: AppTokens.colorDarkProgress,
@@ -184,6 +194,7 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
 
   @override
   P2WlanColors copyWith({
+    Color? focus,
     Color? textPrimary,
     Color? textSecondary,
     Color? textMuted,
@@ -220,6 +231,7 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
     Color? consoleText,
   }) {
     return P2WlanColors(
+      focus: focus ?? this.focus,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
       textMuted: textMuted ?? this.textMuted,
@@ -261,6 +273,7 @@ class P2WlanColors extends ThemeExtension<P2WlanColors> {
   P2WlanColors lerp(ThemeExtension<P2WlanColors>? other, double t) {
     if (other is! P2WlanColors) return this;
     return P2WlanColors(
+      focus: Color.lerp(focus, other.focus, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
       textMuted: Color.lerp(textMuted, other.textMuted, t)!,

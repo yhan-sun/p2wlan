@@ -7,7 +7,7 @@ abstract final class AppMotion {
   static const Curve curve = Curves.easeOutCubic;
   static const Curve revealCurve = Curves.easeOutQuart;
   static const Curve collapseCurve = Curves.easeInOutCubic;
-  static const _dismissDuration = Duration(milliseconds: 140);
+  static const _dismissDuration = AppTokens.durationDismiss;
 
   static Duration durationOf(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context)
@@ -28,6 +28,26 @@ abstract final class AppMotion {
       MediaQuery.disableAnimationsOf(context)
       ? Duration.zero
       : _dismissDuration;
+
+  static AnimationStyle menuStyleOf(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(
+          duration: AppTokens.durationMedium,
+          reverseDuration: _dismissDuration,
+          curve: curve,
+          reverseCurve: collapseCurve,
+        );
+
+  static AnimationStyle panelStyleOf(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context)
+      ? AnimationStyle.noAnimation
+      : const AnimationStyle(
+          duration: AppTokens.durationPanel,
+          reverseDuration: AppTokens.durationMedium,
+          curve: revealCurve,
+          reverseCurve: collapseCurve,
+        );
 
   static AnimationStyle expansionStyleOf(BuildContext context) =>
       AnimationStyle(
@@ -61,15 +81,9 @@ abstract final class AppMotion {
 /// Animate the current child without retaining an outgoing interactive tree.
 /// The caller owns child keys and any lifecycle or session identity boundary.
 class AppEntrance extends StatefulWidget {
-  const AppEntrance({
-    super.key,
-    required this.identity,
-    required this.child,
-    this.navigation = false,
-  });
+  const AppEntrance({super.key, required this.identity, required this.child});
 
   final Object identity;
-  final bool navigation;
   final Widget child;
 
   @override
@@ -83,18 +97,14 @@ class _AppEntranceState extends State<AppEntrance>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _controller.duration = widget.navigation
-        ? AppMotion.navigationDurationOf(context)
-        : AppMotion.durationOf(context);
+    _controller.duration = AppMotion.durationOf(context);
     if (_controller.duration == Duration.zero) _controller.value = 1;
   }
 
   @override
   void didUpdateWidget(covariant AppEntrance oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _controller.duration = widget.navigation
-        ? AppMotion.navigationDurationOf(context)
-        : AppMotion.durationOf(context);
+    _controller.duration = AppMotion.durationOf(context);
     if (_controller.duration == Duration.zero) {
       _controller.value = 1;
     } else if (oldWidget.identity != widget.identity) {
@@ -121,7 +131,7 @@ class _AppEntranceState extends State<AppEntrance>
           // The first frame remains readable without keeping the old child.
           opacity: 0.85 + 0.15 * progress,
           child: Transform.translate(
-            offset: Offset(0, (widget.navigation ? 6 : 4) * (1 - progress)),
+            offset: Offset(0, 4 * (1 - progress)),
             child: child,
           ),
         );

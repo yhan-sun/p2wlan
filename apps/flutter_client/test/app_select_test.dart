@@ -6,6 +6,50 @@ import 'package:p2wlan_flutter_client/app/app_tokens.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_select.dart';
 
 void main() {
+  testWidgets(
+    'select ignores duplicate opens and options removed during a refresh',
+    (tester) async {
+      var available = true;
+      late StateSetter refresh;
+      final changes = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.linux),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                refresh = setState;
+                return AppSelect<String>(
+                  value: 'all',
+                  options: [
+                    const AppSelectOption(value: 'all', label: 'All'),
+                    if (available)
+                      const AppSelectOption(value: 'room', label: 'Room'),
+                  ],
+                  onChanged: changes.add,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      final open = tester
+          .widget<OutlinedButton>(find.byType(OutlinedButton))
+          .onPressed!;
+      open();
+      open();
+      await tester.pumpAndSettle();
+      expect(find.text('Room'), findsOneWidget);
+      refresh(() => available = false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Room'));
+      await tester.pumpAndSettle();
+      expect(changes, isEmpty);
+      expect(find.text('Room'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('desktop AppSelect uses compact controls and changes its value', (
     tester,
   ) async {

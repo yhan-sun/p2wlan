@@ -102,11 +102,7 @@ class _SidebarItemState extends State<SidebarItem> {
         color: fill,
         borderRadius: radius,
         border: Border.all(
-          color: _focused
-              ? theme.colorScheme.primary
-              : widget.selected
-              ? theme.colorScheme.primary.withValues(alpha: 0.14)
-              : theme.colorScheme.primary.withValues(alpha: 0),
+          color: _focused ? theme.colorScheme.primary : Colors.transparent,
         ),
       ),
       child: Material(
@@ -123,49 +119,22 @@ class _SidebarItemState extends State<SidebarItem> {
           child: ExcludeSemantics(
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: widget.desktopIcon != null
-                    ? 42
-                    : AppTokens.desktopControlHeight,
+                minHeight: AppTokens.isDesktopPlatform(theme.platform)
+                    ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
+                    : AppTokens.minTouchTarget,
               ),
               child: widget.iconOnly
                   ? Center(child: _icon(foreground, AppTokens.iconMd))
                   : Padding(
                       padding: const EdgeInsetsDirectional.fromSTEB(
-                        AppTokens.space6,
+                        AppTokens.space10,
                         AppTokens.space4,
-                        AppTokens.space12,
+                        AppTokens.space10,
                         AppTokens.space4,
                       ),
                       child: Row(
                         children: [
-                          SizedBox(
-                            width: 3,
-                            height: 18,
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween(end: widget.selected ? 1 : 0),
-                              duration: AppMotion.feedbackDurationOf(context),
-                              curve: AppMotion.revealCurve,
-                              builder: (context, progress, child) => Opacity(
-                                opacity: progress,
-                                child: Transform.scale(
-                                  scaleY: .55 + .45 * progress,
-                                  scaleX: 1,
-                                  child: child,
-                                ),
-                              ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: theme.colorScheme.primary,
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppTokens.space6),
-                          _icon(
-                            foreground,
-                            widget.desktopIcon == null ? AppTokens.iconSm : 17,
-                          ),
+                          _icon(foreground, AppTokens.iconSm),
                           const SizedBox(width: AppTokens.space10),
                           Expanded(
                             child: AnimatedDefaultTextStyle(
@@ -178,9 +147,9 @@ class _SidebarItemState extends State<SidebarItem> {
                                         color: foreground,
                                         fontSize: widget.desktopIcon == null
                                             ? null
-                                            : 14,
+                                            : 13,
                                         fontWeight: widget.selected
-                                            ? FontWeight.w700
+                                            ? FontWeight.w600
                                             : FontWeight.w500,
                                       ),
                               child: Text(
@@ -201,7 +170,9 @@ class _SidebarItemState extends State<SidebarItem> {
                               child: Text(
                                 widget.shortcut!,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colors.textMuted,
+                                  color: widget.selected
+                                      ? foreground
+                                      : colors.textMuted,
                                   fontFeatures: AppTokens.tabularFontFeatures,
                                 ),
                               ),
