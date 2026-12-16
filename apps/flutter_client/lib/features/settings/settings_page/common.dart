@@ -646,10 +646,12 @@ class _SaveBar extends StatelessWidget {
               ],
             );
           }
-          final actions = Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [undo, const SizedBox(width: 8), save],
+          final actions = Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppTokens.space8,
+            runSpacing: AppTokens.space4,
+            children: [undo, save],
           );
           if (constraints.maxWidth <
               (_usesDesktopSettings(context) ? 560 : 620)) {
@@ -666,7 +668,7 @@ class _SaveBar extends StatelessWidget {
             children: [
               Expanded(child: label),
               const SizedBox(width: AppTokens.space14),
-              actions,
+              Flexible(flex: 2, child: actions),
             ],
           );
         },

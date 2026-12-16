@@ -26,6 +26,7 @@ import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
 import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
+import '../../shared/layout/app_breakpoints.dart';
 import '../../shared/widgets/app_back_button.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
@@ -41,6 +42,7 @@ part 'settings_page/common.dart';
 part 'settings_page/layout.dart';
 part 'settings_page/interaction.dart';
 part 'settings_page/general.dart';
+part 'settings_page/appearance.dart';
 part 'settings_page/account.dart';
 part 'settings_page/application.dart';
 part 'settings_page/advanced.dart';
@@ -84,6 +86,7 @@ class SettingsPage extends StatefulWidget {
     this.controlApi,
     this.updateService,
     this.onLogout,
+    this.onOpenTroubleshooting,
     this.onReauthenticate,
     this.onDirtyChanged,
     this.controller,
@@ -110,6 +113,7 @@ class SettingsPage extends StatefulWidget {
   final UpdateService? updateService;
 
   final VoidCallback? onLogout;
+  final VoidCallback? onOpenTroubleshooting;
   final VoidCallback? onReauthenticate;
 
   /// Notifies the host shell when the page transitions between clean and dirty
@@ -189,6 +193,7 @@ class _SettingsPageState extends State<SettingsPage> {
   UpdateCheckResult? _updateCheckResult;
   String? _immediateSaved;
   String? _immediateError;
+  (String, Future<void> Function())? _failedPreference;
   String? _logUploadError;
   var _nativeBuildInfoLoading = false;
   NativeBuildInfo? _nativeBuildInfo;
@@ -426,8 +431,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool _handleBackRequest() {
     if (!mounted ||
-        (!_usesDesktopSettings(context) &&
-            _lastLayoutWidth >= _settingsLayoutBreakpoint) ||
+        _usesDesktopSettings(context) ||
+        _lastLayoutWidth >= _settingsTouchSidebarBreakpoint ||
         _selectedCategory == null) {
       return false;
     }
@@ -436,14 +441,23 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _openMobileCategory(SettingsCategory category) async {
-    await Navigator.of(context, rootNavigator: true).push<void>(
-      _SettingsCategoryRoute(
-        duration: AppMotion.durationOf(context),
-        settings: RouteSettings(name: '/settings/${category.name}'),
-        builder: (_) =>
-            _MobileSettingsCategoryPage(category: category, state: this),
-      ),
+    final route = _SettingsCategoryRoute(
+      duration: AppMotion.durationOf(context),
+      settings: RouteSettings(name: '/settings/${category.name}'),
+      builder: (_) =>
+          _MobileSettingsCategoryPage(category: category, state: this),
     );
+    final troubleshoot = await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push<bool>(route);
+    if (troubleshoot == true) {
+      // Wait for the native route to release its listeners before replacing
+      // the underlying Settings page. The shell still owns the leave guard.
+      await route.completed;
+      if (mounted) widget.onOpenTroubleshooting?.call();
+      return;
+    }
     // The route edits the same controllers/state as this page. Refresh the
     // root summaries after returning without manufacturing an in-page detail.
     if (mounted) _updateState(() {});
@@ -469,6 +483,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return switch (category) {
       SettingsCategory.general =>
         '${strings.languageLabel(settings.languageCode)} · $theme',
+      SettingsCategory.appearance => theme,
+      SettingsCategory.about => _developerSummary(strings),
       SettingsCategory.accountNetwork => _accountSummary(strings),
       SettingsCategory.advancedNetwork =>
         _usesDefaultNetworkSettings
@@ -477,19 +493,6 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsCategory.developer => _developerSummary(strings),
     };
   }
-
-  String? _desktopCategoryStatus(
-    SettingsCategory category,
-    AppStrings strings,
-  ) => switch (category) {
-    SettingsCategory.general => _categorySummary(category, strings),
-    SettingsCategory.accountNetwork =>
-      widget.settingsStore.settings.hasAuthenticatedConnection
-          ? strings.settingsSignedIn
-          : strings.settingsNotSignedIn,
-    SettingsCategory.advancedNetwork => _categorySummary(category, strings),
-    SettingsCategory.developer => null,
-  };
 
   bool _categoryHasDraft(SettingsCategory category) =>
       _categoryDirty(category) ||
@@ -560,10 +563,6 @@ class _SettingsPageState extends State<SettingsPage> {
   List<SettingsCategory> get _visibleCategories =>
       visibleSettingsCategories(_capabilities);
 
-  double get _settingsLayoutBreakpoint => _capabilities.canUseSystemTray
-      ? _settingsDesktopSidebarBreakpoint
-      : _settingsTouchSidebarBreakpoint;
-
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -586,26 +585,35 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildBody(AppStrings strings) {
     final credentialState = _describeCredential(strings);
-    final categories = _visibleCategories;
-    final selected = _normalizeSelection(categories);
-    final body = LayoutBuilder(
+    return LayoutBuilder(
       builder: (context, constraints) {
         _lastLayoutWidth = constraints.maxWidth;
         final isNarrow = constraints.maxWidth < 480;
         final desktop = _usesDesktopSettings(context);
+        final categories = visibleSettingsCategories(
+          _capabilities,
+          desktop: desktop,
+        );
+        final selected = _normalizeSelection(categories);
+        final expanded = desktop
+            ? MediaQuery.sizeOf(context).width >=
+                      AppBreakpoints.desktopSidebarMinWidth &&
+                  constraints.maxWidth >= _settingsDesktopSidebarBreakpoint &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 20
+            : constraints.maxWidth >= _settingsTouchSidebarBreakpoint;
         final horizontalInset = desktop
             ? AppTokens.desktopPageGutter(constraints.maxWidth)
             : isNarrow
             ? AppTokens.space16
             : AppTokens.desktopPagePadding;
-        final layout = constraints.maxWidth >= _settingsLayoutBreakpoint
+        final layout = expanded
             ? _SettingsLayout.expanded
             : _SettingsLayout.rootDetail;
-        return Padding(
+        final body = Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalInset,
             desktop
-                ? selected == null
+                ? expanded
                       ? AppTokens.space16
                       : widget.desktopDetailTopInset
                 : isNarrow
@@ -626,8 +634,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (widget.showHeader &&
-                      selected == null &&
-                      (desktop || layout == _SettingsLayout.rootDetail)) ...[
+                      (desktop ? expanded : selected == null && !expanded)) ...[
                     PageHeading(
                       title: strings.settings,
                       subtitle: strings.settingsSubtitle,
@@ -641,7 +648,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       categories: categories,
                       selected: selected,
                       onSelect: (category) {
-                        if (layout == _SettingsLayout.rootDetail &&
+                        if (!desktop &&
+                            layout == _SettingsLayout.rootDetail &&
                             !_capabilities.canUseSystemTray) {
                           _openMobileCategory(category);
                         } else {
@@ -663,16 +671,16 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         );
+        final overviewHeader = widget.desktopOverviewHeader;
+        if (overviewHeader == null) return body;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (desktop ? expanded : selected == null) overviewHeader,
+            Expanded(key: const ValueKey('settings-page-body'), child: body),
+          ],
+        );
       },
-    );
-    final overviewHeader = widget.desktopOverviewHeader;
-    if (overviewHeader == null) return body;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (selected == null) overviewHeader,
-        Expanded(key: const ValueKey('settings-page-body'), child: body),
-      ],
     );
   }
 

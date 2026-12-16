@@ -16,6 +16,7 @@ class _SystemStatusCard extends StatelessWidget {
     final theme = Theme.of(context);
     final tone = switch (model.overall) {
       DiagnosticOverall.healthy => StatusTone.good,
+      DiagnosticOverall.idle || DiagnosticOverall.probing => StatusTone.neutral,
       DiagnosticOverall.attention =>
         model.issues.any((issue) => issue.severity == DiagnosticSeverity.bad)
             ? StatusTone.bad
@@ -26,65 +27,86 @@ class _SystemStatusCard extends StatelessWidget {
     final colors = _tonePanelColors(context, tone);
     final icon = switch (model.overall) {
       DiagnosticOverall.healthy => Icons.check_circle_outline,
+      DiagnosticOverall.idle => Icons.devices_outlined,
+      DiagnosticOverall.probing => Icons.sync_rounded,
       DiagnosticOverall.attention => Icons.warning_amber_rounded,
       DiagnosticOverall.unavailable => Icons.monitor_heart_outlined,
       DiagnosticOverall.stale => Icons.schedule_rounded,
     };
-    final c = P2WlanColors.of(context);
-    return Container(
+    final links = model.links;
+    final rtt = links?.medianRtt;
+    final caption = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontFeatures: AppTokens.tabularFontFeatures,
+    );
+    return Padding(
       key: const Key('diagnostics-system-status'),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(color: c.border),
-      ),
-      padding: const EdgeInsets.all(AppTokens.space16),
-      child: Row(
+      padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: colors.bg,
-              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-            ),
-            child: Icon(icon, size: 24, color: colors.text),
+          Wrap(
+            spacing: AppTokens.space12,
+            runSpacing: AppTokens.space4,
+            children: [
+              Text(strings.systemStatus, style: caption),
+              Text(strings.diagnosticsScopeDefaultLocal, style: caption),
+            ],
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: AppTokens.space8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 20, color: colors.text),
+              const SizedBox(width: AppTokens.space8),
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    model.title,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.space4),
+          Text(
+            model.detail,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          if (links != null && links.online > 0 && links.confirmed > 0) ...[
+            const SizedBox(height: AppTokens.space8),
+            Wrap(
+              key: const Key('diagnostics-current-quality'),
+              spacing: AppTokens.space16,
+              runSpacing: AppTokens.space4,
               children: [
-                Text(
-                  strings.systemStatus,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
+                if (links.confirmed == links.online)
+                  Tooltip(
+                    message: strings.confirmedPathsTooltip,
+                    child: Text(
+                      strings.homeConfirmedLinksRatio(
+                        links.confirmed,
+                        links.online,
+                      ),
+                      style: caption,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  model.title,
-                  style: TextStyle(
-                    fontSize: 18,
-                    height: 1.3,
-                    fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  model.detail,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.5,
-                    color: theme.colorScheme.onSurfaceVariant,
+                Tooltip(
+                  message: strings.homeRttSamplesTooltip(links.samples),
+                  child: Text(
+                    '${strings.homeMedianRtt}  ${_diagnosticMillis(rtt, strings.componentStatusUnknown)}',
+                    style: caption,
                   ),
                 ),
               ],
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -130,3 +152,8 @@ class _DiagnosticsActions extends StatelessWidget {
     );
   }
 }
+
+String _diagnosticMillis(num? milliseconds, String unknown) =>
+    milliseconds == null
+    ? unknown
+    : '${milliseconds.toStringAsFixed(milliseconds % 1 == 0 ? 0 : 1)} ms';

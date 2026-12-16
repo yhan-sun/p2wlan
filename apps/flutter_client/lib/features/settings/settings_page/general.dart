@@ -1,9 +1,14 @@
 part of '../settings_page.dart';
 
 class _GeneralSection extends StatelessWidget {
-  const _GeneralSection({required this.state, required this.strings});
+  const _GeneralSection({
+    required this.state,
+    required this.strings,
+    required this.appearance,
+  });
   final _SettingsPageState state;
   final AppStrings strings;
+  final bool appearance;
 
   @override
   Widget build(BuildContext context) {
@@ -11,8 +16,8 @@ class _GeneralSection extends StatelessWidget {
     final saving = state._saving;
     final desktop = _usesDesktopSettings(context);
     final savedMessage = switch (state._immediateSaved) {
-      'language' => strings.languageSaved,
-      'theme' => strings.themeSaved,
+      'language' when !appearance => strings.languageSaved,
+      'theme' when appearance => strings.themeSaved,
       _ => null,
     };
     final themeControl = LayoutBuilder(
@@ -57,38 +62,54 @@ class _GeneralSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsGroup(
-          title: strings.settingsPreferencesGroup,
+          title: appearance
+              ? strings.appearanceLabel
+              : strings.settingsPreferencesGroup,
           headingStatus: desktop ? savedMessage : null,
           children: [
-            _PreferenceRow(
-              label: strings.language,
-              subtitle: desktop ? null : strings.languageHelper,
-              showDivider: desktop,
-              trailing: AppSelect<String>(
-                width: _settingsControlWidth,
-                key: const ValueKey('settings-language-select'),
-                menuTitle: strings.language,
-                value: AppLanguage.fromCode(settings.languageCode).code,
-                options: [
-                  for (final language in AppLanguage.values)
-                    AppSelectOption(
-                      value: language.code,
-                      label: strings.languageLabel(language.code),
-                    ),
-                ],
-                onChanged: saving ? null : state._saveLanguage,
+            if (!appearance)
+              _PreferenceRow(
+                label: strings.language,
+                subtitle: strings.languageHelper,
+                showDivider: false,
+                trailing: AppSelect<String>(
+                  width: _settingsControlWidth,
+                  key: const ValueKey('settings-language-select'),
+                  menuTitle: strings.language,
+                  value: AppLanguage.fromCode(settings.languageCode).code,
+                  options: [
+                    for (final language in AppLanguage.values)
+                      AppSelectOption(
+                        value: language.code,
+                        label: strings.languageLabel(language.code),
+                      ),
+                  ],
+                  onChanged: saving ? null : state._saveLanguage,
+                ),
               ),
-            ),
             if (!desktop && state._immediateSaved == 'language')
               _PreferenceSaved(message: strings.languageSaved),
-            if (desktop)
-              _PreferenceRow(
-                label: strings.themeMode,
-                trailing: themeControl,
-                widenStackedControl: true,
-                showDivider: false,
+            if (appearance)
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  if (constraints.maxWidth >= 560 &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 18) {
+                    return _DesktopThemeOptions(
+                      strings: strings,
+                      selected: AppThemeMode.fromCode(settings.themeMode),
+                      onChanged: saving ? null : state._saveThemeMode,
+                    );
+                  }
+                  return _PreferenceRow(
+                    label: strings.themeMode,
+                    subtitle: strings.themeModeHelper,
+                    trailing: themeControl,
+                    widenStackedControl: true,
+                    showDivider: false,
+                  );
+                },
               )
-            else ...[
+            else if (!desktop) ...[
               const SizedBox(height: AppTokens.space16),
               Text(
                 strings.themeMode,
@@ -106,36 +127,48 @@ class _GeneralSection extends StatelessWidget {
             ],
             if (!desktop && state._immediateSaved == 'theme')
               _PreferenceSaved(message: strings.themeSaved),
-            if (state._immediateError != null) ...[
+            if (state._failedPreference case final failed?
+                when !desktop || (failed.$1 == 'theme') == appearance) ...[
               const SizedBox(height: 12),
               _SettingsErrorNotice(message: state._immediateError!),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton(
+                  key: const Key('settings-retry-preference'),
+                  onPressed: saving
+                      ? null
+                      : () => state._saveImmediate(failed.$1, failed.$2),
+                  child: Text(strings.retrySaving),
+                ),
+              ),
             ],
           ],
         ),
-        _SettingsGroup(
-          title: strings.settingsDeviceGroup,
-          children: [
-            _SettingsField(
-              controller: state._deviceNameController,
-              focusNode: state._focusFor(state._deviceNameController),
-              errorText: state._fieldErrors[state._deviceNameController],
-              onChanged: (_) =>
-                  state._clearFieldError(state._deviceNameController),
-              label: strings.deviceName,
-              helper: strings.deviceNameHelper,
-              asPreference: true,
-              textInputAction: TextInputAction.done,
-              onSubmitted: saving
-                  ? null
-                  : (_) => state._saveCategory(SettingsCategory.general),
-            ),
-            if (!desktop && state._capabilities.canUseSystemTray) ...[
-              const SizedBox(height: 16),
-              _ApplicationSection(state: state, strings: strings),
+        if (!appearance)
+          _SettingsGroup(
+            title: strings.settingsDeviceGroup,
+            children: [
+              _SettingsField(
+                controller: state._deviceNameController,
+                focusNode: state._focusFor(state._deviceNameController),
+                errorText: state._fieldErrors[state._deviceNameController],
+                onChanged: (_) =>
+                    state._clearFieldError(state._deviceNameController),
+                label: strings.deviceName,
+                helper: strings.deviceNameHelper,
+                asPreference: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: saving
+                    ? null
+                    : (_) => state._saveCategory(SettingsCategory.general),
+              ),
+              if (!desktop && state._capabilities.canUseSystemTray) ...[
+                const SizedBox(height: 16),
+                _ApplicationSection(state: state, strings: strings),
+              ],
             ],
-          ],
-        ),
-        if (desktop && state._capabilities.canUseSystemTray)
+          ),
+        if (desktop && !appearance && state._capabilities.canUseSystemTray)
           _SettingsGroup(
             title: strings.settingsStartupWindowTitle,
             children: [_ApplicationSection(state: state, strings: strings)],

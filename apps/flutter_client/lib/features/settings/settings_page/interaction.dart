@@ -8,7 +8,6 @@ class _SettingsTapSurface extends StatefulWidget {
     required this.onTap,
     this.interactionKey,
     this.selected = false,
-    this.overviewRow = false,
     this.radius = 12,
   });
 
@@ -16,7 +15,6 @@ class _SettingsTapSurface extends StatefulWidget {
   final VoidCallback onTap;
   final Key? interactionKey;
   final bool selected;
-  final bool overviewRow;
   final double radius;
 
   @override
@@ -42,7 +40,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
     final hoverFill = colors.hoverSurface;
     final border = _focused
         ? Theme.of(context).colorScheme.primary
-        : _hover.value && !widget.overviewRow
+        : _hover.value
         ? colors.borderStrong
         : colors.borderStrong.withValues(alpha: 0);
     return Material(
@@ -104,7 +102,7 @@ class _SettingsSaveSlotState extends State<_SettingsSaveSlot> {
 }
 
 /// Preserve native mobile route/back behavior while respecting reduced motion.
-class _SettingsCategoryRoute extends MaterialPageRoute<void> {
+class _SettingsCategoryRoute extends MaterialPageRoute<bool> {
   _SettingsCategoryRoute({
     required this.duration,
     required super.builder,

@@ -11,7 +11,7 @@ void _registerSettingsNavigationRegressionTests() {
   }
 
   testWidgets(
-    'Settings navigation keeps Back reachable after scrolling and preserves drafts',
+    'Settings navigation keeps the category rail reachable after scrolling and preserves drafts',
     (tester) => onDesktop(() async {
       final stores = await _pumpSettingsShell(tester, const Size(900, 700));
       addTearDown(stores.dispose);
@@ -23,17 +23,17 @@ void _registerSettingsNavigationRegressionTests() {
       final detail = find.byKey(
         const PageStorageKey('settings-advancedNetwork'),
       );
-      final back = find.byTooltip('Back');
-      expect(back.hitTestable(), findsOneWidget);
+      final general = find.byKey(const ValueKey('settings-rail-general'));
+      expect(general.hitTestable(), findsOneWidget);
       await tester.drag(detail, const Offset(0, -1000));
       await tester.pumpAndSettle();
       final scrollable = tester.state<ScrollableState>(
         find.descendant(of: detail, matching: find.byType(Scrollable)).first,
       );
       expect(scrollable.position.pixels, greaterThan(0));
-      expect(back.hitTestable(), findsOneWidget);
+      expect(general.hitTestable(), findsOneWidget);
 
-      await tester.tap(back);
+      await tester.tap(general);
       await tester.pumpAndSettle();
       expect(find.text('General'), findsOneWidget);
       expect(find.text('Discard unsaved changes?'), findsNothing);
@@ -58,11 +58,7 @@ void _registerSettingsNavigationRegressionTests() {
         textScale: 2,
       );
       addTearDown(stores.dispose);
-      final category = find.text('Advanced Network');
-      await tester.ensureVisible(category);
-      await tester.pumpAndSettle();
-      await tester.tap(category);
-      await tester.pumpAndSettle();
+      await _openCategory(tester, 'Advanced Network');
       tester.view.physicalSize = const Size(900, 560);
       await tester.binding.setSurfaceSize(const Size(900, 560));
       await tester.pumpAndSettle();
@@ -80,13 +76,12 @@ void _registerSettingsNavigationRegressionTests() {
       expect(tester.getSize(detail).height, greaterThan(100));
       await tester.drag(detail, const Offset(0, -1200));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
-      await tester.tap(find.byTooltip('Back'));
-      await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('settings-category-card-general')),
+        find.byKey(const Key('settings-category-picker')).hitTestable(),
         findsOneWidget,
       );
+      await _openCategory(tester, 'General');
+      expect(_settingsTextField('Device name'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }),
   );
@@ -105,28 +100,23 @@ void _registerSettingsNavigationRegressionTests() {
       await tester.binding.setSurfaceSize(const Size(1280, 900));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('settings-category-rail')), findsOneWidget);
-      expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Back'), findsNothing);
       expect(
         tester.widget<TextField>(_settingsTextField('MTU')).controller!.text,
         '1333',
       );
 
-      tester.view.physicalSize = const Size(900, 700);
-      await tester.binding.setSurfaceSize(const Size(900, 700));
+      tester.view.physicalSize = const Size(700, 600);
+      await tester.binding.setSurfaceSize(const Size(700, 600));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('settings-category-rail')), findsNothing);
-      expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('General'), findsOneWidget);
-      expect(find.text('Discard unsaved changes?'), findsNothing);
-
+      expect(find.byKey(const Key('settings-category-picker')), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Discard unsaved changes?'), findsOneWidget);
       await tester.tap(find.text('Continue editing'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Advanced Network'));
+      await _openCategory(tester, 'Advanced Network');
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(_settingsTextField('MTU')).controller!.text,

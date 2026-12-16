@@ -265,8 +265,8 @@ class _NetworkDiagnosticsSectionState
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final settings = widget.settingsStore.settings;
-    final snapshot = widget.statusStore.snapshot;
-    final running = widget.statusStore.daemonReachable && snapshot != null;
+    final snapshot = _currentDiagnosticSnapshot(widget.statusStore);
+    final running = snapshot != null;
     final busy = _verifying || _repairing || _rebuilding;
 
     return Column(
@@ -277,10 +277,11 @@ class _NetworkDiagnosticsSectionState
         _AdvancedSubsection(
           title: strings.virtualNetwork,
           trailing: StatusBadge(
-            label: running
-                ? strings.virtualNetworkUp
-                : strings.virtualNetworkDown,
-            tone: running ? StatusTone.good : StatusTone.neutral,
+            // A reachable daemon is not a measured adapter health check.
+            label: widget.statusStore.healthReachable
+                ? strings.healthEndpointReachable
+                : strings.componentStatusUnknown,
+            tone: StatusTone.neutral,
           ),
           rows: [
             _KvRow(
@@ -292,11 +293,13 @@ class _NetworkDiagnosticsSectionState
             _KvRow(label: strings.mtu, value: settings.mtu.toString()),
             _KvRow(
               label: strings.udpLocalAddr,
-              value: _dash(snapshot?.udpLocalAddr ?? settings.udpBind),
+              value: _dash(snapshot?.udpLocalAddr),
             ),
             _KvRow(
               label: strings.udpSockets,
-              value: (snapshot?.udpSocketCount ?? 0).toString(),
+              value: snapshot?.raw['udp_socket_count'] is int
+                  ? snapshot!.udpSocketCount.toString()
+                  : strings.componentStatusUnknown,
             ),
           ],
         ),
@@ -331,7 +334,8 @@ class _NetworkDiagnosticsSectionState
     required bool busy,
   }) {
     final state =
-        _routeState?['entries'] is List &&
+        running &&
+            _routeState?['entries'] is List &&
             (_routeState?['entries'] as List).isNotEmpty
         ? ((_routeState?['entries']) as List).first as Map<String, dynamic>
         : null;
@@ -344,7 +348,9 @@ class _NetworkDiagnosticsSectionState
     final String badgeLabel;
     final StatusTone badgeTone;
     if (!running) {
-      badgeLabel = strings.offline;
+      badgeLabel = widget.statusStore.snapshot == null
+          ? strings.offline
+          : strings.routeUnknown;
       badgeTone = StatusTone.neutral;
     } else if (_routeCheckFailed || _verifying || state == null) {
       badgeLabel = strings.routeUnknown;

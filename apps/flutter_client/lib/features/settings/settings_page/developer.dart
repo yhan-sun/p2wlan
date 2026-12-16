@@ -1,12 +1,19 @@
 part of '../settings_page.dart';
 
 class _DeveloperSection extends StatelessWidget {
-  const _DeveloperSection({required this.state, required this.strings});
+  const _DeveloperSection({
+    required this.state,
+    required this.strings,
+    required this.about,
+  });
   final _SettingsPageState state;
   final AppStrings strings;
+  final bool about;
 
   @override
   Widget build(BuildContext context) {
+    final desktop = _usesDesktopSettings(context);
+    final showAbout = !desktop || about;
     final status = state.widget.statusStore;
     final daemon = status.daemonController;
     final clientBuild = daemon.clientBuildInfo;
@@ -61,71 +68,86 @@ class _DeveloperSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SettingsGroup(
-          title: strings.settingsAboutGroup,
-          children: [
-            _PreferenceRow(
-              label: strings.settingsAppVersion,
-              value: state._clientVersionLabel(strings),
-            ),
-            _PreferenceRow(
-              label: strings.checkForUpdates,
-              subtitle: _updateStatus(state, strings),
-              trailing: OutlinedButton.icon(
-                key: const Key('settings-check-for-updates'),
-                onPressed: state._checkingForUpdates
-                    ? null
-                    : state._checkForUpdates,
-                icon: state._checkingForUpdates
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded, size: 16),
-                label: Text(
-                  state._checkingForUpdates
-                      ? strings.checkingForUpdates
-                      : strings.checkForUpdates,
-                ),
-              ),
-            ),
-            if (updateResult?.currentVersion != null)
-              _SettingsValue(
-                label: strings.currentVersionLabel,
-                value: updateResult!.currentAppVersion,
-              ),
-            if (updateResult?.update != null)
-              _SettingsValue(
-                label: strings.latestVersionLabel,
-                value: updateResult!.update!.version.tag,
-              ),
-            if (updateResult?.hasUpdate == true &&
-                state._capabilities.canOpenExternalUrls)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  key: const Key('settings-view-update'),
-                  onPressed: () => state._openUpdateRelease(updateResult!),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: Text(strings.viewNewVersion),
-                ),
-              ),
-            if (updateResult?.status == UpdateCheckStatus.networkError ||
-                updateResult?.status == UpdateCheckStatus.invalidRelease)
-              _SettingsErrorNotice(
-                message: _updateErrorText(updateResult!, strings),
-              ),
-            if (canControl)
+        if (showAbout)
+          _SettingsGroup(
+            title: strings.settingsAboutGroup,
+            children: [
               _PreferenceRow(
-                label: strings.localService,
-                value: status.daemonReachable
-                    ? strings.daemonRunning
-                    : strings.daemonStopped,
+                label: strings.settingsAppVersion,
+                value: state._clientVersionLabel(strings),
+              ),
+              _PreferenceRow(
+                label: strings.checkForUpdates,
+                subtitle: _updateStatus(state, strings),
+                trailing: OutlinedButton.icon(
+                  key: const Key('settings-check-for-updates'),
+                  onPressed: state._checkingForUpdates
+                      ? null
+                      : state._checkForUpdates,
+                  icon: state._checkingForUpdates
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 16),
+                  label: Text(
+                    state._checkingForUpdates
+                        ? strings.checkingForUpdates
+                        : strings.checkForUpdates,
+                  ),
+                ),
+              ),
+              if (updateResult?.currentVersion != null)
+                _SettingsValue(
+                  label: strings.currentVersionLabel,
+                  value: updateResult!.currentAppVersion,
+                ),
+              if (updateResult?.update != null)
+                _SettingsValue(
+                  label: strings.latestVersionLabel,
+                  value: updateResult!.update!.version.tag,
+                ),
+              if (updateResult?.hasUpdate == true &&
+                  state._capabilities.canOpenExternalUrls)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    key: const Key('settings-view-update'),
+                    onPressed: () => state._openUpdateRelease(updateResult!),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: Text(strings.viewNewVersion),
+                  ),
+                ),
+              if (updateResult?.status == UpdateCheckStatus.networkError ||
+                  updateResult?.status == UpdateCheckStatus.invalidRelease)
+                _SettingsErrorNotice(
+                  message: _updateErrorText(updateResult!, strings),
+                ),
+              if (canControl)
+                _PreferenceRow(
+                  label: strings.localService,
+                  value: status.daemonReachable
+                      ? strings.daemonRunning
+                      : strings.daemonStopped,
+                  showDivider: false,
+                ),
+            ],
+          ),
+        if (!about && state.widget.onOpenTroubleshooting != null)
+          _SettingsGroup(
+            title: strings.troubleshooting,
+            children: [
+              _PreferenceRow(
+                label: strings.diagnosticsOverview,
+                subtitle: strings.diagnosticsSubtitle,
+                onTap: ModalRoute.of(context) is _SettingsCategoryRoute
+                    ? () => Navigator.pop(context, true)
+                    : state.widget.onOpenTroubleshooting,
                 showDivider: false,
               ),
-          ],
-        ),
-        if (canControl)
+            ],
+          ),
+        if (!about && canControl)
           _SettingsGroup(
             title: strings.diagnosticsEndpoint,
             children: [
@@ -171,7 +193,7 @@ class _DeveloperSection extends StatelessWidget {
               ),
             ],
           ),
-        if (canControl)
+        if (!about && canControl)
           _SettingsGroup(
             title: strings.settingsLogsGroup,
             children: [
@@ -211,143 +233,148 @@ class _DeveloperSection extends StatelessWidget {
               ),
             ],
           ),
-        _SettingsSurface(
-          padding: EdgeInsets.zero,
-          child: ExpansionTile(
-            key: const PageStorageKey('settings-build-details'),
-            expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-            title: Text(strings.settingsBuildDetails),
-            subtitle: Text(strings.settingsBuildDetailsHint),
-            tilePadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 8,
-            ),
-            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            shape: const Border(),
-            collapsedShape: const Border(),
-            children: [
-              if (state._capabilities.canReadNativeBuildInfo) ...[
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    key: const Key('settings-read-vpn-engine-status'),
-                    onPressed: state._vpnEngineStatusLoading
-                        ? null
-                        : () => state._queryVpnEngineStatus(),
-                    icon: state._vpnEngineStatusLoading
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.vpn_key_outlined, size: 18),
-                    label: Text(
-                      state._vpnEngineStatusLoading
-                          ? strings.settingsVpnEngineStatusLoading
-                          : strings.settingsVpnEngineStatus,
-                    ),
-                  ),
-                ),
-                if (state._vpnEngineStatusError != null)
-                  _SettingsErrorNotice(
-                    message: strings.vpnEngineStatusFailed(
-                      state._vpnEngineStatusError!,
-                    ),
-                  ),
-                if (vpnEngineStatus != null) ...[
-                  _SettingsValue(
-                    label: strings.vpnEngineStatusLabel,
-                    value: strings.vpnEngineStatusValue(vpnEngineStatus.status),
-                  ),
-                  _SettingsValue(
-                    label: strings.vpnEngineRevisionLabel,
-                    value: vpnEngineStatus.revision.toString(),
-                  ),
-                  if (vpnEngineStatus.identity != null)
-                    _SettingsValue(
-                      label: strings.vpnEngineGenerationLabel,
-                      value: vpnEngineStatus.identity!.generation.toString(),
-                    ),
-                  _SettingsValue(
-                    label: strings.vpnEngineUpdatedAtLabel,
-                    value: vpnEngineStatus.updatedAt.toIso8601String(),
-                  ),
-                  if (vpnEngineStatus.code != null)
-                    _SettingsValue(
-                      label: strings.vpnEngineCodeLabel,
-                      value: vpnEngineStatus.code!,
-                    ),
-                ],
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    key: const Key('settings-read-native-build-info'),
-                    onPressed: state._nativeBuildInfoLoading
-                        ? null
-                        : () => state._queryNativeBuildInfo(),
-                    icon: state._nativeBuildInfoLoading
-                        ? const SizedBox.square(
-                            dimension: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.memory_outlined, size: 18),
-                    label: Text(
-                      state._nativeBuildInfoLoading
-                          ? strings.settingsNativeBuildInfoLoading
-                          : strings.settingsNativeBuildInfo,
-                    ),
-                  ),
-                ),
-                if (state._nativeBuildInfoError != null)
-                  _SettingsErrorNotice(
-                    message: strings.nativeBuildInfoFailed(
-                      state._nativeBuildInfoError!,
-                    ),
-                  ),
-                if (nativeBuildInfo != null) ...[
-                  _SettingsValue(
-                    label: strings.nativeEngineVersionLabel,
-                    value: nativeBuildInfo.engineVersion,
-                  ),
-                  _SettingsValue(
-                    label: strings.nativeTargetLabel,
-                    value: nativeBuildInfo.target,
-                  ),
-                  _SettingsValue(
-                    label: strings.nativeArchLabel,
-                    value: nativeBuildInfo.arch,
-                  ),
-                  _SettingsValue(
-                    label: strings.nativeAbiVersionLabel,
-                    value: nativeBuildInfo.abiVersion.toString(),
-                  ),
-                ],
-              ],
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  key: const Key('settings-copy-build-details'),
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(
-                        text: copyDetails
-                            .map((row) => '${row.$1}: ${row.$2}')
-                            .join('\n'),
-                      ),
-                    );
-                    if (context.mounted) {
-                      showAppNotice(context, content: Text(strings.copied));
-                    }
-                  },
-                  icon: const Icon(Icons.copy_outlined, size: 18),
-                  label: Text(strings.settingsCopyDetails),
-                ),
+        if (desktop && about)
+          _SettingsOverviewFooter(version: state._clientVersionLabel(strings)),
+        if (showAbout)
+          _SettingsSurface(
+            padding: EdgeInsets.zero,
+            child: ExpansionTile(
+              key: const PageStorageKey('settings-build-details'),
+              expansionAnimationStyle: AppMotion.expansionStyleOf(context),
+              title: Text(strings.settingsBuildDetails),
+              subtitle: Text(strings.settingsBuildDetailsHint),
+              tilePadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 8,
               ),
-              for (final row in details)
-                _SettingsValue(label: row.$1, value: row.$2),
-            ],
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              children: [
+                if (state._capabilities.canReadNativeBuildInfo) ...[
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('settings-read-vpn-engine-status'),
+                      onPressed: state._vpnEngineStatusLoading
+                          ? null
+                          : () => state._queryVpnEngineStatus(),
+                      icon: state._vpnEngineStatusLoading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.vpn_key_outlined, size: 18),
+                      label: Text(
+                        state._vpnEngineStatusLoading
+                            ? strings.settingsVpnEngineStatusLoading
+                            : strings.settingsVpnEngineStatus,
+                      ),
+                    ),
+                  ),
+                  if (state._vpnEngineStatusError != null)
+                    _SettingsErrorNotice(
+                      message: strings.vpnEngineStatusFailed(
+                        state._vpnEngineStatusError!,
+                      ),
+                    ),
+                  if (vpnEngineStatus != null) ...[
+                    _SettingsValue(
+                      label: strings.vpnEngineStatusLabel,
+                      value: strings.vpnEngineStatusValue(
+                        vpnEngineStatus.status,
+                      ),
+                    ),
+                    _SettingsValue(
+                      label: strings.vpnEngineRevisionLabel,
+                      value: vpnEngineStatus.revision.toString(),
+                    ),
+                    if (vpnEngineStatus.identity != null)
+                      _SettingsValue(
+                        label: strings.vpnEngineGenerationLabel,
+                        value: vpnEngineStatus.identity!.generation.toString(),
+                      ),
+                    _SettingsValue(
+                      label: strings.vpnEngineUpdatedAtLabel,
+                      value: vpnEngineStatus.updatedAt.toIso8601String(),
+                    ),
+                    if (vpnEngineStatus.code != null)
+                      _SettingsValue(
+                        label: strings.vpnEngineCodeLabel,
+                        value: vpnEngineStatus.code!,
+                      ),
+                  ],
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('settings-read-native-build-info'),
+                      onPressed: state._nativeBuildInfoLoading
+                          ? null
+                          : () => state._queryNativeBuildInfo(),
+                      icon: state._nativeBuildInfoLoading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.memory_outlined, size: 18),
+                      label: Text(
+                        state._nativeBuildInfoLoading
+                            ? strings.settingsNativeBuildInfoLoading
+                            : strings.settingsNativeBuildInfo,
+                      ),
+                    ),
+                  ),
+                  if (state._nativeBuildInfoError != null)
+                    _SettingsErrorNotice(
+                      message: strings.nativeBuildInfoFailed(
+                        state._nativeBuildInfoError!,
+                      ),
+                    ),
+                  if (nativeBuildInfo != null) ...[
+                    _SettingsValue(
+                      label: strings.nativeEngineVersionLabel,
+                      value: nativeBuildInfo.engineVersion,
+                    ),
+                    _SettingsValue(
+                      label: strings.nativeTargetLabel,
+                      value: nativeBuildInfo.target,
+                    ),
+                    _SettingsValue(
+                      label: strings.nativeArchLabel,
+                      value: nativeBuildInfo.arch,
+                    ),
+                    _SettingsValue(
+                      label: strings.nativeAbiVersionLabel,
+                      value: nativeBuildInfo.abiVersion.toString(),
+                    ),
+                  ],
+                ],
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('settings-copy-build-details'),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(
+                          text: copyDetails
+                              .map((row) => '${row.$1}: ${row.$2}')
+                              .join('\n'),
+                        ),
+                      );
+                      if (context.mounted) {
+                        showAppNotice(context, content: Text(strings.copied));
+                      }
+                    },
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    label: Text(strings.settingsCopyDetails),
+                  ),
+                ),
+                for (final row in details)
+                  _SettingsValue(label: row.$1, value: row.$2),
+              ],
+            ),
           ),
-        ),
         if (state.widget.settingsStore.lastError != null) ...[
           const SizedBox(height: 16),
           _SettingsErrorNotice(

@@ -13,6 +13,42 @@ class _AccountSection extends StatelessWidget {
   final AppStrings strings;
   final String credentialState;
 
+  Future<void> _confirmSignOut(BuildContext context) async {
+    final owner = state.widget.statusStore;
+    final revision = owner.sessionRevision;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(strings.signOut),
+        content: Text(strings.signOutImpact),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(strings.cancel),
+          ),
+          FilledButton(
+            key: const Key('settings-confirm-sign-out'),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialog).colorScheme.error,
+              foregroundColor: Theme.of(dialog).colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(strings.signOut),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true &&
+        context.mounted &&
+        state.mounted &&
+        !state._saving &&
+        identical(state.widget.statusStore, owner) &&
+        owner.sessionRevision == revision) {
+      state.widget.onLogout?.call();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -134,7 +170,7 @@ class _AccountSection extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
-              onPressed: saving ? null : state.widget.onLogout,
+              onPressed: saving ? null : () => _confirmSignOut(context),
               icon: const Icon(Icons.logout_outlined, size: 16),
               label: Text(strings.signOut),
               style: TextButton.styleFrom(

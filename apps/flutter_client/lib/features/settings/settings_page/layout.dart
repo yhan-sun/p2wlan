@@ -5,53 +5,43 @@ class _SettingsRoot extends StatelessWidget {
   const _SettingsRoot({
     required this.categories,
     required this.summaryFor,
-    required this.statusFor,
     required this.hasDraft,
     required this.onSelect,
-    required this.version,
   });
 
   final List<SettingsCategory> categories;
   final String Function(SettingsCategory category) summaryFor;
-  final String? Function(SettingsCategory category) statusFor;
   final bool Function(SettingsCategory category) hasDraft;
   final ValueChanged<SettingsCategory> onSelect;
-  final String version;
 
   @override
   Widget build(BuildContext context) {
-    final desktop = _usesDesktopSettings(context);
-    final rows = Column(
-      children: [
-        for (var index = 0; index < categories.length; index++) ...[
-          if (index > 0)
-            Divider(
-              height: 1,
-              indent: desktop ? 0 : 52,
-              endIndent: desktop ? 0 : 16,
-              color: P2WlanColors.of(context).divider,
-            ),
-          _SettingsCategoryCard(
-            category: categories[index],
-            summary: summaryFor(categories[index]),
-            status: desktop ? statusFor(categories[index]) : null,
-            hasDraft: desktop && hasDraft(categories[index]),
-            onTap: () => onSelect(categories[index]),
-          ),
-        ],
-      ],
-    );
+    final colors = P2WlanColors.of(context);
     return ListView(
       padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
       children: [
-        if (desktop)
-          DesktopCard(key: const Key('desktop-settings-overview'), child: rows)
-        else
-          _SettingsSurface(padding: EdgeInsets.zero, child: rows),
-        if (desktop) ...[
-          const SizedBox(height: AppTokens.space16),
-          _SettingsOverviewFooter(version: version),
-        ],
+        _SettingsSurface(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              for (final category in categories) ...[
+                if (category != categories.first)
+                  Divider(
+                    height: 1,
+                    indent: 48,
+                    endIndent: 16,
+                    color: colors.divider,
+                  ),
+                _SettingsCategoryCard(
+                  category: category,
+                  summary: summaryFor(category),
+                  hasDraft: hasDraft(category),
+                  onTap: () => onSelect(category),
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -61,13 +51,11 @@ class _SettingsCategoryCard extends StatelessWidget {
   const _SettingsCategoryCard({
     required this.category,
     required this.summary,
-    required this.status,
     required this.hasDraft,
     required this.onTap,
   });
   final SettingsCategory category;
   final String summary;
-  final String? status;
   final bool hasDraft;
   final VoidCallback onTap;
 
@@ -76,26 +64,7 @@ class _SettingsCategoryCard extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
-    final desktop = _usesDesktopSettings(context);
     final colors = P2WlanColors.of(context);
-    final statusLabel = hasDraft ? strings.unsavedChanges : status;
-    final badge = statusLabel == null
-        ? null
-        : DecoratedBox(
-            decoration: BoxDecoration(
-              color: hasDraft ? colors.warningSurface : colors.surfaceMuted,
-              borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              child: Text(
-                statusLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: hasDraft ? colors.warningText : colors.textSecondary,
-                ),
-              ),
-            ),
-          );
     return Semantics(
       container: true,
       button: true,
@@ -103,119 +72,51 @@ class _SettingsCategoryCard extends StatelessWidget {
       child: _SettingsTapSurface(
         interactionKey: ValueKey('settings-category-card-${category.name}'),
         onTap: onTap,
-        overviewRow: desktop,
-        radius: desktop ? 0 : AppTokens.radiusLg,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final inlineBadge =
-                badge != null && constraints.maxWidth >= 520 && !largeText;
-            return ConstrainedBox(
-              constraints: BoxConstraints(minHeight: desktop ? 64 : 76),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: desktop ? AppTokens.space16 : AppTokens.space12,
-                  vertical: desktop ? AppTokens.space10 : AppTokens.space14,
-                ),
-                child: Row(
-                  spacing: AppTokens.space12,
-                  children: [
-                    if (desktop)
-                      _SettingsOverviewIcon(category)
-                    else
-                      _SettingsCategoryIcon(category),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: AppTokens.space4,
-                        children: [
-                          Text(
-                            category.label(strings),
-                            style: theme.textTheme.titleMedium,
+        radius: AppTokens.radiusLg,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 68),
+          child: Padding(
+            padding: const EdgeInsets.all(AppTokens.space12),
+            child: Row(
+              spacing: AppTokens.space12,
+              children: [
+                _SettingsCategoryIcon(category),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: AppTokens.space4,
+                    children: [
+                      Text(
+                        category.label(strings),
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      Text(
+                        summary,
+                        maxLines: largeText ? 2 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      if (hasDraft)
+                        Text(
+                          strings.unsavedChanges,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colors.warningText,
                           ),
-                          Text(
-                            summary,
-                            maxLines: desktop
-                                ? null
-                                : largeText
-                                ? 2
-                                : 1,
-                            overflow: desktop ? null : TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (badge != null && !inlineBadge) badge,
-                        ],
-                      ),
-                    ),
-                    if (inlineBadge)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 164),
-                        child: badge,
-                      ),
-                    if (desktop)
-                      DesktopIcon(
-                        'chevron-right',
-                        size: 15,
-                        color: colors.textMuted,
-                      )
-                    else
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 20,
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                  ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: colors.textMuted,
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-    );
-  }
-}
-
-class _SettingsOverviewIcon extends StatelessWidget {
-  const _SettingsOverviewIcon(this.category);
-
-  final SettingsCategory category;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final (name, background, foreground) = switch (category) {
-      SettingsCategory.general => (
-        'sliders',
-        colors.selectedSurface,
-        theme.colorScheme.primary,
-      ),
-      SettingsCategory.accountNetwork => (
-        'shield',
-        dark ? colors.surfaceMuted : const Color(0xFFEAF2F7),
-        dark ? colors.probing : const Color(0xFF35688B),
-      ),
-      SettingsCategory.advancedNetwork => (
-        'network',
-        colors.warningSurface,
-        colors.relay,
-      ),
-      SettingsCategory.developer => (
-        'activity',
-        dark ? colors.surfaceMuted : AppTokens.colorDesktopHover,
-        colors.textMuted,
-      ),
-    };
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-      ),
-      child: SizedBox.square(
-        dimension: 36,
-        child: Center(child: DesktopIcon(name, size: 17, color: foreground)),
       ),
     );
   }
@@ -276,16 +177,6 @@ class _SettingsOverviewFooter extends StatelessWidget {
   }
 }
 
-String _desktopSettingsDescription(
-  SettingsCategory category,
-  AppStrings strings,
-) => switch (category) {
-  SettingsCategory.general => strings.settingsNavSubtitleGeneral,
-  SettingsCategory.accountNetwork => strings.settingsNavSubtitleAccount,
-  SettingsCategory.advancedNetwork => strings.settingsNavSubtitleAdvanced,
-  SettingsCategory.developer => strings.settingsNavSubtitleDeveloper,
-};
-
 class _SettingsCategoryIcon extends StatelessWidget {
   const _SettingsCategoryIcon(this.category);
   final SettingsCategory category;
@@ -309,27 +200,27 @@ class _SettingsCategoryRail extends StatelessWidget {
     required this.categories,
     required this.selected,
     required this.hasDraft,
+    required this.width,
     required this.onSelect,
   });
 
   final List<SettingsCategory> categories;
   final SettingsCategory selected;
+  final double width;
   final bool Function(SettingsCategory) hasDraft;
   final ValueChanged<SettingsCategory> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
     return SizedBox(
       key: const Key('settings-category-rail'),
-      width: 180,
+      width: width,
       child: ListView(
         padding: const EdgeInsetsDirectional.only(end: AppTokens.space12),
         children: [
           for (final category in categories)
             _CategoryRailItem(
-              label: category.label(strings),
-              icon: category.icon,
+              category: category,
               selected: category == selected,
               dirty: hasDraft(category),
               onTap: () => onSelect(category),
@@ -342,15 +233,13 @@ class _SettingsCategoryRail extends StatelessWidget {
 
 class _CategoryRailItem extends StatelessWidget {
   const _CategoryRailItem({
-    required this.label,
-    required this.icon,
+    required this.category,
     required this.selected,
     required this.dirty,
     required this.onTap,
   });
 
-  final String label;
-  final IconData icon;
+  final SettingsCategory category;
   final bool selected;
   final bool dirty;
   final VoidCallback onTap;
@@ -370,6 +259,7 @@ class _CategoryRailItem extends StatelessWidget {
         button: true,
         onTap: onTap,
         child: _SettingsTapSurface(
+          interactionKey: ValueKey('settings-rail-${category.name}'),
           onTap: onTap,
           selected: selected,
           radius: AppTokens.radiusSm,
@@ -380,13 +270,14 @@ class _CategoryRailItem extends StatelessWidget {
             ),
             child: Row(
               children: [
-                Icon(icon, size: AppTokens.iconSm, color: foreground),
+                Icon(category.icon, size: 17, color: foreground),
                 const SizedBox(width: AppTokens.space8),
                 Expanded(
                   child: Text(
-                    label,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                    category.label(
+                      AppStringsScope.of(context),
+                      desktop: _usesDesktopSettings(context),
+                    ),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                       color: foreground,
@@ -439,6 +330,7 @@ class _CategoryDetailView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final statusSensitive =
+        category == SettingsCategory.about ||
         category == SettingsCategory.advancedNetwork ||
         category == SettingsCategory.developer ||
         state.widget.statusStore.primaryConfigurationPending;
@@ -469,7 +361,7 @@ class _CategoryDetailView extends StatelessWidget {
               AppTokens.space8,
             ),
             child: _DetailHeader(
-              title: category.label(strings),
+              title: category.label(strings, desktop: desktop),
               onBack: onBack,
               trailing: headerAction,
             ),
@@ -487,7 +379,9 @@ class _CategoryDetailView extends StatelessWidget {
             children: [
               // Keep Back reachable while long descriptions and forms scroll,
               // including short windows with accessibility text scaling.
-              if (showHeader && subtitle != null && subtitle.isNotEmpty)
+              if ((showHeader || desktop) &&
+                  subtitle != null &&
+                  subtitle.isNotEmpty)
                 Padding(
                   padding: EdgeInsetsDirectional.only(
                     start: onBack == null
@@ -578,7 +472,7 @@ class _CategoryDetailView extends StatelessWidget {
     return switch (category) {
       SettingsCategory.accountNetwork => strings.settingsSubtitleAccountNetwork,
       SettingsCategory.advancedNetwork => strings.advancedNetworkSubtitle,
-      SettingsCategory.developer => strings.settingsDeveloperHint,
+      SettingsCategory.developer => null,
       _ => null,
     };
   }
@@ -667,7 +561,11 @@ Widget _categoryContent(
   String credentialState,
 ) {
   return switch (category) {
-    SettingsCategory.general => _GeneralSection(state: state, strings: strings),
+    SettingsCategory.general || SettingsCategory.appearance => _GeneralSection(
+      state: state,
+      strings: strings,
+      appearance: category == SettingsCategory.appearance,
+    ),
     SettingsCategory.accountNetwork => _AccountSection(
       state: state,
       strings: strings,
@@ -677,7 +575,8 @@ Widget _categoryContent(
       state: state,
       strings: strings,
     ),
-    SettingsCategory.developer => _DeveloperSection(
+    SettingsCategory.developer || SettingsCategory.about => _DeveloperSection(
+      about: category == SettingsCategory.about,
       state: state,
       strings: strings,
     ),
@@ -712,12 +611,13 @@ class _SettingsShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final desktop = _usesDesktopSettings(context);
-    if (layout == _SettingsLayout.expanded && (!desktop || selected != null)) {
+    if (layout == _SettingsLayout.expanded) {
       final current = selected ?? categories.first;
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _SettingsCategoryRail(
+            width: state._lastLayoutWidth < 740 ? 146 : 178,
             categories: categories,
             selected: current,
             hasDraft: state._categoryHasDraft,
@@ -727,7 +627,11 @@ class _SettingsShell extends StatelessWidget {
             width: 1,
             color: Theme.of(context).colorScheme.outlineVariant,
           ),
-          const SizedBox(width: AppTokens.space24),
+          SizedBox(
+            width: state._lastLayoutWidth < 740
+                ? AppTokens.space12
+                : AppTokens.space24,
+          ),
           Expanded(
             child: AppEntrance(
               identity: current,
@@ -736,28 +640,22 @@ class _SettingsShell extends StatelessWidget {
                 state: state,
                 strings: strings,
                 credentialState: credentialState,
-                onBack: desktop ? onBack : null,
-                headerAction: desktop ? state.widget.desktopDetailAction : null,
+                showHeader: !desktop,
               ),
             ),
           ),
         ],
       );
     }
-    final current = selected;
+    final current = selected ?? (desktop ? categories.first : null);
     if (current == null) {
       return AppEntrance(
         identity: 'root',
         child: _SettingsRoot(
           categories: categories,
-          summaryFor: (category) => desktop
-              ? _desktopSettingsDescription(category, strings)
-              : state._categorySummary(category, strings),
-          statusFor: (category) =>
-              state._desktopCategoryStatus(category, strings),
+          summaryFor: (category) => state._categorySummary(category, strings),
           hasDraft: state._categoryHasDraft,
           onSelect: onSelect,
-          version: state._clientVersionLabel(strings),
         ),
       );
     }
@@ -773,7 +671,7 @@ class _SettingsShell extends StatelessWidget {
             state: state,
             strings: strings,
             credentialState: credentialState,
-            onBack: onBack,
+            onBack: desktop ? null : onBack,
             headerAction: desktop
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
@@ -897,7 +795,7 @@ class _SettingsCategoryPickerState extends State<_SettingsCategoryPicker> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(category.label(strings)),
+                  Text(category.label(strings, desktop: true)),
                   if (widget.hasDraft(category))
                     Text(
                       strings.unsavedChanges,

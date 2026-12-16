@@ -54,6 +54,20 @@ Future<void> _openCategory(WidgetTester tester, String label) async {
     await tester.tap(find.byKey(const Key('settings-category-back')));
     await tester.pumpAndSettle();
   }
+  final picker = find.byKey(const Key('settings-category-picker'));
+  if (picker.evaluate().isNotEmpty) {
+    await tester.tap(picker);
+    await tester.pumpAndSettle();
+    final item = find.descendant(
+      of: find.byType(MenuItemButton),
+      matching: find.text(label),
+    );
+    await tester.ensureVisible(item);
+    await tester.pumpAndSettle();
+    await tester.tap(item);
+    await tester.pumpAndSettle();
+    return;
+  }
   final rail = find.byKey(const Key('settings-category-rail'));
   final category = rail.evaluate().isNotEmpty
       ? find.descendant(of: rail, matching: find.text(label))
@@ -98,8 +112,11 @@ Future<void> _waitForSaveComplete(WidgetTester tester, Key key) async {
       of: find.byKey(key),
       matching: find.byType(OutlinedButton),
     );
-    if (trigger.evaluate().isNotEmpty &&
-        tester.widget<OutlinedButton>(trigger).onPressed != null) {
+    final choices = tester.widgetList<OutlinedButton>(trigger).toList();
+    // A responsive theme palette can show all three direct choices instead of
+    // one dropdown trigger. Wait for every visible choice to be enabled again.
+    if ((choices.length == 1 || choices.length == 3) &&
+        choices.every((choice) => choice.onPressed != null)) {
       return;
     }
     await tester.runAsync(
@@ -476,6 +493,15 @@ void _registerSettingsTests() {
     await _openCategory(tester, 'Account & Connection');
     expect(find.text('Sign out'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(signedOut, isFalse);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(signedOut, isFalse);
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('settings-confirm-sign-out')));
+    await tester.pumpAndSettle();
     expect(signedOut, isTrue);
   });
 

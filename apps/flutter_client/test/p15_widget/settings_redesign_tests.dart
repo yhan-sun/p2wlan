@@ -1,6 +1,50 @@
 part of '../p15_widget_test.dart';
 
 void _registerSettingsRedesignTests() {
+  testWidgets(
+    'Settings retries the failed theme without committing other drafts',
+    (tester) async {
+      final repository = _PausedSettingsTokenRepository();
+      addTearDown(repository.release);
+      final stores = await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        tokenRepository: repository,
+        physicalSize: const Size(800, 1200),
+      );
+      await _openCategory(tester, 'General');
+      final original = stores.settingsStore.settings.deviceName;
+      final field = _settingsTextField('Device name');
+      await tester.enterText(field, 'Unsaved device');
+      await tester.pumpAndSettle();
+      repository.pauseNextWrite();
+      await tester.tap(find.text('Dark').hitTestable());
+      await tester.pump();
+      await _waitFor(tester, () => repository.waiting);
+      expect(repository.waiting, isTrue);
+      repository.release(fail: true);
+      final retry = find.byKey(const Key('settings-retry-preference'));
+      await _waitFor(tester, () => retry.evaluate().isNotEmpty);
+      expect(find.text('Failed to save local settings'), findsOneWidget);
+      expect(stores.settingsStore.settings.themeMode, isNot('dark'));
+      await tester.tap(retry);
+      await tester.pump();
+      await _waitFor(
+        tester,
+        () => stores.settingsStore.settings.themeMode == 'dark',
+      );
+      await _waitForSaveComplete(tester, const Key('settings-theme-select'));
+      expect(retry, findsNothing);
+      expect(stores.settingsStore.settings.themeMode, 'dark');
+      expect(stores.settingsStore.settings.deviceName, original);
+      expect(
+        tester.widget<TextField>(field).controller!.text,
+        'Unsaved device',
+      );
+      expect(find.byKey(const Key('settings-save-button')), findsOneWidget);
+    },
+  );
+
   for (final failWrite in [false, true]) {
     testWidgets(
       'Settings keeps save feedback and leave protection until persistence ${failWrite ? 'fails' : 'completes'}',
@@ -190,21 +234,13 @@ void _registerSettingsRedesignTests() {
         tester,
         api: _FakeDiagnosticsApi(health: false),
         capabilities: PlatformCapabilities.fromPlatform('macos'),
-        physicalSize: const Size(690, 600),
+        physicalSize: const Size(830, 600),
       );
-      final general = find.byKey(
-        const ValueKey('settings-category-card-general'),
-      );
-      expect(
-        find.descendant(
-          of: general,
-          matching: find.textContaining(AppStrings.fromCode('en').themeSystem),
-        ),
-        findsOneWidget,
-      );
+      final general = find.byKey(const ValueKey('settings-rail-general'));
       final account = find.byKey(
-        const ValueKey('settings-category-card-accountNetwork'),
+        const ValueKey('settings-rail-accountNetwork'),
       );
+      expect(_settingsTextField('Device name'), findsOneWidget);
       final generalRect = tester.getRect(general);
       final accountRect = tester.getRect(account);
       Color? rowFill(Finder row) => tester
@@ -239,6 +275,8 @@ void _registerSettingsRedesignTests() {
       await tester.ensureVisible(device);
       await tester.enterText(device, 'Kept as a draft');
       await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(532, 600);
+      await tester.pumpAndSettle();
       final picker = find.byKey(const Key('settings-category-picker'));
       expect(picker, findsOneWidget);
       await tester.tap(picker);
@@ -269,12 +307,14 @@ void _registerSettingsRedesignTests() {
       final save = find.byKey(const Key('settings-save-button'));
       expect(save, findsOneWidget);
       expect(tester.getRect(save).bottom, lessThan(600));
-      await tester.tap(find.byKey(const Key('settings-category-back')));
+      tester.view.physicalSize = const Size(830, 600);
       await tester.pumpAndSettle();
+      expect(general, findsOneWidget);
       expect(
-        find.descendant(of: general, matching: find.text('Unsaved changes')),
-        findsOneWidget,
+        tester.widget<TextField>(device).controller!.text,
+        'Kept as a draft',
       );
+      expect(save.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
       debugDefaultTargetPlatformOverride = null;
     },
@@ -333,10 +373,14 @@ void _registerSettingsRedesignTests() {
       debugDefaultTargetPlatformOverride = null;
       expect(find.byType(SettingsPage), findsOneWidget);
       final general = find.byKey(
-        const ValueKey('settings-category-card-general'),
+        spec.$1.width < 600
+            ? const ValueKey('settings-category-card-general')
+            : const ValueKey('settings-rail-general'),
       );
       final account = find.byKey(
-        const ValueKey('settings-category-card-accountNetwork'),
+        spec.$1.width < 600
+            ? const ValueKey('settings-category-card-accountNetwork')
+            : const ValueKey('settings-rail-accountNetwork'),
       );
       expect(
         tester.getTopLeft(account).dy,

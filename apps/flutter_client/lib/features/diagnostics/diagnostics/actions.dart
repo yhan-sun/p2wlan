@@ -5,22 +5,20 @@ part of '../diagnostics_page.dart';
 /// reaches the clipboard.
 Future<void> _copySummary(BuildContext context, StatusStore statusStore) async {
   final strings = AppStringsScope.of(context);
-  final snapshot = statusStore.snapshot;
+  final snapshot = _currentDiagnosticSnapshot(statusStore);
   final health = snapshot?.health;
-  final stats = snapshot?.stats;
+  final links = DiagnosticLinks.fromSnapshot(snapshot);
   final lines = [
     'P2WLAN diagnostics',
     'platform=${Platform.operatingSystem}',
     'health_endpoint=${statusStore.healthReachable}',
     'status_endpoint=${statusStore.statusReachable}',
+    'snapshot_current=${snapshot != null}',
     'service_health=${health?.status ?? "n/a"}',
-    'control_connected=${health?.controlConnected ?? false}',
-    'reauth_required=${health?.reauthRequired ?? false}',
-    'node_id=${snapshot?.nodeId ?? "n/a"}',
-    'virtual_ip=${snapshot?.virtualIp ?? "n/a"}',
-    'network=${snapshot?.networkId ?? "n/a"}',
-    'udp=${snapshot?.udpLocalAddr ?? "n/a"}',
-    'peers=${stats?.totalPeers ?? 0} direct=${stats?.directConnections ?? 0} relay=${stats?.relayConnections ?? 0}',
+    'control_connected=${health?.controlConnected ?? "n/a"}',
+    'reauth_required=${health?.reauthRequired ?? "n/a"}',
+    if (links != null)
+      'online=${links.online} direct=${links.direct} relay=${links.relay}',
     if (statusStore.lastError != null) 'last_error=${statusStore.lastError}',
     if (health?.reason != null) 'health_reason=${health!.reason}',
   ];

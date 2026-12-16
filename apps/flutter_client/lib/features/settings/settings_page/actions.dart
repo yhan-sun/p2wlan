@@ -54,6 +54,9 @@ extension _SettingsPageActions on _SettingsPageState {
   bool _categoryDirty(SettingsCategory category) {
     final settings = widget.settingsStore.settings;
     switch (category) {
+      case SettingsCategory.appearance:
+      case SettingsCategory.about:
+        return false;
       case SettingsCategory.general:
         return _deviceNameController.text.trim() !=
                 settings.deviceName.trim() ||
@@ -143,6 +146,9 @@ extension _SettingsPageActions on _SettingsPageState {
       var closeBehavior = current.closeBehavior;
 
       switch (category) {
+        case SettingsCategory.appearance:
+        case SettingsCategory.about:
+          return;
         case SettingsCategory.general:
           deviceName = _deviceNameController.text;
           if (_capabilities.canUseSystemTray) closeBehavior = _closeBehavior;
@@ -497,16 +503,18 @@ extension _SettingsPageActions on _SettingsPageState {
       _saving = true;
       _immediateSaved = null;
       _immediateError = null;
+      _failedPreference = null;
     });
     try {
       await save();
       _updateState(() => _immediateSaved = preference);
     } catch (_) {
-      _updateState(
-        () => _immediateError = AppStrings.fromCode(
+      _updateState(() {
+        _immediateError = AppStrings.fromCode(
           widget.settingsStore.settings.languageCode,
-        ).failedToSaveLocalSettings,
-      );
+        ).failedToSaveLocalSettings;
+        _failedPreference = (preference, save);
+      });
     } finally {
       _updateState(() => _saving = false);
     }
@@ -529,6 +537,9 @@ extension _SettingsPageActions on _SettingsPageState {
     if (_saving && !afterSave) return;
     final saved = widget.settingsStore.settings;
     switch (category) {
+      case SettingsCategory.appearance:
+      case SettingsCategory.about:
+        return;
       case SettingsCategory.general:
         _deviceNameController.text = saved.deviceName;
         _closeBehavior = saved.closeBehavior;

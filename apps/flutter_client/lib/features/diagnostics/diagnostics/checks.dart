@@ -64,7 +64,8 @@ class _CheckRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppTokens.space12),
-          Flexible(
+          Expanded(
+            flex: 2,
             child: Text(
               check.value,
               textAlign: TextAlign.end,

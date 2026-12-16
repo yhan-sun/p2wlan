@@ -138,53 +138,60 @@ void _registerSettingsPhase6Tests() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('expanded desktop opens grouped settings before inline details', (
-    tester,
-  ) async {
-    final stores = await storesWith(tester, _FakeDiagnosticsApi(health: false));
-    await pump(
-      tester,
-      stores,
-      size: const Size(1280, 900),
-      platform: TargetPlatform.macOS,
-    );
+  testWidgets(
+    'expanded desktop opens six sections and the General form directly',
+    (tester) async {
+      final stores = await storesWith(
+        tester,
+        _FakeDiagnosticsApi(health: false),
+      );
+      await pump(
+        tester,
+        stores,
+        size: const Size(1280, 900),
+        platform: TargetPlatform.macOS,
+      );
 
-    // The grouped overview is the first view on a wide desktop, too.
-    expect(find.text('General'), findsWidgets);
-    expect(find.text('Account & Connection'), findsOneWidget);
-    expect(find.text('Advanced Network'), findsOneWidget);
-    expect(find.text('Diagnostics & About'), findsOneWidget);
-    expect(find.byKey(const Key('desktop-settings-overview')), findsOneWidget);
-    expect(find.text('Device name'), findsNothing);
-    await tester.tap(
-      find.byKey(const ValueKey('settings-category-card-general')),
-    );
-    await tester.pumpAndSettle();
+      expect(find.text('General'), findsOneWidget);
+      expect(find.text('Appearance'), findsOneWidget);
+      expect(find.text('Account & Connection'), findsOneWidget);
+      expect(find.text('Advanced Network'), findsOneWidget);
+      expect(find.text('Diagnostics'), findsOneWidget);
+      expect(find.text('About & updates'), findsOneWidget);
+      expect(find.byKey(const Key('desktop-settings-overview')), findsNothing);
+      expect(find.byKey(const Key('settings-category-back')), findsNothing);
+      expect(find.byKey(const Key('settings-category-rail')), findsOneWidget);
+      expect(find.text('Device name'), findsOneWidget);
+      expect(find.text('Startup & window'), findsOneWidget);
+      expect(find.byType(Dialog), findsNothing);
 
-    // After opening a category, the secondary rail and form are inline.
-    expect(find.byKey(const Key('settings-category-rail')), findsOneWidget);
-    expect(find.text('Device name'), findsOneWidget);
-    expect(find.text('Startup & window'), findsOneWidget);
-    expect(find.byType(Dialog), findsNothing);
+      expect(find.byKey(const Key('settings-theme-select')), findsNothing);
+      await _openCategory(tester, 'Appearance');
+      final themeControl = find.byKey(const ValueKey('settings-theme-select'));
+      expect(
+        tester.getCenter(themeControl).dx,
+        greaterThan(tester.getCenter(find.text('Theme Mode')).dx),
+      );
 
-    final themeControl = find.byKey(const ValueKey('settings-theme-select'));
-    expect(
-      tester.getCenter(themeControl).dx,
-      greaterThan(tester.getCenter(find.text('Theme Mode')).dx),
-    );
-
-    // Switch categories inline.
-    await tester.tap(find.text('Account & Connection'));
-    await tester.pumpAndSettle();
-    expect(find.text('Control server'), findsOneWidget);
-    await tester.tap(find.text('Advanced Network'));
-    await tester.pumpAndSettle();
-    expect(find.text('Interface name'), findsOneWidget);
-    await tester.tap(find.text('Diagnostics & About'));
-    await tester.pumpAndSettle();
-    expect(find.text('Diagnostics URL'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      // Switch categories inline.
+      await tester.tap(find.text('Account & Connection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Control server'), findsOneWidget);
+      await tester.tap(find.text('Advanced Network'));
+      await tester.pumpAndSettle();
+      expect(find.text('Interface name'), findsOneWidget);
+      await _openCategory(tester, 'Diagnostics');
+      expect(find.text('Diagnostics URL'), findsOneWidget);
+      expect(find.byKey(const Key('settings-check-for-updates')), findsNothing);
+      await _openCategory(tester, 'About & updates');
+      expect(
+        find.byKey(const Key('settings-check-for-updates')),
+        findsOneWidget,
+      );
+      expect(find.text('Diagnostics URL'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('desktop 700 and 900: narrow content uses category list', (
     tester,
@@ -230,7 +237,7 @@ void _registerSettingsPhase6Tests() {
       );
       final viewport = tester.getRect(detail);
       expect(tester.getSize(device).height, greaterThanOrEqualTo(36));
-      for (final control in [language, theme, device, close]) {
+      for (final control in [language, device, close]) {
         expect(control.hitTestable(), findsOneWidget);
         final bounds = tester.getRect(control);
         expect(bounds.left, closeTo(tester.getTopLeft(language).dx, 1));
@@ -247,20 +254,21 @@ void _registerSettingsPhase6Tests() {
       await tester.binding.setSurfaceSize(const Size(680, 420));
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<SegmentedButton<String>>(theme).direction,
-        Axis.vertical,
-      );
       await tester.ensureVisible(close);
       await tester.pumpAndSettle();
       expect(close.hitTestable(), findsOneWidget);
       expect(
-        find.byKey(const Key('settings-category-back')).hitTestable(),
+        find.byKey(const Key('settings-category-picker')).hitTestable(),
         findsOneWidget,
       );
       expect(
         find.byKey(const Key('settings-save-button')).hitTestable(),
         findsOneWidget,
+      );
+      await _openCategory(tester, '外观');
+      expect(
+        tester.widget<SegmentedButton<String>>(theme).direction,
+        Axis.vertical,
       );
       tester.platformDispatcher.textScaleFactorTestValue = 1;
       await tester.pumpAndSettle();
@@ -295,6 +303,7 @@ void _registerSettingsPhase6Tests() {
           const ValueKey('settings-close-behavior-select'),
         );
         final previousPosition = tester.getTopLeft(close);
+        await _openCategory(tester, 'Appearance');
         await tester.tap(find.text('Dark').hitTestable());
         await tester.pump();
         await _waitFor(
@@ -315,12 +324,45 @@ void _registerSettingsPhase6Tests() {
               .isLiveRegion,
           isTrue,
         );
+        await _openCategory(tester, 'General');
         expect(tester.getTopLeft(close), previousPosition);
         expect(find.byKey(const Key('settings-save-button')), findsNothing);
       } finally {
         semantics.dispose();
         debugDefaultTargetPlatformOverride = null;
       }
+    },
+  );
+
+  testWidgets(
+    'Android settings diagnostics opens the shell page and Back returns to settings',
+    (tester) async {
+      final stores = await _pumpSettingsShell(
+        tester,
+        const Size(360, 800),
+        capabilities: PlatformCapabilities.fromPlatform('android'),
+      );
+      addTearDown(stores.dispose);
+      await _openCategory(tester, 'Diagnostics & About');
+      expect(
+        find.byKey(const Key('settings-mobile-category-page')),
+        findsOneWidget,
+      );
+      final open = find.text('Diagnostics overview');
+      await tester.ensureVisible(open);
+      await tester.pumpAndSettle();
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      expect(find.byType(DiagnosticsPage), findsOneWidget);
+      expect(
+        find.byKey(const Key('settings-mobile-category-page')),
+        findsNothing,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsPage), findsOneWidget);
+      expect(find.text('General'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -623,6 +665,10 @@ void _registerSettingsPhase6Tests() {
     // Sign out is present and tappable.
     expect(find.text('Sign out'), findsOneWidget);
     await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+    expect(signedOut, isFalse);
+    await tester.tap(find.byKey(const Key('settings-confirm-sign-out')));
+    await tester.pumpAndSettle();
     expect(signedOut, isTrue);
     expect(tester.takeException(), isNull);
   });

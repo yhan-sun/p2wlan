@@ -135,7 +135,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
     await tester.pumpAndSettle();
-    final header = find.byKey(const Key('desktop-page-heading'));
+    final header = find.byKey(const Key('settings-category-picker'));
+    expect(find.text(strings.settingsSectionGeneral), findsOneWidget);
     expect(tester.getRect(header).bottom, lessThan(80));
     expect(
       find.descendant(
@@ -407,23 +408,22 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('sidebar-settings')));
       await tester.pumpAndSettle();
-      final settings = find.byKey(const Key('desktop-settings-overview'));
-      expect(settings, findsOneWidget);
-      expect(tester.getRect(settings).left, tester.getRect(heading).left);
-      expect(tester.getSize(settings).width, tester.getSize(heading).width);
+      final rail = find.byKey(const Key('settings-category-rail'));
+      expect(rail, findsOneWidget);
+      expect(tester.getRect(rail).left, tester.getRect(heading).left);
+      expect(
+        find.byKey(const PageStorageKey('settings-general')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('settings-rail-about')));
+      await tester.pumpAndSettle();
+      expect(rail, findsOneWidget);
       expect(
         find.byKey(const Key('desktop-settings-shortcuts')),
         findsOneWidget,
       );
-      final category = find.byKey(
-        const ValueKey('settings-category-card-general'),
-      );
-      await tester.tap(category);
-      await tester.pumpAndSettle();
-      expect(settings, findsNothing);
-      await tester.tap(find.byKey(const Key('settings-category-back')));
-      await tester.pumpAndSettle();
-      expect(settings, findsOneWidget);
+      expect(find.byKey(const Key('settings-category-back')), findsNothing);
+      expect(refresh, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -463,23 +463,17 @@ void main() {
       final picker = find.byKey(const Key('settings-category-picker'));
       await tester.tap(find.byKey(const ValueKey(P2WlanSection.settings)));
       await tester.pumpAndSettle();
-      expect(heading, findsOneWidget);
-      expect(settings, findsOneWidget);
-      final category = find.byKey(
-        const ValueKey('settings-category-card-general'),
-      );
-      await tester.tap(category);
-      await tester.pumpAndSettle();
+      expect(settings, findsNothing);
       expect(heading, findsNothing);
       expect(find.text(strings.shellSettingsSubtitle), findsNothing);
-      expect(back, findsOneWidget);
+      expect(back, findsNothing);
       expect(picker, findsOneWidget);
       expect(refresh, findsOneWidget);
       expect(
         tester.getCenter(refresh).dy,
-        closeTo(tester.getCenter(back).dy, 1),
+        closeTo(tester.getCenter(picker).dy, 1),
       );
-      expect(tester.getRect(back).top, lessThan(45));
+      expect(tester.getRect(picker).top, lessThan(55));
       final calls = status.refreshCalls;
       await tester.tap(refresh);
       await tester.pumpAndSettle();
@@ -504,10 +498,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(heading, findsNothing);
       expect(find.text(strings.settingsSectionAccountNetwork), findsOneWidget);
-      await tester.tap(back);
-      await tester.pumpAndSettle();
-      expect(heading, findsOneWidget);
-      expect(settings, findsOneWidget);
+      expect(picker, findsOneWidget);
+      expect(settings, findsNothing);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

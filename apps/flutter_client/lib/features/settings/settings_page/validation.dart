@@ -4,6 +4,7 @@ part of '../settings_page.dart';
 extension _SettingsDraftValidation on _SettingsPageState {
   List<TextEditingController> _categoryControllers(SettingsCategory category) =>
       switch (category) {
+        SettingsCategory.appearance || SettingsCategory.about => const [],
         SettingsCategory.general => [_deviceNameController],
         SettingsCategory.accountNetwork => [
           _controlServerController,
@@ -81,6 +82,8 @@ extension _SettingsDraftValidation on _SettingsPageState {
           errors[_udpAdvertiseController] =
               strings.settingsUdpAdvertiseInvalidDraft;
         }
+      case SettingsCategory.appearance:
+      case SettingsCategory.about:
       case SettingsCategory.developer:
         // Keep localized Diagnostics URL validation and running-daemon guard.
         break;

@@ -47,6 +47,73 @@ void main() {
     );
   }
 
+  group('diagnostic quality uses fresh verified evidence', () {
+    test(
+      'online peers probing without warnings are not a healthy path',
+      () async {
+        final snapshot = mutate(await loadFixture(), (raw) {
+          final first = raw['peers'][0];
+          first['state'] = 'connecting';
+          first['active_path'] = null;
+          first['current_path_selection'] = null;
+          first['direct']['latency_ms'] = 1;
+          raw['peers'] = [first];
+          return clearPeerErrors(raw);
+        });
+        final model = build(snapshot: snapshot);
+        expect(model.overall, DiagnosticOverall.probing);
+        expect(model.links!.online, 1);
+        expect(model.links!.confirmed, 0);
+        expect(model.links!.samples, 0);
+        expect(model.checks.last.severity, DiagnosticSeverity.neutral);
+        expect(model.checks.last.value, strings.homeConfirmedLinksRatio(0, 1));
+      },
+    );
+    test(
+      'offline is neutral and not a measured zero or healthy connection',
+      () async {
+        final snapshot = mutate(await loadFixture(), (raw) {
+          for (final peer in raw['peers'] as List) {
+            peer['online'] = false;
+          }
+          return clearPeerErrors(raw);
+        });
+        final model = build(snapshot: snapshot);
+        expect(model.overall, DiagnosticOverall.idle);
+        expect(model.links!.medianRtt, isNull);
+        expect(model.checks.last.value, strings.noOnlineDevices);
+      },
+    );
+    test(
+      'stale and missing peer evidence never produce live samples',
+      () async {
+        final snapshot = mutate(await loadFixture(), clearPeerErrors);
+        final model = build(snapshot: snapshot);
+        expect(model.links!.confirmed, 2);
+        expect(model.links!.medianRtt, 33.5);
+        expect(model.links!.medianJitter, isNull);
+        expect(build(snapshot: snapshot, snapshotStale: true).links, isNull);
+        expect(build(snapshot: snapshot, statusReachable: false).links, isNull);
+        expect(build(snapshot: snapshot, healthReachable: false).links, isNull);
+        final missing = mutate(snapshot, (raw) {
+          raw.remove('peers');
+          return raw;
+        });
+        expect(build(snapshot: missing).links, isNull);
+        final expired = mutate(snapshot, (raw) {
+          raw['peers'][0]['direct']['last_success_age_ms'] = 120000;
+          raw['peers'][0]['direct']['jitter_ms'] = 1;
+          raw['peers'][1]['relay']['jitter_ms'] = 8;
+          return raw;
+        });
+        final fresh = build(snapshot: expired).links!;
+        expect(fresh.medianRtt, 43);
+        expect(fresh.samples, 1);
+        expect(fresh.medianJitter, 8);
+      },
+    );
+  });
+
   group('buildDiagnosticsModel — overall state', () {
     test('healthy when nothing needs attention', () async {
       final snapshot = mutate(

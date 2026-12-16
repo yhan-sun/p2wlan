@@ -44,6 +44,8 @@ void _registerDiagnosticsTests() {
     expect(find.text('connected'), findsOneWidget);
     expect(find.text('Device connections'), findsOneWidget);
     expect(find.text('2 online, no path anomalies'), findsOneWidget);
+    expect(find.text('2 / 2 links confirmed'), findsOneWidget);
+    expect(find.textContaining('33.5 ms'), findsOneWidget);
 
     // Healthy page must NOT re-render a redundant "no issues" panel.
     expect(find.text('No action needed'), findsNothing);
@@ -194,6 +196,9 @@ void _registerDiagnosticsTests() {
     await tester.tap(copySummary);
     await tester.pumpAndSettle();
     expect(copiedSummary, contains('P2WLAN diagnostics'));
+    for (final field in ['node_id=', 'virtual_ip=', 'network=', 'udp=']) {
+      expect(copiedSummary, isNot(contains(field)));
+    }
 
     tester
         .widget<OutlinedButton>(
@@ -306,6 +311,8 @@ void _registerDiagnosticsTests() {
     );
 
     expect(find.text('Diagnostics data is stale'), findsOneWidget);
+    expect(find.byKey(const Key('diagnostics-current-quality')), findsNothing);
+    expect(find.textContaining('33.5 ms'), findsNothing);
     expect(
       find.text('Showing data from the last successful refresh.'),
       findsOneWidget,

@@ -655,6 +655,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         settingsStore: widget.settingsStore,
         statusStore: widget.statusStore,
         controller: _settingsController,
+        onOpenTroubleshooting: () => _select(P2WlanSection.troubleshooting),
         capabilities: widget.capabilities,
         onLogout: widget.onLogout,
         onReauthenticate: widget.onReauthenticate == null

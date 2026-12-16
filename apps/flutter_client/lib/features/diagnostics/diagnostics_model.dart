@@ -78,7 +78,69 @@ class DiagnosticIssue {
   final String? technicalDetail;
 }
 
-enum DiagnosticOverall { healthy, attention, unavailable, stale }
+enum DiagnosticOverall { healthy, idle, probing, attention, unavailable, stale }
+
+/// Only active, daemon-confirmed links contribute samples. A transport
+/// registration, candidate RTT, or roster entry is not a measured peer path.
+class DiagnosticLinks {
+  const DiagnosticLinks._(
+    this.online,
+    this.direct,
+    this.relay,
+    this.medianRtt,
+    this.medianJitter,
+    this.samples,
+  );
+
+  final int online;
+  final int direct;
+  final int relay;
+  final num? medianRtt;
+  final num? medianJitter;
+  final int samples;
+  int get confirmed => direct + relay;
+
+  static DiagnosticLinks? fromSnapshot(DiagnosticsSnapshot? snapshot) {
+    if (snapshot == null ||
+        !snapshot.hasFreshPeerSnapshot ||
+        snapshot.raw['peers'] is! List) {
+      return null;
+    }
+    var online = 0, direct = 0, relay = 0;
+    final samples = <int>[];
+    final jitter = <int>[];
+    for (final peer in snapshot.peers) {
+      if (!peer.online) continue;
+      online++;
+      if (peer.isDirectVerified) {
+        direct++;
+      } else if (peer.isRelayVerified) {
+        relay++;
+      } else {
+        continue;
+      }
+      final measured = peer.latencyMs;
+      if (measured == null || measured < 0) continue;
+      samples.add(measured);
+      if (peer.jitterMs case final value? when value >= 0) jitter.add(value);
+    }
+    num? median(List<int> values) {
+      if (values.isEmpty) return null;
+      values.sort();
+      final count = values.length;
+      return (values[(count - 1) ~/ 2] + values[count ~/ 2]) / 2;
+    }
+
+    return DiagnosticLinks._(
+      online,
+      direct,
+      relay,
+      median(samples),
+      median(jitter),
+      samples.length,
+    );
+  }
+}
 
 class DiagnosticsModel {
   const DiagnosticsModel({
@@ -86,6 +148,7 @@ class DiagnosticsModel {
     required this.title,
     required this.detail,
     required this.checks,
+    this.links,
     required this.issues,
   });
 
@@ -93,6 +156,7 @@ class DiagnosticsModel {
   final String title;
   final String detail;
   final List<DiagnosticCheck> checks;
+  final DiagnosticLinks? links;
   final List<DiagnosticIssue> issues;
 }
 
@@ -106,7 +170,8 @@ class DiagnosticsModel {
 ///  - stale: an existing snapshot is older than the freshness window;
 ///  - attention: any remaining actionable issue (control plane disconnected,
 ///    status unavailable, path warnings, ...);
-///  - healthy: nothing needs the user's attention.
+///  - idle/probing: no peers or no verified links yet;
+///  - healthy: local checks passed and at least one link is confirmed.
 DiagnosticsModel buildDiagnosticsModel({
   required AppStrings strings,
   required bool healthReachable,
@@ -117,12 +182,15 @@ DiagnosticsModel buildDiagnosticsModel({
   final stale =
       snapshotStale ||
       (snapshot != null &&
-          (snapshot.peerSnapshotStale ||
-              snapshot.capturedRevision != snapshot.revision));
+          (!snapshot.hasFreshPeerSnapshot ||
+              !healthReachable ||
+              !statusReachable));
+  final links = stale ? null : DiagnosticLinks.fromSnapshot(snapshot);
   final checks = _buildChecks(
     strings: strings,
     healthReachable: healthReachable,
     snapshot: snapshot,
+    links: links,
   );
   final issues = _buildIssues(
     strings: strings,
@@ -143,11 +211,27 @@ DiagnosticsModel buildDiagnosticsModel({
     overall = DiagnosticOverall.stale;
   } else if (issues.isNotEmpty) {
     overall = DiagnosticOverall.attention;
+  } else if (links == null || links.online == 0) {
+    overall = DiagnosticOverall.idle;
+  } else if (links.confirmed == 0) {
+    overall = DiagnosticOverall.probing;
   } else {
     overall = DiagnosticOverall.healthy;
   }
 
   final (title, detail) = switch (overall) {
+    DiagnosticOverall.idle => (
+      links == null
+          ? strings.issueStatusUnavailableTitle
+          : strings.noDevicesOnline,
+      links == null
+          ? strings.issueStatusUnavailableDetail
+          : strings.noDevicesOnlineDetail,
+    ),
+    DiagnosticOverall.probing => (
+      strings.connectionInProgressTitle,
+      strings.connectionInProgressBody,
+    ),
     DiagnosticOverall.healthy => (
       strings.overviewHealthyTitle,
       strings.overviewHealthyDetail,
@@ -168,6 +252,7 @@ DiagnosticsModel buildDiagnosticsModel({
 
   return DiagnosticsModel(
     overall: overall,
+    links: links,
     title: title,
     detail: detail,
     checks: stale && snapshot != null
@@ -186,6 +271,7 @@ DiagnosticsModel buildDiagnosticsModel({
 
 List<DiagnosticCheck> _buildChecks({
   required AppStrings strings,
+  required DiagnosticLinks? links,
   required bool healthReachable,
   required DiagnosticsSnapshot? snapshot,
 }) {
@@ -241,15 +327,15 @@ List<DiagnosticCheck> _buildChecks({
         );
 
   final peers = snapshot?.peers ?? const <PeerSnapshot>[];
-  final online = peers.where((peer) => peer.online).length;
+  final online = links?.online ?? peers.where((peer) => peer.online).length;
   final pathWarnings = peers.where((peer) => peer.lastError != null).length;
-  final devicesCheck = snapshot == null
+  final devicesCheck = snapshot == null || snapshot.raw['peers'] is! List
       ? DiagnosticCheck(
           title: strings.deviceConnections,
           value: '—',
           severity: DiagnosticSeverity.neutral,
         )
-      : peers.isEmpty
+      : online == 0 && pathWarnings == 0
       ? DiagnosticCheck(
           title: strings.deviceConnections,
           value: strings.noOnlineDevices,
@@ -260,6 +346,12 @@ List<DiagnosticCheck> _buildChecks({
           title: strings.deviceConnections,
           value: strings.devicesOnlineNeedsCheck(online, pathWarnings),
           severity: DiagnosticSeverity.warning,
+        )
+      : links != null && links.confirmed < online
+      ? DiagnosticCheck(
+          title: strings.deviceConnections,
+          value: strings.homeConfirmedLinksRatio(links.confirmed, online),
+          severity: DiagnosticSeverity.neutral,
         )
       : DiagnosticCheck(
           title: strings.deviceConnections,

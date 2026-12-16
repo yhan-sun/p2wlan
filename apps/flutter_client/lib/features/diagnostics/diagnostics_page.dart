@@ -143,7 +143,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           strings: strings,
           healthReachable: statusStore.healthReachable,
           statusReachable: statusStore.statusReachable,
-          snapshotStale: statusStore.snapshotStale,
+          snapshotStale:
+              statusStore.snapshotStale || statusStore.statusSnapshotTimedOut,
           snapshot: snapshot,
         );
         final canLocal =
@@ -164,21 +165,6 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           showHeader: widget.showHeader,
           maxWidth: diagnosticsPageMaxWidth,
           children: [
-            Wrap(
-              spacing: AppTokens.space12,
-              runSpacing: AppTokens.space4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  strings.diagnosticsScopeDefaultLocal,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppTokens.space10),
             _SystemStatusCard(model: model),
             // Issues only appear when there is something to do; a healthy page
             // never shows a redundant "no issues" card (the status card above
@@ -226,6 +212,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 children: _buildAdvancedChildren(
                   statusStore: statusStore,
                   snapshot: snapshot,
+                  links: model.links,
                   canLocal: canLocal,
                   showSupportTools: model.issues.isEmpty,
                 ),
@@ -244,11 +231,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   List<Widget> _buildAdvancedChildren({
     required StatusStore statusStore,
     required DiagnosticsSnapshot? snapshot,
+    required DiagnosticLinks? links,
     required bool canLocal,
     required bool showSupportTools,
   }) {
     if (!_advancedExpanded) return const [];
     final children = <Widget>[];
+    final current = _currentDiagnosticSnapshot(statusStore);
 
     // 1. Network & routes first: this is where the former Tunnels page lives.
     //    Only constructed when the advanced section is open, so route verify
@@ -291,7 +280,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
 
     // 2. Technical runtime.
     children.add(
-      _RuntimeDetailsPanel(statusStore: statusStore, snapshot: snapshot),
+      _RuntimeDetailsPanel(
+        statusStore: statusStore,
+        snapshot: current,
+        links: links,
+      ),
     );
 
     // 3. Platform permissions (local only).
@@ -301,11 +294,11 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     }
 
     // 4. Protocol / MTU + critical tasks (require a snapshot).
-    if (snapshot != null) {
+    if (current != null) {
       children.add(const SizedBox(height: AppTokens.space14));
-      children.add(_ProtocolMtuPanel(snapshot: snapshot));
+      children.add(_ProtocolMtuPanel(snapshot: current));
       children.add(const SizedBox(height: AppTokens.space14));
-      children.add(_TaskPanel(snapshot: snapshot));
+      children.add(_TaskPanel(snapshot: current));
     }
 
     // 5. Logs (local only).

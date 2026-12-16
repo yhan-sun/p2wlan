@@ -1,5 +1,16 @@
 part of '../diagnostics_page.dart';
 
+/// The advanced panels and support export share a single freshness rule.
+DiagnosticsSnapshot? _currentDiagnosticSnapshot(StatusStore store) {
+  final snapshot = store.snapshot;
+  return store.healthReachable &&
+          !store.snapshotStale &&
+          !store.statusSnapshotTimedOut &&
+          snapshot?.hasFreshPeerSnapshot == true
+      ? snapshot
+      : null;
+}
+
 /// Bounded log preview used by the Recent Logs panel. Exposed so tests can
 /// inject a loader via `DiagnosticsPage.logPreviewLoader`.
 class DiagnosticsLogPreview {

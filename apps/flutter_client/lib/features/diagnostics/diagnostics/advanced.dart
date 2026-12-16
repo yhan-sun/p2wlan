@@ -112,15 +112,19 @@ class _RuntimeDetailsPanel extends StatelessWidget {
   const _RuntimeDetailsPanel({
     required this.statusStore,
     required this.snapshot,
+    required this.links,
   });
 
   final StatusStore statusStore;
   final DiagnosticsSnapshot? snapshot;
+  final DiagnosticLinks? links;
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final health = snapshot?.health;
+    final nat = snapshot?.natProfile?.traversalType;
+    final unknown = strings.componentStatusUnknown;
     final rows = <Widget>[
       _KvRow(
         label: strings.healthEndpoint,
@@ -167,16 +171,48 @@ class _RuntimeDetailsPanel extends StatelessWidget {
           value: formatDuration(Duration(seconds: age)),
         ),
       _KvRow(
+        label: strings.natType,
+        value: nat == null || nat == NatTraversalType.unknown
+            ? unknown
+            : strings.natTraversalTypeCompactLabel(nat),
+      ),
+      _KvRow(
+        label: strings.directPaths,
+        value: links?.direct.toString() ?? unknown,
+      ),
+      _KvRow(
+        label: strings.relayPaths,
+        value: links?.relay.toString() ?? unknown,
+      ),
+      _KvRow(
+        label: switch (strings.appLanguage) {
+          AppLanguage.simplifiedChinese => '抖动中位数',
+          AppLanguage.traditionalChinese => '抖動中位數',
+          AppLanguage.japanese => 'ジッターの中央値',
+          AppLanguage.korean => '지터 중앙값',
+          AppLanguage.english => 'Median jitter',
+        },
+        value: _diagnosticMillis(links?.medianJitter, unknown),
+      ),
+      // A cumulative packet counter is not a measured loss ratio.
+      _KvRow(label: strings.homePacketLoss, value: unknown),
+      _KvRow(
         label: strings.udpSockets,
-        value: snapshot == null ? '—' : formatInt(snapshot!.udpSocketCount),
+        value: snapshot?.raw['udp_socket_count'] is int
+            ? formatInt(snapshot!.udpSocketCount)
+            : unknown,
       ),
       _KvRow(
         label: strings.socketPoolActive,
-        value: strings.optionalBoolLabel(snapshot?.udpSocketPoolActive),
+        value: snapshot?.raw['udp_socket_pool_active'] is bool
+            ? strings.optionalBoolLabel(snapshot?.udpSocketPoolActive)
+            : unknown,
       ),
       _KvRow(
         label: strings.relay,
-        value: snapshot?.relayConnected == true
+        value: snapshot?.raw['relay_connected'] is! bool
+            ? unknown
+            : snapshot?.relayConnected == true
             ? strings.connected
             : strings.notConnected,
       ),
