@@ -303,6 +303,45 @@ StatusStore _makeStatus(
 );
 
 void main() {
+  testWidgets(
+    'onboarding shows the active step without four truncated columns at 200%',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final settings = await _makeSettings(tester, false);
+      final status = _makeStatus(settings);
+      addTearDown(status.dispose);
+      addTearDown(settings.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 640),
+              textScaler: TextScaler.linear(2),
+            ),
+            child: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: OnboardingPage(
+                settingsStore: settings,
+                statusStore: status,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final step = find.byKey(const Key('onboarding-current-step'));
+      expect(step, findsOneWidget);
+      expect(tester.widget<Text>(step).data, contains('/ 4'));
+      expect(tester.widget<Text>(step).maxLines, isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('onboarding startup failure is a persistent accessible result', (
     tester,
   ) async {

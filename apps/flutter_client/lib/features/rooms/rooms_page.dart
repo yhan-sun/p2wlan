@@ -618,6 +618,7 @@ class RoomsPageState extends State<RoomsPage> {
     if (!isCurrent()) return false;
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (context) => AlertDialog(
         title: Text(title),
         content: Text(message),
@@ -652,6 +653,7 @@ class RoomsPageState extends State<RoomsPage> {
     final isCurrent = _sessionGuard();
     final result = await showDialog<List<String>>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (_) => _RoomInputDialog(
         title: title,
         fields: fields,
@@ -885,6 +887,7 @@ class RoomsPageState extends State<RoomsPage> {
       if (!mounted || !isCurrent()) return;
       await showDialog<void>(
         context: context,
+        animationStyle: AppMotion.dialogStyleOf(context),
         builder: (context) => AlertDialog(
           title: Text(_s("分享房间")),
           content: SizedBox(
@@ -912,7 +915,7 @@ class RoomsPageState extends State<RoomsPage> {
               onPressed: () async {
                 if (!isCurrent()) return;
                 final route = ModalRoute.of(context);
-                final copied = await _copyText(link);
+                final copied = await _copyText(link, success: _s("已复制"));
                 if (copied &&
                     isCurrent() &&
                     context.mounted &&
@@ -1149,95 +1152,25 @@ class RoomsPageState extends State<RoomsPage> {
     if (isCurrent()) await _refreshAfterChange();
   }
 
-  Widget _roomList() {
-    if (_rooms.isEmpty) {
-      if (_loading || _authenticationError != null || _error != null) {
-        return const SizedBox.shrink();
-      }
-      if (_isDesktop(context)) {
-        return _DesktopRoomsEmpty(
-          title: _s("和好友连接到同一房间"),
-          message: _s("输入好友发来的房间号或邀请链接。也可以创建房间，邀请其他设备加入。"),
-        );
-      }
-      final palette = P2WlanColors.of(context);
-      return _surfaceCard(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-          child: Column(
-            children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: palette.selectedSurface,
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Icon(
-                  Icons.meeting_room_outlined,
-                  size: 28,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                _s("和好友连接到同一房间"),
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 380),
-                child: Text(
-                  _s("输入好友发来的房间号或邀请链接。也可以创建房间，邀请其他设备加入。"),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: palette.textSecondary),
-                ),
-              ),
-              const SizedBox(height: 20),
-              TextButton.icon(
-                onPressed: _serverActionsBusy ? null : () => _join(),
-                icon: const Icon(Icons.login_rounded),
-                label: Text(_s("输入房间号或邀请链接")),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_isDesktop(context)) {
+  Widget _catalogRow(int index, int columns, bool desktop) {
+    if (desktop) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (index, room) in _rooms.indexed) ...[
-            if (index > 0) const SizedBox(height: AppTokens.space10),
-            _roomCard(room),
-          ],
-        ],
+        children: [const Divider(height: 1), _roomCard(_rooms[index])],
       );
     }
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const gap = 16.0;
-        final minCardWidth =
-            340 * MediaQuery.textScalerOf(context).scale(14) / 14;
-        final columns = ((constraints.maxWidth + gap) / minCardWidth)
-            .floor()
-            .clamp(1, _rooms.length.clamp(1, 4));
-        final maxCardWidth =
-            460 * MediaQuery.textScalerOf(context).scale(14) / 14;
-        final width = ((constraints.maxWidth - gap * (columns - 1)) / columns)
-            .clamp(0.0, maxCardWidth)
-            .toDouble();
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            for (final room in _rooms)
-              SizedBox(width: width, child: _roomCard(room)),
-          ],
-        );
-      },
+    final start = index * columns;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppTokens.space12,
+      children: [
+        for (var offset = 0; offset < columns; offset++)
+          Expanded(
+            child: start + offset < _rooms.length
+                ? _roomCard(_rooms[start + offset])
+                : const SizedBox.shrink(),
+          ),
+      ],
     );
   }
 
@@ -1264,38 +1197,65 @@ class RoomsPageState extends State<RoomsPage> {
     final snapshot = _roomSnapshot(room);
     final colors = P2WlanColors.of(context);
     final ownerLabel = _s("房主 · {0}", [owner.isEmpty ? _s("未设置用户名") : owner]);
-    final onlineMembers = '${online ?? '—'} / ${total ?? '—'}';
+    final stale = _rosterErrors.containsKey(room.id);
+    final onlineMembers = "${stale ? '—' : online ?? '—'} / ${total ?? '—'}";
+    final membership = room.isOwner ? _s("已创建") : _s("已加入");
     if (_isDesktop(context)) {
-      return DesktopCard(
+      final latency = stale
+          ? _s("待更新")
+          : _ownerLatency(
+              room,
+              roster,
+              reportOfflineWithoutConnection: true,
+            ).text;
+      return Material(
+        color: Colors.transparent,
         child: _RoomActionSurface(
           key: ValueKey('room-card-${room.id}'),
           label: _s("查看房间 {0}", [room.name]),
           onTap: _busy ? null : () => _selectRoom(room.id),
           child: _DesktopRoomRow(
             name: room.name,
+            membership: membership,
+            longLabels: !_strings.isZh,
             code: _s("房间号 {0}", [room.code]),
+            copyLabel: _s("复制房间号"),
+            onCopy: _busy
+                ? null
+                : () => _copyText(room.code, success: _s("房间号已复制")),
             owner: ownerLabel,
-            connected: snapshot != null && !_snapshotStale(snapshot),
-            hasOnlineMembers: online != null && online > 0,
             lockedLabel: room.locked ? _s("已锁定新成员加入") : null,
             members: _RoomRowMetric(
               label: _s("在线 / 总人数"),
               value: Text(
                 onlineMembers,
-                style: TextStyle(
-                  color: colors.textPrimary,
-                  fontSize: 15,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                   fontWeight: FontWeight.w600,
                   fontFeatures: AppTokens.tabularFontFeatures,
                 ),
               ),
             ),
-            latencyOrStatus: _RoomRowMetric(
-              label: _s("延迟 / 状态"),
-              value: _roomRowStatus(room, roster, session, snapshot),
+            connection: _RoomRowMetric(
+              label: _s("本机连接"),
+              value: _connectionBadge(room, compact: true),
             ),
+            latency: room.isOwner
+                ? null
+                : Tooltip(
+                    message: _s("本机到房主在线设备的实测延迟；多台设备取最低值。"),
+                    child: _RoomRowMetric(
+                      label: _s("房主延迟"),
+                      value: Text(
+                        latency,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                          fontFeatures: AppTokens.tabularFontFeatures,
+                        ),
+                      ),
+                    ),
+                  ),
             notes: [
-              if (_rosterErrors.containsKey(room.id))
+              if (stale && _authenticationError == null)
                 roster == null ? _s("成员信息暂不可用，点击房间可重试") : _s("成员信息更新失败，显示上次结果"),
               if (snapshot != null && _snapshotStale(snapshot)) _s("链路信息待更新"),
               if (session?.message case final message?)
@@ -1312,7 +1272,7 @@ class RoomsPageState extends State<RoomsPage> {
         label: _s("查看房间 {0}", [room.name]),
         onTap: _busy ? null : () => _selectRoom(room.id),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(AppTokens.space12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -1330,7 +1290,7 @@ class RoomsPageState extends State<RoomsPage> {
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
-                        _connectionBadge(room),
+                        _connectionBadge(room, compact: true),
                         if (room.locked)
                           Tooltip(
                             message: _s("已锁定新成员加入"),
@@ -1347,7 +1307,19 @@ class RoomsPageState extends State<RoomsPage> {
                 ],
               ),
               const SizedBox(height: 4),
-              Text(ownerLabel, style: Theme.of(context).textTheme.bodySmall),
+              Wrap(
+                spacing: AppTokens.space12,
+                children: [
+                  Text(
+                    membership,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  Text(
+                    ownerLabel,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 24,
@@ -1359,12 +1331,12 @@ class RoomsPageState extends State<RoomsPage> {
                       message: _s("本机到房主在线设备的实测延迟；多台设备取最低值。"),
                       child: _roomMetric(
                         _s("房主延迟"),
-                        _ownerLatency(room, roster).text,
+                        stale ? _s("待更新") : _ownerLatency(room, roster).text,
                       ),
                     ),
                 ],
               ),
-              if (_rosterErrors.containsKey(room.id)) ...[
+              if (stale && _authenticationError == null) ...[
                 const SizedBox(height: 10),
                 Text(
                   roster == null
@@ -1458,48 +1430,6 @@ class RoomsPageState extends State<RoomsPage> {
       label: status.label,
       tone: status.tone,
       compact: compact,
-    );
-  }
-
-  Widget _roomRowStatus(
-    FriendRoom room,
-    RoomRoster? roster,
-    ParallelRoomSession? session,
-    DiagnosticsSnapshot? snapshot,
-  ) {
-    final status = _connectionStatus(room);
-    final primaryStarting =
-        session == null &&
-        widget.settingsStore.settings.networkId == room.id &&
-        widget.statusStore.daemonStarting;
-    if (room.isOwner ||
-        primaryStarting ||
-        session != null && snapshot == null ||
-        status.tone == StatusTone.warn ||
-        status.tone == StatusTone.bad) {
-      return StatusBadge(label: status.label, tone: status.tone, compact: true);
-    }
-
-    final reading = _ownerLatency(
-      room,
-      roster,
-      reportOfflineWithoutConnection: !_rosterErrors.containsKey(room.id),
-    );
-    return Tooltip(
-      message:
-          '${status.label}\n'
-          '${_s("本机到房主在线设备的实测延迟；多台设备取最低值。")}',
-      child: reading.measured
-          ? StatusBadge(
-              label: reading.text,
-              tone: StatusTone.good,
-              compact: true,
-            )
-          : Text(
-              reading.text,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: P2WlanColors.of(context).textSecondary),
-            ),
     );
   }
 
@@ -2796,7 +2726,10 @@ class RoomsPageState extends State<RoomsPage> {
             ),
           ],
         ),
-        if (desktop && _canConnect && connection == null && !active) ...[
+        if (_canConnect &&
+            connection == null &&
+            !active &&
+            _authenticationError == null) ...[
           const SizedBox(height: 6),
           Text(
             _s("已加入，连接后即可访问房间内的设备。"),
@@ -3229,189 +3162,173 @@ class RoomsPageState extends State<RoomsPage> {
     );
   }
 
-  Widget _overviewHeader() => LayoutBuilder(
-    builder: (context, constraints) {
-      final owned = _rooms.where((room) => room.isOwner).firstOrNull;
-      final desktop = _isDesktop(context);
-      final emphasizeJoin = desktop || owned != null;
-      final createAction =
-          (emphasizeJoin ? OutlinedButton.icon : FilledButton.icon)(
-            style: desktop
-                ? OutlinedButton.styleFrom(
-                    minimumSize: const Size(
-                      108,
-                      AppTokens.desktopControlHeight,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    ),
-                  )
-                : null,
-            onPressed: _serverActionsBusy || _loading || owned != null
-                ? null
-                : _create,
-            icon: desktop
-                ? Builder(
-                    builder: (context) => DesktopIcon(
-                      'plus',
-                      size: 14,
-                      color: IconTheme.of(context).color,
-                    ),
-                  )
-                : const Icon(Icons.add_rounded),
-            label: Text(_s("创建房间")),
-          );
-      final joinAction =
-          (emphasizeJoin ? FilledButton.icon : OutlinedButton.icon)(
-            style: desktop
-                ? FilledButton.styleFrom(
-                    minimumSize: const Size(
-                      108,
-                      AppTokens.desktopControlHeight,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                    ),
-                  )
-                : null,
-            onPressed: _serverActionsBusy ? null : () => _join(),
-            icon: desktop
-                ? Builder(
-                    builder: (context) => DesktopIcon(
-                      'log-in',
-                      size: 14,
-                      color: IconTheme.of(context).color,
-                    ),
-                  )
-                : const Icon(Icons.meeting_room_outlined),
-            label: Text(_s("加入房间")),
-          );
-      final actions = Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          if (!desktop && owned != null) joinAction,
-          createAction,
-          if (desktop || owned == null) joinAction,
-        ],
+  Widget _overviewHeader() {
+    final owned = _rooms.where((room) => room.isOwner).firstOrNull;
+    final desktop = _isDesktop(context);
+    final emphasizeJoin = desktop || owned != null;
+    final createAction =
+        (emphasizeJoin ? OutlinedButton.icon : FilledButton.icon)(
+          onPressed: _serverActionsBusy || _loading || owned != null
+              ? null
+              : _create,
+          icon: const Icon(Icons.add_rounded, size: 18),
+          label: Text(_s("创建房间")),
+        );
+    final joinAction =
+        (emphasizeJoin ? FilledButton.icon : OutlinedButton.icon)(
+          onPressed: _serverActionsBusy ? null : () => _join(),
+          icon: const Icon(Icons.login_rounded, size: 18),
+          label: Text(_s("加入房间")),
+        );
+    final actions = Wrap(
+      spacing: AppTokens.space8,
+      runSpacing: AppTokens.space8,
+      children: [
+        if (!desktop && owned != null) joinAction,
+        createAction,
+        if (desktop || owned == null) joinAction,
+      ],
+    );
+    if (_rooms.isEmpty) {
+      if (_error != null) return const SizedBox.shrink();
+      return _RoomPrompt(
+        key: ValueKey(_loading ? 'room-loading' : 'room-empty'),
+        title: _loading ? _s("正在加载房间") : _s("和好友连接到同一房间"),
+        message: _loading ? null : _s("输入好友发来的房间号或邀请链接。也可以创建房间，邀请其他设备加入。"),
+        actions: actions,
       );
-      final title = Text(
-        _s("房间"),
-        style: Theme.of(context).textTheme.headlineSmall,
-      );
-      final roomCount = _DesktopRoomListTitle(
-        title: _s("我的房间"),
-        count: _loading ? null : _rooms.length,
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (desktop) ...[
-            if (widget.showHeader && widget.embedded) ...[
-              title,
-              const SizedBox(height: AppTokens.space12),
-            ],
-            if (constraints.maxWidth >= 480 &&
-                MediaQuery.textScalerOf(context).scale(14) < 20)
-              Row(
-                children: [
-                  Expanded(child: roomCount),
-                  actions,
-                ],
-              )
-            else ...[
-              roomCount,
-              const SizedBox(height: AppTokens.space8),
-              actions,
-            ],
-          ] else if (!widget.showHeader || !widget.embedded)
-            actions
-          else if (constraints.maxWidth >= 600 &&
-              MediaQuery.textScalerOf(context).scale(14) < 20)
-            Row(
-              children: [
-                Expanded(child: title),
-                actions,
-              ],
-            )
-          else ...[
-            title,
-            const SizedBox(height: 8),
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppTokens.space12,
+          runSpacing: AppTokens.space8,
+          children: [
+            if (desktop)
+              Semantics(
+                header: true,
+                child: Text(
+                  '${_s("我的房间")} · ${_rooms.length}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
             actions,
           ],
-          if (owned != null) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  _s("每个账号可创建一个房间，你已创建“{0}”。", [owned.name]),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                TextButton(
-                  onPressed: _busy ? null : () => _selectRoom(owned.id),
-                  child: Text(_s("管理我的房间")),
-                ),
-              ],
-            ),
-          ],
-        ],
-      );
-    },
-  );
+        ),
+        if (owned != null)
+          Wrap(
+            spacing: AppTokens.space8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                _s("每个账号可创建一个房间，你已创建“{0}”。", [owned.name]),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              TextButton(
+                onPressed: _busy ? null : () => _selectRoom(owned.id),
+                child: Text(_s("管理我的房间")),
+              ),
+            ],
+          ),
+        const SizedBox(height: AppTokens.space8),
+      ],
+    );
+  }
 
   Widget _roomRefreshButton() => IconButton(
     tooltip: _s("刷新房间"),
-    onPressed: _busy || _refreshing ? null : refreshRooms,
+    onPressed: _busy || _refreshing || _apiInstance == null
+        ? null
+        : refreshRooms,
     icon: const Icon(Icons.refresh_rounded, size: AppTokens.iconMd),
   );
 
-  Widget _authenticationIssue() => _surfaceCard(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _authenticationIssue() {
+    final signedOut = _apiInstance == null;
+    final label = signedOut
+        ? AppStrings(_strings.appLanguage).signIn
+        : _s("重新登录");
+    return _RoomPrompt(
+      key: ValueKey(signedOut ? 'room-signed-out' : 'room-session-expired'),
+      icon: Icons.account_circle_outlined,
+      warning: !signedOut,
+      title: signedOut ? _s("请先登录控制服务器后使用房间") : _s("房间登录已失效"),
+      message: signedOut
+          ? _s("登录后可查看和管理房间。主网络状态请到首页查看。")
+          : _rooms.isEmpty
+          ? _s("自动刷新已暂停。重新登录后可管理房间。主网络状态请到首页查看。")
+          : _s("自动刷新已暂停，当前显示上次加载的成员信息。本机连接仍可查看和断开。"),
+      actions: Wrap(
+        spacing: AppTokens.space8,
+        runSpacing: AppTokens.space8,
         children: [
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              _strings.error(_authenticationError!),
-              style: Theme.of(context).textTheme.titleSmall,
+          if (widget.onReauthenticate != null)
+            FilledButton(
+              onPressed: _busy ? null : widget.onReauthenticate,
+              child: Text(label),
+            )
+          else
+            Text(_s("请在设置中重新登录控制服务器。")),
+          if (!signedOut)
+            OutlinedButton(
+              key: _selectedId != null
+                  ? const ValueKey('retry-room-roster')
+                  : null,
+              onPressed: _busy || _refreshing ? null : () => _refresh(),
+              child: Text(_refreshing ? _s("验证中…") : _s("重试验证登录")),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _rooms.isEmpty
-                ? _s("自动刷新已暂停。重新登录后可继续使用房间。")
-                : _s("自动刷新已暂停，当前显示上次加载的成员信息。本机连接仍可查看和断开。"),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (widget.onReauthenticate != null)
-                FilledButton.icon(
-                  onPressed: _busy ? null : widget.onReauthenticate,
-                  icon: const Icon(Icons.login_rounded),
-                  label: Text(_s("重新登录")),
-                ),
-              if (_apiInstance != null)
-                OutlinedButton.icon(
-                  onPressed: _busy || _refreshing ? null : () => _refresh(),
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(_refreshing ? _s("验证中…") : _s("重试验证登录")),
-                ),
-            ],
-          ),
-          if (widget.onReauthenticate == null) Text(_s("请在设置中重新登录控制服务器。")),
         ],
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _roomFailure() {
+    final reason = _strings.runtimeText(_operationError ?? _error!);
+    final initial = _rooms.isEmpty && _error != null;
+    final title = _s("房间列表暂时不可用");
+    return _RoomPrompt(
+      key: const Key('room-recovery'),
+      icon: Icons.error_outline,
+      warning: true,
+      title: initial ? title : reason,
+      message: initial && title != reason ? reason : null,
+      actions: Wrap(
+        spacing: AppTokens.space8,
+        runSpacing: AppTokens.space4,
+        children: [
+          if (_error != null && _apiInstance != null)
+            Tooltip(
+              message: _s("重试加载房间列表"),
+              child: OutlinedButton.icon(
+                onPressed: _busy || _refreshing ? null : () => _refresh(),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(_s("重试加载房间")),
+              ),
+            ),
+          if (_apiInstance == null)
+            if (widget.onReauthenticate != null)
+              FilledButton(
+                onPressed: widget.onReauthenticate,
+                child: Text(_s("重新登录")),
+              )
+            else
+              Text(_s("请在设置中重新登录控制服务器。")),
+          if (!initial)
+            IconButton(
+              tooltip: _s("关闭提示"),
+              onPressed: () => setState(() {
+                _operationError = null;
+                _error = null;
+              }),
+              icon: const Icon(Icons.close, size: 18),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _roomProgress(BuildContext context) {
     final label = _loading ? _s("正在加载房间") : _s("正在处理房间操作");
@@ -3489,170 +3406,74 @@ class RoomsPageState extends State<RoomsPage> {
                   : _desktopLayout(context)
                   ? 28.0
                   : 20.0;
+              final showRooms = _selectedId == null && _rooms.isNotEmpty;
+              final width = (viewport.maxWidth - padding * 2).clamp(
+                0.0,
+                desktop ? AppTokens.desktopPageMaxWidth : 1440.0,
+              );
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              final columns = desktop
+                  ? 1
+                  : ((width + 16) / (340 * scale + 16)).floor().clamp(1, 4);
+              final rows = showRooms ? (_rooms.length / columns).ceil() : 0;
+              final header = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (_selectedId == null &&
+                      widget.showHeader &&
+                      widget.embedded)
+                    Text(
+                      _s("房间"),
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                  if (_selectedId != null && !pinnedBack)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: _roomBackButton(),
+                    ),
+                  SizedBox(
+                    key: const Key('room-progress-slot'),
+                    height: AppTokens.space12,
+                    child: _busy || _loading
+                        ? Align(
+                            alignment: Alignment.center,
+                            child: _roomProgress(context),
+                          )
+                        : null,
+                  ),
+                  if (_authenticationError != null)
+                    _authenticationIssue()
+                  else if (_selectedId == null)
+                    _overviewHeader(),
+                  if (_operationError != null || _error != null) _roomFailure(),
+                  if (_selectedId != null && _authenticationError == null)
+                    for (final room in _rooms.where(
+                      (room) => room.id == _selectedId,
+                    ))
+                      if (_rosterErrors.containsKey(room.id))
+                        _rosterIssue(room),
+                  if (_roster != null) _roomDetails(_roster!),
+                ],
+              );
               final scroll = RefreshIndicator(
                 onRefresh: _refresh,
-                child: ListView(
-                  key: _isDesktop(context)
-                      ? PageStorageKey(('rooms', _selectedId))
-                      : null,
+                child: ListView.builder(
+                  key: desktop ? PageStorageKey(('rooms', _selectedId)) : null,
                   padding: EdgeInsets.fromLTRB(
                     padding,
-                    pinnedBack
-                        ? AppTokens.space4
-                        : _desktopLayout(context)
-                        ? AppTokens.space24
-                        : AppTokens.space16,
+                    pinnedBack ? AppTokens.space4 : AppTokens.space8,
                     padding,
                     AppTokens.space24,
                   ),
-                  children: [
-                    Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: desktop
-                              ? AppTokens.desktopPageMaxWidth
-                              : 1440,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_selectedId == null) _overviewHeader(),
-                            if (!pinnedBack) const SizedBox(height: 12),
-                            if (_selectedId != null && !pinnedBack)
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: _roomBackButton(),
-                              ),
-                            SizedBox(
-                              key: const Key('room-progress-slot'),
-                              height: AppTokens.space12,
-                              child: _busy || _loading
-                                  ? Align(
-                                      alignment: Alignment.center,
-                                      child: _roomProgress(context),
-                                    )
-                                  : null,
-                            ),
-                            if (_authenticationError != null) ...[
-                              const SizedBox(height: 12),
-                              _authenticationIssue(),
-                            ],
-                            if (_operationError != null || _error != null)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 16,
-                                ),
-                                child: Semantics(
-                                  liveRegion: true,
-                                  child: Card(
-                                    elevation: 0,
-                                    margin: EdgeInsets.zero,
-                                    color: P2WlanColors.of(context)
-                                        .dangerSurface,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(
-                                        AppTokens.radiusLg,
-                                      ),
-                                      side: BorderSide(
-                                        color: P2WlanColors.of(context)
-                                            .dangerBorder,
-                                      ),
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(16),
-                                      child: LayoutBuilder(
-                                        builder: (context, constraints) {
-                                          final message = Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Icon(
-                                                Icons.error_outline,
-                                                color: P2WlanColors.of(context)
-                                                    .dangerText,
-                                              ),
-                                              const SizedBox(width: 12),
-                                              Expanded(
-                                                child: Text(
-                                                  _strings.runtimeText(
-                                                    _operationError ?? _error!,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          );
-                                          final actions = Wrap(
-                                            children: [
-                                              if (_error != null)
-                                                IconButton(
-                                                  tooltip: _s("重试加载房间列表"),
-                                                  onPressed:
-                                                      _busy || _refreshing
-                                                      ? null
-                                                      : () => _refresh(),
-                                                  icon: const Icon(
-                                                    Icons.refresh_rounded,
-                                                  ),
-                                                ),
-                                              IconButton(
-                                                tooltip: _s("关闭提示"),
-                                                onPressed: () => setState(() {
-                                                  _operationError = null;
-                                                  _error = null;
-                                                }),
-                                                icon: const Icon(Icons.close),
-                                              ),
-                                            ],
-                                          );
-                                          if (constraints.maxWidth < 420 ||
-                                              MediaQuery.textScalerOf(context)
-                                                      .scale(14) >=
-                                                  20) {
-                                            return Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                message,
-                                                const SizedBox(height: 8),
-                                                Align(
-                                                  alignment:
-                                                      Alignment.centerRight,
-                                                  child: actions,
-                                                ),
-                                              ],
-                                            );
-                                          }
-                                          return Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Expanded(child: message),
-                                              actions,
-                                            ],
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            const SizedBox(height: 4),
-                            if (_selectedId == null) ...[
-                              _roomList(),
-                              const SizedBox(height: 16),
-                            ],
-                            if (_selectedId != null)
-                              for (final room in _rooms.where(
-                                (room) => room.id == _selectedId,
-                              ))
-                                if (_rosterErrors.containsKey(room.id))
-                                  _rosterIssue(room),
-                            if (_roster != null) _roomDetails(_roster!),
-                          ],
-                        ),
-                      ),
+                  itemCount: rows + 1,
+                  itemBuilder: (context, index) => Center(
+                    child: SizedBox(
+                      width: width,
+                      child: index == 0
+                          ? header
+                          : _catalogRow(index - 1, columns, desktop),
                     ),
-                  ],
+                  ),
                 ),
               );
               final content = AppEntrance(
@@ -3893,6 +3714,8 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
                       decoration: InputDecoration(
                         labelText: widget.fields[i].label,
                         helperText: widget.fields[i].hint,
+                        helperMaxLines: 8,
+                        errorMaxLines: 8,
                         suffixIcon: !widget.fields[i].secret
                             ? null
                             : IconButton(
@@ -3912,7 +3735,6 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
                                       : Icons.visibility_outlined,
                                 ),
                               ),
-                        border: const OutlineInputBorder(),
                       ),
                       validator: widget.fields[i].validate,
                     ),
@@ -3942,7 +3764,7 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_submitting) ...[
+              if (_submitting && !MediaQuery.disableAnimationsOf(context)) ...[
                 const SizedBox(
                   width: 16,
                   height: 16,
@@ -3950,7 +3772,7 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
                 ),
                 const SizedBox(width: 8),
               ],
-              Text(_submitting ? _s("正在保存…") : _s("确认")),
+              Flexible(child: Text(_submitting ? _s("正在保存…") : _s("确认"))),
             ],
           ),
         ),

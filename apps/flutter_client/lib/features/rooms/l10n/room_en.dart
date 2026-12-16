@@ -394,4 +394,12 @@ const Map<String, String> roomStringsEn = {
   '无法读取本机 IPv4 路由，未启动房间':
       'Could not read local IPv4 routes, so the room did not start',
   '无法确认本机路由无冲突，未启动房间': 'Could not verify local routes before starting the room',
+  '已加入': 'Joined',
+  '已创建': 'Created',
+  '本机连接': 'This device',
+  '登录后可查看和管理房间。主网络状态请到首页查看。':
+      'Sign in to view and manage rooms. Check your primary network on Home.',
+  '房间登录已失效': 'Room session expired',
+  '房间列表暂时不可用': 'Rooms unavailable',
+  '自动刷新已暂停。重新登录后可管理房间。主网络状态请到首页查看。': 'Updates paused. Sign in again to manage rooms. Check your primary network on Home.',
 };

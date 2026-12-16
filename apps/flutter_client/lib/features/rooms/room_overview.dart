@@ -1,43 +1,60 @@
 part of 'rooms_page.dart';
 
-class _DesktopRoomListTitle extends StatelessWidget {
-  const _DesktopRoomListTitle({required this.title, this.count});
-
+/// Empty, loading and recovery states share the same reading order. The
+/// message stays in the content flow, not inside a modal or a second card.
+class _RoomPrompt extends StatelessWidget {
+  const _RoomPrompt({
+    super.key,
+    required this.title,
+    required this.actions,
+    this.message,
+    this.icon,
+    this.warning = false,
+  });
   final String title;
-  final int? count;
+  final String? message;
+  final Widget actions;
+  final IconData? icon;
+  final bool warning;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context).textTheme;
     final colors = P2WlanColors.of(context);
-    return Semantics(
-      header: true,
-      child: Wrap(
-        spacing: AppTokens.space10,
-        runSpacing: AppTokens.space4,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppTokens.space12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: theme.titleMedium),
-          if (count != null)
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.neutralSurface,
-                borderRadius: BorderRadius.circular(100),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.space8,
-                  vertical: AppTokens.space2,
-                ),
-                child: Text(
-                  '$count',
-                  style: theme.labelSmall?.copyWith(
-                    color: colors.textSecondary,
-                    fontFeatures: AppTokens.tabularFontFeatures,
+          Semantics(
+            liveRegion: warning,
+            header: true,
+            child: Row(
+              children: [
+                if (icon != null) ...[
+                  Icon(
+                    icon,
+                    size: AppTokens.iconMd,
+                    color: warning ? colors.warningText : colors.textSecondary,
                   ),
-                ),
+                  const SizedBox(width: AppTokens.space8),
+                ],
+                Expanded(child: Text(title, style: theme.titleMedium)),
+              ],
+            ),
+          ),
+          if (message case final body?) ...[
+            const SizedBox(height: AppTokens.space6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Text(
+                body,
+                style: theme.bodyMedium?.copyWith(color: colors.textSecondary),
               ),
             ),
+          ],
+          const SizedBox(height: AppTokens.space12),
+          actions,
         ],
       ),
     );
@@ -47,27 +64,30 @@ class _DesktopRoomListTitle extends StatelessWidget {
 class _DesktopRoomRow extends StatelessWidget {
   const _DesktopRoomRow({
     required this.name,
+    required this.membership,
+    required this.longLabels,
     required this.code,
+    required this.onCopy,
+    required this.copyLabel,
     required this.owner,
-    required this.connected,
-    required this.hasOnlineMembers,
     required this.members,
-    required this.latencyOrStatus,
+    required this.connection,
     required this.notes,
     this.lockedLabel,
     this.action,
+    this.latency,
   });
 
-  static const _identityInset = 56.0;
-  static const _buttonWidth = 114.0;
-
   final String name;
+  final String membership;
+  final bool longLabels;
   final String code;
+  final String copyLabel;
+  final VoidCallback? onCopy;
   final String owner;
-  final bool connected;
-  final bool hasOnlineMembers;
   final Widget members;
-  final Widget latencyOrStatus;
+  final Widget connection;
+  final Widget? latency;
   final List<String> notes;
   final String? lockedLabel;
   final Widget? action;
@@ -76,234 +96,183 @@ class _DesktopRoomRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final metadataStyle = theme.textTheme.bodySmall!.copyWith(
+    final metadata = theme.textTheme.bodySmall!.copyWith(
       color: colors.textSecondary,
     );
-    final onlineTile = Color.alphaBlend(
-      colors.probing.withValues(alpha: 0.10),
-      colors.surfaceElevated,
-    );
-    final (icon, iconColor, tile) = switch ((connected, hasOnlineMembers)) {
-      (true, _) => (
-        'gamepad',
-        theme.colorScheme.primary,
-        colors.selectedSurface,
-      ),
-      (_, true) => ('server', colors.probing, onlineTile),
-      _ => ('globe', colors.textMuted, colors.hoverSurface),
-    };
-    final identity = Row(
+    final identity = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: tile,
-            borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-          ),
-          alignment: Alignment.center,
-          child: DesktopIcon(icon, size: 20, color: iconColor),
-        ),
-        const SizedBox(width: AppTokens.space12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: AppTokens.space8,
-                runSpacing: AppTokens.space4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Tooltip(
-                    message: name,
-                    excludeFromSemantics: true,
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium,
-                    ),
-                  ),
-                  Tooltip(
-                    message: owner,
-                    excludeFromSemantics: true,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: colors.neutralSurface,
-                        borderRadius: BorderRadius.circular(100),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppTokens.space8,
-                          vertical: AppTokens.space2,
-                        ),
-                        child: Text(
-                          owner,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: metadataStyle.copyWith(fontSize: 12),
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (lockedLabel != null)
-                    Tooltip(
-                      message: lockedLabel!,
-                      child: Icon(
-                        Icons.lock_outline_rounded,
-                        color: colors.textMuted,
-                        size: AppTokens.iconSm,
-                      ),
-                    ),
-                ],
+        Row(
+          children: [
+            Flexible(
+              child: Tooltip(
+                message: name,
+                excludeFromSemantics: true,
+                child: Text(
+                  name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
               ),
-              const SizedBox(height: AppTokens.space6),
-              Text(
-                code,
-                style: metadataStyle.copyWith(
-                  fontFeatures: AppTokens.tabularFontFeatures,
+            ),
+            if (lockedLabel != null) ...[
+              const SizedBox(width: AppTokens.space4),
+              Tooltip(
+                message: lockedLabel,
+                child: Icon(
+                  Icons.lock_outline_rounded,
+                  color: colors.textMuted,
+                  size: AppTokens.iconSm,
                 ),
               ),
             ],
-          ),
+          ],
+        ),
+        const SizedBox(height: AppTokens.space4),
+        Wrap(
+          spacing: AppTokens.space8,
+          runSpacing: AppTokens.space4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(membership, style: metadata),
+            Tooltip(
+              message: owner,
+              excludeFromSemantics: true,
+              child: Text(
+                owner,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: metadata,
+              ),
+            ),
+          ],
         ),
       ],
     );
-    final disclosure = SizedBox(
-      width: 32,
-      height: AppTokens.desktopControlHeight,
-      child: Center(
-        child: DesktopIcon('chevron-right', size: 17, color: colors.textMuted),
-      ),
-    );
-    final connection = action == null
-        ? null
-        : SizedBox(width: _buttonWidth, child: action);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 88),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppTokens.space20,
-          vertical: AppTokens.space16,
-        ),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide =
-                constraints.maxWidth >= 720 &&
-                MediaQuery.textScalerOf(context).scale(14) <= 18;
-            return Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (wide)
-                  Row(
-                    children: [
-                      Expanded(child: identity),
-                      const SizedBox(width: AppTokens.space20),
-                      SizedBox(width: 108, child: members),
-                      const SizedBox(width: AppTokens.space16),
-                      SizedBox(width: 138, child: latencyOrStatus),
-                      const SizedBox(width: AppTokens.space20),
-                      if (connection != null) ...[
-                        connection,
-                        const SizedBox(width: AppTokens.space8),
-                      ],
-                      disclosure,
-                    ],
-                  )
-                else ...[
-                  Row(
-                    children: [
-                      Expanded(child: identity),
-                      disclosure,
-                    ],
-                  ),
-                  const SizedBox(height: AppTokens.space12),
-                  Padding(
-                    padding: EdgeInsetsDirectional.only(
-                      start: constraints.maxWidth >= 280 ? _identityInset : 0,
-                    ),
-                    child: Wrap(
-                      spacing: AppTokens.space24,
-                      runSpacing: AppTokens.space10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [members, latencyOrStatus, ?connection],
-                    ),
-                  ),
-                ],
-                if (notes.isNotEmpty) ...[
-                  const SizedBox(height: AppTokens.space8),
-                  Padding(
-                    padding: const EdgeInsetsDirectional.only(
-                      start: _identityInset,
-                    ),
-                    child: Wrap(
-                      spacing: AppTokens.space12,
-                      runSpacing: AppTokens.space4,
-                      children: [
-                        for (final note in notes)
-                          Text(
-                            note,
-                            style: metadataStyle.copyWith(
-                              color: colors.warningText,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-}
-
-class _DesktopRoomsEmpty extends StatelessWidget {
-  const _DesktopRoomsEmpty({required this.title, required this.message});
-
-  final String title;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    return DesktopCard(
-      padding: const EdgeInsets.all(AppTokens.space24),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: AppTokens.space40,
-            height: AppTokens.space40,
-            decoration: BoxDecoration(
-              color: colors.selectedSurface,
-              borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+    final roomCode = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: Text(
+            code,
+            style: metadata.copyWith(
+              fontFeatures: AppTokens.tabularFontFeatures,
             ),
-            alignment: Alignment.center,
-            child: DesktopIcon('gamepad', color: theme.colorScheme.primary),
           ),
-          const SizedBox(width: AppTokens.space12),
-          Flexible(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: theme.textTheme.titleMedium),
-                const SizedBox(height: AppTokens.space4),
-                Text(
-                  message,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.textSecondary,
-                  ),
+        ),
+        IconButton(
+          onPressed: onCopy,
+          tooltip: copyLabel,
+          constraints: const BoxConstraints.tightFor(
+            width: AppTokens.desktopControlHeight,
+            height: AppTokens.desktopControlHeight,
+          ),
+          padding: EdgeInsets.zero,
+          icon: const DesktopIcon('copy', size: 14),
+        ),
+      ],
+    );
+    final disclosure = DesktopIcon(
+      'chevron-right',
+      size: 16,
+      color: colors.textMuted,
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.space12,
+        vertical: AppTokens.space12,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
+            1.0,
+            double.infinity,
+          );
+          // Keep actions and this device's state aligned even if an owner
+          // has no owner-latency reading. Long translations need more space.
+          final wide =
+              constraints.maxWidth >= (longLabels ? 880 : 700) * scale &&
+              scale <= 1.2;
+          final medium = constraints.maxWidth >= 480 * scale && scale <= 1.4;
+          final buttonWidth = (longLabels ? 146 : 114) * scale.clamp(1.0, 1.4);
+          final columns = [
+            SizedBox(width: (longLabels ? 119 : 84) * scale, child: members),
+            SizedBox(width: (longLabels ? 104 : 80) * scale, child: latency),
+            if (wide)
+              SizedBox(width: (longLabels ? 170 : 138) * scale, child: roomCode)
+            else if (medium)
+              const Spacer(),
+            SizedBox(
+              width: (longLabels ? 144 : 106) * scale,
+              child: connection,
+            ),
+            if (action != null) SizedBox(width: buttonWidth, child: action),
+          ];
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (wide)
+                Row(
+                  spacing: AppTokens.space12,
+                  children: [
+                    Expanded(child: identity),
+                    ...columns,
+                    disclosure,
+                  ],
+                )
+              else ...[
+                Row(
+                  spacing: AppTokens.space8,
+                  children: [
+                    Expanded(child: identity),
+                    if (medium) roomCode,
+                    disclosure,
+                  ],
                 ),
+                const SizedBox(height: AppTokens.space8),
+                if (medium)
+                  Row(
+                    spacing: AppTokens.space8,
+                    children: longLabels && constraints.maxWidth < 550 * scale
+                        ? [
+                            Expanded(flex: 10, child: members),
+                            Expanded(
+                              flex: 10,
+                              child: latency ?? const SizedBox.shrink(),
+                            ),
+                            Expanded(flex: 13, child: connection),
+                            if (action != null)
+                              SizedBox(width: buttonWidth, child: action),
+                          ]
+                        : columns,
+                  )
+                else
+                  Wrap(
+                    spacing: AppTokens.space16,
+                    runSpacing: AppTokens.space8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      roomCode,
+                      members,
+                      ?latency,
+                      connection,
+                      ?action,
+                    ],
+                  ),
               ],
-            ),
-          ),
-        ],
+              if (notes.isNotEmpty) ...[
+                const SizedBox(height: AppTokens.space8),
+                for (final note in notes)
+                  Text(
+                    note,
+                    style: metadata.copyWith(color: colors.warningText),
+                  ),
+              ],
+            ],
+          );
+        },
       ),
     );
   }

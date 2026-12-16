@@ -18,6 +18,43 @@ import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 
 void main() {
+  testWidgets(
+    'login keeps account controls reachable in a narrow window at 200%',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      await _pumpLogin(
+        tester,
+        stores,
+        textScale: 2,
+        capabilities: PlatformCapabilities.fromPlatform('android'),
+      );
+      for (final key in [
+        'login-server',
+        'login-identifier',
+        'login-password',
+      ]) {
+        final finder = find.byKey(ValueKey(key));
+        await tester.ensureVisible(finder);
+        final field = tester.widget<TextField>(finder);
+        expect(field.autocorrect, isFalse);
+        expect(field.enableSuggestions, isFalse);
+        expect(tester.getTopLeft(finder).dx, greaterThanOrEqualTo(0));
+        expect(tester.getBottomRight(finder).dx, lessThanOrEqualTo(320));
+      }
+      final submit = find.text('Sign in');
+      await tester.ensureVisible(submit);
+      await tester.pumpAndSettle();
+      await tester.tap(submit);
+      await tester.pumpAndSettle();
+      expect(find.text('Server address required'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Login page uses dark surfaces in dark theme', (tester) async {
     final stores = (await tester.runAsync(_makeStores))!;
     addTearDown(stores.dispose);

@@ -131,197 +131,214 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope<FriendRoom>(
-    canPop: !_submitting,
-    child: AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-      actionsPadding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-      title: Row(
-        children: [
-          Icon(
-            Icons.meeting_room_outlined,
-            color: Theme.of(context).colorScheme.primary,
-            size: 24,
-          ),
-          const SizedBox(width: 12),
-          Expanded(child: Text(_s("加入房间"))),
-        ],
-      ),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _s("输入房间号与密码，或粘贴好友发来的邀请链接。"),
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: P2WlanColors.of(context).textSecondary),
-                ),
-                const SizedBox(height: 20),
-                TextFormField(
-                  key: const ValueKey('房间号'),
-                  controller: _room,
-                  enabled: !_submitting,
-                  autofocus: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  maxLength: 4096,
-                  minLines: 1,
-                  maxLines: 4,
-                  textInputAction: _isInvitation
-                      ? TextInputAction.go
-                      : TextInputAction.next,
-                  onFieldSubmitted: (_) {
-                    if (_isInvitation) {
-                      _submit();
-                    } else {
-                      _passwordFocus.requestFocus();
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: _s("房间号或邀请链接"),
-                    hintText: _s("8 位房间号，或 p2wlan://join…"),
-                    counterText: '',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: _validateRoom,
-                  onChanged: (_) => setState(() {}),
-                ),
-                const SizedBox(height: 16),
-                if (_isInvitation)
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: P2WlanColors.of(context).surfaceMuted,
-                      borderRadius: BorderRadius.circular(8),
+  Widget build(BuildContext context) {
+    final stacked = MediaQuery.textScalerOf(context).scale(14) > 18;
+    return PopScope<FriendRoom>(
+      canPop: !_submitting,
+      child: AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+        title: Text(_s("加入房间"), style: Theme.of(context).textTheme.titleLarge),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (stacked) ...[
+                    Text(
+                      _s("房间号或邀请链接"),
+                      style: Theme.of(context).textTheme.labelLarge,
                     ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Icons.link_rounded,
-                          size: 18,
-                          color: P2WlanColors.of(context).textSecondary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            _s("使用邀请加入，无需密码。确认后加入当前服务器上的房间。"),
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  TextFormField(
-                    key: const ValueKey('房间密码'),
-                    controller: _password,
-                    focusNode: _passwordFocus,
-                    enabled: !_submitting,
-                    obscureText: _obscurePassword,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    maxLength: 72,
-                    decoration: InputDecoration(
-                      labelText: _s("房间密码"),
-                      helperText: _s("请向房主索取房间密码"),
-                      counterText: '',
-                      border: const OutlineInputBorder(),
-                      suffixIcon: IconButton(
-                        tooltip: _obscurePassword ? _s("显示房间密码") : _s("隐藏房间密码"),
-                        onPressed: _submitting
-                            ? null
-                            : () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
-                        icon: Icon(
-                          _obscurePassword
-                              ? Icons.visibility_outlined
-                              : Icons.visibility_off_outlined,
-                        ),
+                    const SizedBox(height: 8),
+                  ] else ...[
+                    Text(
+                      _s("输入房间号与密码，或粘贴好友发来的邀请链接。"),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: P2WlanColors.of(context).textSecondary,
                       ),
                     ),
-                    validator: (value) {
-                      final length = utf8.encode(value ?? '').length;
-                      return length < 8 || length > 72
-                          ? _s("密码需为 8–72 字节")
-                          : null;
+                    const SizedBox(height: 16),
+                  ],
+                  TextFormField(
+                    key: const ValueKey('房间号'),
+                    controller: _room,
+                    enabled: !_submitting,
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    maxLength: 4096,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: _isInvitation
+                        ? TextInputAction.go
+                        : TextInputAction.next,
+                    onFieldSubmitted: (_) {
+                      if (_isInvitation) {
+                        _submit();
+                      } else {
+                        _passwordFocus.requestFocus();
+                      }
                     },
-                    onFieldSubmitted: (_) => _submit(),
+                    decoration: InputDecoration(
+                      labelText: stacked ? null : _s("房间号或邀请链接"),
+                      errorMaxLines: 8,
+                      hintText: _s("8 位房间号，或 p2wlan://join…"),
+                      counterText: '',
+                    ),
+                    validator: _validateRoom,
+                    onChanged: (_) => setState(() => _error = null),
                   ),
-                if (_error != null) ...[
                   const SizedBox(height: 16),
-                  Semantics(
-                    liveRegion: true,
-                    child: Container(
+                  if (_isInvitation)
+                    Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: P2WlanColors.of(context).dangerSurface,
+                        color: P2WlanColors.of(context).surfaceMuted,
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: P2WlanColors.of(context).dangerBorder,
-                        ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Icon(
-                            Icons.error_outline_rounded,
-                            size: 20,
-                            color: P2WlanColors.of(context).dangerText,
+                            Icons.link_rounded,
+                            size: 18,
+                            color: P2WlanColors.of(context).textSecondary,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _error!,
-                              style: TextStyle(
-                                color: P2WlanColors.of(context).dangerText,
-                              ),
+                              _s("使用邀请加入，无需密码。确认后加入当前服务器上的房间。"),
+                              style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ),
                         ],
                       ),
+                    )
+                  else ...[
+                    if (stacked) ...[
+                      Text(
+                        _s("房间密码"),
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    TextFormField(
+                      key: const ValueKey('房间密码'),
+                      controller: _password,
+                      focusNode: _passwordFocus,
+                      enabled: !_submitting,
+                      obscureText: _obscurePassword,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      maxLength: 72,
+                      decoration: InputDecoration(
+                        labelText: stacked ? null : _s("房间密码"),
+                        helperText: _s("请向房主索取房间密码"),
+                        helperMaxLines: 6,
+                        errorMaxLines: 8,
+                        counterText: '',
+                        suffixIcon: IconButton(
+                          tooltip: _obscurePassword
+                              ? _s("显示房间密码")
+                              : _s("隐藏房间密码"),
+                          onPressed: _submitting
+                              ? null
+                              : () => setState(
+                                  () => _obscurePassword = !_obscurePassword,
+                                ),
+                          icon: Icon(
+                            _obscurePassword
+                                ? Icons.visibility_outlined
+                                : Icons.visibility_off_outlined,
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        final length = utf8.encode(value ?? '').length;
+                        return length < 8 || length > 72
+                            ? _s("密码需为 8–72 字节")
+                            : null;
+                      },
+                      onChanged: (_) {
+                        if (_error != null) setState(() => _error = null);
+                      },
+                      onFieldSubmitted: (_) => _submit(),
                     ),
-                  ),
+                  ],
+                  if (_error != null) ...[
+                    const SizedBox(height: 16),
+                    Semantics(
+                      liveRegion: true,
+                      child: Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: P2WlanColors.of(context).dangerSurface,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: P2WlanColors.of(context).dangerBorder,
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 20,
+                              color: P2WlanColors.of(context).dangerText,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _error!,
+                                style: TextStyle(
+                                  color: P2WlanColors.of(context).dangerText,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _submitting ? null : () => Navigator.pop(context),
-          child: Text(_s("取消")),
-        ),
-        FilledButton(
-          onPressed: _submitting ? null : _submit,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_submitting) ...[
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    semanticsLabel: _s("正在加入房间"),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Text(_submitting ? _s("正在加入…") : _s("确认")),
-            ],
+        actions: [
+          TextButton(
+            onPressed: _submitting ? null : () => Navigator.pop(context),
+            child: Text(_s("取消")),
           ),
-        ),
-      ],
-    ),
-  );
+          FilledButton(
+            onPressed: _submitting ? null : _submit,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_submitting &&
+                    !MediaQuery.disableAnimationsOf(context)) ...[
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      semanticsLabel: _s("正在加入房间"),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(child: Text(_submitting ? _s("正在加入…") : _s("确认"))),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

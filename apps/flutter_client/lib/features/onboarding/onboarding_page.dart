@@ -64,7 +64,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   String? _error;
   Timer? _waitTimer;
   bool _waitingForIp = false;
-  int _waitSeconds = 0;
+  final _waitSeconds = ValueNotifier<int>(0);
   static const _maxWaitSeconds = 300;
 
   @override
@@ -95,6 +95,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
     widget.settingsStore.removeListener(_syncWaitTimer);
     widget.statusStore.removeListener(_syncWaitTimer);
     _waitTimer?.cancel();
+    _waitSeconds.dispose();
     super.dispose();
   }
 
@@ -106,15 +107,15 @@ class _OnboardingPageState extends State<OnboardingPage> {
     _waitingForIp = waiting;
     _waitTimer?.cancel();
     _waitTimer = null;
-    _waitSeconds = 0;
+    _waitSeconds.value = 0;
     if (!waiting) return;
     _waitTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted || !_waitingForIp) {
         timer.cancel();
         return;
       }
-      setState(() => _waitSeconds += 1);
-      if (_waitSeconds >= _maxWaitSeconds) {
+      _waitSeconds.value++;
+      if (_waitSeconds.value >= _maxWaitSeconds) {
         timer.cancel();
         _waitTimer = null;
       }
@@ -279,10 +280,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   child: DragToMoveArea(child: SizedBox.expand()),
                 ),
               SafeArea(
+                minimum: EdgeInsets.only(
+                  top: _usesWindowsOnboardingChrome ? 56 : 0,
+                ),
                 child: Center(
                   child: SingleChildScrollView(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 640),
+                      constraints: const BoxConstraints(maxWidth: 560),
                       child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: MediaQuery.sizeOf(context).width < 600
@@ -294,175 +298,117 @@ class _OnboardingPageState extends State<OnboardingPage> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    color: Theme.of(context).colorScheme.primary
-                                        .withValues(alpha: .08),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Icon(
-                                    Icons.router_outlined,
-                                    size: 24,
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .primary,
-                                  ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        strings.onboardingTitle,
-                                        style: TextStyle(
-                                          fontSize: 22,
-                                          height: 1.3,
-                                          fontWeight: FontWeight.w700,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurface,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        strings.onboardingSubtitle,
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          height: 1.5,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                strings.onboardingTitle,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineSmall,
+                              ),
                             ),
-                            const SizedBox(height: 28),
-                            Container(
-                              width: double.infinity,
-                              padding: EdgeInsets.all(
-                                MediaQuery.sizeOf(context).width < 600
-                                    ? 20
-                                    : 24,
+                            const SizedBox(height: AppTokens.space6),
+                            Text(
+                              strings.onboardingSubtitle,
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: P2WlanColors.of(context)
+                                        .textSecondary,
+                                  ),
+                            ),
+                            const SizedBox(height: AppTokens.space24),
+                            _OnboardingStepper(
+                              model: _model,
+                              step: step,
+                              visible: _visibleSteps,
+                              facts: facts,
+                              permissionGranted: facts.permissionGranted,
+                            ),
+                            const SizedBox(height: AppTokens.space24),
+                            _StepBody(
+                              step: step,
+                              strings: strings,
+                              busy: _busy,
+                              preflight: _preflight,
+                            ),
+                            if (step == OnboardingStep.virtualIp) ...[
+                              const SizedBox(height: AppTokens.space16),
+                              ValueListenableBuilder<int>(
+                                valueListenable: _waitSeconds,
+                                builder: (context, seconds, _) =>
+                                    _WaitingForIpProgress(seconds: seconds),
                               ),
-                              decoration: BoxDecoration(
-                                color: Theme.of(context).colorScheme.surface,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .outlineVariant,
+                            ],
+                            if (_error != null) ...[
+                              const SizedBox(height: AppTokens.space16),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    color: P2WlanColors.of(context).dangerText,
+                                  ),
                                 ),
                               ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                            ],
+                            const SizedBox(height: AppTokens.space24),
+                            _PrimaryAction(
+                              step: step,
+                              strings: strings,
+                              busy: _busy,
+                              skippable: _model.canSkip(step),
+                              onPrimary: () => _onPrimaryAction(step),
+                              onSkip: () {
+                                if (step == OnboardingStep.virtualIp) {
+                                  // A VIP may take a moment; virtual IP step is not
+                                  // skippable but we allow "keep waiting" (no-op).
+                                } else if (_model.canSkip(step)) {
+                                  _completeOnce();
+                                }
+                              },
+                            ),
+                            if (step != OnboardingStep.done &&
+                                (widget.onOpenConnectionSettings != null ||
+                                    widget.onReauthenticate != null)) ...[
+                              const SizedBox(height: AppTokens.space12),
+                              Wrap(
+                                spacing: AppTokens.space8,
+                                runSpacing: AppTokens.space4,
                                 children: [
-                                  _OnboardingStepper(
-                                    model: _model,
-                                    step: step,
-                                    visible: _visibleSteps,
-                                    facts: facts,
-                                    permissionGranted: facts.permissionGranted,
-                                  ),
-                                  const SizedBox(height: 28),
-                                  _StepBody(
-                                    step: step,
-                                    strings: strings,
-                                    busy: _busy,
-                                    preflight: _preflight,
-                                  ),
-                                  if (step == OnboardingStep.virtualIp) ...[
-                                    const SizedBox(height: AppTokens.space16),
-                                    _WaitingForIpProgress(
-                                      seconds: _waitSeconds,
-                                    ),
-                                  ],
-                                  if (_error != null) ...[
-                                    const SizedBox(height: AppTokens.space16),
-                                    Semantics(
-                                      liveRegion: true,
-                                      child: Text(
-                                        _error!,
-                                        style: TextStyle(
-                                          color: P2WlanColors.of(context)
-                                              .dangerText,
-                                        ),
+                                  if (widget.onOpenConnectionSettings != null)
+                                    TextButton.icon(
+                                      key: const ValueKey(
+                                        'onboarding-connection-settings',
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : widget.onOpenConnectionSettings,
+                                      icon: const Icon(
+                                        Icons.settings_outlined,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        strings.onboardingServerOrAccount,
                                       ),
                                     ),
-                                  ],
-                                  const SizedBox(height: AppTokens.space24),
-                                  _PrimaryAction(
-                                    step: step,
-                                    strings: strings,
-                                    busy: _busy,
-                                    skippable: _model.canSkip(step),
-                                    onPrimary: () => _onPrimaryAction(step),
-                                    onSkip: () {
-                                      if (step == OnboardingStep.virtualIp) {
-                                        // A VIP may take a moment; virtual IP step is not
-                                        // skippable but we allow "keep waiting" (no-op).
-                                      } else if (_model.canSkip(step)) {
-                                        _completeOnce();
-                                      }
-                                    },
-                                  ),
-                                  if (step != OnboardingStep.done &&
-                                      (widget.onOpenConnectionSettings !=
-                                              null ||
-                                          widget.onReauthenticate != null)) ...[
-                                    const SizedBox(height: AppTokens.space12),
-                                    Wrap(
-                                      spacing: AppTokens.space8,
-                                      runSpacing: AppTokens.space4,
-                                      children: [
-                                        if (widget.onOpenConnectionSettings !=
-                                            null)
-                                          TextButton.icon(
-                                            key: const ValueKey(
-                                              'onboarding-connection-settings',
-                                            ),
-                                            onPressed: _busy
-                                                ? null
-                                                : widget
-                                                      .onOpenConnectionSettings,
-                                            icon: const Icon(
-                                              Icons.settings_outlined,
-                                              size: 18,
-                                            ),
-                                            label: Text(
-                                              strings.onboardingServerOrAccount,
-                                            ),
-                                          ),
-                                        if (step != OnboardingStep.auth &&
-                                            widget.onReauthenticate != null)
-                                          TextButton.icon(
-                                            key: const ValueKey(
-                                              'onboarding-reauthenticate',
-                                            ),
-                                            onPressed: _busy
-                                                ? null
-                                                : widget.onReauthenticate,
-                                            icon: const Icon(
-                                              Icons.login_rounded,
-                                              size: 18,
-                                            ),
-                                            label: Text(strings.signInAgain),
-                                          ),
-                                      ],
+                                  if (step != OnboardingStep.auth &&
+                                      widget.onReauthenticate != null)
+                                    TextButton.icon(
+                                      key: const ValueKey(
+                                        'onboarding-reauthenticate',
+                                      ),
+                                      onPressed: _busy
+                                          ? null
+                                          : widget.onReauthenticate,
+                                      icon: const Icon(
+                                        Icons.login_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(strings.signInAgain),
                                     ),
-                                  ],
                                 ],
                               ),
-                            ),
+                            ],
                             if (widget.onSignOut != null) ...[
                               const SizedBox(height: AppTokens.space12),
                               Align(
@@ -531,18 +477,45 @@ class _OnboardingStepper extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = step;
     final strings = AppStringsScope.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (var index = 0; index < visible.length; index++)
-          Expanded(
-            child: _StepDot(
-              number: index + 1,
-              label: _label(visible[index], strings),
-              state: _dotState(visible[index], current),
+    final activeIndex = visible.indexOf(current);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+        final compact = constraints.maxWidth < 400 * scale;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              spacing: AppTokens.space8,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (index, item) in visible.indexed)
+                  Expanded(
+                    child: _StepSegment(
+                      number: index + 1,
+                      label: _label(item, strings),
+                      state: _dotState(item, current),
+                      compact: compact,
+                    ),
+                  ),
+              ],
             ),
-          ),
-      ],
+            if (compact && activeIndex >= 0) ...[
+              const SizedBox(height: AppTokens.space8),
+              ExcludeSemantics(
+                child: Text(
+                  '${activeIndex + 1} / ${visible.length} · ${_label(step, strings)}',
+                  key: const Key('onboarding-current-step'),
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontFeatures: AppTokens.tabularFontFeatures,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -573,64 +546,67 @@ class _OnboardingStepper extends StatelessWidget {
 
 enum _DotState { pending, current, done }
 
-class _StepDot extends StatelessWidget {
-  const _StepDot({
+class _StepSegment extends StatelessWidget {
+  const _StepSegment({
     required this.number,
     required this.label,
     required this.state,
+    required this.compact,
   });
-
   final int number;
   final String label;
   final _DotState state;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final palette = P2WlanColors.of(context);
     final active = state == _DotState.current;
     final done = state == _DotState.done;
-    final color = active || done
-        ? theme.colorScheme.primary
-        : theme.colorScheme.onSurfaceVariant;
-    return Column(
-      children: [
-        Container(
-          width: 28,
-          height: 28,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
+    final color = active ? theme.colorScheme.primary : palette.textSecondary;
+    return Semantics(
+      selected: active,
+      label: '$number · $label',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Divider(
+            height: 3,
+            thickness: 3,
             color: active
                 ? theme.colorScheme.primary
                 : done
-                ? theme.colorScheme.primary.withValues(alpha: .08)
-                : theme.colorScheme.surfaceContainerHighest,
+                ? palette.successDot
+                : palette.border,
           ),
-          child: done
-              ? Icon(Icons.check_rounded, size: 16, color: color)
-              : Text(
-                  '$number',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active ? theme.colorScheme.onPrimary : color,
+          if (!compact) ...[
+            const SizedBox(height: AppTokens.space8),
+            Row(
+              children: [
+                if (done)
+                  Icon(Icons.check_rounded, size: 14, color: color)
+                else
+                  Text(
+                    '$number',
+                    style: theme.textTheme.labelSmall?.copyWith(color: color),
+                  ),
+                const SizedBox(width: AppTokens.space4),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: color,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
                 ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          label,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            height: 1.4,
-            color: color,
-            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-      ],
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -681,7 +657,7 @@ class _StepBody extends StatelessWidget {
       children: [
         Row(
           children: [
-            if (busy) ...[
+            if (busy && !MediaQuery.disableAnimationsOf(context)) ...[
               const SizedBox.square(
                 dimension: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
@@ -811,7 +787,10 @@ class _PrimaryAction extends StatelessWidget {
     final primary = FilledButton(
       onPressed: busy ? null : onPrimary,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppTokens.space8,
+          vertical: AppTokens.space4,
+        ),
         child: Text(_label, textAlign: TextAlign.center),
       ),
     );
@@ -825,7 +804,7 @@ class _PrimaryAction extends StatelessWidget {
         child: FilledButton.icon(
           key: const ValueKey('onboarding-recheck'),
           onPressed: busy ? null : onPrimary,
-          icon: busy
+          icon: busy && !MediaQuery.disableAnimationsOf(context)
               ? const SizedBox.square(
                   dimension: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
@@ -891,7 +870,9 @@ class _WaitingForIpProgress extends StatelessWidget {
           const SizedBox(height: AppTokens.space12),
           Text(
             strings.onboardingWaitingVirtualIpElapsed(elapsed),
-            style: theme.textTheme.bodyMedium,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontFeatures: AppTokens.tabularFontFeatures,
+            ),
           ),
           const SizedBox(height: AppTokens.space8),
           Text(

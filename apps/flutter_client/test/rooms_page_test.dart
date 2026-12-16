@@ -424,6 +424,7 @@ void main() {
     WidgetTester tester, {
     String role = 'owner',
     bool empty = false,
+    bool signedOut = false,
     Uri? invitation,
     DiagnosticsSnapshot? snapshot,
     bool shell = false,
@@ -468,7 +469,7 @@ void main() {
       await settings.updateSettings(
         AppSettings(
           controlServer: 'https://control.example',
-          authToken: _token,
+          authToken: signedOut ? '' : _token,
           onboardingCompleted: true,
           deviceName: '本机电脑',
           languageCode: languageCode,
@@ -579,6 +580,172 @@ void main() {
     }
     return api;
   }
+
+  testWidgets(
+    'signed-out Rooms asks for sign-in without implying an expired session',
+    (tester) async {
+      var signIns = 0;
+      final api = await pump(
+        tester,
+        signedOut: true,
+        enterRoom: false,
+        platform: TargetPlatform.macOS,
+        onReauthenticate: () => signIns++,
+      );
+      expect(find.byKey(const Key('room-signed-out')), findsOneWidget);
+      expect(find.byKey(const Key('room-session-expired')), findsNothing);
+      expect(find.byKey(const Key('room-empty')), findsNothing);
+      expect(find.text('重试验证登录'), findsNothing);
+      expect(find.textContaining('主网络状态请到首页查看'), findsOneWidget);
+      await tester.tap(find.text('登录'));
+      expect(signIns, 1);
+      expect(api.listCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'room expiry does not report zero rooms or a primary network disconnect',
+    (tester) async {
+      late _RoomDaemon daemon;
+      final api = await pump(
+        tester,
+        enterRoom: false,
+        empty: true,
+        platform: TargetPlatform.linux,
+        onReauthenticate: () {},
+        onStores: (_, status, d, _) {
+          daemon = d;
+          status.snapshotOverride = DiagnosticsSnapshot.fromJson({
+            'network_id': defaultNetworkId,
+            'node_id': 'desktop',
+            'virtual_ip': '10.20.0.2',
+          });
+        },
+        configureApi: (api) => api.listException = _expired,
+      );
+      expect(find.byKey(const Key('room-session-expired')), findsOneWidget);
+      expect(find.textContaining('我的房间'), findsNothing);
+      expect(find.text('创建房间'), findsNothing);
+      expect(find.text('未连接'), findsNothing);
+      expect(find.byKey(const Key('room-empty')), findsNothing);
+      api.listException = null;
+      await tester.tap(find.text('重试验证登录'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('room-empty')), findsOneWidget);
+      expect(find.text('加入房间'), findsOneWidget);
+      expect(find.text('创建房间'), findsOneWidget);
+      expect(daemon.stopCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'desktop keeps member latency separate from local connection and copies the room code',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? clipboard;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final api = await pump(
+        tester,
+        role: 'member',
+        enterRoom: false,
+        platform: TargetPlatform.macOS,
+        snapshot: _snapshot(),
+        configureApi: (api) => api.ownerOnline = true,
+      );
+      expect(find.text('已加入'), findsOneWidget);
+      expect(find.text('部分链路已建立'), findsOneWidget);
+      expect(find.text('18 ms'), findsOneWidget);
+      await tester.tap(find.byTooltip('复制房间号'));
+      await tester.pumpAndSettle();
+      expect(clipboard, '12345678');
+      expect(find.text('返回房间'), findsNothing);
+      api.listException = _expired;
+      await tester.tap(find.byTooltip('刷新房间'));
+      await tester.pumpAndSettle();
+      expect(find.text('部分链路已建立'), findsOneWidget);
+      expect(find.text('18 ms'), findsNothing);
+      expect(find.text('1 / 2'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('desktop builds only visible room rows and the scroll cache', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1024, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pump(
+      tester,
+      enterRoom: false,
+      platform: TargetPlatform.windows,
+      configureApi: (api) {
+        api.roomListOverride = List.generate(
+          120,
+          (i) => FriendRoom.fromJson({
+            ..._room('member'),
+            'id': 'room-${i.toRadixString(16).padLeft(32, '0')}',
+            'name': 'Room $i',
+            'member_count': 2,
+            'online_member_count': 1,
+          }),
+        );
+      },
+    );
+    expect(find.text('Room 0'), findsOneWidget);
+    expect(find.text('Room 119'), findsNothing);
+    // Mixed-height rows refine their maximum extent as they are laid out.
+    await tester.scrollUntilVisible(find.text('Room 119'), 540, maxScrolls: 60);
+    await tester.pumpAndSettle();
+    expect(find.text('Room 119'), findsOneWidget);
+    expect(find.text('Room 0'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    '200% room form can recover, validate and cancel on a 320px phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = await pump(
+        tester,
+        empty: true,
+        platform: TargetPlatform.android,
+        languageCode: 'en',
+        textScale: 2,
+        disableAnimations: true,
+      );
+      await tester.ensureVisible(find.text('Join room'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Join room'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('房间号')), '123');
+      await tester.tap(find.text('Confirm'));
+      await tester.pumpAndSettle();
+      expect(api.calls, isEmpty);
+      expect(find.text('Room code or invitation link'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'expired room login pauses polling, keeps context and permits local disconnect',
