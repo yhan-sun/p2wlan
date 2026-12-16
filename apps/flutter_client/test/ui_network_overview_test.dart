@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show ImageByteFormat, PointerDeviceKind, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
@@ -167,26 +168,159 @@ Future<_Harness> _harness({int rooms = 2}) async {
   return _Harness(directory, settings, store);
 }
 
-Widget _app(Widget child, {double textScale = 1, String language = 'en'}) =>
-    AppStringsScope(
-      strings: AppStrings.fromCode(language),
-      child: MaterialApp(
-        theme: AppTheme.lightTheme,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(textScaler: TextScaler.linear(textScale)),
-              child: child,
-            ),
+Widget _app(
+  Widget child, {
+  double textScale = 1,
+  String language = 'en',
+  bool reduceMotion = false,
+}) => AppStringsScope(
+  strings: AppStrings.fromCode(language),
+  child: MaterialApp(
+    theme: AppTheme.lightTheme,
+    home: Scaffold(
+      body: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            disableAnimations: reduceMotion,
           ),
+          child: child,
         ),
       ),
-    );
+    ),
+  ),
+);
 
 void main() {
   String? trafficText(WidgetTester tester, String key) =>
       tester.widget<Text>(find.byKey(ValueKey(key))).data;
+
+  testWidgets(
+    'desktop sort paints hover and keyboard focus on its visible surface',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = (await tester.runAsync(() => _harness(rooms: 1)))!;
+      addTearDown(harness.dispose);
+      final root = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: root,
+          child: _app(
+            NodesPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final sort = find.byKey(const Key('nodes-sort-button'));
+      final initialBounds = tester.getRect(sort);
+      final boundary =
+          root.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+
+      Future<List<int>> pixel(
+        Offset local,
+      ) async => (await tester.runAsync(() async {
+        final point = boundary.globalToLocal(local);
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData(
+            format: ImageByteFormat.rawRgba,
+          ))!;
+          final index = (point.dy.floor() * image.width + point.dx.floor()) * 4;
+          return List.generate(4, (offset) => bytes.getUint8(index + offset));
+        } finally {
+          image.dispose();
+        }
+      }))!;
+      final center = Offset(initialBounds.left + 6, initialBounds.center.dy);
+      final edge = Offset(initialBounds.left + 1, initialBounds.center.dy);
+      final outside = Offset(initialBounds.left - 2, initialBounds.center.dy);
+      final rest = await pixel(center);
+      final edgeRest = await pixel(edge);
+      final outsideRest = await pixel(outside);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(2, 2));
+      await mouse.moveTo(tester.getCenter(sort));
+      await tester.pumpAndSettle();
+      expect(
+        await pixel(center),
+        isNot(rest),
+        reason: 'hover paint must sit above the button fill',
+      );
+      expect(await pixel(outside), outsideRest);
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(await pixel(center), rest);
+
+      final label = find
+          .descendant(of: sort, matching: find.byType(Text))
+          .first;
+      final focus = Focus.of(tester.element(label));
+      for (int i = 0; i < 20 && !focus.hasFocus; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(await pixel(edge), isNot(edgeRest));
+      expect(await pixel(outside), outsideRest);
+      expect(tester.getRect(sort), initialBounds);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('nodes-sort-latency')), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('nodes-sort-latency')), findsNothing);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'network scope menu paints every option on the first reduced-motion frame',
+    (tester) async {
+      final harness = (await tester.runAsync(() => _harness(rooms: 2)))!;
+      addTearDown(harness.dispose);
+      for (final reduced in [false, true]) {
+        await tester.pumpWidget(
+          _app(
+            NodesPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+            ),
+            reduceMotion: reduced,
+          ),
+        );
+        await tester.pumpAndSettle();
+        final picker = find.byKey(const Key('network-scope-picker'));
+        await tester.tap(picker);
+        // No elapsed time: pumpAndSettle would conceal a default popup fade.
+        await tester.pump();
+        final last = find.widgetWithText(
+          CheckedPopupMenuItem<String>,
+          'Room 2',
+        );
+        expect(last, findsOneWidget);
+        final layers = tester
+            .widgetList<FadeTransition>(
+              find.ancestor(of: last, matching: find.byType(FadeTransition)),
+            )
+            .toList();
+        expect(layers, isNotEmpty);
+        final dimmed = layers.any((layer) => layer.opacity.value < 1);
+        expect(dimmed, !reduced);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(last, findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   for (final mobile in [false, true]) {
     testWidgets(

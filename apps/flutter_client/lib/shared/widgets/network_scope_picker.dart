@@ -4,6 +4,7 @@ import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
+import 'app_motion.dart';
 
 /// Local display scope only; selecting a scope never changes a runtime.
 class NetworkScopePicker extends StatelessWidget {
@@ -30,6 +31,8 @@ class NetworkScopePicker extends StatelessWidget {
       widthFactor: inline ? 1 : null,
       child: PopupMenuButton<String>(
         key: const Key('network-scope-picker'),
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+        popUpAnimationStyle: AppMotion.menuStyleOf(context),
         tooltip: strings.scopeViewTooltip,
         onSelected: (value) => onChanged(value.isEmpty ? null : value),
         itemBuilder: (_) => [

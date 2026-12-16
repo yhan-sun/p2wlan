@@ -161,7 +161,7 @@ class _NodeToolbar extends StatelessWidget {
               minimumSize: Size.square(controlHeight),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            popUpAnimationStyle: AppMotion.dialogStyleOf(context),
+            popUpAnimationStyle: AppMotion.menuStyleOf(context),
             onSelected: onFilterChanged,
             itemBuilder: (_) => [
               for (final option in _NodeFilter.values.where(
@@ -408,10 +408,12 @@ class _MenuButton<T> extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     final fixedWidth =
         desktop && MediaQuery.textScalerOf(context).scale(13) <= 17;
-    return PopupMenuButton<T>(
+    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    final button = PopupMenuButton<T>(
       key: buttonKey,
+      borderRadius: radius,
       tooltip: tooltip,
-      popUpAnimationStyle: AppMotion.dialogStyleOf(context),
+      popUpAnimationStyle: AppMotion.menuStyleOf(context),
       initialValue: initialValue,
       onSelected: onSelected,
       itemBuilder: itemBuilder,
@@ -440,60 +442,77 @@ class _MenuButton<T> extends StatelessWidget {
                 minWidth: desktop ? 120 : AppTokens.minTouchTarget,
                 maxWidth: fixedWidth ? 120 : double.infinity,
               ),
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: Container(
-                  decoration: desktop
-                      ? BoxDecoration(
-                          color: colors.surfaceElevated,
-                          borderRadius: BorderRadius.circular(
-                            AppTokens.radiusSm,
-                          ),
-                          border: Border.all(
-                            color: DesktopCard.borderOf(context),
-                          ),
-                        )
-                      : null,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: desktop ? AppTokens.space12 : AppTokens.space8,
-                    vertical: desktop ? AppTokens.space6 : AppTokens.space12,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: desktop
-                        ? MainAxisAlignment.center
-                        : MainAxisAlignment.start,
-                    children: [
-                      if (desktop)
-                        DesktopIcon(
-                          'chevron-down',
-                          size: 14,
-                          color: colors.textPrimary,
-                        )
-                      else
-                        Icon(
-                          icon,
-                          size: 16,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      const SizedBox(width: AppTokens.space6),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: fixedWidth ? 1 : null,
-                          overflow: fixedWidth ? TextOverflow.ellipsis : null,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            fontWeight: FontWeight.w500,
+              child: Builder(
+                builder: (context) {
+                  // Put the decoration on the same Material as the trigger's
+                  // InkWell. A painted child covers its hover/press/focus ink.
+                  final focused = desktop && Focus.of(context).hasFocus;
+                  return Ink(
+                    decoration: desktop
+                        ? BoxDecoration(
+                            color: colors.surfaceElevated,
+                            borderRadius: radius,
+                            border: Border.all(
+                              color: focused
+                                  ? colors.focus
+                                  : DesktopCard.borderOf(context),
+                              width: focused ? 2 : 1,
+                            ),
+                          )
+                        : null,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: desktop
+                          ? AppTokens.space12 - (focused ? 1 : 0)
+                          : AppTokens.space8,
+                      vertical: desktop
+                          ? AppTokens.space6 - (focused ? 1 : 0)
+                          : AppTokens.space12,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: desktop
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.start,
+                      children: [
+                        if (desktop)
+                          DesktopIcon(
+                            'chevron-down',
+                            size: 14,
                             color: colors.textPrimary,
+                          )
+                        else
+                          Icon(
+                            icon,
+                            size: 16,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        const SizedBox(width: AppTokens.space6),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: fixedWidth ? 1 : null,
+                            overflow: fixedWidth ? TextOverflow.ellipsis : null,
+                            style: theme.textTheme.bodySmall!.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: colors.textPrimary,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
     );
+    return desktop && !iconOnly
+        ? Material(
+            type: MaterialType.transparency,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: button,
+          )
+        : button;
   }
 }
 

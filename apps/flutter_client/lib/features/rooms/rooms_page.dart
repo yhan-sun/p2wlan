@@ -2045,6 +2045,7 @@ class RoomsPageState extends State<RoomsPage> {
                         access?['blocked_by'] == _api.userId)) &&
             (access != null || room.isOwner && device['id'] is String))
         ? PopupMenuButton<String>(
+            popUpAnimationStyle: AppMotion.menuStyleOf(context),
             tooltip: _s("管理设备"),
             enabled: !_serverActionsBusy,
             onSelected: (action) => action == 'wake'
@@ -2879,6 +2880,7 @@ class RoomsPageState extends State<RoomsPage> {
                   actionBesideSubtitle: true,
                   action: room.isOwner && member['role'] != 'owner'
                       ? PopupMenuButton<bool>(
+                          popUpAnimationStyle: AppMotion.menuStyleOf(context),
                           tooltip: _s("管理成员 {0}", [
                             _memberLabel(member['user_id'] as String? ?? ''),
                           ]),

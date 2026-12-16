@@ -6,6 +6,7 @@ import '../../core/api/wake_api.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/state/settings_store.dart';
+import '../../shared/widgets/app_motion.dart';
 import 'wake_dialog.dart';
 import 'wake_strings.dart';
 
@@ -218,6 +219,7 @@ class _WakeCatalogState extends State<_WakeCatalog> {
                 title: Text(target.name),
                 onTap: _busy ? null : () => _open(target),
                 trailing: PopupMenuButton<String>(
+                  popUpAnimationStyle: AppMotion.menuStyleOf(context),
                   enabled: !_busy,
                   itemBuilder: (_) => [
                     PopupMenuItem(value: 'edit', child: Text(_s.edit)),
