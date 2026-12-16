@@ -1868,7 +1868,7 @@ void main() {
   });
 
   testWidgets(
-    'failed list refresh keeps cached room presence visibly stale after dismissing the banner',
+    'failed list refresh keeps cached presence stale with one detail retry',
     (tester) async {
       final api = await pump(tester);
       api.listError = '房间列表暂时不可用';
@@ -1876,9 +1876,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('在线'), findsNothing);
       expect(find.text('状态待更新'), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭提示'));
-      await tester.pumpAndSettle();
-      expect(find.text('状态待更新'), findsOneWidget);
+      expect(find.byTooltip('关闭提示'), findsNothing);
+      expect(find.byKey(const Key('retry-room-catalog')), findsNothing);
       expect(find.textContaining('当前显示上次数据'), findsOneWidget);
       api.listError = null;
       await tester.ensureVisible(
@@ -2167,6 +2166,78 @@ void main() {
       expect(find.byKey(const ValueKey('room-card-$_roomId')), findsOneWidget);
       expect(find.text(message), findsNothing);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('dismissing a room action failure preserves catalog recovery', (
+    tester,
+  ) async {
+    final started = Completer<void>();
+    _RoomRuntime.pendingStart = started;
+    addTearDown(() => _RoomRuntime.pendingStart = null);
+    final api = await pump(
+      tester,
+      enterRoom: false,
+      canConnect: true,
+      platform: TargetPlatform.macOS,
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('room-card-connection-$_roomId')),
+    );
+    await tester.pump();
+    api.listError = '房间列表暂时不可用';
+    started.completeError(StateError('synthetic local failure'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('room-operation-failure')), findsOneWidget);
+    expect(find.textContaining('当前显示上次加载的房间'), findsOneWidget);
+    expect(find.textContaining('我的房间 ·'), findsNothing);
+    await tester.tap(find.byTooltip('关闭提示'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('room-operation-failure')), findsNothing);
+
+    final retry = find.byKey(const Key('retry-room-catalog'));
+    final response = Completer<List<FriendRoom>>();
+    api.pendingList = response;
+    await tester.tap(retry);
+    await tester.pump();
+    expect(tester.widget<OutlinedButton>(retry).onPressed, isNull);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    api.pendingList = null;
+    api.listError = null;
+    response.complete([FriendRoom.fromJson(_room('owner'))]);
+    await tester.pumpAndSettle();
+    expect(retry, findsNothing);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('我的房间 · 1'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'join validation focuses first invalid field before any request',
+    (tester) async {
+      final api = await pump(tester, empty: true, enterRoom: false);
+      await tester.tap(find.text('加入房间'));
+      await tester.pumpAndSettle();
+      Finder field(String key) => find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(TextField),
+      );
+      await tester.tap(field('房间密码'));
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(field('房间号')).focusNode!.hasFocus,
+        isTrue,
+      );
+      await tester.enterText(field('房间号'), '12345678');
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(field('房间密码')).focusNode!.hasFocus,
+        isTrue,
+      );
+      expect(api.calls.where((call) => call.startsWith('join:')), isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

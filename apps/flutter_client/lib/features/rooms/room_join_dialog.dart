@@ -43,7 +43,9 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   final _formKey = GlobalKey<FormState>();
   late final _room = TextEditingController(text: widget.initial);
   final _password = TextEditingController();
-  final _passwordFocus = FocusNode();
+  final _roomFocus = FocusNode(debugLabel: 'Join room identifier');
+  final _passwordFocus = FocusNode(debugLabel: 'Join room password');
+  final _errorKey = GlobalKey();
 
   // Shared room codes are often grouped for readability. Invitation URLs
   // stay untouched except for the outer trim in their existing parsing path.
@@ -60,6 +62,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   void dispose() {
     _room.dispose();
     _password.dispose();
+    _roomFocus.dispose();
     _passwordFocus.dispose();
     super.dispose();
   }
@@ -81,8 +84,20 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
     }
   }
 
+  String? _validatePassword(String? value) {
+    final length = utf8.encode(value ?? '').length;
+    return length < 8 || length > 72 ? _s("密码需为 8–72 字节") : null;
+  }
+
   Future<void> _submit() async {
-    if (_submitting || _formKey.currentState?.validate() != true) return;
+    if (_submitting) return;
+    if (_formKey.currentState?.validate() != true) {
+      final firstInvalid = _validateRoom(_room.text) != null
+          ? _roomFocus
+          : _passwordFocus;
+      firstInvalid.requestFocus();
+      return;
+    }
     if (!widget.isCurrent()) {
       _finish(null);
       return;
@@ -113,9 +128,29 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
         _finish(null);
         return;
       }
+      final message = error is RoomException && error.code == 'room_join'
+          ? _isInvitation
+                ? _s("无法用此邀请加入。请联系房主确认或索取新链接。")
+                : _s("无法加入。请核对房间号和密码，或联系房主。")
+          : _strings.error(error);
       setState(() {
         _submitting = false;
-        _error = _strings.error(error);
+        _error = message;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !widget.isCurrent() ||
+            _error != message ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        final target = _errorKey.currentContext;
+        if (target != null) {
+          Scrollable.ensureVisible(
+            target,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          );
+        }
       });
     }
   }
@@ -168,6 +203,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                   TextFormField(
                     key: const ValueKey('房间号'),
                     controller: _room,
+                    focusNode: _roomFocus,
                     enabled: !_submitting,
                     autofocus: true,
                     autocorrect: false,
@@ -259,12 +295,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                           ),
                         ),
                       ),
-                      validator: (value) {
-                        final length = utf8.encode(value ?? '').length;
-                        return length < 8 || length > 72
-                            ? _s("密码需为 8–72 字节")
-                            : null;
-                      },
+                      validator: _validatePassword,
                       onChanged: (_) {
                         if (_error != null) setState(() => _error = null);
                       },
@@ -274,6 +305,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                   if (_error != null) ...[
                     const SizedBox(height: 16),
                     Semantics(
+                      key: _errorKey,
                       liveRegion: true,
                       child: Container(
                         padding: const EdgeInsets.all(12),

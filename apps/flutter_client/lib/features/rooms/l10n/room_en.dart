@@ -400,6 +400,12 @@ const Map<String, String> roomStringsEn = {
   '登录后可查看和管理房间。主网络状态请到首页查看。':
       'Sign in to view and manage rooms. Check your primary network on Home.',
   '房间登录已失效': 'Room session expired',
+  '无法用此邀请加入。请联系房主确认或索取新链接。':
+      'Cannot join with this link. Ask the host to check it or send a new one.',
+  '无法加入。请核对房间号和密码，或联系房主。':
+      'Could not join. Check the code and password or contact the host.',
+  '房间列表更新失败': 'Could not refresh the room list',
+  '当前显示上次加载的房间。': 'Showing the last loaded room list.',
   '房间列表暂时不可用': 'Rooms unavailable',
   '自动刷新已暂停。重新登录后可管理房间。主网络状态请到首页查看。': 'Updates paused. Sign in again to manage rooms. Check your primary network on Home.',
 };

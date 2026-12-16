@@ -58,6 +58,9 @@ class _OnboardingPageState extends State<OnboardingPage> {
     capabilities: widget.capabilities ?? PlatformCapabilities.current(),
   );
   PermissionPreflight? _preflight;
+  int _preflightRevision = 0;
+  bool _preflightUnavailable = false;
+  bool _checkingPermissions = false;
   bool _busy = false;
   bool _completing = false;
   bool _completionNotified = false;
@@ -144,10 +147,21 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// Re-run the live permission preflight. The result (not an in-memory
   /// boolean) is what drives the permission step.
   Future<void> _refreshPreflight() async {
-    final preflight =
-        await (widget.permissionCheck ?? runPermissionPreflight)();
-    if (!mounted) return;
-    setState(() => _preflight = preflight);
+    final revision = ++_preflightRevision;
+    setState(() => _checkingPermissions = true);
+    PermissionPreflight? result;
+    try {
+      result = await (widget.permissionCheck ?? runPermissionPreflight)();
+    } catch (_) {
+      // A local platform probe can fail without proving denial of permission.
+      // Keep the raw platform exception out of the UI.
+    }
+    if (!mounted || revision != _preflightRevision) return;
+    setState(() {
+      _preflight = result;
+      _preflightUnavailable = result == null;
+      _checkingPermissions = false;
+    });
     _syncWaitTimer();
   }
 
@@ -220,13 +234,13 @@ class _OnboardingPageState extends State<OnboardingPage> {
   /// is launched (local encrypted config + sudo/UAC/pkexec), and once the daemon is
   /// reachable the permission fact is true by definition.
   Future<void> _startDaemon() async {
+    if (_busy) return;
+    final strings = AppStringsScope.of(context);
     setState(() => _busy = true);
     try {
-      final strings = AppStringsScope.of(context);
       final result = await widget.statusStore.startDaemon();
-      await widget.statusStore.refresh();
-      await _refreshPreflight();
-      if (!result.ok && mounted) {
+      if (!mounted) return;
+      if (!result.ok) {
         setState(
           () => _error = daemonStartupFailurePresentation(
             strings,
@@ -235,6 +249,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
           ),
         );
       }
+      await widget.statusStore.refresh();
+      if (mounted) await _refreshPreflight();
+    } catch (_) {
+      if (mounted) setState(() => _error ??= strings.onboardingStartFailed);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -331,6 +349,34 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               busy: _busy,
                               preflight: _preflight,
                             ),
+                            if (step == OnboardingStep.permission &&
+                                _preflightUnavailable) ...[
+                              const SizedBox(height: AppTokens.space8),
+                              Semantics(
+                                liveRegion: true,
+                                child: Text(
+                                  '${strings.platformPermissions}: ${strings.unavailable}',
+                                  key: const Key(
+                                    'onboarding-preflight-unavailable',
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                key: const Key('onboarding-retry-preflight'),
+                                onPressed: _busy || _checkingPermissions
+                                    ? null
+                                    : _refreshPreflight,
+                                icon: const Icon(
+                                  Icons.refresh_rounded,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  _checkingPermissions
+                                      ? strings.refreshing
+                                      : strings.checkAgain,
+                                ),
+                              ),
+                            ],
                             if (step == OnboardingStep.virtualIp) ...[
                               const SizedBox(height: AppTokens.space16),
                               ValueListenableBuilder<int>(

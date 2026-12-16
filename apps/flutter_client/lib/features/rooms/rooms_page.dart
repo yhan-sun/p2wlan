@@ -100,6 +100,7 @@ class RoomsPageState extends State<RoomsPage> {
   bool _loading = true;
   bool _busy = false;
   bool _refreshing = false;
+  bool _visibleRefresh = false;
   bool _refreshQueued = false;
   Timer? _timer;
   Duration? _scheduledInterval;
@@ -325,11 +326,8 @@ class RoomsPageState extends State<RoomsPage> {
         silent && _authenticationError != null) {
       return;
     }
-    if (_authenticationError != null) {
-      setState(() => _refreshing = true);
-    } else {
-      _refreshing = true;
-    }
+    _refreshing = true;
+    if (!silent) setState(() => _visibleRefresh = true);
     final isCurrent = _sessionGuard();
     final generation = ++_generation;
     final authenticationFailureRevision = _authenticationFailureRevision;
@@ -452,9 +450,12 @@ class RoomsPageState extends State<RoomsPage> {
       }
     } finally {
       _refreshing = false;
-      if (mounted && generation == _generation) {
-        setState(() => _loading = false);
-        _scheduleInitialDeviceOpen();
+      if (mounted && (_visibleRefresh || generation == _generation)) {
+        setState(() {
+          _visibleRefresh = false;
+          if (generation == _generation) _loading = false;
+        });
+        if (generation == _generation) _scheduleInitialDeviceOpen();
       }
       final refreshQueued = _refreshQueued;
       _refreshQueued = false;
@@ -534,6 +535,9 @@ class RoomsPageState extends State<RoomsPage> {
     setState(() {
       _authenticationFailureRevision++;
       _authenticationError = failure;
+      // This result invalidates any older catalog refresh still in flight.
+      _visibleRefresh = false;
+      _loading = false;
       _error = null;
       _operationError = null;
       for (final room in _rooms) {
@@ -1255,7 +1259,7 @@ class RoomsPageState extends State<RoomsPage> {
                     ),
                   ),
             notes: [
-              if (stale && _authenticationError == null)
+              if (stale && _authenticationError == null && _error == null)
                 roster == null ? _s("成员信息暂不可用，点击房间可重试") : _s("成员信息更新失败，显示上次结果"),
               if (snapshot != null && _snapshotStale(snapshot)) _s("链路信息待更新"),
               if (session?.message case final message?)
@@ -1336,7 +1340,7 @@ class RoomsPageState extends State<RoomsPage> {
                     ),
                 ],
               ),
-              if (stale && _authenticationError == null) ...[
+              if (stale && _authenticationError == null && _error == null) ...[
                 const SizedBox(height: 10),
                 Text(
                   roster == null
@@ -3211,7 +3215,9 @@ class RoomsPageState extends State<RoomsPage> {
               Semantics(
                 header: true,
                 child: Text(
-                  '${_s("我的房间")} · ${_rooms.length}',
+                  _error != null
+                      ? _s("我的房间")
+                      : '${_s("我的房间")} · ${_rooms.length}',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
@@ -3256,11 +3262,15 @@ class RoomsPageState extends State<RoomsPage> {
       icon: Icons.account_circle_outlined,
       warning: !signedOut,
       title: signedOut ? _s("请先登录控制服务器后使用房间") : _s("房间登录已失效"),
-      message: signedOut
-          ? _s("登录后可查看和管理房间。主网络状态请到首页查看。")
-          : _rooms.isEmpty
-          ? _s("自动刷新已暂停。重新登录后可管理房间。主网络状态请到首页查看。")
-          : _s("自动刷新已暂停，当前显示上次加载的成员信息。本机连接仍可查看和断开。"),
+      message: [
+        if (signedOut)
+          _s("登录后可查看和管理房间。主网络状态请到首页查看。")
+        else if (_rooms.isEmpty)
+          _s("自动刷新已暂停。重新登录后可管理房间。主网络状态请到首页查看。")
+        else
+          _s("自动刷新已暂停，当前显示上次加载的成员信息。本机连接仍可查看和断开。"),
+        if (_error case final error?) _strings.runtimeText(error),
+      ].join(' '),
       actions: Wrap(
         spacing: AppTokens.space8,
         runSpacing: AppTokens.space8,
@@ -3278,60 +3288,63 @@ class RoomsPageState extends State<RoomsPage> {
                   ? const ValueKey('retry-room-roster')
                   : null,
               onPressed: _busy || _refreshing ? null : () => _refresh(),
-              child: Text(_refreshing ? _s("验证中…") : _s("重试验证登录")),
+              child: Text(_visibleRefresh ? _s("验证中…") : _s("重试验证登录")),
             ),
         ],
       ),
     );
   }
 
-  Widget _roomFailure() {
-    final reason = _strings.runtimeText(_operationError ?? _error!);
-    final initial = _rooms.isEmpty && _error != null;
-    final title = _s("房间列表暂时不可用");
+  // A stale catalog requires recovery until a successful read. Dismissing
+  // a one-off action message must never clear that separate data failure.
+  Widget _catalogFailure() {
+    final cached = _rooms.isNotEmpty;
+    final title = cached ? _s("房间列表更新失败") : _s("房间列表暂时不可用");
+    final reason = _strings.runtimeText(_error!);
+    final repeat = reason == title || reason == _s("房间列表暂时不可用");
     return _RoomPrompt(
       key: const Key('room-recovery'),
       icon: Icons.error_outline,
       warning: true,
-      title: initial ? title : reason,
-      message: initial && title != reason ? reason : null,
-      actions: Wrap(
-        spacing: AppTokens.space8,
-        runSpacing: AppTokens.space4,
-        children: [
-          if (_error != null && _apiInstance != null)
-            Tooltip(
+      title: title,
+      message: cached
+          ? '${_s("当前显示上次加载的房间。")} ${repeat ? "" : reason}'.trim()
+          : repeat
+          ? null
+          : reason,
+      actions: _apiInstance != null
+          ? Tooltip(
               message: _s("重试加载房间列表"),
               child: OutlinedButton.icon(
-                onPressed: _busy || _refreshing ? null : () => _refresh(),
+                key: const ValueKey('retry-room-catalog'),
+                onPressed: _busy || _refreshing ? null : refreshRooms,
                 icon: const Icon(Icons.refresh_rounded, size: 16),
                 label: Text(_s("重试加载房间")),
               ),
-            ),
-          if (_apiInstance == null)
-            if (widget.onReauthenticate != null)
-              FilledButton(
-                onPressed: widget.onReauthenticate,
-                child: Text(_s("重新登录")),
-              )
-            else
-              Text(_s("请在设置中重新登录控制服务器。")),
-          if (!initial)
-            IconButton(
-              tooltip: _s("关闭提示"),
-              onPressed: () => setState(() {
-                _operationError = null;
-                _error = null;
-              }),
-              icon: const Icon(Icons.close, size: 18),
-            ),
-        ],
-      ),
+            )
+          : widget.onReauthenticate != null
+          ? FilledButton(
+              onPressed: widget.onReauthenticate,
+              child: Text(_s("重新登录")),
+            )
+          : Text(_s("请在设置中重新登录控制服务器。")),
     );
   }
 
+  Widget _roomOperationFailure() => _RoomPrompt(
+    key: const Key('room-operation-failure'),
+    icon: Icons.error_outline,
+    warning: true,
+    title: _strings.runtimeText(_operationError!),
+    actions: IconButton(
+      tooltip: _s("关闭提示"),
+      onPressed: () => setState(() => _operationError = null),
+      icon: const Icon(Icons.close, size: 18),
+    ),
+  );
+
   Widget _roomProgress(BuildContext context) {
-    final label = _loading ? _s("正在加载房间") : _s("正在处理房间操作");
+    final label = _busy ? _s("正在处理房间操作") : _s("正在加载房间");
     if (MediaQuery.disableAnimationsOf(context)) {
       return Semantics(
         liveRegion: true,
@@ -3434,7 +3447,7 @@ class RoomsPageState extends State<RoomsPage> {
                   SizedBox(
                     key: const Key('room-progress-slot'),
                     height: AppTokens.space12,
-                    child: _busy || _loading
+                    child: _busy || _loading || _visibleRefresh
                         ? Align(
                             alignment: Alignment.center,
                             child: _roomProgress(context),
@@ -3445,7 +3458,12 @@ class RoomsPageState extends State<RoomsPage> {
                     _authenticationIssue()
                   else if (_selectedId == null)
                     _overviewHeader(),
-                  if (_operationError != null || _error != null) _roomFailure(),
+                  if (_operationError != null) _roomOperationFailure(),
+                  if (_error != null &&
+                      _authenticationError == null &&
+                      (_selectedId == null ||
+                          !_rosterErrors.containsKey(_selectedId)))
+                    _catalogFailure(),
                   if (_selectedId != null && _authenticationError == null)
                     for (final room in _rooms.where(
                       (room) => room.id == _selectedId,

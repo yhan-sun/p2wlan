@@ -187,10 +187,17 @@ void main() {
       find.byKey(const ValueKey('login-identifier')),
       'a@example.com',
     );
+    final password = find.byKey(const ValueKey('login-password'));
+    await tester.enterText(password, 'existing-password');
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(password).obscureText, isFalse);
     await tester.tap(find.text("Don't have an account? Create one"));
     await tester.pumpAndSettle();
 
     expect(find.text('Create account'), findsOneWidget);
+    expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(password).obscureText, isTrue);
     expect(find.text('Already have an account? Sign in'), findsOneWidget);
     expect(
       tester
@@ -348,6 +355,97 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
     expect(find.text('Incorrect email or password.'), findsOneWidget);
     expect(find.textContaining('邮箱'), findsNothing);
+  });
+
+  testWidgets('desktop credential rejection is inline and ready to correct', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    final api = _FakeControlApi(
+      error: const ControlApiException(
+        'fixture rejection',
+        code: ControlApiErrorCode.authentication,
+      ),
+    );
+    await _pumpLogin(
+      tester,
+      stores,
+      controlApi: api,
+      platform: TargetPlatform.macOS,
+      controlServer: 'https://control.example.com',
+    );
+    final password = find.byKey(const ValueKey('login-password'));
+    final signIn = find.text('Sign in');
+    await tester.enterText(
+      find.byKey(const ValueKey('login-identifier')),
+      'demo@example.com',
+    );
+    await tester.enterText(password, 'wrong-pass');
+    await tester.tap(find.byTooltip('Show password'));
+    await tester.pumpAndSettle();
+    await tester.tap(signIn);
+    await tester.pumpAndSettle();
+    final message = find.text('Incorrect email or password.');
+    expect(
+      tester.getTopLeft(message).dy,
+      greaterThan(tester.getBottomLeft(password).dy),
+    );
+    expect(
+      tester.getBottomLeft(message).dy,
+      lessThan(tester.getTopLeft(signIn).dy),
+    );
+    final field = tester.widget<TextField>(password);
+    expect(field.obscureText, isTrue);
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 0, extentOffset: 10),
+    );
+    await tester.enterText(password, 'new-password');
+    await tester.pumpAndSettle();
+    expect(message, findsNothing);
+  });
+
+  testWidgets('late rejection from a replaced login scope is ignored', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    final api = _FakeControlApi(completer: Completer<AuthSession>());
+    await _pumpLogin(
+      tester,
+      stores,
+      controlApi: api,
+      controlServer: 'https://control.example.com',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-identifier')),
+      'demo@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-password')),
+      'fixture-password',
+    );
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    await tester.runAsync(
+      () => stores.settingsStore.updateSettings(
+        stores.settingsStore.settings.copyWith(
+          controlServer: 'https://next.example.com',
+        ),
+      ),
+    );
+    api.completer!.completeError(
+      const ControlApiException(
+        'fixture error',
+        code: ControlApiErrorCode.authentication,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Incorrect email or password.'), findsNothing);
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('network failures map to reachability message', (tester) async {
@@ -1191,6 +1289,7 @@ Future<void> _pumpLogin(
   VoidCallback? onCancel,
   bool isReauthentication = false,
   double textScale = 1,
+  TargetPlatform? platform,
 }) async {
   if (controlServer != null) {
     await tester.runAsync(
@@ -1206,7 +1305,7 @@ Future<void> _pumpLogin(
             .copyWith(textScaler: TextScaler.linear(textScale)),
         child: child!,
       ),
-      theme: AppTheme.lightTheme,
+      theme: AppTheme.lightTheme.copyWith(platform: platform),
       darkTheme: AppTheme.darkTheme,
       themeMode: ThemeMode.light,
       home: AppStringsScope(

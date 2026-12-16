@@ -221,12 +221,14 @@ class _FakeDaemonController extends DaemonController {
     : super(diagnosticsApi: DiagnosticsApi());
 
   final bool startOk;
+  int startCalls = 0;
 
   @override
   Future<DaemonCommandResult> start(
     AppSettings settings, {
     int? vpnSettingsRevision,
   }) async {
+    startCalls++;
     return DaemonCommandResult(
       ok: startOk,
       message: 'test start result SECRET',
@@ -396,6 +398,58 @@ void main() {
       semantics.dispose();
     }
   });
+  testWidgets(
+    'failed permission probe is unknown and can retry without starting',
+    (tester) async {
+      final settings = await _makeSettings(tester, false);
+      final daemon = _FakeDaemonController();
+      final status = _makeStatus(settings, daemonController: daemon);
+      addTearDown(status.dispose);
+      addTearDown(settings.dispose);
+      var checks = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AppStringsScope(
+            strings: AppStrings.fromCode('en'),
+            child: OnboardingPage(
+              settingsStore: settings,
+              statusStore: status,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              permissionCheck: () async {
+                if (++checks == 1) throw StateError('private platform failure');
+                return const PermissionPreflight(
+                  platform: 'macos',
+                  state: PermissionPreflightState.elevationRequired,
+                  canCreateTun: false,
+                  canModifyRoutes: false,
+                  elevationSupported: true,
+                  reasonCode: 'elevation_required',
+                  message: '',
+                  checks: [],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final unavailable = find.byKey(
+        const Key('onboarding-preflight-unavailable'),
+      );
+      expect(unavailable, findsOneWidget);
+      expect(find.text('Authorization needed'), findsNothing);
+      expect(find.textContaining('private platform failure'), findsNothing);
+      await tester.tap(find.byKey(const Key('onboarding-retry-preflight')));
+      await tester.pumpAndSettle();
+      expect(checks, 2);
+      expect(daemon.startCalls, 0);
+      expect(unavailable, findsNothing);
+      expect(find.text('Authorization needed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'OnboardingPage shows the permission step from the real preflight when offline',
     (tester) async {

@@ -171,6 +171,7 @@ class _LoginPageState extends State<LoginPage> {
           ? strings.loginErrorPasswordTooShort
           : null;
       final activeBanner = _submissionError?.resolve(strings);
+      final credentialFailure = _submissionError?.isCredentialFailure == true;
 
       return PopScope(
         canPop: !_submitting,
@@ -410,6 +411,18 @@ class _LoginPageState extends State<LoginPage> {
                                         onSubmitted: (_) =>
                                             _submitting ? null : _submit(),
                                       ),
+                                      if (credentialFailure) ...[
+                                        const SizedBox(
+                                          height: AppTokens.space8,
+                                        ),
+                                        Semantics(
+                                          key: _submissionErrorKey,
+                                          liveRegion: true,
+                                          child: _LoginErrorBanner(
+                                            error: activeBanner!,
+                                          ),
+                                        ),
+                                      ],
                                       const SizedBox(height: AppTokens.space16),
                                       ConstrainedBox(
                                         constraints: BoxConstraints(
@@ -463,13 +476,7 @@ class _LoginPageState extends State<LoginPage> {
                                         TextButton(
                                           onPressed: _submitting
                                               ? null
-                                              : () => setState(() {
-                                                  _register = !_register;
-                                                  _serverError = null;
-                                                  _identifierError = false;
-                                                  _passwordError = false;
-                                                  _submissionError = null;
-                                                }),
+                                              : _toggleMode,
                                           child: AnimatedSwitcher(
                                             duration: motionDuration,
                                             switchInCurve: AppMotion.curve,
@@ -500,7 +507,7 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                           const SizedBox(height: AppTokens.space12),
                           ConstrainedBox(
-                            key: _submissionErrorKey,
+                            key: credentialFailure ? null : _submissionErrorKey,
                             constraints: const BoxConstraints(minHeight: 64),
                             child: AnimatedSwitcher(
                               duration: motionDuration,
@@ -516,7 +523,7 @@ class _LoginPageState extends State<LoginPage> {
                                   ),
                               transitionBuilder: (child, anim) =>
                                   FadeTransition(opacity: anim, child: child),
-                              child: activeBanner == null
+                              child: activeBanner == null || credentialFailure
                                   ? const SizedBox.shrink()
                                   : Semantics(
                                       liveRegion: true,
@@ -571,6 +578,18 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
+  void _toggleMode() {
+    _passwordController.clear();
+    setState(() {
+      _register = !_register;
+      _showPassword = false;
+      _serverError = null;
+      _identifierError = false;
+      _passwordError = false;
+      _submissionError = null;
+    });
+  }
+
   Future<void> _submit() async {
     if (_submitting) return;
     final email = _emailController.text.trim();
@@ -602,16 +621,20 @@ class _LoginPageState extends State<LoginPage> {
       invalidFocus.requestFocus();
       return;
     }
-    final sessionRevision = widget.statusStore.sessionRevision;
-    final startingSettings = widget.settingsStore.settings;
+    final statusStore = widget.statusStore;
+    final settingsStore = widget.settingsStore;
+    final sessionRevision = statusStore.sessionRevision;
+    final startingSettings = settingsStore.settings;
     bool sessionIsCurrent() =>
         mounted &&
-        widget.statusStore.sessionRevision == sessionRevision &&
-        widget.settingsStore.settings.authToken == startingSettings.authToken &&
-        widget.settingsStore.settings.controlServer ==
-            startingSettings.controlServer;
+        identical(statusStore, widget.statusStore) &&
+        identical(settingsStore, widget.settingsStore) &&
+        statusStore.sessionRevision == sessionRevision &&
+        settingsStore.settings.authToken == startingSettings.authToken &&
+        settingsStore.settings.controlServer == startingSettings.controlServer;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _submitting = true);
+    var acceptedAuthResponse = false;
     try {
       final session = await _controlApi.authenticate(
         mode: _register ? AuthMode.register : AuthMode.login,
@@ -620,6 +643,7 @@ class _LoginPageState extends State<LoginPage> {
         password: password,
       );
       if (!sessionIsCurrent()) return;
+      acceptedAuthResponse = true;
       final settings = widget.settingsStore.settings;
       final accountEmail = session.user?['email']?.toString().trim();
       final accountUsername = session.user?['username']?.toString().trim();
@@ -661,7 +685,7 @@ class _LoginPageState extends State<LoginPage> {
       });
       await _showPendingRegistration(pending);
     } catch (error) {
-      if (mounted) {
+      if (mounted && (acceptedAuthResponse || sessionIsCurrent())) {
         _presentError(
           error is AccountSessionChangeException
               ? const _SubmissionFailure.banner(_LoginBannerKind.networkBusy)
@@ -710,10 +734,27 @@ class _LoginPageState extends State<LoginPage> {
 
   void _presentError(_SubmissionFailure failure) {
     if (!mounted) return;
-    setState(() => _submissionError = failure);
+    setState(() {
+      _submissionError = failure;
+      if (failure.isCredentialFailure) _showPassword = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _submissionErrorKey.currentContext;
-      if (!mounted || _submissionError != failure || target == null) return;
+      if (!mounted ||
+          _submissionError != failure ||
+          target == null ||
+          ModalRoute.of(context)?.isCurrent == false) {
+        return;
+      }
+      if (failure.isCredentialFailure &&
+          AppTokens.isDesktopPlatform(Theme.of(target).platform) &&
+          FocusScope.of(context).focusedChild == null) {
+        _passwordController.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: _passwordController.text.length,
+        );
+        _passwordFocus.requestFocus();
+      }
       Scrollable.ensureVisible(
         target,
         alignment: 1,
@@ -860,6 +901,9 @@ class _SubmissionFailure {
 
   final _LoginBannerKind? kind;
   final Object? error;
+
+  bool get isCredentialFailure =>
+      kind == null && loginErrorKindOf(error!) == LoginErrorKind.authentication;
 
   _LoginError resolve(AppStrings strings) {
     return switch (kind) {
