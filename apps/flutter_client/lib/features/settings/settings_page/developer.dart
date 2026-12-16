@@ -68,6 +68,20 @@ class _DeveloperSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (!about && state.widget.onOpenTroubleshooting != null)
+          _SettingsGroup(
+            title: strings.troubleshooting,
+            children: [
+              _PreferenceRow(
+                label: strings.diagnosticsOverview,
+                subtitle: strings.diagnosticsSubtitle,
+                onTap: ModalRoute.of(context) is _SettingsCategoryRoute
+                    ? () => Navigator.pop(context, true)
+                    : state.widget.onOpenTroubleshooting,
+                showDivider: false,
+              ),
+            ],
+          ),
         if (showAbout)
           _SettingsGroup(
             title: strings.settingsAboutGroup,
@@ -131,20 +145,6 @@ class _DeveloperSection extends StatelessWidget {
                       : strings.daemonStopped,
                   showDivider: false,
                 ),
-            ],
-          ),
-        if (!about && state.widget.onOpenTroubleshooting != null)
-          _SettingsGroup(
-            title: strings.troubleshooting,
-            children: [
-              _PreferenceRow(
-                label: strings.diagnosticsOverview,
-                subtitle: strings.diagnosticsSubtitle,
-                onTap: ModalRoute.of(context) is _SettingsCategoryRoute
-                    ? () => Navigator.pop(context, true)
-                    : state.widget.onOpenTroubleshooting,
-                showDivider: false,
-              ),
             ],
           ),
         if (!about && canControl)

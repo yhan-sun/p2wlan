@@ -481,7 +481,10 @@ void main() {
       expect(heading, findsNothing);
       expect(settings, findsNothing);
       expect(back.hitTestable(), findsOneWidget);
-      expect(find.byTooltip('Back to settings'), findsOneWidget);
+      expect(
+        find.descendant(of: back, matching: find.text('Back to settings')),
+        findsOneWidget,
+      );
       expect(find.text(strings.settingsSectionAccountNetwork), findsOneWidget);
       expect(removedPicker, findsNothing);
       expect(refresh, findsOneWidget);

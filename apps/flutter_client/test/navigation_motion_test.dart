@@ -530,7 +530,7 @@ void main() {
         final strings = AppStrings.fromCode('en');
         expect(
           find.byTooltip('${strings.openTroubleshooting}  Ctrl+D'),
-          findsOneWidget,
+          findsNothing,
         );
         tester.widget<SettingsPage>(settings).onDirtyChanged!(true);
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);

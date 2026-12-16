@@ -60,6 +60,37 @@ void _registerSettingsNavigationRegressionTests() {
   );
 
   testWidgets(
+    'Settings keeps troubleshooting in the Diagnostics category',
+    (tester) => onDesktop(() async {
+      final stores = await _pumpSettingsShell(tester, const Size(700, 540));
+      addTearDown(stores.dispose);
+      final diagnostics = find.byKey(
+        const ValueKey('settings-category-card-developer'),
+      );
+      final shortcut = find.byKey(const Key('shell-desktop-diagnostics'));
+      final refresh = find.byKey(const Key('shell-refresh'));
+      expect(shortcut, findsNothing);
+      expect(refresh.hitTestable(), findsOneWidget);
+      await tester.ensureVisible(diagnostics);
+      await tester.tap(diagnostics);
+      await tester.pumpAndSettle();
+
+      final back = find.byKey(const Key('settings-category-back'));
+      expect(
+        find.descendant(of: back, matching: find.text('Back to settings')),
+        findsOneWidget,
+      );
+      final entry = find.text(AppStrings.fromCode('en').diagnosticsOverview);
+      expect(entry.hitTestable(), findsOneWidget);
+      await tester.tap(entry.hitTestable());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings-category-back')), findsNothing);
+      expect(find.text('Troubleshooting').hitTestable(), findsWidgets);
+      expect(tester.takeException(), isNull);
+    }),
+  );
+
+  testWidgets(
     'Settings navigation keeps the category rail reachable after scrolling and preserves drafts',
     (tester) => onDesktop(() async {
       final stores = await _pumpSettingsShell(tester, const Size(900, 700));

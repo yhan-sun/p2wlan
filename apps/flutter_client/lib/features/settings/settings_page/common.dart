@@ -265,33 +265,24 @@ class _DetailHeader extends StatelessWidget {
                   alignment: AlignmentDirectional.centerStart,
                   child: onBack == null
                       ? null
-                      : Semantics(
-                          label: strings.backToSettingsOverview,
-                          child: Tooltip(
-                            message: strings.backToSettingsOverview,
-                            excludeFromSemantics: true,
-                            child: TextButton.icon(
-                              key: const Key('settings-category-back'),
-                              focusNode: backFocus,
-                              onPressed: onBack,
-                              icon: const BackButtonIcon(),
-                              label: ExcludeSemantics(
-                                child: Text(strings.settings),
-                              ),
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsetsDirectional.fromSTEB(
-                                  0,
-                                  4,
-                                  8,
-                                  4,
-                                ),
-                                minimumSize: const Size(
-                                  0,
-                                  AppTokens.desktopControlHeight,
-                                ),
-                                alignment: AlignmentDirectional.centerStart,
-                              ),
+                      : TextButton.icon(
+                          key: const Key('settings-category-back'),
+                          focusNode: backFocus,
+                          onPressed: onBack,
+                          icon: const BackButtonIcon(),
+                          label: Text(strings.backToSettingsOverview),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              0,
+                              4,
+                              8,
+                              4,
                             ),
+                            minimumSize: const Size(
+                              0,
+                              AppTokens.desktopControlHeight,
+                            ),
+                            alignment: AlignmentDirectional.centerStart,
                           ),
                         ),
                 ),

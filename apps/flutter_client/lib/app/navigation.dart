@@ -414,6 +414,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
     final colors = P2WlanColors.of(context);
     final theme = Theme.of(context);
     final rooms = _section == P2WlanSection.interconnect;
+    final settings = _section == P2WlanSection.settings;
     return Padding(
       padding: EdgeInsets.only(
         // Keep right-hand Windows controls clear. The narrow macOS rail is
@@ -468,7 +469,10 @@ class _P2WlanShellState extends State<P2WlanShell> {
                 constraints.maxWidth - titleWidth - gap - actionSize;
             final showLabel =
                 !diagnosing && availableForDetails >= labelWidth + gap;
-            final showDiagnostics = !diagnosing && (showLabel || !compact);
+            // Settings has its own Diagnostics category; the workspace
+            // shortcut and status button remain available.
+            final showDiagnostics =
+                !diagnosing && !settings && (showLabel || !compact);
             // Allocate freshness text from the space not needed by the title
             // or actions. A new/stale sample can never move either button.
             final availableForSample =
@@ -490,7 +494,10 @@ class _P2WlanShellState extends State<P2WlanShell> {
                         ? DragToMoveArea(child: heading)
                         : heading,
                   ),
-                  if (!largeText && !shortWindow && availableForSample >= 128)
+                  if (!settings &&
+                      !largeText &&
+                      !shortWindow &&
+                      availableForSample >= 128)
                     ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: availableForSample.clamp(128, 200).toDouble(),
