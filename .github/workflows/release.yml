@@ -822,7 +822,7 @@ jobs:
 
   publish:
     name: Publish complete client release
-    environment: release-signing
+    environment: client-update-signing
     if: ${{ always() && startsWith(github.ref, 'refs/tags/v') && needs.flutter-android.result == 'success' && needs.flutter-ios.result == 'success' && needs.flutter-macos.result == 'success' && needs.flutter-linux.result == 'success' && needs.flutter-windows.result == 'success' && needs.linux-cli.result == 'success' && needs.openwrt.result == 'success' }}
     needs:
       - flutter-android

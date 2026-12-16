@@ -182,7 +182,7 @@ class SignedUpdateTests(unittest.TestCase):
         builders, publish = workflow.split("\n  publish:\n")
         self.assertNotIn(PRIVATE_KEY, builders)
         self.assertEqual(builders.count("vars." + PUBLIC_KEY), 4)
-        self.assertIn("environment: release-signing", publish)
+        self.assertIn("environment: client-update-signing", publish)
         self.assertLess(publish.index("secrets." + PRIVATE_KEY), publish.index("gh release create"))
 
 
