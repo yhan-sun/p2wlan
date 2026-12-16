@@ -9,6 +9,7 @@ class _SettingsTapSurface extends StatefulWidget {
     this.focusNode,
     this.interactionKey,
     this.selected = false,
+    this.outlineOnHover = true,
     this.radius = 12,
   });
 
@@ -17,6 +18,7 @@ class _SettingsTapSurface extends StatefulWidget {
   final FocusNode? focusNode;
   final Key? interactionKey;
   final bool selected;
+  final bool outlineOnHover;
   final double radius;
 
   @override
@@ -39,10 +41,12 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
     final radius = BorderRadius.circular(widget.radius);
-    final hoverFill = colors.hoverSurface;
+    final hoverFill = widget.outlineOnHover
+        ? colors.hoverSurface
+        : colors.hoverSurface.withValues(alpha: 0.65);
     final border = _focused
         ? Theme.of(context).colorScheme.primary
-        : _hover.value
+        : _hover.value && widget.outlineOnHover
         ? colors.borderStrong
         : colors.borderStrong.withValues(alpha: 0);
     return Material(

@@ -164,7 +164,8 @@ void _registerSettingsMotionTests() {
           find.ancestor(of: card, matching: find.byType(Material)).first,
         );
         final colors = P2WlanColors.of(tester.element(card));
-        expect(surface().color, colors.hoverSurface);
+        expect(surface().color, colors.hoverSurface.withValues(alpha: 0.65));
+        expect((surface().shape! as RoundedRectangleBorder).side.color.a, 0);
         final gesture = find
             .descendant(of: card, matching: find.byType(GestureDetector))
             .first;

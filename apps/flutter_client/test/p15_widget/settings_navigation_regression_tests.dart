@@ -28,6 +28,10 @@ void _registerSettingsNavigationRegressionTests() {
       expect(overview.hitTestable(), findsOneWidget);
       expect(detail, findsNothing);
       expect(back, findsNothing);
+      expect(
+        tester.getRect(overview).right - tester.getRect(row).right,
+        greaterThanOrEqualTo(12),
+      );
 
       final rowFocus = tester.widget<InkWell>(row).focusNode!;
       rowFocus.requestFocus();

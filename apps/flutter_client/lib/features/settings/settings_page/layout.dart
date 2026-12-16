@@ -21,7 +21,13 @@ class _SettingsRoot extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     return ListView(
       key: const PageStorageKey('settings-overview-list'),
-      padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
+      // Desktop scrollbars overlay the viewport. Keep their hit area clear of
+      // the row surface and keyboard focus outline.
+      padding: EdgeInsetsDirectional.only(
+        top: AppTokens.space4,
+        bottom: AppTokens.space4,
+        end: _usesDesktopSettings(context) ? AppTokens.space12 : 0,
+      ),
       children: [
         _SettingsSurface(
           padding: EdgeInsets.zero,
@@ -79,6 +85,7 @@ class _SettingsCategoryCard extends StatelessWidget {
         interactionKey: ValueKey('settings-category-card-${category.name}'),
         focusNode: focusNode,
         onTap: onTap,
+        outlineOnHover: false,
         radius: AppTokens.radiusLg,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 68),
