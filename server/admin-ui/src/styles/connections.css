@@ -69,7 +69,7 @@
 .connections-table th:nth-child(7), .connections-table td:nth-child(7) { width: 12%; }
 .connections-table :is(th, td):nth-child(4), .connections-table :is(th, td):nth-child(5) { text-align: right; }
 .connection-observed { display: flex; justify-content: space-between; align-items: center; gap: 4px; }
-.connection-observed > span { overflow: hidden; text-overflow: ellipsis; }
+.connection-observed > span { white-space: normal; overflow-wrap: anywhere; }
 .connection-observed > svg { flex: none; color: var(--text-3); }
 .connections-table tr:is(:focus-visible, :hover) .connection-observed > svg { color: var(--accent); }
 .connections-table th:not(:first-child), .connections-table td:not(:first-child) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -242,7 +242,8 @@
   .connections-table :is(th, td):nth-child(5), .connections-table :is(th, td):nth-child(6) { display: none; }
   .connections-table :is(th, td):nth-child(7) { width: 16%; }
   .observation-toolbar { gap: 10px; }
-  .observation-toolbar .connections-search { flex-basis: 165px; }
+  .observation-toolbar .connections-search { flex-basis: 194px; }
+  .observation-toolbar .connection-filter:first-child { flex-basis: 128px; }
   .connection-direction-cell { gap: 6px; }
 }
 @container connections (max-width: 650px) {
@@ -262,6 +263,8 @@
   .connections-panel > .pagination-v2 > div { margin-left: auto; }
   .connections-result-bar { flex-wrap: nowrap; gap: 8px; }
   .connections-result-bar > .query-status { flex: 1 1 auto; flex-wrap: nowrap; gap: 6px; }
+  .connections-result-bar:has(> .query-status:is(.degraded, .snapshot)) { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+  .connections-result-bar > .query-status:is(.degraded, .snapshot) { flex-basis: 100%; }
   .connections-result-bar .snapshot-export > .button { width: 36px; min-height: 36px; padding: 0; font-size: 0; }
   .connections-result-bar .snapshot-export > .button svg { width: 15px; height: 15px; }
   .connection-observation-help summary { justify-content: center; width: 32px; }
