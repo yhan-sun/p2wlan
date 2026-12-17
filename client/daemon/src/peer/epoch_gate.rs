@@ -42,6 +42,8 @@ pub(crate) enum OutboundEpochPhase {
     Encryption,
     PhysicalMetadata,
     DirectFirst,
+    FastPathReadView,
+    FastPathSend,
 }
 
 pub(crate) struct NetworkEpochGate {
