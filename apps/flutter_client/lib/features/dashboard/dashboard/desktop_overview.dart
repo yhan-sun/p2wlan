@@ -95,6 +95,21 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 )
               : null,
         );
+        final restingOffline =
+            !overview.hasRooms &&
+            focus?.isPrimary == true &&
+            focus?.state == NetworkDisplayState.stopped &&
+            !store.daemonBusy &&
+            (store.lastFetchedAt != null || !store.refreshing) &&
+            !store.startupCatalogSettling;
+        final connection = _DesktopConnection(
+          page: page,
+          capabilities: widget.capabilities,
+          overview: overview,
+          scopes: scopes,
+          focus: focus,
+          representative: representative,
+        );
         return PageScaffold(
           scrollController: widget.scrollController,
           title: strings.shellHomeTitle,
@@ -102,27 +117,35 @@ class _DesktopHomeState extends State<_DesktopHome> {
           showHeader: page.showHeader,
           maxWidth: AppTokens.desktopPageMaxWidth,
           children: [
-            _DesktopConnection(
-              page: page,
-              capabilities: widget.capabilities,
-              overview: overview,
-              scopes: scopes,
-              focus: focus,
-              representative: representative,
-            ),
+            if (restingOffline)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: DesktopCard(
+                    key: const Key('home-offline-connection-card'),
+                    padding: const EdgeInsets.all(AppTokens.space16),
+                    child: connection,
+                  ),
+                ),
+              )
+            else
+              connection,
             if (running.isNotEmpty || overview.hasRooms) ...[
               const SizedBox(height: AppTokens.space12),
               devicePreview,
             ],
-            const SizedBox(height: AppTokens.space16),
-            _DesktopLiveMetrics(
-              counts: counts,
-              peers: peers,
-              complete:
-                  running.isNotEmpty &&
-                  trafficScopes.every((scope) => scope.isRunning),
-              rate: rate,
-            ),
+            if (!restingOffline) ...[
+              const SizedBox(height: AppTokens.space16),
+              _DesktopLiveMetrics(
+                counts: counts,
+                peers: peers,
+                complete:
+                    running.isNotEmpty &&
+                    trafficScopes.every((scope) => scope.isRunning),
+                rate: rate,
+              ),
+            ],
             if (running.isNotEmpty &&
                 trafficScopes.length == 1 &&
                 trafficScopes.single.isPrimary)
@@ -131,33 +154,49 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 store: store,
                 rate: rate,
               ),
-            const SizedBox(height: AppTokens.space16),
-            if (trafficScopes.any((scope) => scope.snapshot != null))
+            if (trafficScopes.any((scope) => scope.snapshot != null)) ...[
+              const SizedBox(height: AppTokens.space16),
               _DesktopTrafficSummary(
                 statusStore: store,
                 scopes: trafficScopes,
                 selectedId: selectedId,
-              )
-            else
-              _TrafficHistoryEntry(statusStore: store, selectedId: selectedId),
-            const SizedBox(height: AppTokens.space16),
+              ),
+            ] else
+              _TrafficHistoryEntry(
+                statusStore: store,
+                selectedId: selectedId,
+                topSpacing: AppTokens.space12,
+              ),
+            SizedBox(
+              height: restingOffline ? AppTokens.space8 : AppTokens.space16,
+            ),
             if (running.isEmpty && !overview.hasRooms)
               Wrap(
                 spacing: AppTokens.space12,
                 runSpacing: AppTokens.space8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (restingOffline)
+                    Text(
+                      strings.homeConnectToSeeOnlineDevices,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: P2WlanColors.of(context).textSecondary,
+                      ),
+                    ),
                   if (page.onOpenDevices != null)
                     TextButton.icon(
                       key: const Key('home-view-all-devices'),
                       onPressed: page.onOpenDevices,
                       label: Text(strings.openDevices),
-                      icon: const Icon(Icons.devices_outlined, size: 16),
+                      icon: const DesktopIcon('nav-devices', size: 16),
                     ),
-                  if (page.onOpenTroubleshooting != null)
+                  // The desktop shell already keeps diagnostics in the
+                  // toolbar or status footer, including compact windows.
+                  if (page.showHeader && page.onOpenTroubleshooting != null)
                     TextButton.icon(
                       key: const Key('home-offline-troubleshooting'),
                       onPressed: page.onOpenTroubleshooting,
-                      icon: const Icon(Icons.monitor_heart_outlined, size: 16),
+                      icon: const DesktopIcon('nav-diagnostics', size: 16),
                       label: Text(strings.openTroubleshooting),
                     ),
                 ],
@@ -504,7 +543,7 @@ class _DesktopConnection extends StatelessWidget {
         strings.issueStatusUnavailableDetail,
       ),
       _ => (
-        StatusTone.bad,
+        StatusTone.neutral,
         strings.homeP2wlanStopped,
         strings.homeStoppedDetail,
       ),

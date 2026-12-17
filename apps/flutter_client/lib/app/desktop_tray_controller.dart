@@ -609,12 +609,9 @@ class DesktopTrayController with TrayListener, WindowListener {
   String _peerLabel(AppStrings strings, PeerSnapshot peer) {
     final ip = peer.virtualIp.trim().isEmpty ? '—' : peer.virtualIp.trim();
     final path = peer.path;
-    final marker = switch (path) {
-      'direct' => '🟢',
-      'relay' => '🟠',
-      _ => '🟡',
-    };
-    return '$marker ${strings.pathLabel(path)} · ${peer.displayName} · $ip';
+    // Native menu backends do not consistently render per-item images.
+    // Keep the localized path as text rather than using emoji as its icon.
+    return '${strings.pathLabel(path)} · ${peer.displayName} · $ip';
   }
 
   Future<void> _showWindow() async {

@@ -76,7 +76,7 @@ class AppNavRail extends StatelessWidget {
                       SidebarItem(
                         key: ValueKey(section),
                         icon: section.icon,
-                        desktopIcon: iconOnly ? section.desktopIcon : null,
+                        desktopIcon: section.desktopIcon,
                         shortcut: shortcuts[section],
                         iconOnly: iconOnly,
                         selected: selected == section,
@@ -249,7 +249,7 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
                           clipBehavior: Clip.none,
                           children: [
                             DesktopIcon(
-                              'activity',
+                              'nav-diagnostics',
                               size: AppTokens.iconMd,
                               color: colors.textSecondary,
                             ),

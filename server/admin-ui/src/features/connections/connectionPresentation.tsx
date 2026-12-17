@@ -1,4 +1,5 @@
-import { ArrowRight, ChevronRight, CircleAlert } from 'lucide-react'
+import { DirectionIcon, StatusIcon } from '../../shared/StatusIcon'
+import { ChevronRight, CircleAlert } from 'lucide-react'
 import { getLocale, tr } from '../../i18n'
 import type { AdminConnection } from '../../types'
 import { transitionReasonLabel } from './connectionLabels'
@@ -76,7 +77,7 @@ export function ObservedPath({ connection, snapshot }: { connection: AdminConnec
       : connection.freshness === 'stale' ? tr('Stale') : tr('未知')
   return <>
     <span className={`connection-path-badge ${knownPath ? path || 'none' : 'unknown'} ${state}`}>
-      <span />{knownPath ? pathLabel(path) : tr('未知')}
+      <StatusIcon name={path === 'direct' ? 'path-direct' : path === 'relay' ? 'path-relay' : 'path-unavailable'} size={14} />{knownPath ? pathLabel(path) : tr('未知')}
     </span>
     <span className={`connection-freshness ${state}`}>{label}</span>
   </>
@@ -88,7 +89,7 @@ export function ConnectionDirection({ connection }: { connection: AdminConnectio
       <strong title={connection.reporting_device_name}>{connection.reporting_device_name}</strong>
       <span>{connection.reporting_username}</span>
     </div>
-    <ArrowRight size={15} aria-hidden />
+    <DirectionIcon size={15} />
     <div>
       <strong title={connection.remote_device_name}>{connection.remote_device_name}</strong>
       <span>{connection.remote_username}</span>
@@ -109,7 +110,7 @@ export function ConnectionMobileCard({ connection, onSelect, snapshot }: {
     <span className="sr-only">{tr('连接详情')}:</span>
     <span className="connection-mobile-direction">
       <span><strong>{connection.reporting_device_name}</strong><small>{connection.reporting_username}</small></span>
-      <ArrowRight size={16} aria-hidden /><span className="sr-only"> → </span>
+      <DirectionIcon size={16} />
       <span><strong>{connection.remote_device_name}</strong><small>{connection.remote_username}</small></span>
     </span>
     <span className="connection-mobile-context">

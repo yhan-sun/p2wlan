@@ -1,3 +1,4 @@
+import { StatusIcon } from '../../shared/StatusIcon'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, CircleAlert } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -137,7 +138,7 @@ function TrendCharts({ buckets, selectedHour, onHourChange }: { buckets: TrendBu
       <ChartFrame {...chartProps} title={tr('每小时验证 RTT（ms）')} max={maxRTT} legend={<><Legend kind="average">{tr('平均 RTT')}</Legend><Legend kind="p95">{tr('P95 分桶上界')}</Legend></>}>
         <Lines {...plotSize} values={average} max={maxRTT} kind="average" />
         <Lines {...plotSize} values={p95} max={maxRTT} kind="p95" />
-        {buckets.map((bucket, index) => bucketP95(bucket).kind === 'overflow' && <text key={bucket.bucket_start} x={(index + 0.5) * width / buckets.length} y="8" textAnchor="middle" className="trend-overflow"><title>{tr('P95 超出 10000 ms 分桶上界')}</title>▲</text>)}
+        {buckets.map((bucket, index) => bucketP95(bucket).kind === 'overflow' && <g key={bucket.bucket_start} className="trend-overflow"><title>{tr('P95 超出 10000 ms 分桶上界')}</title><StatusIcon name="attention" size={12} x={(index + 0.5) * width / buckets.length - 6} y={0} /></g>)}
       </ChartFrame>
     </div>
   </>

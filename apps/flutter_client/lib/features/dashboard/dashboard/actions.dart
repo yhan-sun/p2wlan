@@ -39,7 +39,7 @@ class _HomeActions extends StatelessWidget {
             onPressed: onStart,
             icon: daemonBusy
                 ? _ButtonSpinner(color: Theme.of(context).colorScheme.primary)
-                : const Icon(Icons.play_arrow_rounded, size: 18),
+                : const _HomeActionIcon('power'),
             label: Text(startLabel),
           )
         : FilledButton.icon(
@@ -47,7 +47,7 @@ class _HomeActions extends StatelessWidget {
             onPressed: onStart,
             icon: daemonBusy
                 ? const _ButtonSpinner()
-                : const Icon(Icons.play_arrow_rounded, size: 18),
+                : const _HomeActionIcon('power'),
             label: Text(startLabel),
           );
 
@@ -64,7 +64,7 @@ class _HomeActions extends StatelessWidget {
                   FilledButton.icon(
                     key: const Key('home-open-rooms'),
                     onPressed: onOpenRooms,
-                    icon: const Icon(Icons.meeting_room_outlined, size: 18),
+                    icon: const _HomeActionIcon('log-in'),
                     label: Text(strings.homeChooseRoom),
                   ),
                   configuredStart,
@@ -73,6 +73,23 @@ class _HomeActions extends StatelessWidget {
             : configuredStart,
       _ => const SizedBox.shrink(),
     };
+  }
+}
+
+/// Keeps the filled, outlined and disabled button's own foreground color.
+class _HomeActionIcon extends StatelessWidget {
+  const _HomeActionIcon(this.name);
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    final iconTheme = IconTheme.of(context);
+    return DesktopIcon(
+      name,
+      size: iconTheme.size ?? 18,
+      color: iconTheme.color,
+    );
   }
 }
 

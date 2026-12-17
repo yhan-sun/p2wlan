@@ -13,11 +13,11 @@ import 'package:flutter/material.dart';
 ///
 /// "Hide complexity, don't remove capability."
 enum P2WlanSection {
-  home(Icons.home_outlined, 'home'),
-  devices(Icons.devices_outlined, 'monitor'),
-  interconnect(Icons.lan_outlined, 'users'),
-  troubleshooting(Icons.monitor_heart_outlined, 'activity'),
-  settings(Icons.settings_outlined, 'settings');
+  home(Icons.home_outlined, 'nav-overview'),
+  devices(Icons.devices_outlined, 'nav-devices'),
+  interconnect(Icons.lan_outlined, 'nav-networks'),
+  troubleshooting(Icons.monitor_heart_outlined, 'nav-diagnostics'),
+  settings(Icons.settings_outlined, 'nav-settings');
 
   const P2WlanSection(this.icon, this.desktopIcon);
 

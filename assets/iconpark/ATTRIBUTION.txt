@@ -1,0 +1,3 @@
+IconPark @icon-park/svg v1.4.2, ByteDance. Apache License 2.0.
+https://github.com/bytedance/IconPark
+Adaptations: selected outline SVG paths, stroke normalized and themed locally.

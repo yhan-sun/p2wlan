@@ -733,7 +733,14 @@ void _registerNodesTests() {
     await sample(600);
     expect(find.text('1 intervals measured'), findsOneWidget);
     final peak = find.byKey(const Key('node-speedtest-sampled-peak'));
-    expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
+    expect(
+      find.descendant(of: peak, matching: find.text('80.0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: peak, matching: find.text('40.0')),
+      findsOneWidget,
+    );
 
     final chart = find.byKey(const Key('node-speedtest-chart'));
     await tester.ensureVisible(chart);
@@ -750,7 +757,10 @@ void _registerNodesTests() {
     await mouse.moveBy(const Offset(1, 0));
     await tester.pump();
     final reading = find.byKey(const Key('node-speedtest-chart-reading'));
-    expect(tester.widget<Text>(reading).data, contains('↓ 80.0'));
+    expect(
+      find.descendant(of: reading, matching: find.text('80.0')),
+      findsOneWidget,
+    );
     expect(tester.getRect(chart), rect);
     expect(tester.getRect(chart).contains(tester.getCenter(reading)), isTrue);
     await mouse.moveTo(
@@ -771,7 +781,14 @@ void _registerNodesTests() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(peak).data, contains('↓ 80.0 / ↑ 40.0'));
+    expect(
+      find.descendant(of: peak, matching: find.text('80.0')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: peak, matching: find.text('40.0')),
+      findsOneWidget,
+    );
     expect(find.text('42.0 Mbps', findRichText: true), findsOneWidget);
     final noLossReading = find.byTooltip(
       'No reliable receive-loss sample for this test.',

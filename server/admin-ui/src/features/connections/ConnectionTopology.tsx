@@ -1,3 +1,4 @@
+import { DirectionIcon } from '../../shared/StatusIcon'
 import dagre from '@dagrejs/dagre'
 import {
   Background,
@@ -243,7 +244,7 @@ export function ConnectionTopology({
   const noPathList = noPath.length > 0 && <details className={`connection-no-path${fullscreen ? ' fullscreen-no-path' : ''}`} open={!fullscreen}>
     <summary>{tr('无路径观测')} · {noPath.length}</summary>
     <p>{tr('设备保留在图中；没有已提交路径的方向不绘制连接边。')}</p>
-    <div className="connection-neighbor-list">{noPath.map((connection) => <button key={connectionKey(connection)} onClick={() => onSelect(connection)}><strong>{connection.reporting_device_name} → {connection.remote_device_name}</strong><span>{tr(connection.freshness)}</span></button>)}</div>
+    <div className="connection-neighbor-list">{noPath.map((connection) => <button key={connectionKey(connection)} onClick={() => onSelect(connection)}><strong>{connection.reporting_device_name} <DirectionIcon /> {connection.remote_device_name}</strong><span>{tr(connection.freshness)}</span></button>)}</div>
   </details>
   const listMode = narrow && !showCanvas && !fullscreen
   const selectedVisible = !selected || connections.some((connection) => connectionKey(connection) === connectionKey(selected))
@@ -255,7 +256,7 @@ export function ConnectionTopology({
   useOverlay(fullscreen, () => setFullscreen(false), { modalRef: surfaceRef })
 
   return <div className="connection-topology-workspace">
-    {selected && onClearSelection && <div className="connection-focus-note"><span>{tr('当前定位')}：{devices.find((device) => device.id === selected.reporting_device_id)?.name || selected.reporting_device_id} → {devices.find((device) => device.id === selected.remote_device_id)?.name || selected.remote_device_id}</span><button type="button" className="button secondary compact" onClick={onClearSelection}>{tr('清除定位')}</button></div>}
+    {selected && onClearSelection && <div className="connection-focus-note"><span>{tr('当前定位')}：{devices.find((device) => device.id === selected.reporting_device_id)?.name || selected.reporting_device_id} <DirectionIcon /> {devices.find((device) => device.id === selected.remote_device_id)?.name || selected.remote_device_id}</span><button type="button" className="button secondary compact" onClick={onClearSelection}>{tr('清除定位')}</button></div>}
     {!loading && !offline && !error && !selectedVisible && <div className="connection-context-note" role="status"><span>{tr(directionOnly ? '此方向已无可用观测；可清除方向范围查看其他连接。' : '所选方向不在当前已加载范围内；调整筛选后再定位。')}</span>{onIsolateSelected && <button type="button" className="button secondary compact" onClick={onIsolateSelected}>{tr('仅查看此方向（清除其他筛选）')}</button>}</div>}
     {narrow && !fullscreen && devices.length > 0 && <div className="connection-local-controls">
       <label>{tr('设备一跳视图')}<select className="select-field" value={activeDevice} onChange={(event) => { setFocusDevice(event.target.value); onClearSelection?.(); }}>{activeDevice && !devices.some((device) => device.id === activeDevice) && <option value={activeDevice}>{activeDevice}</option>}{devices.map((device) => <option key={device.id} value={device.id}>{device.name}</option>)}</select></label>
@@ -281,7 +282,7 @@ export function ConnectionTopology({
       <CircleAlert size={18} />
       <div><strong>{tr("暂无可展示的路径观测")}</strong><span>{tr('调整筛选，或等待设备上报连接路径。')}</span></div>
     </div> : listMode ? <div className="connection-neighbor-list">{visibleConnections.map((connection) => <button key={connectionKey(connection)} onClick={() => onSelect(connection)} className={selected && connectionKey(selected) === connectionKey(connection) ? 'active' : ''}>
-      <strong>{connection.reporting_device_name} → {connection.remote_device_name}</strong>
+      <strong>{connection.reporting_device_name} <DirectionIcon /> {connection.remote_device_name}</strong>
       <span>{pathLabel(connection.current_path)} · {tr(connection.freshness)}</span>
     </button>)}</div> : <ReactFlow
       nodes={graph.nodes}

@@ -94,6 +94,8 @@ class _SidebarItemState extends State<SidebarItem> {
         : colors.surfaceMuted;
     final fill = _pressed
         ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
+        : widget.selected && _hover.value
+        ? Color.alphaBlend(foreground.withValues(alpha: .05), background)
         : background;
     final row = AnimatedContainer(
       duration: AppMotion.feedbackDurationOf(context),
@@ -117,69 +119,94 @@ class _SidebarItemState extends State<SidebarItem> {
           onHighlightChanged: (value) => setState(() => _pressed = value),
           onTap: widget.onTap,
           child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: AppTokens.isDesktopPlatform(theme.platform)
-                    ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
-                    : AppTokens.minTouchTarget,
-              ),
-              child: widget.iconOnly
-                  ? Center(child: _icon(foreground, AppTokens.iconMd))
-                  : Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        AppTokens.space10,
-                        AppTokens.space4,
-                        AppTokens.space10,
-                        AppTokens.space4,
-                      ),
-                      child: Row(
-                        children: [
-                          _icon(foreground, AppTokens.iconSm),
-                          const SizedBox(width: AppTokens.space10),
-                          Expanded(
-                            child: AnimatedDefaultTextStyle(
-                              duration: AppMotion.feedbackDurationOf(context),
-                              curve: AppMotion.curve,
-                              style:
-                                  (theme.textTheme.labelLarge ??
-                                          const TextStyle())
-                                      .copyWith(
-                                        color: foreground,
-                                        fontSize: widget.desktopIcon == null
-                                            ? null
-                                            : 13,
-                                        fontWeight: widget.selected
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                      ),
-                              child: Text(
-                                widget.label,
-                                maxLines: largeText ? null : 1,
-                                overflow: largeText
-                                    ? TextOverflow.clip
-                                    : TextOverflow.ellipsis,
-                              ),
-                            ),
+            child: Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: AppTokens.isDesktopPlatform(theme.platform)
+                        ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
+                        : AppTokens.minTouchTarget,
+                  ),
+                  child: widget.iconOnly
+                      ? Center(child: _icon(foreground, AppTokens.iconMd))
+                      : Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            AppTokens.space10,
+                            AppTokens.space4,
+                            AppTokens.space10,
+                            AppTokens.space4,
                           ),
-                          if (widget.shortcut != null &&
-                              MediaQuery.textScalerOf(context).scale(11) <= 14)
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(
-                                start: 4,
-                              ),
-                              child: Text(
-                                widget.shortcut!,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: widget.selected
-                                      ? foreground
-                                      : colors.textMuted,
-                                  fontFeatures: AppTokens.tabularFontFeatures,
+                          child: Row(
+                            children: [
+                              _icon(foreground, AppTokens.iconSm),
+                              const SizedBox(width: AppTokens.space10),
+                              Expanded(
+                                child: AnimatedDefaultTextStyle(
+                                  duration: AppMotion.feedbackDurationOf(
+                                    context,
+                                  ),
+                                  curve: AppMotion.curve,
+                                  style:
+                                      (theme.textTheme.labelLarge ??
+                                              const TextStyle())
+                                          .copyWith(
+                                            color: foreground,
+                                            fontSize: widget.desktopIcon == null
+                                                ? null
+                                                : 13,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                  child: Text(
+                                    widget.label,
+                                    maxLines: largeText ? null : 1,
+                                    overflow: largeText
+                                        ? TextOverflow.clip
+                                        : TextOverflow.ellipsis,
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
+                              if (widget.shortcut != null &&
+                                  MediaQuery.textScalerOf(context).scale(11) <=
+                                      14)
+                                Padding(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    start: 4,
+                                  ),
+                                  child: Text(
+                                    widget.shortcut!,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: widget.selected
+                                          ? foreground
+                                          : colors.textMuted,
+                                      fontFeatures:
+                                          AppTokens.tabularFontFeatures,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                ),
+                PositionedDirectional(
+                  start: 2,
+                  top: 9,
+                  bottom: 9,
+                  child: IgnorePointer(
+                    child: AnimatedContainer(
+                      duration: AppMotion.feedbackDurationOf(context),
+                      curve: AppMotion.curve,
+                      width: 2,
+                      decoration: BoxDecoration(
+                        color: widget.selected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.primary.withValues(alpha: 0),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

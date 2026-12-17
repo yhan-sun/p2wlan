@@ -523,7 +523,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
                                 padding: actionPadding,
                               ),
                               icon: const DesktopIcon(
-                                'activity',
+                                'nav-diagnostics',
                                 size: AppTokens.iconSm,
                               ),
                               label: Text(strings.openTroubleshooting),
@@ -531,7 +531,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
                           : IconButton(
                               onPressed: () =>
                                   _select(P2WlanSection.troubleshooting),
-                              icon: const DesktopIcon('activity'),
+                              icon: const DesktopIcon('nav-diagnostics'),
                             ),
                     ),
                   _ShellRefresh(
@@ -941,7 +941,15 @@ class _P2WlanShellState extends State<P2WlanShell> {
           NavigationDestination(
             icon: MouseRegion(
               cursor: SystemMouseCursors.click,
-              child: Icon(item.icon),
+              child: Builder(
+                builder: (context) => DesktopIcon(
+                  item.desktopIcon,
+                  size: 22,
+                  color:
+                      IconTheme.of(context).color ??
+                      Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
             ),
             label: strings.sectionLabel(item.name),
           ),
@@ -1020,8 +1028,8 @@ class _MobileShellMenu extends StatelessWidget {
           height: AppTokens.minTouchTarget,
           child: Row(
             children: [
-              Icon(
-                P2WlanSection.troubleshooting.icon,
+              DesktopIcon(
+                P2WlanSection.troubleshooting.desktopIcon,
                 size: 18,
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -1092,7 +1100,7 @@ class _ShellStatusActions extends StatelessWidget {
                 key: const Key('shell-open-troubleshooting'),
                 tooltip: strings.openTroubleshooting,
                 onPressed: onOpenTroubleshooting,
-                icon: Icon(P2WlanSection.troubleshooting.icon),
+                icon: const DesktopIcon('nav-diagnostics'),
               ),
             _ShellRefresh(statusStore: statusStore, tooltip: strings.refresh),
           ],
