@@ -676,12 +676,12 @@ impl PeerManager {
                         && conn.first_usable_generation == Some(generation)
                         && conn.first_usable_path == Some(NetworkPath::Relay)
                         && conn.first_usable_at.is_some());
-                first_business_sent = publish
-                    && conn.relay_first.business_sent_generation == Some(generation);
-                first_business_received = publish
-                    && conn.relay_first.business_received_generation == Some(generation);
-                first_business_exchange = publish
-                    && conn.relay_first.business_exchange_generation == Some(generation);
+                first_business_sent =
+                    publish && conn.relay_first.business_sent_generation == Some(generation);
+                first_business_received =
+                    publish && conn.relay_first.business_received_generation == Some(generation);
+                first_business_exchange =
+                    publish && conn.relay_first.business_exchange_generation == Some(generation);
             },
         );
         if !outcome.accepted() {
