@@ -314,6 +314,153 @@ async fn steady_relay_handoff_without_epoch_skips_epoch_gate_and_guards_changes(
 }
 
 #[tokio::test]
+async fn relay_first_normal_receipt_publishes_after_ack_already_recorded_usable() {
+    let (peers, generation) = fixture().await;
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);
+    peers.set_timeline(timeline.clone());
+    let session_gen = peers.peer_session_generation_sync(PEER).unwrap();
+    let relay_endpoint = "relay.test:443";
+    let relay_conn_id = Some(77);
+    assert_eq!(
+        peers.try_mark_relay_transport_ready_with_transport(
+            PEER,
+            relay_endpoint,
+            generation,
+            relay_conn_id
+        ),
+        RelayReadyCommitOutcome::Committed,
+    );
+    assert!(
+        peers
+            .confirm_relay_peer_with_transport(PEER, relay_endpoint, generation, relay_conn_id)
+            .await
+    );
+    {
+        let mut conns = peers.connections.write().await;
+        let conn = conns.get_mut(PEER).unwrap();
+        assert!(conn.record_first_usable(crate::peer::NetworkPath::Relay, generation));
+    }
+    assert!(timeline.snapshot().first_usable_summaries.is_empty());
+    assert_eq!(
+        peers.try_commit_relay_business_evidence(
+            PEER,
+            generation,
+            session_gen,
+            1,
+            relay_endpoint,
+            relay_conn_id,
+            std::time::Instant::now(),
+        ),
+        RelayBusinessEvidenceCommitOutcome::Committed
+    );
+
+    let snapshot = timeline.snapshot();
+    assert_eq!(snapshot.first_usable_summaries.len(), 1);
+
+    let summary = &snapshot.first_usable_summaries[0];
+    assert_eq!(summary.relay_connection_id, relay_conn_id);
+    assert!(summary.business_received);
+    assert!(summary.relay_ready_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn pending_relay_receipt_publishes_on_exact_confirmation_after_ack_recorded_usable() {
+    let (peers, generation) = fixture().await;
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);
+    peers.set_timeline(timeline.clone());
+    let session_gen = peers.peer_session_generation_sync(PEER).unwrap();
+    let relay_endpoint = "relay.test:443";
+    let relay_conn_id = Some(77);
+    assert_eq!(
+        peers.try_mark_relay_transport_ready_with_transport(
+            PEER,
+            relay_endpoint,
+            generation,
+            relay_conn_id
+        ),
+        RelayReadyCommitOutcome::Committed,
+    );
+    {
+        let mut conns = peers.connections.write().await;
+        let conn = conns.get_mut(PEER).unwrap();
+        assert!(conn.record_first_usable(crate::peer::NetworkPath::Relay, generation));
+    }
+    assert_eq!(
+        peers.try_commit_relay_business_evidence(
+            PEER,
+            generation,
+            session_gen,
+            1,
+            relay_endpoint,
+            relay_conn_id,
+            std::time::Instant::now(),
+        ),
+        RelayBusinessEvidenceCommitOutcome::PendingConfirmation,
+    );
+    assert!(timeline.snapshot().first_usable_summaries.is_empty());
+    assert!(peers.confirm_relay_peer_from_business_ingress_for_session(
+        PEER,
+        relay_endpoint,
+        generation,
+        relay_conn_id,
+        session_gen,
+        1,
+    ));
+    let snapshot = timeline.snapshot();
+    assert_eq!(snapshot.first_usable_summaries.len(), 1);
+    let summary = &snapshot.first_usable_summaries[0];
+    assert_eq!(summary.relay_connection_id, relay_conn_id);
+    assert!(summary.business_received);
+    assert!(summary.relay_ready_at_ms.is_some());
+    assert!(summary.first_usable_delta_ms.is_some());
+}
+
+#[tokio::test]
+async fn relay_normal_receipt_does_not_relabel_direct_first_path() {
+    let (peers, generation) = fixture().await;
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);
+    peers.set_timeline(timeline.clone());
+    let session_gen = peers.peer_session_generation_sync(PEER).unwrap();
+    let relay_endpoint = "relay.test:443";
+    let relay_conn_id = Some(77);
+    assert_eq!(
+        peers.try_mark_relay_transport_ready_with_transport(
+            PEER,
+            relay_endpoint,
+            generation,
+            relay_conn_id
+        ),
+        RelayReadyCommitOutcome::Committed,
+    );
+    assert!(
+        peers
+            .confirm_relay_peer_with_transport(PEER, relay_endpoint, generation, relay_conn_id)
+            .await
+    );
+    {
+        let mut conns = peers.connections.write().await;
+        let conn = conns.get_mut(PEER).unwrap();
+        assert!(conn.record_first_usable(crate::peer::NetworkPath::Direct, generation));
+    }
+    assert!(timeline.snapshot().first_usable_summaries.is_empty());
+    assert_eq!(
+        peers.try_commit_relay_business_evidence(
+            PEER,
+            generation,
+            session_gen,
+            1,
+            relay_endpoint,
+            relay_conn_id,
+            std::time::Instant::now(),
+        ),
+        RelayBusinessEvidenceCommitOutcome::Committed
+    );
+
+    let snapshot = timeline.snapshot();
+    assert_eq!(snapshot.first_usable_summaries.len(), 0);
+}
+
+#[tokio::test]
 async fn steady_inbound_readiness_confirmation_and_business_evidence_skip_epoch_and_writer_locks() {
     let (peers, generation) = fixture().await;
     let timeline = crate::connection_timeline::ConnectionTimeline::new("local-node", 0);

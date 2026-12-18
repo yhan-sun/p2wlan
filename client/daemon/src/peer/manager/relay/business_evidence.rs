@@ -669,11 +669,18 @@ impl PeerManager {
                     conn.relay_first.business_gate_completed_generation = Some(generation);
                 }
                 first_usable_recorded = conn.record_first_usable(NetworkPath::Relay, generation);
-                first_business_sent = first_usable_recorded
+                // An original ACK may already own the runtime milestone. The
+                // first accepted normal receipt is still the production proof.
+                let publish = first_usable_recorded
+                    || (first_receive
+                        && conn.first_usable_generation == Some(generation)
+                        && conn.first_usable_path == Some(NetworkPath::Relay)
+                        && conn.first_usable_at.is_some());
+                first_business_sent = publish
                     && conn.relay_first.business_sent_generation == Some(generation);
-                first_business_received = first_usable_recorded
+                first_business_received = publish
                     && conn.relay_first.business_received_generation == Some(generation);
-                first_business_exchange = first_usable_recorded
+                first_business_exchange = publish
                     && conn.relay_first.business_exchange_generation == Some(generation);
             },
         );
@@ -705,7 +712,7 @@ impl PeerManager {
                 )),
             );
         }
-        if first_usable_recorded {
+        if first_business_received {
             self.emit_timeline_first_usable(
                 node_id,
                 generation,
