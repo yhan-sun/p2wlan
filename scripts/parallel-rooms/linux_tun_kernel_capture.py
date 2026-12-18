@@ -206,6 +206,22 @@ def read_pair(request, response, write):
             "original_OS_write_accepted_in_deadline": write.get("accepted_in_original_deadline") is True}
 
 
+def _original_native_gap(snapshot, kind):
+    refusal = snapshot.get("original_read_peer_epoch_refusal") or {}
+    holder = refusal.get("holder") or {}
+    first_loss = snapshot.get("first_original_full_retention_loss")
+    return dict(
+        daemon_role=kind,
+        incoming_provenance_complete=snapshot.get("incoming_provenance_complete") is True,
+        original_read_observation_complete=snapshot.get("original_read_observation_complete") is True,
+        original_full_retention_complete=snapshot.get("original_full_retention_complete") is True,
+        first_retention_loss=first_loss,
+        epoch_holder_source=holder.get("source"),
+        epoch_holder_source_line=holder.get("source_line"),
+        epoch_holder_interval_covers_failed_try=refusal.get("holder_interval_covers_failed_try") is True,
+    )
+
+
 class KernelCaptures:
     def __init__(self, private_root: Path, output: Path, capture_id: str, expected_entries: int):
         require(sys.platform == "linux" and expected_entries in (2, MAX_ENTRIES), "original_Linux_kernel_capture_required")
@@ -322,8 +338,10 @@ class KernelCaptures:
                 comparisons = []
                 for row, application in zip(rows, app):
                     if application["status"] == "success":
-                        require(all(snapshot.get(k) is True for k in ["incoming_provenance_complete", "original_read_observation_complete", "original_full_retention_complete"]),
-                                "original_native_capture_provenance_incomplete")
+                        complete = all(snapshot.get(k) is True for k in ["incoming_provenance_complete", "original_read_observation_complete", "original_full_retention_complete"])
+                        if not complete:
+                            result["original_native_gap"] = _original_native_gap(snapshot, kind)
+                        require(complete, "original_native_capture_provenance_incomplete")
                         comparisons.append(native.frame_comparison_or_gap(snapshot, row, row["original_write_window"]))
                     else:
                         # Preserve failed/unsent application samples. A local
