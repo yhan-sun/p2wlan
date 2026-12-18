@@ -28,6 +28,25 @@ class DeadlineControls(unittest.TestCase):
             bad = dict(self.row, first_read_monotonic_ns=first, last_read_monotonic_ns=last)
             self.assertFalse(kernel.read_pair(bad, self.row, self.write)["source_kernel_read_in_original_deadline"])
 
+    def test_retention_gap_retains_diagnostics_without_authority_or_nonces(self):
+        snapshot = dict(incoming_provenance_complete=True,
+                        original_read_observation_complete=True,
+                        original_full_retention_complete=False,
+                        first_original_full_retention_loss="read_peer_epoch_contended",
+                        original_read_peer_epoch_refusal=dict(
+                            request_nonce="f" * 32,
+                            holder=dict(source="outbound_prepare", source_line=1245, token=99),
+                            holder_interval_covers_failed_try=True))
+        result = kernel._original_native_gap(snapshot, "request")
+        self.assertEqual(result, dict(daemon_role="request",
+                                      incoming_provenance_complete=True,
+                                      original_read_observation_complete=True,
+                                      original_full_retention_complete=False,
+                                      first_retention_loss="read_peer_epoch_contended",
+                                      epoch_holder_source="outbound_prepare",
+                                      epoch_holder_source_line=1245,
+                                      epoch_holder_interval_covers_failed_try=True))
+
     def test_conflict_partial_and_late_response_do_not_borrow_a_fresh_window(self):
         for change in [dict(flow_invalid=True), dict(kernel_frame_read_complete=False),
                        dict(first_read_monotonic_ns=201, last_read_monotonic_ns=202)]:

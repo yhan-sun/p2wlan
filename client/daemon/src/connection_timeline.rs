@@ -264,8 +264,10 @@ pub struct ConnectionTimeline {
     hard_hard_terminal_summaries: Mutex<VecDeque<HardHardTerminalSummary>>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct RelayReadyTiming {
+    relay_id: Option<String>,
+    relay_connection_id: Option<u64>,
     at_ms: u64,
     direct_first_remaining_ms: Option<u64>,
 }
@@ -425,6 +427,8 @@ impl ConnectionTimeline {
                 ready_times.insert(
                     (peer_id.clone(), generation),
                     RelayReadyTiming {
+                        relay_id: fields.relay_id.clone(),
+                        relay_connection_id: fields.relay_connection_id,
                         at_ms,
                         direct_first_remaining_ms: fields.direct_first_remaining_ms,
                     },
@@ -698,8 +702,15 @@ impl ConnectionTimeline {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&ready_key)
-            .copied();
-        let relay_ready_at_ms = relay_ready_timing.map(|timing| timing.at_ms);
+            .filter(|timing| {
+                path != "relay"
+                    || (relay_connection_id.is_some()
+                        && timing.relay_id.is_some()
+                        && timing.relay_id.as_deref() == relay_id.or(fields.relay_id.as_deref())
+                        && timing.relay_connection_id == relay_connection_id)
+            })
+            .cloned();
+        let relay_ready_at_ms = relay_ready_timing.as_ref().map(|timing| timing.at_ms);
         let first_usable_delta_ms = relay_ready_at_ms
             .filter(|ready_at_ms| at_ms >= *ready_at_ms)
             .map(|ready_at_ms| at_ms.saturating_sub(ready_at_ms));
@@ -832,6 +843,7 @@ struct TimelineDetailFields {
     path_id: Option<String>,
     relay_id: Option<String>,
     relay_region: Option<String>,
+    relay_connection_id: Option<u64>,
     direct_first_remaining_ms: Option<u64>,
 }
 
@@ -868,6 +880,8 @@ fn parse_detail_fields(detail: &str) -> TimelineDetailFields {
         path_id: detail_value(detail, &["path_id"]),
         relay_id: detail_value(detail, &["relay_id", "relay_endpoint", "endpoint"]),
         relay_region: detail_value(detail, &["relay_region", "region"]),
+        relay_connection_id: detail_value(detail, &["relay_connection_id"])
+            .and_then(|value| value.strip_prefix("Some(").unwrap_or(&value).parse().ok()),
         direct_first_remaining_ms: detail_value(detail, &["direct_first_remaining_ms"])
             .and_then(|value| value.parse().ok()),
     }
@@ -1169,6 +1183,65 @@ mod tests {
             Some(summary.first_usable_at_ms - relay_ready_at_ms)
         );
         assert!(summary.business_sent && summary.business_received && summary.business_exchange);
+    }
+
+    #[test]
+    fn relay_readiness_does_not_cross_transport_incarnations() {
+        let timeline = ConnectionTimeline::new("node-a", 0);
+        timeline.emit(
+            "relay_transport_ready_peer",
+            Some("relay"),
+            None,
+            Some("peer=node-b generation=7 relay_endpoint=relay.test relay_connection_id=Some(12) direct_first_remaining_ms=99".to_string()),
+        );
+        assert!(timeline.emit_first_usable(
+            "node-b",
+            7,
+            "relay",
+            None,
+            None,
+            true,
+            true,
+            true,
+            Some("relay.test"),
+            Some(13),
+        ));
+        let snapshot = timeline.snapshot();
+        assert_eq!(snapshot.first_usable_summaries.len(), 1);
+        let summary = &snapshot.first_usable_summaries[0];
+        assert_eq!(summary.relay_connection_id, Some(13));
+        assert_eq!(summary.relay_ready_at_ms, None);
+        assert_eq!(summary.first_usable_delta_ms, None);
+        assert_eq!(summary.direct_first_remaining_ms_at_relay_ready, None);
+    }
+
+    #[test]
+    fn only_direct_can_reuse_ready_timing_without_a_relay_identity() {
+        for (path, eligible) in [("relay", false), ("direct", true)] {
+            let timeline = ConnectionTimeline::new("node-a", 0);
+            timeline.emit(
+                "relay_transport_ready_peer",
+                Some("relay"),
+                None,
+                Some("peer=node-b generation=7 relay_endpoint=relay.test relay_connection_id=None direct_first_remaining_ms=17".to_string()),
+            );
+            assert!(timeline.emit_first_usable(
+                "node-b",
+                7,
+                path,
+                None,
+                None,
+                true,
+                true,
+                true,
+                Some("relay.test"),
+                None,
+            ));
+            let snapshot = timeline.snapshot();
+            let summary = &snapshot.first_usable_summaries[0];
+            assert_eq!(summary.relay_ready_at_ms.is_some(), eligible);
+            assert_eq!(summary.first_usable_delta_ms.is_some(), eligible);
+        }
     }
 
     #[test]
