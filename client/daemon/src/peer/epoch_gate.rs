@@ -90,6 +90,13 @@ impl NetworkEpochGate {
     }
 
     pub(super) async fn lock_for(&self, caller: EpochLockCaller) -> NetworkEpochGuard<'_> {
+        // Observation only: count polled async lock calls through guard
+        // publication, without polling or changing the actual lock future.
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        let _inflight = self
+            .trace
+            .get()
+            .and_then(|trace| trace.async_lock_inflight());
         self.wrap(self.inner.lock().await, caller.0)
     }
 
@@ -127,14 +134,16 @@ impl NetworkEpochGate {
                 .filter(|trace| trace.accepts(&context))
                 .map(|trace| (trace, context))
         });
+        let before = observed.map(|(trace, _)| trace.async_lock_inflight_count());
         let started = observed.and_then(|_| trace::now_ns());
         let result = self.inner.try_lock(); // The one original actual try.
         let returned = observed.and_then(|_| trace::now_ns());
+        let after = observed.map(|(trace, _)| trace.async_lock_inflight_count());
         match result {
             Ok(guard) => Ok(self.wrap(guard, site)),
             Err(error) => {
                 if let Some((trace, context)) = observed {
-                    trace.refused(context, started, returned);
+                    trace.refused_observed(context, started, returned, before.zip(after));
                 }
                 Err(error)
             }

@@ -209,3 +209,38 @@ async fn epoch_trace_completed_observation_retains_no_gate_or_worker_owner() {
     assert!(lease.read_peer_snapshot().is_none());
     assert_eq!(result["canonical_current_owner_verified"], false);
 }
+
+#[tokio::test]
+async fn epoch_trace_fifo_handoff_observes_inflight_without_a_holder_claim() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let gate = Arc::new(NetworkEpochGate::new(()));
+    let lease = gate.capture_diagnostics(7, [1; 16], Instant::now() + Duration::from_secs(30));
+    let held = gate.lock().await;
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut cancelled = Box::pin(gate.lock());
+    assert!(matches!(cancelled.as_mut().poll(&mut cx), Poll::Pending));
+    assert_eq!(gate.trace.get().unwrap().async_lock_inflight_count(), 1);
+    drop(cancelled);
+    assert_eq!(gate.trace.get().unwrap().async_lock_inflight_count(), 0);
+
+    let mut waiting = Box::pin(gate.lock());
+    assert!(matches!(waiting.as_mut().poll(&mut cx), Poll::Pending));
+    drop(held);
+    assert!(gate.try_lock_original(Some(labels(99))).is_err());
+    let observed = snapshot(&lease);
+    assert!(observed["holder"].is_null());
+    assert_eq!(observed["holder_interval_covers_failed_try"], false);
+    assert_eq!(
+        observed["async_lock_calls_inflight_around_failed_try"],
+        serde_json::json!([1, 1])
+    );
+    let Poll::Ready(held) = waiting.as_mut().poll(&mut cx) else {
+        panic!("original FIFO call did not acquire after release")
+    };
+    drop(held);
+    assert_eq!(gate.trace.get().unwrap().async_lock_inflight_count(), 0);
+    assert!(gate.try_lock().is_ok());
+    assert_eq!(snapshot(&lease), observed);
+}

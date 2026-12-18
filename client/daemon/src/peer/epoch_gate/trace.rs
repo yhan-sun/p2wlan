@@ -152,6 +152,7 @@ struct Refusal {
     started: Option<u64>,
     returned: Option<u64>,
     holder: Option<Holder>,
+    async_lock_calls_inflight: Option<(u64, u64)>,
     last_completed: Option<CompletedInterval>,
     release_observation: Option<ReleaseObservation>,
     completion_claimed: AtomicBool,
@@ -164,6 +165,7 @@ pub(super) struct Trace {
     expires: Instant,
     active: AtomicBool,
     next: AtomicU64,
+    async_locks_inflight: AtomicU64,
     current: AtomicU64,
     site: AtomicU8,
     line: AtomicU32,
@@ -180,6 +182,14 @@ pub(super) struct Trace {
     release_observation: ReleaseObservationSlot,
 }
 
+pub(super) struct InflightAsyncLock<'a>(&'a AtomicU64);
+
+impl Drop for InflightAsyncLock<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 impl Trace {
     pub(super) fn new(owner: u64, capture_id: [u8; 16], expires: Instant) -> Self {
         Self {
@@ -188,6 +198,7 @@ impl Trace {
             expires,
             active: AtomicBool::new(true),
             next: AtomicU64::new(1),
+            async_locks_inflight: AtomicU64::new(0),
             current: AtomicU64::new(0),
             site: AtomicU8::new(0),
             line: AtomicU32::new(0),
@@ -210,6 +221,18 @@ impl Trace {
     pub(super) fn accepts(&self, context: &EpochTryContext) -> bool {
         self.live() && context.capture_owner == self.owner && context.capture_id == self.capture_id
     }
+    pub(super) fn async_lock_inflight(&self) -> Option<InflightAsyncLock<'_>> {
+        if !self.live() {
+            return None;
+        }
+        self.async_locks_inflight.fetch_add(1, Ordering::Relaxed);
+        Some(InflightAsyncLock(&self.async_locks_inflight))
+    }
+
+    pub(super) fn async_lock_inflight_count(&self) -> u64 {
+        self.async_locks_inflight.load(Ordering::Relaxed)
+    }
+
     pub(super) fn acquired(&self, site: Site) -> Option<u64> {
         if !self.live() {
             return None;
@@ -253,11 +276,17 @@ impl Trace {
         };
         (version != 0 && version == self.phase_current.load(Ordering::SeqCst)).then_some(phase)
     }
-    pub(super) fn refused(
+    #[cfg(test)]
+    fn refused(&self, context: EpochTryContext, started: Option<u64>, returned: Option<u64>) {
+        self.refused_observed(context, started, returned, None);
+    }
+
+    pub(super) fn refused_observed(
         &self,
         context: EpochTryContext,
         started: Option<u64>,
         returned: Option<u64>,
+        async_lock_calls_inflight: Option<(u64, u64)>,
     ) {
         let (claimed, first) = if let Some(ordinal) = context.read_peer_input_ordinal {
             if ordinal == 0 || context.first_read_ordinal != 0 {
@@ -282,6 +311,7 @@ impl Trace {
             started: started.filter(|n| *n != 0),
             returned: returned.filter(|n| *n != 0),
             holder,
+            async_lock_calls_inflight,
             last_completed: self.last.observed_completed(),
             release_observation: self.release_observation.try_snapshot(),
             completion_claimed: AtomicBool::new(false),
@@ -422,6 +452,7 @@ impl Trace {
             failed_try_returned_monotonic_ns: first.returned,
             holder,
             holder_interval_covers_failed_try: covers,
+            async_lock_calls_inflight_around_failed_try: first.async_lock_calls_inflight,
             last_completed_holder,
             last_completed_holder_interval_covers_failed_try,
             release_after_unlock_observation,
@@ -488,6 +519,10 @@ pub(crate) struct EpochRefusalSnapshot {
     failed_try_returned_monotonic_ns: Option<u64>,
     holder: Option<EpochHolderSnapshot>,
     holder_interval_covers_failed_try: bool,
+    // Two samples (before, after) of async lock calls that have not returned.
+    // Not queue membership, interval continuity, or proof of a holder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    async_lock_calls_inflight_around_failed_try: Option<(u64, u64)>,
     // A separate bounded observation; it never replaces the first holder.
     last_completed_holder: Option<EpochHolderSnapshot>,
     last_completed_holder_interval_covers_failed_try: bool,
