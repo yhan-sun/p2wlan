@@ -217,7 +217,7 @@ test('fullscreen no-path observations retain a way to open their directional det
     onShowStaleChange() {}, onSelect() {},
   }))
   assert.match(html, /无路径观测/)
-  assert.match(html, /<button[^>]*><strong>Device A → Device B<\/strong>/)
+  assert.match(html, /<button[^>]*><strong>Device A <svg[^>]*aria-hidden="true"[^>]*class="direction-icon"[^>]*>.*?<\/svg><span class="sr-only"> → <\/span> Device B<\/strong>/)
 })
 
 function pageClient(t, offset = 0, total = 1, items = [connection]) {

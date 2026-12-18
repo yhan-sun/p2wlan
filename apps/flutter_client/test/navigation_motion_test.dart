@@ -434,7 +434,7 @@ void main() {
           );
           expect(
             tester.widgetList<DesktopIcon>(artwork).map((item) => item.name),
-            ['home', 'monitor', 'users', 'settings'],
+            ['nav-overview', 'nav-devices', 'nav-networks', 'nav-settings'],
           );
           if (width < 760) {
             expect(find.byTooltip('Devices  Ctrl+2'), findsOneWidget);

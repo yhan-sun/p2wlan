@@ -1,4 +1,5 @@
-import { ArrowRight, CircleCheck, Eye, EyeOff, KeyRound, UserRound, Waypoints } from 'lucide-react'
+import { ArrowRight, CircleCheck, Eye, EyeOff, KeyRound, UserRound } from 'lucide-react'
+import { P2WlanBrandIcon } from '../../shared/P2WlanBrandIcon'
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { LanguageSwitch, ThemeSwitch } from '../../ConsolePreferences'
 import { ApiError, openAdminSession, setAdminToken, supportsPasswordLogin, verifyAdminToken } from '../../api'
@@ -73,7 +74,7 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
     <section className="login-form-side">
       <form className="login-card-v2" onSubmit={submit} aria-busy={submitting}>
         <div className="login-card-toolbar">
-          <div className="login-brand"><div className="brand-symbol"><Waypoints size={22} aria-hidden /></div><strong>P2WLAN <span>Control</span></strong></div>
+          <div className="login-brand"><div className="brand-symbol"><P2WlanBrandIcon /></div><strong>P2WLAN <span>Control</span></strong></div>
           <div className="login-language-row"><div className="login-appearance-controls"><ThemeSwitch /><LanguageSwitch /></div></div>
         </div>
         <h1>{tr("登录控制台")}</h1>

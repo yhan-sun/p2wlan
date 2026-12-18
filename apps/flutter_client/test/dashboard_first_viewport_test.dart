@@ -89,6 +89,7 @@ class _Status extends StatusStore {
         enableFreshnessTimer: false,
       );
   DiagnosticsSnapshot? primary;
+  bool healthOnly = false;
   Map<String, PeerTransferRate> rates = const {};
   DateTime? sampledAt;
 
@@ -106,7 +107,7 @@ class _Status extends StatusStore {
   @override
   DiagnosticsSnapshot? get snapshot => primary;
   @override
-  bool get healthReachable => primary != null;
+  bool get healthReachable => primary != null || healthOnly;
   @override
   bool get daemonReachable => primary != null;
 }
@@ -613,12 +614,22 @@ void main() {
       P2WlanColors.light.dangerText,
     );
 
+    final offlineCard = find.byKey(const Key('home-offline-connection-card'));
+    fixture.status.healthOnly = true;
     fixture.status.updatePrimary(null);
     await tester.pump();
+    expect(offlineCard, findsNothing);
     expect(
       find.descendant(of: relay, matching: find.text('—')),
       findsOneWidget,
     );
+    expect(dot, findsNothing);
+
+    fixture.status.healthOnly = false;
+    fixture.status.updatePrimary(null);
+    await tester.pump();
+    expect(offlineCard, findsOneWidget);
+    expect(relay, findsNothing);
     expect(dot, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });

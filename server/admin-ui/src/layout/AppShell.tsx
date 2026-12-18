@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ChevronRight, LayoutDashboard, Menu, MonitorSmartphone, Network, PanelLeftClose, PanelLeftOpen, RadioTower, RefreshCw, ShieldCheck, Users, Waypoints, X } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { P2WlanBrandIcon } from '../shared/P2WlanBrandIcon'
+import { ChevronRight, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { AsyncView } from '../AsyncView'
 import { ConsolePreferences, ThemeSwitch } from '../ConsolePreferences'
@@ -9,20 +10,21 @@ import { IconButton } from '../components/ui/console'
 import { getLocale, tr } from '../i18n'
 import { useAutoRefresh } from '../refresh'
 import { useOverlay } from '../useOverlay'
+import { ConsoleNavIcon, type ConsoleNavIconName } from '../shared/ConsoleNavIcon'
 
-const navGroups: { label: string; items: { to: string; end?: boolean; icon: ReactNode; label: string }[] }[] = [
+const navGroups: { label: string; items: { to: string; end?: boolean; icon: ConsoleNavIconName; label: string }[] }[] = [
   { label: '概览', items: [
-    { to: '/', end: true, icon: <LayoutDashboard size={17} />, label: '概览' },
+    { to: '/', end: true, icon: 'overview', label: '概览' },
   ] },
   { label: '资源', items: [
-    { to: '/accounts', icon: <Users size={17} />, label: '账号' },
-    { to: '/devices', icon: <MonitorSmartphone size={17} />, label: '设备' },
-    { to: '/networks', icon: <Network size={17} />, label: '网络与房间' },
-    { to: '/relationships', icon: <Waypoints size={17} />, label: '资源关系' },
+    { to: '/accounts', icon: 'accounts', label: '账号' },
+    { to: '/devices', icon: 'devices', label: '设备' },
+    { to: '/networks', icon: 'networks', label: '网络与房间' },
+    { to: '/relationships', icon: 'relations', label: '资源关系' },
   ] },
   { label: '运维', items: [
-    { to: '/connections', icon: <RadioTower size={17} />, label: '连接排障' },
-    { to: '/system', icon: <Activity size={17} />, label: '运行状态' },
+    { to: '/connections', icon: 'diagnostics', label: '连接排障' },
+    { to: '/system', icon: 'runtime', label: '运行状态' },
   ] },
 ]
 
@@ -94,7 +96,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
       <div className="sidebar-brand-row">
-        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><Waypoints size={20} /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
+        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><P2WlanBrandIcon /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
         <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
         <button ref={navClose} type="button" className="icon-button-v2 sidebar-mobile-close" aria-label={tr('关闭导航')} onClick={closeNavigation}><X size={18} /></button>
       </div>
@@ -103,9 +105,9 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
         setMobileOpen(false)
         // Focus the main region after React removes inert from the mobile content.
         window.requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
-      }} aria-current={item.to === '/connections' && location.pathname === '/health' ? 'page' : undefined} className={({ isActive }) => `nav-link ${isActive || item.to === '/connections' && location.pathname === '/health' ? 'active' : ''}`}>{item.icon}<span>{tr(item.label)}</span></NavLink>)}</div>)}</nav>
+      }} aria-current={item.to === '/connections' && location.pathname === '/health' ? 'page' : undefined} className={({ isActive }) => `nav-link ${isActive || item.to === '/connections' && location.pathname === '/health' ? 'active' : ''}`}><ConsoleNavIcon name={item.icon} /><span>{tr(item.label)}</span></NavLink>)}</div>)}</nav>
       <div className="sidebar-runtime">
-        <div className="runtime-line" title={runtimeLabel}><span className={`health-dot${runtimeSnapshot || runtime.isPending ? ' unknown' : ''}`} /><strong>{runtimeLabel}</strong><span className="sidebar-version">{runtime.data?.build_version ?? '—'}</span></div>
+        <div className="runtime-line" title={runtimeLabel}><span className="runtime-indicator" data-tone={runtime.isError ? 'error' : runtimeSnapshot || runtime.isPending ? 'muted' : 'healthy'}><ConsoleNavIcon name={runtime.isError ? 'unavailable' : runtimeSnapshot || runtime.isPending ? 'pending' : 'healthy'} size={14} /></span><strong>{runtimeLabel}</strong><span className="sidebar-version">{runtime.data?.build_version ?? '—'}</span></div>
         {runtimeTime && <small>{tr('快照截至：')}<time dateTime={new Date(runtime.dataUpdatedAt).toISOString()}>{runtimeTime}</time></small>}
         {!refreshInterval && <small>{tr('自动刷新已关闭，可手动刷新。')}</small>}
         <div className="sidebar-account-row">

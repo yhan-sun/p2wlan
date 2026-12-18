@@ -83,14 +83,14 @@
 .connection-network-name { color: var(--text-2); }
 .connection-path-cell { display: grid; justify-items: start; gap: 2px; }
 .connection-path-badge, .connection-freshness { display: inline-flex; align-items: center; gap: 6px; width: fit-content; min-height: 20px; padding: 0; border: 0; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 550; line-height: 1.4; white-space: nowrap; }
-.connection-path-badge > span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+.connection-path-badge > svg { flex: none; color: var(--text-3); }
 .connection-path-badge.direct { color: var(--text-2); }
-.connection-path-badge.direct > span { background: var(--success-text); }
+.connection-path-badge.direct > svg { color: var(--success-text); }
 .connection-path-badge.relay { color: var(--text-2); }
-.connection-path-badge.relay > span { background: var(--info-text); }
+.connection-path-badge.relay > svg { color: var(--info-text); }
 .connection-path-badge.stale { color: var(--warning-text); }
-.connection-path-badge.stale > span { background: var(--warning-text); }
-.connection-path-badge.snapshot > span { background: var(--text-3); }
+.connection-path-badge.stale > svg { color: var(--warning-text); }
+.connection-path-badge.snapshot > svg { color: var(--text-3); }
 .connection-freshness.fresh, .connection-freshness.snapshot { border-color: transparent; padding: 0; min-height: 20px; color: var(--text-3); background: transparent; font-weight: 400; }
 .connection-freshness.stale { color: var(--warning-text); }
 .connection-path-cell .connection-freshness { white-space: normal; overflow-wrap: anywhere; }
@@ -328,3 +328,5 @@
   .connection-drawer[open], .connection-drawer[open]::backdrop, .connection-topology.fullscreen { animation: none; }
   .connection-workspace-tabs a, .connection-workspace-tabs a::after, .connection-topology-head button, .connection-drawer button, .connection-mobile-card, .connection-neighbor-list button { transition: none; }
 }
+
+.direction-icon { vertical-align: -0.17em; flex: none; color: var(--text-3); }

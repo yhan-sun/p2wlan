@@ -342,9 +342,12 @@ class _SpeedSampleDetails extends StatelessWidget {
             spacing: AppTokens.space16,
             runSpacing: AppTokens.space4,
             children: [
-              Text(
-                '${strings.speedTestSampledPeak}: ↓ ${_formatSpeedNumber(download)} / ↑ ${_formatSpeedNumber(upload)} ${strings.speedTestMbps}',
+              _SpeedSampleReadout(
                 key: const Key('node-speedtest-sampled-peak'),
+                caption: strings.speedTestSampledPeak,
+                download: download,
+                upload: upload,
+                strings: strings,
                 style: style,
               ),
               Text(
@@ -356,6 +359,70 @@ class _SpeedSampleDetails extends StatelessWidget {
         else if (complete)
           Text(strings.speedTestNoLiveSamples, style: style),
         if (!compact) Text(strings.speedTestSamplingHint, style: style),
+      ],
+    );
+  }
+}
+
+/// Directional values use shape and a spoken label, not color or font glyphs.
+class _SpeedSampleReadout extends StatelessWidget {
+  const _SpeedSampleReadout({
+    super.key,
+    required this.caption,
+    required this.download,
+    required this.upload,
+    required this.strings,
+    required this.style,
+    this.downloadColor,
+    this.uploadColor,
+  });
+
+  final String caption;
+  final double download;
+  final double upload;
+  final AppStrings strings;
+  final TextStyle? style;
+  final Color? downloadColor;
+  final Color? uploadColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    Widget direction(String icon, String label, double rate, Color color) {
+      final value = '${_formatSpeedNumber(rate)} ${strings.speedTestMbps}';
+      return Semantics(
+        label: '$label: $value',
+        excludeSemantics: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DesktopIcon(icon, size: 14, color: color),
+            const SizedBox(width: 3),
+            Text(_formatSpeedNumber(rate), style: style),
+          ],
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: AppTokens.space6,
+      runSpacing: AppTokens.space4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(caption, style: style),
+        direction(
+          'arrow-down',
+          strings.speedTestDownload,
+          download,
+          downloadColor ?? colors.primary,
+        ),
+        direction(
+          'arrow-up',
+          strings.speedTestUpload,
+          upload,
+          uploadColor ?? colors.tertiary,
+        ),
+        ExcludeSemantics(child: Text(strings.speedTestMbps, style: style)),
       ],
     );
   }

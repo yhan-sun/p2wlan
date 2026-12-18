@@ -1,3 +1,4 @@
+import { DirectionIcon } from '../../shared/StatusIcon'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { flexRender, getCoreRowModel, useReactTable, type ColumnDef } from '@tanstack/react-table'
 import { ChevronLeft, ChevronRight, CircleAlert, Info, Network, Search, SlidersHorizontal, X } from 'lucide-react'
@@ -217,7 +218,7 @@ export function ConnectionsPage() {
       {accountId && <button type="button" className="connection-scope-chip" onClick={() => changeFilter({ account_id: null, user_id: null })} aria-label={`${tr('清除账号范围')}: ${accountName || accountId}`}><span>{tr('账号')} · {accountName || accountId}</span><X size={13} aria-hidden /></button>}
       {deviceId && <button type="button" className="connection-scope-chip" onClick={() => changeFilter({ device_id: null })} aria-label={`${tr('清除设备范围')}: ${deviceName || deviceId}`}><span>{tr('设备')} · {deviceName || deviceId}</span><X size={13} aria-hidden /></button>}
     </div>}
-    {directionOnly && <div className="connection-focus-note"><span>{tr('仅显示所选方向')}：{directionOnly.reporting_device_id} → {directionOnly.remote_device_id}</span><button type="button" className="button secondary compact" onClick={() => selectConnection(null)}>{tr('清除方向范围')}</button></div>}
+    {directionOnly && <div className="connection-focus-note"><span>{tr('仅显示所选方向')}：{directionOnly.reporting_device_id} <DirectionIcon /> {directionOnly.remote_device_id}</span><button type="button" className="button secondary compact" onClick={() => selectConnection(null)}>{tr('清除方向范围')}</button></div>}
     {(networks.error || networks.fetchStatus === 'paused') && <div className="connection-context-note"><span>{tr('网络目录')}</span><QueryStatus queries={[networks]} /></div>}
     {!searchPending && (view === 'table' || networkId) && <div className="connections-result-bar">
       <QueryStatus queries={[view === 'table' ? result : topology]} />

@@ -985,18 +985,27 @@ class _CatalogDevicePath extends StatelessWidget {
     if (!item.online) return const _DeviceValue(value: '—');
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
-    final (label, text) = item.peer.isDirectVerified
-        ? (strings.p2pDirectLabel, colors.direct)
+    final (label, text, icon) = item.peer.isDirectVerified
+        ? (strings.p2pDirectLabel, colors.direct, 'path-direct')
         : item.peer.isRelayVerified
-        ? (strings.relayChipLabel, colors.relay)
-        : (strings.probing, colors.probing);
+        ? (strings.relayChipLabel, colors.relay, 'path-relay')
+        : (strings.probing, colors.probing, 'path-probing');
     final error = item.peer.lastError?.trim();
-    final path = Text(
-      label,
-      maxLines: wrap ? null : 1,
-      overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.labelSmall!
-          .copyWith(color: text, fontWeight: FontWeight.w600),
+    final path = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DesktopIcon(icon, size: 14, color: text),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: wrap ? null : 1,
+            overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelSmall!
+                .copyWith(color: text, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
     return Align(
       alignment: AlignmentDirectional.centerStart,

@@ -5,9 +5,11 @@ class _TrafficHistoryEntry extends StatelessWidget {
   const _TrafficHistoryEntry({
     required this.statusStore,
     required this.selectedId,
+    this.topSpacing = 0,
   });
   final StatusStore statusStore;
   final String? selectedId;
+  final double topSpacing;
 
   @override
   Widget build(BuildContext context) {
@@ -23,23 +25,26 @@ class _TrafficHistoryEntry extends StatelessWidget {
     );
     if (saved == null) return const SizedBox.shrink();
     final strings = AppStringsScope.of(context);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: TextButton.icon(
-        key: const Key('home-traffic-history-entry'),
-        onPressed: () => showDialog<void>(
-          context: context,
-          builder: (_) => AppStringsScope(
-            strings: strings,
-            child: _TrafficDetailsDialog(
-              statusStore: statusStore,
-              selectedId: selectedId,
+    return Padding(
+      padding: EdgeInsets.only(top: topSpacing),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          key: const Key('home-traffic-history-entry'),
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) => AppStringsScope(
+              strings: strings,
+              child: _TrafficDetailsDialog(
+                statusStore: statusStore,
+                selectedId: selectedId,
+              ),
             ),
           ),
-        ),
-        icon: const Icon(Icons.history_rounded, size: 18),
-        label: Text(
-          '${strings.trafficViewHistory} · ${formatOptionalBytes(saved.counters.totalBytes)}',
+          icon: const Icon(Icons.history_rounded, size: 18),
+          label: Text(
+            '${strings.trafficViewHistory} · ${formatOptionalBytes(saved.counters.totalBytes)}',
+          ),
         ),
       ),
     );

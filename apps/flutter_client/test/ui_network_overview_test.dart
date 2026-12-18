@@ -349,7 +349,10 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           mobile
-              ? find.byIcon(Icons.devices_outlined).first
+              ? find.descendant(
+                  of: find.byType(NavigationBar),
+                  matching: find.text(AppStrings.fromCode('en').devices),
+                )
               : find.byKey(const ValueKey('sidebar-devices')),
         );
         await tester.pumpAndSettle();

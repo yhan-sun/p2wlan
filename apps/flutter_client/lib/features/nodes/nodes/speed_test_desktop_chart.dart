@@ -266,13 +266,17 @@ class _DesktopSpeedTestChartState extends State<_DesktopSpeedTestChart>
                                   horizontal: 9,
                                   vertical: 5,
                                 ),
-                                child: Text(
-                                  '${(inspected.elapsedMs / 1000).toStringAsFixed(1)} s  ·  '
-                                  '↓ ${_formatSpeedNumber(inspected.downloadMbps)}  '
-                                  '↑ ${_formatSpeedNumber(inspected.uploadMbps)} ${widget.strings.speedTestMbps}',
+                                child: _SpeedSampleReadout(
                                   key: const Key(
                                     'node-speedtest-chart-reading',
                                   ),
+                                  caption:
+                                      '${(inspected.elapsedMs / 1000).toStringAsFixed(1)} s',
+                                  download: inspected.downloadMbps,
+                                  upload: inspected.uploadMbps,
+                                  strings: widget.strings,
+                                  downloadColor: widget.downloadColor,
+                                  uploadColor: widget.uploadColor,
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     fontWeight: FontWeight.w600,
                                     fontFeatures: AppTokens.tabularFontFeatures,

@@ -388,8 +388,8 @@ void main() {
       ),
     );
 
-    expect(labels.any((label) => label.contains('🟢 Direct')), isTrue);
-    expect(labels.any((label) => label.contains('🟠 Relay')), isTrue);
+    expect(labels.any((label) => label.contains('Direct ·')), isTrue);
+    expect(labels.any((label) => label.contains('Relay ·')), isTrue);
   });
 
   test('desktop tray renders Chinese labels when selected', () async {
@@ -423,8 +423,8 @@ void main() {
       ),
     );
     expect(onlineLabels, contains('停止 P2WLAN'));
-    expect(onlineLabels.any((label) => label.contains('🟢 直连')), isTrue);
-    expect(onlineLabels.any((label) => label.contains('🟠 中继')), isTrue);
+    expect(onlineLabels.any((label) => label.contains('直连 ·')), isTrue);
+    expect(onlineLabels.any((label) => label.contains('中继 ·')), isTrue);
   });
 
   test(

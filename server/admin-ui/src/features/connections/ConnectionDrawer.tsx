@@ -1,3 +1,4 @@
+import { DirectionIcon } from '../../shared/StatusIcon'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Clock3, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef } from 'react'
@@ -27,7 +28,7 @@ function TransitionRow({ transition }: { transition: AdminConnectionTransition }
   return <div className="connection-transition-row">
     <span className="connection-transition-dot" />
     <div className="connection-transition-main">
-      <strong>{pathLabel(transition.previous_path)} {tr("→ ")}{pathLabel(transition.current_path)}</strong>
+      <strong>{pathLabel(transition.previous_path)} <DirectionIcon /> {pathLabel(transition.current_path)}</strong>
       <span title={transition.transition_reason}>{reasonLabel(transition.transition_reason)}</span>
     </div>
     <div className="connection-transition-meta">
@@ -156,7 +157,7 @@ export function ConnectionDrawer({
     <header ref={drawerHeader} className="connection-drawer-head">
       <div>
         <span>{tr("Directional connection")}</span>
-        <h2 id="connection-drawer-title"><span title={from}>{from}</span> → <span title={to}>{to}</span></h2>
+        <h2 id="connection-drawer-title"><span title={from}>{from}</span> <DirectionIcon /> <span title={to}>{to}</span></h2>
         <p title={network}>{network}</p>
       </div>
       <button autoFocus className="icon-button-v2" onClick={onClose} aria-label={tr("关闭连接详情")}><X size={17} /></button>
@@ -184,7 +185,7 @@ export function ConnectionDrawer({
         {tr("这是守护进程最后一次权威上报的路径，不代表当前仍处于活动连接。")}</div>}
       <h3 className="connection-detail-heading">{tr('反向观测')}</h3>
       <section className="connection-direction-comparison" aria-label={tr('双向观测对照')}>
-        <div><strong>{current.remote_device_name} → {current.reporting_device_name}</strong>
+        <div><strong>{current.remote_device_name} <DirectionIcon /> {current.reporting_device_name}</strong>
           {reverseConnection ? <><span className="connection-reverse-status"><ObservedPath connection={reverseConnection} snapshot={isSnapshot(reverse, refetchInterval)} /></span><small>{tr('恢复状态')}：{reverseConnection.recovery_state || tr('未上报')}</small><small>{tr('服务端接收于')} {formatDate(reverseConnection.received_at)}</small><button type="button" className="button secondary compact" onClick={reverseDirection}>{tr('查看反向详情')}</button></>
             : <span>{tr(reverse.fetchStatus === 'paused' ? '反向观测更新已暂停' : reverse.isPending ? '正在读取反向观测…' : reverse.error ? '无法读取反向观测' : '没有反向观测；不等同于路径断开。')}</span>}
         </div>
