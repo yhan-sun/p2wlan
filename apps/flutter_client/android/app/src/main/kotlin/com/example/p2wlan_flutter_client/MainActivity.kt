@@ -113,6 +113,7 @@ class MainActivity : FlutterActivity() {
             "prepareRoom" -> prepareRoom(call, result)
             "prepareVpn" -> prepareVpn(result)
             "start" -> startVpn(call, result)
+            "startIfIdle" -> startVpn(call, result, preserveRunning = true)
             "stop" -> stopVpn(result)
             "status" -> result.success(
                 mapOf<String, Any?>(
@@ -214,7 +215,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startVpn(call: MethodCall, result: MethodChannel.Result) {
+    private fun startVpn(call: MethodCall, result: MethodChannel.Result, preserveRunning: Boolean = false) {
+        if (preserveRunning && P2wlanNative.isRunning()) {
+            result.success(false)
+            return
+        }
         val permissionRequired = try {
             VpnService.prepare(this) != null
         } catch (error: Throwable) {
@@ -239,7 +244,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         val intent = Intent(this, P2wlanVpnService::class.java).apply {
-            action = P2wlanVpnService.ACTION_START
+            action = if (preserveRunning) P2wlanVpnService.ACTION_START_IF_IDLE else P2wlanVpnService.ACTION_START
             putExtra(P2wlanVpnService.EXTRA_REQUEST_JSON, requestJson)
         }
         try {

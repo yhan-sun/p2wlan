@@ -893,6 +893,11 @@ const Map<String, String> appStringsEn = {
       'Configuration changed during startup. Try again.',
   'settingsStartupWindowTitle': 'Startup & window',
   'settingsLaunchAtLogin': 'Launch P2WLAN at login',
+  'settingsAutoStartPersonalNetwork':
+      'Start personal network when P2WLAN opens',
+  'settingsAutoStartPersonalNetworkHelper': 'Starts only the personal network on a fresh launch, without switching rooms. System permission may be required.',
+  'settingsAutoStartPersonalNetworkError':
+      'Couldn\'t save automatic personal network startup. Try again.',
   'settingsLaunchAtLoginHelper': 'Launch at desktop sign-in and connect when your account and device are ready.',
   'settingsLaunchAtLoginReadError': 'Unable to read the desktop login-startup setting. Check the current user permissions and try again.',
   'settingsLaunchAtLoginUpdateError': 'Unable to update the desktop login-startup setting. Check the current user permissions and try again.',
@@ -931,6 +936,8 @@ const Map<String, String> appStringsEn = {
   'onboardingWaitingVirtualIpNextHint':
       'The setup continues automatically once an address is assigned.',
   'homeConnectConfiguredRoom': 'Connect configured room',
+  'homePersonalLegacyOccupied':
+      'Disconnect the configured room before starting your personal network.',
   'homeStartPersonalNetwork': 'Start personal network',
   'homeChooseRoom': 'Choose a room',
   'colonSeparator': ': ',

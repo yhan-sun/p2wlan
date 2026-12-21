@@ -1,78 +1,150 @@
 part of '../dashboard_page.dart';
 
-/// Room selection is the stopped Home's main entry. The configured primary
-/// network remains available through the original daemon authority.
+/// The account's personal network is independent of the visible scope.
+bool _showPersonalStart(StatusStore store, {bool viewingRooms = false}) {
+  final active = store.snapshot;
+  if (active != null) return isRoomNetwork(store.primaryNetworkId);
+  return viewingRooms || !store.healthReachable || store.daemonStarting;
+}
+
+class _PersonalNetworkStart extends StatelessWidget {
+  const _PersonalNetworkStart({
+    required this.store,
+    this.prominent = false,
+    this.isolatedStart = true,
+    this.reportFailure = false,
+  });
+
+  final StatusStore store;
+  final bool prominent;
+  final bool isolatedStart;
+  final bool reportFailure;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStringsScope.of(context);
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final pending =
+        store.daemonBusy ||
+        (store.snapshot == null && store.startupCatalogSettling) ||
+        (store.lastFetchedAt == null && store.refreshing);
+    final allowed = isolatedStart
+        ? store.canStartPersonalNetwork
+        : !store.daemonReachable;
+    final action = !pending && allowed ? () => _start(context) : null;
+    final busy = store.daemonStarting;
+    final icon = busy
+        ? _ButtonSpinner(color: prominent ? null : primaryColor)
+        : const _HomeActionIcon('power');
+    final label = Text(
+      busy ? strings.daemonWorking : strings.homeStartPersonalNetwork,
+    );
+    const key = Key('dashboard-start-button');
+    final button = prominent
+        ? FilledButton.icon(
+            key: key,
+            onPressed: action,
+            icon: icon,
+            label: label,
+          )
+        : OutlinedButton.icon(
+            key: key,
+            onPressed: action,
+            icon: icon,
+            label: label,
+          );
+    final legacyOccupied =
+        store.snapshot != null && isRoomNetwork(store.primaryNetworkId);
+    if (action != null || !legacyOccupied || pending) return button;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        button,
+        const SizedBox(height: AppTokens.space4),
+        Text(
+          strings.homePersonalLegacyOccupied,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: P2WlanColors.of(context).textSecondary),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _start(BuildContext context) async {
+    final owner = store.sessionRevision;
+    final result = isolatedStart
+        ? await store.startPersonalNetwork()
+        : await store.startDaemon();
+    if (result.ok ||
+        !reportFailure ||
+        !context.mounted ||
+        owner != store.sessionRevision) {
+      return;
+    }
+    final strings = AppStringsScope.of(context);
+    showAppNotice(
+      context,
+      content: Text(
+        result.failureCode == null
+            ? strings.daemonOperationFailed
+            : daemonStartupFailurePresentation(strings, result),
+      ),
+    );
+  }
+}
+
+/// Room selection and the two explicitly named start operations on stopped
+/// Home. Selecting a scope does not change which network either action starts.
 class _HomeActions extends StatelessWidget {
   const _HomeActions({
-    required this.status,
-    required this.daemonBusy,
-    required this.initialProbePending,
-    required this.canControlLocalDaemon,
+    required this.store,
     required this.configuredRoom,
-    required this.onStartDaemon,
+    this.isolatedStart = true,
     this.onOpenRooms,
   });
 
-  final _NetworkStatus status;
-  final bool daemonBusy;
-  final bool initialProbePending;
-  final bool canControlLocalDaemon;
+  final StatusStore store;
   final bool configuredRoom;
-  final Future<void> Function() onStartDaemon;
+  final bool isolatedStart;
   final VoidCallback? onOpenRooms;
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
-    final hasRoomEntry = onOpenRooms != null;
-    final onStart = daemonBusy || initialProbePending ? null : onStartDaemon;
-    final startLabel = daemonBusy
-        ? strings.daemonWorking
-        : !hasRoomEntry
-        ? strings.startP2wlan
-        : configuredRoom
-        ? strings.homeConnectConfiguredRoom
-        : strings.homeStartPersonalNetwork;
-    final Widget configuredStart = hasRoomEntry
-        ? OutlinedButton.icon(
-            key: const Key('dashboard-start-button'),
-            onPressed: onStart,
-            icon: daemonBusy
-                ? _ButtonSpinner(color: Theme.of(context).colorScheme.primary)
-                : const _HomeActionIcon('power'),
-            label: Text(startLabel),
-          )
-        : FilledButton.icon(
-            key: const Key('dashboard-start-button'),
-            onPressed: onStart,
-            icon: daemonBusy
-                ? const _ButtonSpinner()
-                : const _HomeActionIcon('power'),
-            label: Text(startLabel),
-          );
-
-    // Status detection is automatic and intentionally has no foreground
-    // refresh action. Polling may rebuild this widget, but it never turns into
-    // a visible "syncing" task or asks the user to initiate data refresh.
-    return switch (status) {
-      _NetworkStatus.stopped when canControlLocalDaemon =>
-        hasRoomEntry
-            ? Wrap(
-                spacing: AppTokens.space12,
-                runSpacing: AppTokens.space12,
-                children: [
-                  FilledButton.icon(
-                    key: const Key('home-open-rooms'),
-                    onPressed: onOpenRooms,
-                    icon: const _HomeActionIcon('log-in'),
-                    label: Text(strings.homeChooseRoom),
-                  ),
-                  configuredStart,
-                ],
-              )
-            : configuredStart,
-      _ => const SizedBox.shrink(),
-    };
+    final initialProbePending =
+        store.daemonBusy ||
+        (store.snapshot == null && store.startupCatalogSettling) ||
+        (store.lastFetchedAt == null && store.refreshing);
+    return Wrap(
+      spacing: AppTokens.space12,
+      runSpacing: AppTokens.space12,
+      children: [
+        if (onOpenRooms != null)
+          FilledButton.icon(
+            key: const Key('home-open-rooms'),
+            onPressed: onOpenRooms,
+            icon: const _HomeActionIcon('log-in'),
+            label: Text(strings.homeChooseRoom),
+          ),
+        if (isolatedStart || !configuredRoom)
+          _PersonalNetworkStart(
+            store: store,
+            prominent: onOpenRooms == null,
+            isolatedStart: isolatedStart,
+          ),
+        if (configuredRoom)
+          OutlinedButton(
+            key: Key(
+              isolatedStart
+                  ? 'dashboard-start-configured-room-button'
+                  : 'dashboard-start-button',
+            ),
+            onPressed: initialProbePending ? null : store.startDaemon,
+            child: Text(strings.homeConnectConfiguredRoom),
+          ),
+      ],
+    );
   }
 }
 

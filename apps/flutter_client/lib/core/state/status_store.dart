@@ -170,6 +170,20 @@ class StatusStore extends ChangeNotifier {
   DiagnosticsSnapshot? get snapshot => _snapshot;
   bool get healthReachable => _healthReachable;
   bool get daemonReachable => _healthReachable || _snapshot != null;
+  String get primaryNetworkId {
+    final running = _snapshot?.networkId.trim();
+    return running == null || running.isEmpty
+        ? settingsStore.settings.networkId
+        : running;
+  }
+
+  bool get canStartPersonalNetwork =>
+      !_disposed &&
+      !_sessionChanging &&
+      !_daemonBusy &&
+      !daemonReachable &&
+      !parallelRooms.connectionsPaused &&
+      PlatformCapabilities.current().canAutoStartPersonalNetwork;
   bool get routeHealthy => _routeHealthy;
   bool get online => _healthReachable && _snapshot != null;
   bool get statusReachable => _snapshot != null;
@@ -616,8 +630,13 @@ class StatusStore extends ChangeNotifier {
 
   Future<void> _checkPrimaryRoomPolicy(int generation) async {
     final settings = settingsStore.settings;
+    final runtime = _snapshot;
+    final roomId = runtime?.networkId.trim();
     if (!Platform.isAndroid ||
-        !isRoomNetwork(settings.networkId) ||
+        roomId == null ||
+        !isRoomNetwork(roomId) ||
+        roomId != settings.networkId ||
+        _daemonBusy ||
         _primaryRoomPolicyChecking ||
         settings.authToken.isEmpty) {
       return;
@@ -637,7 +656,7 @@ class StatusStore extends ChangeNotifier {
     try {
       String? reason;
       try {
-        final roster = await api.roster(settings.networkId);
+        final roster = await api.roster(roomId);
         final identity = await daemonController.roomDeviceIdentity(settings);
         if (identity != null) {
           for (final access in roster.deviceAccess) {
@@ -653,6 +672,11 @@ class StatusStore extends ChangeNotifier {
       }
       if (reason != null &&
           !_disposed &&
+          !_daemonBusy &&
+          _snapshot?.networkId.trim() == roomId &&
+          (runtime?.processId, runtime?.runtimeIncarnation) ==
+              (_snapshot?.processId, _snapshot?.runtimeIncarnation) &&
+          settingsStore.settings.networkId == roomId &&
           generation == _refreshGeneration &&
           accountSessionKey(settings) ==
               accountSessionKey(settingsStore.settings)) {
@@ -1084,14 +1108,38 @@ class StatusStore extends ChangeNotifier {
     if (_startupCatalogSettleDepth == 0 && !_disposed) notifyListeners();
   }
 
-  Future<DaemonCommandResult> startDaemon() async {
+  Future<DaemonCommandResult> startDaemon() => _startPrimaryNetwork();
+
+  /// Start the personal profile without selecting it or replacing a primary
+  /// runtime. The daemon boundary checks again before launching: UI status
+  /// may still be empty if the application has just been opened.
+  Future<DaemonCommandResult> startPersonalNetwork({bool automatic = false}) {
+    if (!canStartPersonalNetwork) {
+      return Future.value(
+        const DaemonCommandResult(
+          ok: false,
+          message: 'The primary network is already active or busy.',
+        ),
+      );
+    }
+    return _startPrimaryNetwork(personal: true, automatic: automatic);
+  }
+
+  Future<DaemonCommandResult> _startPrimaryNetwork({
+    bool personal = false,
+    bool automatic = false,
+  }) async {
     if (parallelRooms.connectionsPaused) {
       return const DaemonCommandResult(
         ok: false,
         message: 'All networks are shutting down.',
       );
     }
-    final launchSettings = settingsStore.settings;
+    final sourceSettings = settingsStore.settings;
+    final launchSettings = personal
+        ? _personalLaunchSettings(sourceSettings)
+        : sourceSettings;
+    final launchConfiguration = _primaryLaunchConfiguration(launchSettings);
     final revision = _refreshGeneration;
     final witness = _PrimaryStartWitness(revision);
     bool acceptsOwner() =>
@@ -1102,36 +1150,66 @@ class StatusStore extends ChangeNotifier {
         accountSessionKey(launchSettings) ==
             accountSessionKey(settingsStore.settings);
     try {
-      final result = await _runDaemonCommand(() async {
-        int? vpnSettingsRevision;
-        try {
-          vpnSettingsRevision = await settingsStore
-              .ensureVpnEngineSettingsSnapshot();
-        } catch (_) {
-          return const DaemonCommandResult(
-            ok: false,
-            message: '无法发布 Harmony VPN 配置，已拒绝启动。',
-          );
-        }
-        if (!acceptsOwner() ||
-            !identical(launchSettings, settingsStore.settings)) {
-          return const DaemonCommandResult(
-            ok: false,
-            message: '启动期间配置已变化，请重试。',
-          );
-        }
-        final started = await daemonController.start(
-          launchSettings,
-          vpnSettingsRevision: vpnSettingsRevision,
-        );
-        if (started.ok && acceptsOwner()) {
-          _accountRequiresRestart = false;
-          _clearRetiredSessionIdentity();
-          _primaryStartWitness = witness;
-        }
-        return started;
-      }, settlePeerCatalog: true);
-      if (result.ok && acceptsOwner() && witness.matches(_snapshot)) {
+      final result = await _runDaemonCommand(
+        () async {
+          int? vpnSettingsRevision;
+          try {
+            vpnSettingsRevision = await settingsStore
+                .ensureVpnEngineSettingsSnapshot();
+          } catch (_) {
+            return const DaemonCommandResult(
+              ok: false,
+              message: '无法发布 Harmony VPN 配置，已拒绝启动。',
+            );
+          }
+          bool acceptsLaunch() {
+            if (!acceptsOwner() || parallelRooms.connectionsPaused) {
+              return false;
+            }
+            final current = settingsStore.settings;
+            if (!personal) return identical(sourceSettings, current);
+            // The macOS launcher may save its administrator credential while
+            // repairing the runtime directory. That changes the settings
+            // object, not the captured account, endpoint or network inputs.
+            return !daemonReachable &&
+                (!automatic ||
+                    !sourceSettings.autoStartPersonalNetwork ||
+                    current.autoStartPersonalNetwork) &&
+                _primaryLaunchConfiguration(_personalLaunchSettings(current)) ==
+                    launchConfiguration;
+          }
+
+          if (!acceptsLaunch()) {
+            return const DaemonCommandResult(
+              ok: false,
+              message: '启动期间配置已变化，请重试。',
+            );
+          }
+          final started = personal
+              ? await daemonController.startIfStopped(
+                  launchSettings,
+                  vpnSettingsRevision: vpnSettingsRevision,
+                  interactive: !automatic,
+                  launchAllowed: acceptsLaunch,
+                )
+              : await daemonController.start(
+                  launchSettings,
+                  vpnSettingsRevision: vpnSettingsRevision,
+                );
+          if (started.ok && acceptsOwner()) {
+            _accountRequiresRestart = false;
+            _clearRetiredSessionIdentity();
+            _primaryStartWitness = witness;
+          }
+          return started;
+        },
+        settlePeerCatalog: true,
+        launchedSettings: launchSettings,
+      );
+      if (result.ok &&
+          acceptsOwner() &&
+          witness.matches(_snapshot) &&
+          (!personal || _snapshot!.networkId == launchSettings.networkId)) {
         _confirmPrimaryConfiguration(launchSettings);
       }
       return result;
@@ -1139,6 +1217,11 @@ class StatusStore extends ChangeNotifier {
       if (identical(_primaryStartWitness, witness)) _primaryStartWitness = null;
     }
   }
+
+  AppSettings _personalLaunchSettings(AppSettings current) =>
+      isRoomNetwork(current.networkId)
+      ? personalNetworkSettings(current)
+      : current;
 
   Future<DaemonCommandResult> stopDaemon() {
     cancelSpeedTest();
@@ -1288,6 +1371,7 @@ class StatusStore extends ChangeNotifier {
   Future<DaemonCommandResult> _runDaemonCommand(
     Future<DaemonCommandResult> Function() command, {
     bool settlePeerCatalog = false,
+    AppSettings? launchedSettings,
   }) async {
     if (_disposed || _daemonBusy) {
       return const DaemonCommandResult(
@@ -1315,12 +1399,25 @@ class StatusStore extends ChangeNotifier {
       }
       if (_disposed) return result;
       if (!result.ok) _lastError = 'daemon_operation_failed';
-      if (result.ok && Platform.isAndroid) {
+      if (result.ok && Platform.isAndroid && launchedSettings != null) {
+        final current = settingsStore.settings;
         final assignedVirtualIp = _snapshot?.virtualIp.trim() ?? '';
-        if (settingsStore.settings.virtualIp.trim().isEmpty &&
-            assignedVirtualIp.isNotEmpty) {
+        final projectedPersonal =
+            isRoomNetwork(current.networkId) &&
+            !isRoomNetwork(launchedSettings.networkId) &&
+            launchedSettings.networkId ==
+                personalNetworkSettings(current).networkId;
+        if (_snapshot?.networkId == launchedSettings.networkId &&
+            accountSessionKey(current) == accountSessionKey(launchedSettings) &&
+            assignedVirtualIp.isNotEmpty &&
+            (projectedPersonal
+                ? current.personalVirtualIp.isEmpty
+                : current.networkId == launchedSettings.networkId &&
+                      current.virtualIp.trim().isEmpty)) {
           await settingsStore.updateSettings(
-            settingsStore.settings.copyWith(virtualIp: assignedVirtualIp),
+            projectedPersonal
+                ? current.copyWith(personalVirtualIp: assignedVirtualIp)
+                : current.copyWith(virtualIp: assignedVirtualIp),
           );
         }
       }

@@ -868,6 +868,11 @@ const Map<String, String> appStringsJa = {
   'startupConfigChangedRetry': '起動中に設定が変更されました。もう一度お試しください。',
   'settingsStartupWindowTitle': '起動とウィンドウ',
   'settingsLaunchAtLogin': 'ログイン時に P2WLAN を起動',
+  'settingsAutoStartPersonalNetwork': 'P2WLAN の起動時に個人ネットワークを開始',
+  'settingsAutoStartPersonalNetworkHelper':
+      'アプリを新しく起動したときに個人ネットワークのみを開始します。ルームは切り替えません。システムの許可が必要な場合があります。',
+  'settingsAutoStartPersonalNetworkError':
+      '個人ネットワークの自動起動設定を保存できませんでした。もう一度お試しください。',
   'settingsLaunchAtLoginHelper':
       'デスクトップへのサインイン時に起動し、アカウントとデバイスの準備が整ったら自動接続します。',
   'settingsLaunchAtLoginReadError':
@@ -904,6 +909,7 @@ const Map<String, String> appStringsJa = {
       '時間がかかっています。状態を再確認するか、サーバーとアカウントを確認して再サインインしてください。',
   'onboardingWaitingVirtualIpNextHint': 'アドレスが割り当てられると自動的に次のステップへ進みます。',
   'homeConnectConfiguredRoom': '設定済みルームに接続',
+  'homePersonalLegacyOccupied': '設定済みのルームを切断してから、個人ネットワークを開始してください。',
   'homeStartPersonalNetwork': '個人ネットワークを開始',
   'homeChooseRoom': 'ルームを選択して接続',
   'colonSeparator': ': ',

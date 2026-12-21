@@ -869,6 +869,11 @@ const Map<String, String> appStringsKo = {
   'startupConfigChangedRetry': '시작하는 동안 구성이 변경되었습니다. 다시 시도하세요.',
   'settingsStartupWindowTitle': '시작 및 창',
   'settingsLaunchAtLogin': '로그인 시 P2WLAN 실행',
+  'settingsAutoStartPersonalNetwork': 'P2WLAN 실행 시 개인 네트워크 시작',
+  'settingsAutoStartPersonalNetworkHelper':
+      '앱을 새로 실행할 때 개인 네트워크만 시작합니다. 방을 바꾸지 않으며 시스템 권한이 필요할 수 있습니다.',
+  'settingsAutoStartPersonalNetworkError':
+      '개인 네트워크 자동 시작 설정을 저장하지 못했습니다. 다시 시도해 주세요.',
   'settingsLaunchAtLoginHelper': '데스크톱 로그인 시 실행하고 계정과 기기가 준비되면 자동으로 연결합니다.',
   'settingsLaunchAtLoginReadError':
       '시스템 로그인 시 자동 실행 설정을 읽을 수 없습니다. 현재 사용자 권한을 확인하고 다시 시도하세요.',
@@ -904,6 +909,7 @@ const Map<String, String> appStringsKo = {
       '시간이 오래 걸리고 있습니다. 상태를 다시 확인하거나 서버 및 계정을 확인한 후 다시 로그인하세요.',
   'onboardingWaitingVirtualIpNextHint': '주소가 할당되면 자동으로 다음 단계로 넘어갑니다.',
   'homeConnectConfiguredRoom': '구성된 룸 연결',
+  'homePersonalLegacyOccupied': '설정된 방의 연결을 먼저 끊은 후 개인 네트워크를 시작하세요.',
   'homeStartPersonalNetwork': '개인 네트워크 시작',
   'homeChooseRoom': '룸 선택 및 연결',
   'colonSeparator': ': ',

@@ -828,6 +828,10 @@ const Map<String, String> appStringsZhHant = {
   'startupConfigChangedRetry': '啟動期間設定已變更，請重試。',
   'settingsStartupWindowTitle': '啟動與視窗',
   'settingsLaunchAtLogin': '登入系統時啟動 P2WLAN',
+  'settingsAutoStartPersonalNetwork': '開啟應用程式時啟動個人網路',
+  'settingsAutoStartPersonalNetworkHelper':
+      '僅在重新開啟應用程式時啟動個人網路，不會切換房間。可能需要系統授權。',
+  'settingsAutoStartPersonalNetworkError': '無法儲存個人網路自動啟動設定，請再試一次。',
   'settingsLaunchAtLoginHelper': '登入桌面後啟動；帳戶與本機設定就緒時自動連線。',
   'settingsLaunchAtLoginReadError': '無法讀取系統登入自動啟動設定。請檢查目前使用者權限後重試。',
   'settingsLaunchAtLoginUpdateError': '無法更新系統登入自動啟動設定。請檢查目前使用者權限後重試。',
@@ -861,6 +865,7 @@ const Map<String, String> appStringsZhHant = {
   'onboardingWaitingVirtualIpLongHint': '等待時間較長。可重新偵測目前狀態，或確認伺服器與帳戶後重新登入。',
   'onboardingWaitingVirtualIpNextHint': '位址指派完成後將自動進入下一步。',
   'homeConnectConfiguredRoom': '連線目前設定房間',
+  'homePersonalLegacyOccupied': '請先中斷目前設定的房間，再啟動個人網路。',
   'homeStartPersonalNetwork': '啟動個人網路',
   'homeChooseRoom': '選擇並連線房間',
   'colonSeparator': '：',

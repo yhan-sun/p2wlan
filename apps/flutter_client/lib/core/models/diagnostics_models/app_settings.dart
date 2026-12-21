@@ -191,6 +191,7 @@ class AppSettings {
     this.languageCode = defaultLanguageCode,
     this.themeMode = 'system',
     this.onboardingCompleted = false,
+    this.autoStartPersonalNetwork = false,
     this.autoDownloadClientUpdates = false,
     this.wakeAllowRemote,
     this.wakeAllowRemoteScope,
@@ -236,6 +237,7 @@ class AppSettings {
   /// Persisted so a restart resumes at the shell rather than re-running
   /// first-run. Managed-mode users who have never signed in see it as false.
   final bool onboardingCompleted;
+  final bool autoStartPersonalNetwork;
   final bool autoDownloadClientUpdates;
 
   /// Null leaves the per-profile daemon configuration authoritative.
@@ -290,6 +292,7 @@ class AppSettings {
     String? languageCode,
     String? themeMode,
     bool? onboardingCompleted,
+    bool? autoStartPersonalNetwork,
     bool? autoDownloadClientUpdates,
     bool? wakeAllowRemote,
     String? wakeAllowRemoteScope,
@@ -327,6 +330,8 @@ class AppSettings {
           ? this.themeMode
           : AppThemeMode.fromCode(themeMode).code,
       onboardingCompleted: onboardingCompleted ?? this.onboardingCompleted,
+      autoStartPersonalNetwork:
+          autoStartPersonalNetwork ?? this.autoStartPersonalNetwork,
       autoDownloadClientUpdates:
           autoDownloadClientUpdates ?? this.autoDownloadClientUpdates,
       wakeAllowRemote: wakeAllowRemote ?? this.wakeAllowRemote,
@@ -373,6 +378,7 @@ class AppSettings {
       ).code,
       themeMode: AppThemeMode.fromCode(_string(json['themeMode'])).code,
       onboardingCompleted: _bool(json['onboardingCompleted']),
+      autoStartPersonalNetwork: json['autoStartPersonalNetwork'] == true,
       autoDownloadClientUpdates: json['autoDownloadClientUpdates'] == true,
       wakeAllowRemote: json['wakeAllowRemote'] is bool
           ? json['wakeAllowRemote'] as bool
@@ -410,6 +416,7 @@ class AppSettings {
     'languageCode': languageCode,
     'themeMode': themeMode,
     'onboardingCompleted': onboardingCompleted,
+    if (autoStartPersonalNetwork) 'autoStartPersonalNetwork': true,
     if (autoDownloadClientUpdates) 'autoDownloadClientUpdates': true,
     if (wakeAllowRemote != null) 'wakeAllowRemote': wakeAllowRemote,
     if (wakeAllowRemoteScope != null)

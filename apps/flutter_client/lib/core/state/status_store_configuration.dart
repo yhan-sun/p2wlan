@@ -59,12 +59,26 @@ class _PrimaryStartWitness {
 }
 
 extension StatusStorePrimaryConfiguration on StatusStore {
+  AppSettings _settingsForRunningPrimary(AppSettings settings) {
+    if (!isRoomNetwork(settings.networkId)) return settings;
+    final appliedNetwork = _appliedPrimaryConfiguration?.networkId;
+    final actualNetwork = _snapshot?.networkId;
+    final personal = personalNetworkSettings(settings);
+    return appliedNetwork == personal.networkId ||
+            actualNetwork == personal.networkId
+        ? personal
+        : settings;
+  }
+
   /// Connection settings notify only after persistence succeeds. For an
   /// externally started daemon, its launch configuration remains unknown;
   /// remember only the subsequent saved changes that still need applying.
   bool _observePrimaryConfiguration({required bool ownerChanged}) {
     final wasPending = _primaryConfigurationPending;
-    final next = _primaryLaunchConfiguration(settingsStore.settings);
+    final settings = settingsStore.settings;
+    final next = _primaryLaunchConfiguration(
+      ownerChanged ? settings : _settingsForRunningPrimary(settings),
+    );
     if (ownerChanged) {
       _committedPrimaryConfiguration = next;
       _appliedPrimaryConfiguration = null;
@@ -84,11 +98,12 @@ extension StatusStorePrimaryConfiguration on StatusStore {
   /// merely because a start finished while another save was in progress.
   void _confirmPrimaryConfiguration(AppSettings launched) {
     final assignedIp = _snapshot?.virtualIp.trim() ?? '';
+    final current = _settingsForRunningPrimary(settingsStore.settings);
     final runtimeAssignedIp =
         Platform.isAndroid &&
             launched.virtualIp.trim().isEmpty &&
             assignedIp.isNotEmpty &&
-            settingsStore.settings.virtualIp.trim() == assignedIp
+            current.virtualIp.trim() == assignedIp
         ? assignedIp
         : null;
     _appliedPrimaryConfiguration = _primaryLaunchConfiguration(
@@ -96,6 +111,9 @@ extension StatusStorePrimaryConfiguration on StatusStore {
       assignedVirtualIp: runtimeAssignedIp,
     );
     final wasPending = _primaryConfigurationPending;
+    _committedPrimaryConfiguration = _primaryLaunchConfiguration(
+      _settingsForRunningPrimary(settingsStore.settings),
+    );
     _primaryConfigurationPending =
         _committedPrimaryConfiguration != _appliedPrimaryConfiguration;
     if (wasPending != _primaryConfigurationPending) _notifySessionChanged();

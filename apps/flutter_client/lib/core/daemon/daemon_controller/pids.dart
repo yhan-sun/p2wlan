@@ -29,6 +29,28 @@ bool trustedWindowsDaemonIdentityMatches({
 }
 
 extension DaemonControllerPids on DaemonController {
+  /// The personal open action must not replace a runtime, even when daemon
+  /// diagnostics are still unavailable. Match all same-owner primary PIDs;
+  /// concurrent rooms use distinct logs and are intentionally excluded.
+  Future<bool> _primaryRuntimeMayExist(String diagnosticsUrl) async {
+    try {
+      final pids = Platform.isWindows
+          ? await _findWindowsDaemonPids(requireReliableScan: true)
+          : await _findUnixDaemonPids(requireReliableScan: true)
+                .timeout(const Duration(seconds: 4));
+      if (pids.isNotEmpty ||
+          await _diagnosticsApi.fetchHealth(diagnosticsUrl)) {
+        return true;
+      }
+      // A responsive but incompatible endpoint, an invalid URL, and a slow
+      // response are not proof the slot is free.
+      return _diagnosticsApi.healthFailureFor(diagnosticsUrl)?.reasonCode !=
+          'health_connection_failed';
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Whether a daemon is already occupying the diagnostics instance this
   /// controller is about to start.
   ///
@@ -84,7 +106,8 @@ extension DaemonControllerPids on DaemonController {
 
   /// Clean up only the process returned by this launch attempt. The identity
   /// check in `_terminatePid` prevents a stale/reused PID from being killed.
-  Future<void> _cleanupFailedStartup(int? pid) async {
+  Future<void> _cleanupFailedStartup(int? pid, {bool ownedOnly = false}) async {
+    if (ownedOnly && pid == null) return;
     final candidatePid = pid ?? await _readVerifiedPid();
     if (candidatePid == null) {
       await _removePidMarker();
@@ -102,7 +125,9 @@ extension DaemonControllerPids on DaemonController {
         await _waitForDaemonPidExit(candidatePid, const Duration(seconds: 3));
       }
     }
-    await _removePidMarker();
+    if (!ownedOnly || await _readVerifiedPid() == pid) {
+      await _removePidMarker();
+    }
   }
 
   Future<int?> _diagnosticsProcessId(String diagnosticsUrl) async {
@@ -343,7 +368,7 @@ extension DaemonControllerPids on DaemonController {
         return _waitForDaemonPidExit(pid, const Duration(seconds: 2));
       }
     }
-    if (Platform.isMacOS && !_isRootUser()) {
+    if (allowElevation && Platform.isMacOS && !_isRootUser()) {
       try {
         final command = await _processCommandLine(pid);
         if (command == null || !_matchesInstance(command)) return false;

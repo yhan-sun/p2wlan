@@ -21,39 +21,103 @@ class _ApplicationSection extends StatelessWidget {
           if (!_usesDesktopSettings(context))
             const SizedBox(height: AppTokens.space16),
         ],
+        if (state._capabilities.canAutoStartPersonalNetwork)
+          _PersonalStartupPreference(
+            store: state.widget.settingsStore,
+            strings: strings,
+          ),
         if (state._capabilities.canConfigureWakeTarget)
           _WakeTargetPreference(
             store: state.widget.settingsStore,
             strings: strings,
           ),
-        _PreferenceRow(
-          showDivider: false,
-          label: strings.closeBehavior,
-          subtitle: strings.closeBehaviorHelper,
-          trailing: AppSelect<String>(
-            width: _settingsControlWidth,
-            key: const ValueKey('settings-close-behavior-select'),
-            menuTitle: strings.closeBehavior,
-            value: state._closeBehavior,
-            options: [
-              AppSelectOption(
-                value: 'keep-running',
-                label: strings.closeBehaviorKeepRunning,
-              ),
-              AppSelectOption(
-                value: 'stop-and-quit',
-                label: strings.closeBehaviorStopAndQuit,
-              ),
-            ],
-            onChanged: saving
-                ? null
-                : (value) =>
-                      state._updateState(() => state._closeBehavior = value),
+        if (state._capabilities.canUseSystemTray)
+          _PreferenceRow(
+            showDivider: false,
+            label: strings.closeBehavior,
+            subtitle: strings.closeBehaviorHelper,
+            trailing: AppSelect<String>(
+              width: _settingsControlWidth,
+              key: const ValueKey('settings-close-behavior-select'),
+              menuTitle: strings.closeBehavior,
+              value: state._closeBehavior,
+              options: [
+                AppSelectOption(
+                  value: 'keep-running',
+                  label: strings.closeBehaviorKeepRunning,
+                ),
+                AppSelectOption(
+                  value: 'stop-and-quit',
+                  label: strings.closeBehaviorStopAndQuit,
+                ),
+              ],
+              onChanged: saving
+                  ? null
+                  : (value) =>
+                        state._updateState(() => state._closeBehavior = value),
+            ),
           ),
-        ),
       ],
     );
   }
+}
+
+class _PersonalStartupPreference extends StatefulWidget {
+  const _PersonalStartupPreference({
+    required this.store,
+    required this.strings,
+  });
+
+  final SettingsStore store;
+  final AppStrings strings;
+
+  @override
+  State<_PersonalStartupPreference> createState() =>
+      _PersonalStartupPreferenceState();
+}
+
+class _PersonalStartupPreferenceState
+    extends State<_PersonalStartupPreference> {
+  bool _saving = false;
+  bool _saveFailed = false;
+
+  Future<void> _save(bool enabled) async {
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
+    try {
+      await widget.store.updateAutoStartPersonalNetwork(enabled);
+    } on Object {
+      if (mounted) setState(() => _saveFailed = true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PreferenceRow(
+          label: widget.strings.settingsAutoStartPersonalNetwork,
+          subtitle: widget.strings.settingsAutoStartPersonalNetworkHelper,
+          inlineControl: true,
+          trailing: Switch(
+            key: const ValueKey('settings-personal-at-launch-switch'),
+            value: widget.store.settings.autoStartPersonalNetwork,
+            onChanged: _saving ? null : _save,
+          ),
+        ),
+        if (_saveFailed)
+          _SettingsErrorNotice(
+            message: widget.strings.settingsAutoStartPersonalNetworkError,
+          ),
+      ],
+    ),
+  );
 }
 
 class _StartupRegistrationPreference extends StatefulWidget {

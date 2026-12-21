@@ -1258,6 +1258,8 @@ void _registerDashboardTests() {
         strings.homeLocalNetworkConnected,
       );
       expect(onlinePeer, findsOneWidget);
+      final panel = find.byKey(const Key('home-devices-panel'));
+      final initialPanel = tester.element(panel);
 
       final timedOut = api.nextStatus = Completer<DiagnosticsSnapshot>();
       final firstRefresh = stores.statusStore.refresh(silent: true);
@@ -1277,6 +1279,11 @@ void _registerDashboardTests() {
         strings.homeLastKnownConnection,
       );
       expect(onlinePeer, findsNothing);
+      expect(tester.element(panel), same(initialPanel));
+      expect(
+        find.descendant(of: panel, matching: find.text(strings.homeStaleNote)),
+        findsOneWidget,
+      );
 
       final fresh = api.nextStatus = Completer<DiagnosticsSnapshot>();
       final secondRefresh = stores.statusStore.refresh(silent: true);
@@ -1286,6 +1293,7 @@ void _registerDashboardTests() {
         tester.widget<Text>(heading).data,
         strings.homeLastKnownConnection,
       );
+      expect(tester.element(panel), same(initialPanel));
       fresh.complete(snapshot);
       await secondRefresh;
       await tester.pumpAndSettle();
@@ -1295,6 +1303,8 @@ void _registerDashboardTests() {
         strings.homeLocalNetworkConnected,
       );
       expect(onlinePeer, findsOneWidget);
+
+      expect(tester.element(panel), same(initialPanel));
 
       api.health = false;
       await stores.statusStore.refresh(silent: true);

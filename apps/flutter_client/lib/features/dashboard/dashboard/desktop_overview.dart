@@ -79,6 +79,15 @@ class _DesktopHomeState extends State<_DesktopHome> {
         final rate = trafficScopes.length == 1
             ? _scopeRate(trafficScopes.single, store)
             : null;
+        // Keep the existing panel while a prior connection is being
+        // re-verified. Stale peers are never presented as online.
+        final hasLastKnownDevices = scopes.any(
+          (scope) =>
+              scope.state == NetworkDisplayState.stale &&
+              scope.snapshot != null,
+        );
+        final showDevicePreview =
+            running.isNotEmpty || overview.hasRooms || hasLastKnownDevices;
         final devicePreview = _DesktopOnlineDevices(
           peers: peers.take(5).toList(growable: false),
           onOpenDevices: page.onOpenDevices,
@@ -86,6 +95,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
           onDiagnostics: _openDiagnostics,
           scopeLabels: focus == null,
           hasCurrentData: running.isNotEmpty,
+          hasLastKnownDevices: hasLastKnownDevices,
           scopePicker: overview.hasRooms
               ? NetworkScopePicker(
                   overview: overview,
@@ -131,7 +141,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
               )
             else
               connection,
-            if (running.isNotEmpty || overview.hasRooms) ...[
+            if (showDevicePreview) ...[
               const SizedBox(height: AppTokens.space12),
               devicePreview,
             ],
@@ -170,7 +180,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
             SizedBox(
               height: restingOffline ? AppTokens.space8 : AppTokens.space16,
             ),
-            if (running.isEmpty && !overview.hasRooms)
+            if (!showDevicePreview)
               Wrap(
                 spacing: AppTokens.space12,
                 runSpacing: AppTokens.space8,
@@ -259,11 +269,6 @@ class _DesktopConnection extends StatelessWidget {
     final primaryOnly = focus?.isPrimary == true;
     final state = focus?.state;
     final busy = primaryOnly && store.daemonBusy;
-    final initialProbe =
-        primaryOnly &&
-        (store.daemonStarting ||
-            (store.snapshot == null && store.startupCatalogSettling) ||
-            (store.lastFetchedAt == null && store.refreshing));
     final transitioning =
         busy ||
         state == NetworkDisplayState.starting ||
@@ -310,6 +315,11 @@ class _DesktopConnection extends StatelessWidget {
         canControl &&
         (state == NetworkDisplayState.stopped ||
             state == NetworkDisplayState.starting);
+    final showStoppedActions = canStartPrimary && (issue == null || cancelled);
+    final showPersonal =
+        canControl &&
+        !showStoppedActions &&
+        _showPersonalStart(store, viewingRooms: !primaryOnly);
     final actions = [
       if (canStopPrimary)
         _StopDaemonButton(
@@ -338,16 +348,14 @@ class _DesktopConnection extends StatelessWidget {
             (false, true, _) => strings.homeInviteDevice,
           }),
         ),
-      if (canStartPrimary && (issue == null || cancelled))
+      if (showStoppedActions)
         _HomeActions(
-          status: _NetworkStatus.stopped,
-          daemonBusy: busy,
-          initialProbePending: initialProbe,
-          canControlLocalDaemon: canControl,
+          store: store,
           configuredRoom: isRoomNetwork(page.settingsStore.settings.networkId),
-          onStartDaemon: store.startDaemon,
           onOpenRooms: page.onOpenRooms,
-        ),
+        )
+      else if (showPersonal)
+        _PersonalNetworkStart(store: store, reportFailure: !primaryOnly),
     ];
     final virtualIp = representative?.snapshot?.virtualIp.trim() ?? '';
     final showLastIp = state == NetworkDisplayState.stale;
@@ -465,7 +473,8 @@ class _DesktopConnection extends StatelessWidget {
                 if (actions.isEmpty) return connection;
                 if (constraints.maxWidth >= 465 * scale &&
                     actions.length == 1 &&
-                    !canStartPrimary) {
+                    !canStartPrimary &&
+                    !showPersonal) {
                   return Row(
                     children: [
                       Expanded(child: connection),
@@ -878,6 +887,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
     required this.onDiagnostics,
     required this.scopeLabels,
     required this.hasCurrentData,
+    required this.hasLastKnownDevices,
     this.scopePicker,
   });
 
@@ -887,6 +897,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
   final ValueChanged<NetworkPeerSnapshot> onDiagnostics;
   final bool scopeLabels;
   final bool hasCurrentData;
+  final bool hasLastKnownDevices;
   final Widget? scopePicker;
 
   @override
@@ -972,6 +983,8 @@ class _DesktopOnlineDevices extends StatelessWidget {
                           Text(
                             hasCurrentData
                                 ? strings.noDevicesOnlineDetail
+                                : hasLastKnownDevices
+                                ? strings.homeStaleNote
                                 : strings.homeConnectToSeeOnlineDevices,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: colors.textSecondary,

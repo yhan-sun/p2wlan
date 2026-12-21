@@ -99,6 +99,7 @@ extension DaemonControllerElevation on DaemonController {
   Future<_MacosElevatedCommandResult> _startMacosElevated(
     String command, {
     String? password,
+    bool interactive = true,
   }) async {
     final credentials = _MacosElevationCredentials();
     try {
@@ -106,6 +107,7 @@ extension DaemonControllerElevation on DaemonController {
       var shouldPersistPassword = false;
       activePassword ??= readMacosAdminPassword?.call();
       if (activePassword == null || activePassword.isEmpty) {
+        if (!interactive) throw const _MacosElevationCancelled();
         final promptedPassword = await credentials.promptPassword();
         if (promptedPassword == null || promptedPassword.isEmpty) {
           throw const _MacosElevationCancelled();
@@ -119,6 +121,7 @@ extension DaemonControllerElevation on DaemonController {
         // The locally saved password may have changed. Forget the encrypted
         // config value and allow exactly one fresh prompt; never loop.
         await clearMacosAdminPassword?.call();
+        if (!interactive) throw const _MacosElevationCancelled();
         final freshPassword = await credentials.promptPassword();
         if (freshPassword == null || freshPassword.isEmpty) {
           throw const _MacosElevationCancelled();
