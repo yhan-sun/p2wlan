@@ -1196,8 +1196,7 @@ class StatusStore extends ChangeNotifier {
       if (result.ok &&
           acceptsOwner() &&
           witness.matches(_snapshot) &&
-          (_snapshot!.networkId.isEmpty ||
-              _snapshot!.networkId == launchSettings.networkId)) {
+          (!personal || _snapshot!.networkId == launchSettings.networkId)) {
         _confirmPrimaryConfiguration(launchSettings);
       }
       return result;
