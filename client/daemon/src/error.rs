@@ -91,6 +91,11 @@ pub enum DaemonError {
         datagram_size: usize,
     },
 
+    /// The prepared send could not take the original session mutex immediately.
+    /// No session mutation, counter allocation, or handoff has happened.
+    #[error("outbound session registry is busy")]
+    OutboundSessionBusy,
+
     /// Peer connection error.
     #[error("peer error: {0}")]
     Peer(String),

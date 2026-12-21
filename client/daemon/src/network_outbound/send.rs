@@ -349,6 +349,9 @@ async fn encrypt_then_send_bounded(
             let original_relay_echo = preparation_retry
                 .original_echo()
                 .is_some_and(|echo| echo.source().original_relay_read().is_some());
+            if original_relay_echo {
+                prepared_wire.require_immediate_session();
+            }
             let direct_business_plan = if !original_relay_echo
                 && selection.path == Some(NetworkPath::Direct)
                 && selection.direct_confirmed
@@ -537,6 +540,17 @@ async fn encrypt_then_send_bounded(
                         packet: preparation_retry,
                         reason_code: REASON_OUTBOUND_SESSION_NOT_READY,
                         reason: "WireGuard session is not ready".to_string(),
+                    });
+                }
+                Err(crate::error::DaemonError::OutboundSessionBusy) => {
+                    // The original source was not encrypted or handed off.
+                    // Keep the existing bounded FIFO retry; it revalidates the
+                    // original source, room grant, and network generation.
+                    return Err(EncryptSendOutcome::Retryable {
+                        packet: preparation_retry,
+                        reason_code: REASON_ORIGINAL_ECHO_ENCRYPTION_CONTENDED,
+                        reason: "original Relay echo session registry busy before encryption"
+                            .into(),
                     });
                 }
                 Err(err) => {

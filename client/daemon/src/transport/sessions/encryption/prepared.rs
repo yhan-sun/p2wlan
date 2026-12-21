@@ -18,6 +18,7 @@ struct PreparedStorage {
     wire: Option<PreparedTransportBuffer>,
     residency: Option<ResidencyLease>,
     _buffer_lease: Option<OwnedBufferLease>,
+    immediate_session: bool,
 }
 
 impl PreparedEncryptionBuffer {
@@ -62,7 +63,18 @@ impl PreparedEncryptionBuffer {
             wire: Some(wire),
             residency,
             _buffer_lease: buffer_lease,
+            immediate_session: false,
         }))
+    }
+
+    /// Sealed Relay echoes can retry their original plaintext at the FIFO
+    /// boundary. Never suspend their global epoch guard on a session waiter.
+    pub(crate) fn require_immediate_session(&mut self) {
+        self.0.immediate_session = true;
+    }
+
+    pub(super) fn requires_immediate_session(&self) -> bool {
+        self.0.immediate_session
     }
 
     pub(super) fn encrypt(
