@@ -89,6 +89,23 @@ pub(crate) struct DirectOriginPublicationGuard<'a> {
 
 // Final ACK authority remains in the original peer-owner transaction.
 impl UdpTransport {
+    #[cfg(test)]
+    pub(crate) fn original_udp_read_for_deferred_evidence_test(
+        &self,
+        generation: u64,
+        at: Instant,
+    ) -> OriginalUdpIngressSource {
+        OriginalUdpIngressSource::capture(
+            self,
+            &self.active_sockets()[0],
+            0,
+            self.inbound_publication_owner(),
+            generation,
+            at,
+            at,
+        )
+    }
+
     /// Sourced echo uses the original receiving socket and one publication
     /// guard for both RX validation and TX. Caller holds emit, epoch and slot.
     #[allow(clippy::too_many_arguments)] // Retain original fences plus one copied local qualifier.

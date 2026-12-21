@@ -708,6 +708,7 @@ include!("peer/manager/capability_publication.rs");
 include!("peer/manager/overlay_credit.rs");
 include!("peer/manager/echo_origin.rs");
 include!("peer/manager/kernel_read.rs");
+include!("peer/manager/deferred_direct.rs");
 #[cfg(any(target_os = "linux", all(unix, test)))]
 include!("peer/manager/kernel_credit.rs");
 include!("peer/manager/peers.rs");

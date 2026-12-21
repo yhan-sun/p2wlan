@@ -675,3 +675,134 @@ async fn heartbeat_releases_membership_identity_and_epoch_before_sync_path_telem
     assert!(update.last_seen_only);
     assert!(peers.telemetry_hub().metrics().enqueued_events > before);
 }
+
+#[tokio::test]
+async fn deferred_direct_uses_real_ingress_time_even_after_ack_already_won() {
+    let (peers, generation) = settled_direct_fixture().await;
+    let peers = Arc::new(peers);
+    let udp = crate::udp::UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(77);
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local", 0);
+    let remote: SocketAddr = "127.0.0.2:41000".parse().unwrap();
+    let received = Instant::now();
+    let received_ms = timeline.uptime_ms();
+    let path = peers
+        .capture_deferred_direct_path(PEER, generation, remote)
+        .unwrap();
+    let original = udp.original_udp_read_for_deferred_evidence_test(generation, received);
+    {
+        let mut connections = peers.connections.write().await;
+        assert!(connections
+            .get_mut(PEER)
+            .unwrap()
+            .record_first_usable(NetworkPath::Direct, generation));
+    }
+    assert!(timeline.snapshot().first_usable_summaries.is_empty());
+    tokio::time::sleep(Duration::from_millis(4)).await;
+    let deadline = Instant::now() + Duration::from_millis(100);
+    assert!(peers
+        .commit_deferred_direct_ingress(
+            PEER,
+            &path,
+            &udp,
+            &original,
+            deadline,
+            received,
+            &timeline,
+            "unit=actual_receipt",
+        )
+        .is_some());
+    assert!(peers
+        .commit_deferred_direct_ingress(
+            PEER,
+            &path,
+            &udp,
+            &original,
+            deadline,
+            received,
+            &timeline,
+            "unit=duplicate",
+        )
+        .is_some());
+    let snapshot = timeline.snapshot();
+    assert_eq!(snapshot.first_usable_summaries.len(), 1);
+    let first = &snapshot.first_usable_summaries[0];
+    assert!(first.business_received);
+    assert!(first.first_usable_at_ms >= received_ms + 4);
+    let event = snapshot
+        .events
+        .iter()
+        .find(|e| e.event == "first_real_business_ingress")
+        .unwrap();
+    let detail = event.detail.as_deref().unwrap();
+    assert!(detail.contains("original_received_t_ms="));
+    assert!(detail.contains("deferred_lag_ms="));
+    assert!(snapshot
+        .events
+        .windows(2)
+        .all(|pair| pair[0].at_ms <= pair[1].at_ms));
+    assert_eq!(
+        snapshot
+            .events
+            .iter()
+            .filter(|e| e.event == "first_real_business_ingress")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn deferred_direct_rejects_expired_replaced_udp_and_selected_path() {
+    let (peers, generation) = settled_direct_fixture().await;
+    let peers = Arc::new(peers);
+    let udp = crate::udp::UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(77);
+    let timeline = crate::connection_timeline::ConnectionTimeline::new("local", 0);
+    let remote: SocketAddr = "127.0.0.2:41000".parse().unwrap();
+    let received = Instant::now();
+    let path = peers
+        .capture_deferred_direct_path(PEER, generation, remote)
+        .unwrap();
+    let original = udp.original_udp_read_for_deferred_evidence_test(generation, received);
+    assert!(peers
+        .commit_deferred_direct_ingress(
+            PEER, &path, &udp, &original, received, received, &timeline, "expired",
+        )
+        .is_none());
+    let deadline = Instant::now() + Duration::from_millis(100);
+    udp.set_inbound_publication_owner(78);
+    assert!(peers
+        .commit_deferred_direct_ingress(
+            PEER,
+            &path,
+            &udp,
+            &original,
+            deadline,
+            received,
+            &timeline,
+            "replacement",
+        )
+        .is_none());
+    let live = udp.original_udp_read_for_deferred_evidence_test(generation, received);
+    {
+        let mut connections = peers.connections.write().await;
+        connections.get_mut(PEER).unwrap().direct_commit_seq += 1;
+    }
+    assert!(peers
+        .commit_deferred_direct_ingress(
+            PEER,
+            &path,
+            &udp,
+            &live,
+            deadline,
+            received,
+            &timeline,
+            "different_path",
+        )
+        .is_none());
+    assert!(timeline.snapshot().first_usable_summaries.is_empty());
+}

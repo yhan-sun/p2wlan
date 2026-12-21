@@ -283,7 +283,7 @@ mod tests {
         );
     }
 
-    fn establish_sessions() -> (TransportSession, TransportSession) {
+    pub(super) fn establish_sessions() -> (TransportSession, TransportSession) {
         let node_a = NodeIdentity::generate();
         let node_b = NodeIdentity::generate();
 

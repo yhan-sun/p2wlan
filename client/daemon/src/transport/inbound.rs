@@ -3,6 +3,7 @@ use crate::connection_timeline::HotPathObservation;
 use crate::transport::wire::wire_receiver_index;
 use crate::transport_tuning::{self, Compression, IngressKey, Message};
 
+mod deferred_direct;
 mod overlay_ingress;
 mod tuning;
 use overlay_ingress::EncryptedOverlayOrigin;
@@ -104,6 +105,7 @@ impl WireGuardTransport {
     ) -> Result<()> {
         let mut encrypted_rx = encrypted_rx.into();
         let inbound_tx = inbound_tx.into();
+        let mut deferred_direct = tokio::task::JoinSet::new();
         while let Some(delivery) = encrypted_rx.recv(self.resource_capture()).await {
             let (wire_resources, mut packet, mut wire_pool) = delivery.into_parts_with_pool();
             // This guard precedes the original packet local: cancellation and
@@ -153,6 +155,13 @@ impl WireGuardTransport {
                     Instant::now().duration_since(udp_received),
                 );
             }
+            let direct_read = (packet.relay_endpoint.is_none()
+                && matches!(&udp_source, InboundUdpTransport::Watch(_))
+                && evidence
+                    .as_ref()
+                    .is_some_and(|feed| feed.timeline.is_some()))
+            .then(|| packet.original_udp_read.clone())
+            .flatten();
             let overlay_origin = (self.kernel_capture.is_some()
                 || evidence
                     .as_ref()
@@ -251,6 +260,18 @@ impl WireGuardTransport {
                     #[cfg(test)]
                     let mut overlay_source = overlay_source;
                     let decrypt_completed = Instant::now();
+                    let deferred = deferred_direct::Intent::capture(
+                        peers.as_deref(),
+                        direct_read.filter(|read| {
+                            Some(read.network_generation()) == packet_network_generation
+                        }),
+                        evidence.as_ref().and_then(|feed| feed.timeline.as_deref()),
+                        &original_session_source,
+                        source,
+                        inbound_bytes,
+                        received_counter,
+                        decrypt_completed,
+                    );
                     // Preserve this actual auth/read and original REQUEST room
                     // permit before the first post-decrypt await. Labels alone
                     // cannot create this source or a system TUN write receipt.
@@ -1431,29 +1452,38 @@ impl WireGuardTransport {
                                         );
                                     }
                                 } else {
-                                    let retained = session_guard_contended
-                                        && path == crate::peer::NetworkPath::Relay
-                                        && peer_manager
-                                            .peer_session_generation_sync(&inbound.peer_id)
-                                            .is_some_and(|peer_session_generation| {
-                                                let generation = packet_network_generation
-                                                    .unwrap_or_else(|| {
-                                                        peer_manager
-                                                            .current_network_generation_sync()
-                                                    });
-                                                peer_manager
-                                                    .retain_relay_business_evidence_for_retry(
-                                                        &inbound.peer_id,
-                                                        generation,
-                                                        peer_session_generation,
-                                                        inbound
-                                                            .session_instance
-                                                            .unwrap_or_default(),
-                                                        relay_id.unwrap_or("unknown"),
-                                                        relay_connection_id,
-                                                        decrypt_completed,
-                                                    )
-                                            });
+                                    let direct_retained = session_guard_contended
+                                        && self.queue_deferred_direct(
+                                            &mut deferred_direct,
+                                            &udp_source,
+                                            peer_manager,
+                                            feed.timeline.as_ref(),
+                                            deferred,
+                                        );
+                                    let retained = direct_retained
+                                        || (session_guard_contended
+                                            && path == crate::peer::NetworkPath::Relay
+                                            && peer_manager
+                                                .peer_session_generation_sync(&inbound.peer_id)
+                                                .is_some_and(|peer_session_generation| {
+                                                    let generation = packet_network_generation
+                                                        .unwrap_or_else(|| {
+                                                            peer_manager
+                                                                .current_network_generation_sync()
+                                                        });
+                                                    peer_manager
+                                                        .retain_relay_business_evidence_for_retry(
+                                                            &inbound.peer_id,
+                                                            generation,
+                                                            peer_session_generation,
+                                                            inbound
+                                                                .session_instance
+                                                                .unwrap_or_default(),
+                                                            relay_id.unwrap_or("unknown"),
+                                                            relay_connection_id,
+                                                            decrypt_completed,
+                                                        )
+                                                }));
                                     if let Some(timeline) = feed.timeline.as_ref() {
                                         timeline.observe_hot_path(
                                             if session_guard_contended {
