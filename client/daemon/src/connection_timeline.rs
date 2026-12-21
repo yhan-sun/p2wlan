@@ -399,6 +399,60 @@ impl ConnectionTimeline {
         self.started_at.elapsed().as_millis().min(u64::MAX as u128) as u64
     }
 
+    pub(crate) fn may_need_deferred_direct(&self, peer: &str, generation: u64) -> bool {
+        self.first_usable_summaries
+            .try_lock()
+            .ok()
+            .is_some_and(|summaries| {
+                !summaries.iter().any(|summary| {
+                    summary.peer_id == peer
+                        && summary.network_generation == generation
+                        && summary.business_received
+                })
+            })
+    }
+
+    /// Retain original arrival separately; the authoritative timestamp and
+    /// revision refer to the actual, current-owner-verified publication.
+    pub(crate) fn emit_deferred_direct_business(
+        &self,
+        peer: &str,
+        generation: u64,
+        received: Instant,
+        detail: &str,
+        fallback: Option<&str>,
+    ) {
+        if received < self.started_at || received > Instant::now() {
+            return;
+        }
+        let scope = format!("peer:{peer}:{generation}");
+        let detail = format!(
+            "peer={peer} generation={generation} ingress=direct deferred=true original_received_t_ms={} deferred_lag_ms={} {detail}",
+            received.saturating_duration_since(self.started_at).as_millis(),
+            received.elapsed().as_millis(),
+        );
+        if self.emit_first_usable(
+            peer,
+            generation,
+            "direct",
+            fallback,
+            Some(detail.clone()),
+            false,
+            true,
+            false,
+            None,
+            None,
+        ) {
+            self.emit_first_scoped(
+                &scope,
+                "first_real_business_ingress",
+                Some("direct"),
+                None,
+                Some(detail),
+            );
+        }
+    }
+
     fn record_event(
         &self,
         event: &'static str,
