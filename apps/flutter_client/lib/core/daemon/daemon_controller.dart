@@ -177,6 +177,11 @@ const _startOccupied = DaemonCommandResult(
 
 const _startChanged = DaemonCommandResult(ok: false, message: '启动期间配置已变化，请重试。');
 
+const _personalReadinessUnknown = DaemonCommandResult(
+  ok: false,
+  message: 'Could not confirm that the personal network is running.',
+);
+
 class DaemonController {
   DaemonController({
     required this._diagnosticsApi,
@@ -291,13 +296,36 @@ class DaemonController {
     int? vpnSettingsRevision,
     bool interactive = true,
     bool Function()? launchAllowed,
-  }) => _start(
-    settings,
-    vpnSettingsRevision: vpnSettingsRevision,
-    preserveRunning: true,
-    interactive: interactive,
-    launchAllowed: launchAllowed,
-  );
+  }) {
+    if (isRoomNetwork(settings.networkId.trim())) {
+      return Future.value(_startChanged);
+    }
+    return _start(
+      settings,
+      vpnSettingsRevision: vpnSettingsRevision,
+      preserveRunning: true,
+      interactive: interactive,
+      launchAllowed: launchAllowed,
+    );
+  }
+
+  /// Health alone does not prove the requested network won admission.
+  Future<DaemonCommandResult?> _verifyPersonalReadiness(
+    AppSettings settings, {
+    int? expectedPid,
+  }) async {
+    try {
+      final status = await _diagnosticsApi.fetchStatus(settings.diagnosticsUrl);
+      final target = settings.networkId.trim();
+      if (status.networkId == (target.isEmpty ? defaultNetworkId : target) &&
+          (expectedPid == null || status.processId == expectedPid)) {
+        return null;
+      }
+      return _startOccupied;
+    } catch (_) {
+      return _personalReadinessUnknown;
+    }
+  }
 
   Future<DaemonCommandResult> _start(
     AppSettings settings, {
@@ -846,6 +874,13 @@ class DaemonController {
       );
     }
     await startupTrace?.stageOk(11, 'health_wait');
+    if (preserveRunning) {
+      final unconfirmed = await _verifyPersonalReadiness(
+        settings,
+        expectedPid: launchPid,
+      );
+      if (unconfirmed != null) return unconfirmed;
+    }
     return DaemonCommandResult(ok: true, message: 'p2wlan-daemon started.');
   }
 

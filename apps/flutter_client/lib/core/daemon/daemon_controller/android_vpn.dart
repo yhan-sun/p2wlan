@@ -136,6 +136,10 @@ extension DaemonControllerAndroidVpn on DaemonController {
       );
     }
 
+    if (preserveRunning) {
+      final unconfirmed = await _verifyPersonalReadiness(settings);
+      if (unconfirmed != null) return unconfirmed;
+    }
     return const DaemonCommandResult(
       ok: true,
       message: 'Android P2WLAN VPN 已启动。',
@@ -165,6 +169,11 @@ extension DaemonControllerAndroidVpn on DaemonController {
       'android_wifi_low_latency': _androidWifiLowLatency,
     });
   }
+
+  @visibleForTesting
+  Future<DaemonCommandResult> startAndroidPersonalForTesting(
+    AppSettings settings,
+  ) => _startAndroidVpn(settings, preserveRunning: true, interactive: false);
 
   @visibleForTesting
   Future<DaemonCommandResult> stopAndroidVpnForTesting() => _stopAndroidVpn();

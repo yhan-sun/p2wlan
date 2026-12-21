@@ -15,7 +15,7 @@ import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 const _roomId = 'room-00000000000000000000000000000001';
 const _personalId = 'my-personal-network';
 const _configured = AppSettings(
-  authToken: 'fake-account-token',
+  authToken: 'a.eyJ1c2VyX2lkIjoidGVzdC11c2VyIn0.b',
   controlServer: 'https://control.example.test',
   onboardingCompleted: true,
   networkId: _roomId,
@@ -230,6 +230,28 @@ void main() {
     );
   }
 
+  for (final winner in [_roomId, _personalId]) {
+    test(
+      'Android idle intent acknowledges dispatch, not successful start (winner=$winner)',
+      () async {
+        final api = _StatusApi();
+        final transport = _RacingAndroidTransport(() => api.network = winner);
+        final controller = DaemonController(
+          diagnosticsApi: api,
+          androidVpnTransport: transport,
+        );
+        final result = await controller.startAndroidPersonalForTesting(
+          _configured.copyWith(networkId: _personalId),
+        );
+        expect(result.ok, winner == _personalId);
+        expect(transport.dispatched, 1);
+        expect(transport.stops, 0);
+        expect(transport.permissionRequests, 0);
+        expect(api.network, winner);
+      },
+    );
+  }
+
   test(
     'desktop native launch refuses a live primary before resolving binary',
     () async {
@@ -380,5 +402,44 @@ class _Controller implements DaemonController {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError(
     'Unexpected daemon operation: ${invocation.memberName}',
+  );
+}
+
+class _RacingAndroidTransport
+    implements AndroidVpnTransport, AndroidIdleStartingTransport {
+  _RacingAndroidTransport(this.dispatch);
+  final void Function() dispatch;
+  int dispatched = 0;
+  int stops = 0;
+  int permissionRequests = 0;
+
+  @override
+  Future<bool> startIfIdle(String requestJson) async {
+    dispatched++;
+    dispatch();
+    return true;
+  }
+
+  @override
+  Future<bool> start(String requestJson) async =>
+      throw StateError('replacing start not allowed');
+
+  @override
+  Future<bool> stop() async {
+    stops++;
+    return true;
+  }
+
+  @override
+  Future<bool> prepareVpn() async {
+    permissionRequests++;
+    return false;
+  }
+
+  @override
+  Future<AndroidVpnStatus> status() async => const AndroidVpnStatus(
+    serviceRunning: false,
+    nativeRunning: false,
+    nativeReady: false,
   );
 }
