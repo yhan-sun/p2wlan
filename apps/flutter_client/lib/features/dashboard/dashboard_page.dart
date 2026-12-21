@@ -240,6 +240,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 onOpenTroubleshooting: widget.onOpenTroubleshooting,
                 onReauthenticate: widget.onReauthenticate,
                 statusStore: widget.statusStore,
+                canStartLocalNetworks: capabilities.canAutoStartPersonalNetwork,
               )
             else if (capabilities.canActAsLocalVpnNode)
               _NetworkHero(
@@ -253,7 +254,8 @@ class _DashboardPageState extends State<DashboardPage> {
                   widget.settingsStore.settings.networkId,
                 ),
                 onOpenRooms: widget.onOpenRooms,
-                onStartDaemon: widget.statusStore.startDaemon,
+                statusStore: widget.statusStore,
+                isolatedStart: capabilities.canAutoStartPersonalNetwork,
                 onStopDaemon: widget.statusStore.stopPrimaryDaemon,
                 issueBanner:
                     issueMessage != null &&

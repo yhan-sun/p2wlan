@@ -859,6 +859,7 @@ const Map<String, String> appStringsZhHans = {
   'onboardingWaitingVirtualIpLongHint': '等待时间较长。可重新检测当前状态，或确认服务器和账号后重新登录。',
   'onboardingWaitingVirtualIpNextHint': '地址分配完成后会自动进入下一步。',
   'homeConnectConfiguredRoom': '连接当前配置房间',
+  'homePersonalLegacyOccupied': '请先断开当前配置房间，再启动个人网络。',
   'homeStartPersonalNetwork': '启动个人网络',
   'homeChooseRoom': '选择并连接房间',
   'colonSeparator': '：',

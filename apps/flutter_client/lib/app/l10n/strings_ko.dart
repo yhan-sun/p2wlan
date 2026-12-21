@@ -904,6 +904,7 @@ const Map<String, String> appStringsKo = {
       '시간이 오래 걸리고 있습니다. 상태를 다시 확인하거나 서버 및 계정을 확인한 후 다시 로그인하세요.',
   'onboardingWaitingVirtualIpNextHint': '주소가 할당되면 자동으로 다음 단계로 넘어갑니다.',
   'homeConnectConfiguredRoom': '구성된 룸 연결',
+  'homePersonalLegacyOccupied': '설정된 방의 연결을 먼저 끊은 후 개인 네트워크를 시작하세요.',
   'homeStartPersonalNetwork': '개인 네트워크 시작',
   'homeChooseRoom': '룸 선택 및 연결',
   'colonSeparator': ': ',

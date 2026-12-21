@@ -225,6 +225,22 @@ class _FakeDaemonController extends DaemonController {
   _FakeDaemonController(DiagnosticsApi api) : super(diagnosticsApi: api);
 
   @override
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async {
+    if (!(launchAllowed?.call() ?? true)) {
+      return const DaemonCommandResult(
+        ok: false,
+        message: 'Fixture launch cancelled',
+      );
+    }
+    return start(settings, vpnSettingsRevision: vpnSettingsRevision);
+  }
+
+  @override
   Future<DaemonCommandResult> start(
     AppSettings settings, {
     int? vpnSettingsRevision,

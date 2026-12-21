@@ -904,6 +904,7 @@ const Map<String, String> appStringsJa = {
       '時間がかかっています。状態を再確認するか、サーバーとアカウントを確認して再サインインしてください。',
   'onboardingWaitingVirtualIpNextHint': 'アドレスが割り当てられると自動的に次のステップへ進みます。',
   'homeConnectConfiguredRoom': '設定済みルームに接続',
+  'homePersonalLegacyOccupied': '設定済みのルームを切断してから、個人ネットワークを開始してください。',
   'homeStartPersonalNetwork': '個人ネットワークを開始',
   'homeChooseRoom': 'ルームを選択して接続',
   'colonSeparator': ': ',

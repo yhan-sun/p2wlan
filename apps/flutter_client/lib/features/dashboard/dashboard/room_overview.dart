@@ -6,6 +6,7 @@ class _RoomHomeOverview extends StatelessWidget {
     required this.selectedId,
     required this.trafficSection,
     required this.statusStore,
+    required this.canStartLocalNetworks,
     this.onOpenDevices,
     this.onOpenRooms,
     this.onOpenRoom,
@@ -26,6 +27,7 @@ class _RoomHomeOverview extends StatelessWidget {
   final VoidCallback? onOpenTroubleshooting;
   final VoidCallback? onReauthenticate;
   final StatusStore statusStore;
+  final bool canStartLocalNetworks;
 
   String _issueReason(AppStrings strings, NetworkScopeSnapshot scope) {
     final health = scope.snapshot?.health;
@@ -98,6 +100,9 @@ class _RoomHomeOverview extends StatelessWidget {
         ? () => onOpenRoom!(issue.roomId!)
         : onOpenTroubleshooting;
     final colors = P2WlanColors.of(context);
+    final showPersonal =
+        canStartLocalNetworks &&
+        _showPersonalStart(statusStore, viewingRooms: true);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -143,8 +148,23 @@ class _RoomHomeOverview extends StatelessWidget {
                         icon: const Icon(Icons.group_add_outlined, size: 18),
                         label: Text(roomActionLabel),
                       ),
+                    if (showPersonal)
+                      _PersonalNetworkStart(
+                        store: statusStore,
+                        reportFailure: true,
+                      ),
                   ],
                 ),
+              if (issue != null && showPersonal) ...[
+                const SizedBox(height: AppTokens.space8),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: _PersonalNetworkStart(
+                    store: statusStore,
+                    reportFailure: true,
+                  ),
+                ),
+              ],
               const SizedBox(height: AppTokens.space8),
               Wrap(
                 spacing: AppTokens.space16,

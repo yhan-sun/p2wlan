@@ -76,7 +76,8 @@ class _NetworkHero extends StatelessWidget {
     required this.daemonBusy,
     required this.initialProbePending,
     required this.configuredRoom,
-    required this.onStartDaemon,
+    required this.isolatedStart,
+    required this.statusStore,
     required this.onStopDaemon,
     this.onOpenRooms,
     this.issueBanner,
@@ -89,7 +90,8 @@ class _NetworkHero extends StatelessWidget {
   final bool daemonBusy;
   final bool initialProbePending;
   final bool configuredRoom;
-  final Future<void> Function() onStartDaemon;
+  final bool isolatedStart;
+  final StatusStore statusStore;
   final Future<void> Function() onStopDaemon;
   final VoidCallback? onOpenRooms;
   final Widget? issueBanner;
@@ -270,20 +272,16 @@ class _NetworkHero extends StatelessWidget {
       ],
     );
 
-    final actions = _HomeActions(
-      status: status,
-      daemonBusy: daemonBusy,
-      initialProbePending: initialProbePending,
-      canControlLocalDaemon: canControlLocalDaemon,
-      configuredRoom: configuredRoom,
-      onOpenRooms: onOpenRooms,
-      onStartDaemon: () => _handleStart(context),
-    );
-
     final showActions =
         canControlLocalDaemon &&
         status == _NetworkStatus.stopped &&
         issueBanner == null;
+    final showPersonal =
+        canControlLocalDaemon &&
+        isolatedStart &&
+        !showActions &&
+        _showPersonalStart(statusStore) &&
+        (snapshot != null || issueBanner != null);
 
     return _HeroSurface(
       emphasized: !hasSnapshot,
@@ -299,19 +297,25 @@ class _NetworkHero extends StatelessWidget {
           infoBlock,
           if (showActions) ...[
             const SizedBox(height: AppTokens.space16),
-            Align(alignment: Alignment.centerLeft, child: actions),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _HomeActions(
+                store: statusStore,
+                configuredRoom: configuredRoom,
+                isolatedStart: isolatedStart,
+                onOpenRooms: onOpenRooms,
+              ),
+            ),
+          ] else if (showPersonal) ...[
+            const SizedBox(height: AppTokens.space16),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _PersonalNetworkStart(store: statusStore),
+            ),
           ],
         ],
       ),
     );
-  }
-
-  Future<void> _handleStart(BuildContext context) async {
-    // macOS shows its password field only when the encrypted local
-    // administrator credential is missing or no longer valid. Do not add a
-    // second explanatory dialog here: after the first successful entry,
-    // starting the daemon should be a single click with no repeated prompt.
-    await onStartDaemon();
   }
 }
 

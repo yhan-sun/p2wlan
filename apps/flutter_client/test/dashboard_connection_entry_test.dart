@@ -40,6 +40,22 @@ class _Controller extends DaemonController {
   Completer<DaemonCommandResult>? pendingStart;
 
   @override
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async {
+    if (!(launchAllowed?.call() ?? true)) {
+      return const DaemonCommandResult(
+        ok: false,
+        message: 'Fixture launch cancelled',
+      );
+    }
+    return start(settings, vpnSettingsRevision: vpnSettingsRevision);
+  }
+
+  @override
   Future<DaemonCommandResult> start(
     AppSettings settings, {
     int? vpnSettingsRevision,
@@ -86,7 +102,10 @@ Future<_Harness> _harness({String networkId = 'personal-demo'}) async {
     ),
   );
   await settings.updateSettings(
-    settings.settings.copyWith(networkId: networkId),
+    settings.settings.copyWith(
+      networkId: networkId,
+      personalNetworkId: 'personal-demo',
+    ),
   );
   final api = _OfflineApi();
   final controller = _Controller(api);
@@ -108,6 +127,7 @@ Future<void> _pumpHome(
   double textScale = 1,
   bool desktopFrame = false,
   TargetPlatform? platform,
+  String runtimePlatform = 'linux',
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -127,7 +147,9 @@ Future<void> _pumpHome(
                 child: DashboardPage(
                   settingsStore: harness.settings,
                   statusStore: harness.status,
-                  capabilities: PlatformCapabilities.fromPlatform('linux'),
+                  capabilities: PlatformCapabilities.fromPlatform(
+                    runtimePlatform,
+                  ),
                   onOpenRooms: onOpenRooms,
                   onOpenTroubleshooting: onOpenTroubleshooting,
                 ),
@@ -217,7 +239,7 @@ void main() {
   );
 
   testWidgets(
-    'configured room is never described or started as a personal network',
+    'stopped configured room and personal network are distinct operations',
     (tester) async {
       final harness = (await tester.runAsync(
         () => _harness(networkId: _roomId),
@@ -226,14 +248,46 @@ void main() {
       await harness.status.refresh();
       await _pumpHome(tester, harness, onOpenRooms: () {});
 
+      final roomStart = find.byKey(
+        const Key('dashboard-start-configured-room-button'),
+      );
+      final personalStart = find.byKey(const Key('dashboard-start-button'));
       expect(find.text('Connect configured room'), findsOneWidget);
-      expect(find.text('Start personal network'), findsNothing);
-      await tester.tap(find.byKey(const Key('dashboard-start-button')));
+      expect(find.text('Start personal network'), findsOneWidget);
+      await tester.tap(roomStart);
       await tester.pumpAndSettle();
       expect(harness.controller.starts.single.networkId, _roomId);
       expect(harness.settings.settings.networkId, _roomId);
+
+      await tester.tap(personalStart);
+      await tester.pumpAndSettle();
+      expect(harness.controller.starts, hasLength(2));
+      expect(harness.controller.starts.last.networkId, 'personal-demo');
+      expect(harness.controller.starts.last.networkId, isNot(_roomId));
     },
   );
+
+  testWidgets('Harmony keeps manual start of the configured room', (
+    tester,
+  ) async {
+    final harness = (await tester.runAsync(
+      () => _harness(networkId: _roomId),
+    ))!;
+    addTearDown(harness.dispose);
+    await harness.status.refresh();
+    await _pumpHome(
+      tester,
+      harness,
+      platform: TargetPlatform.android,
+      runtimePlatform: 'ohos',
+      onOpenRooms: () {},
+    );
+    expect(find.text('Start personal network'), findsNothing);
+    expect(find.text('Connect configured room'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('dashboard-start-button')));
+    await tester.pumpAndSettle();
+    expect(harness.controller.starts.single.networkId, _roomId);
+  });
 
   testWidgets(
     'Home without a Rooms callback preserves its original start entry',
@@ -249,7 +303,7 @@ void main() {
         tester.widget(find.byKey(const Key('dashboard-start-button'))),
         isA<FilledButton>(),
       );
-      expect(find.text('Start P2WLAN'), findsOneWidget);
+      expect(find.text('Start personal network'), findsOneWidget);
       await tester.tap(find.byKey(const Key('dashboard-start-button')));
       await tester.pumpAndSettle();
       expect(harness.controller.starts, hasLength(1));
@@ -313,10 +367,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(harness.status.daemonBusy, isFalse);
       expect(harness.controller.starts, hasLength(1));
-      // A real startup failure promotes its recovery action. Normal room/start
-      // CTAs return after recovery rather than competing with it on this state.
-      expect(find.text('Start personal network'), findsNothing);
-      expect(find.byKey(const Key('dashboard-start-button')), findsNothing);
+      // Keep troubleshooting primary without hiding the explicit retry.
+      expect(find.text('Start personal network'), findsOneWidget);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.byKey(const Key('dashboard-start-button')),
+            )
+            .onPressed,
+        isNotNull,
+      );
       expect(find.byKey(const Key('home-open-rooms')), findsNothing);
       expect(find.byType(FilledButton), findsOneWidget);
       final recovery = find.byKey(const Key('home-check-issues'));

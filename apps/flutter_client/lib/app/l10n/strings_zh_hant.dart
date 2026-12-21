@@ -861,6 +861,7 @@ const Map<String, String> appStringsZhHant = {
   'onboardingWaitingVirtualIpLongHint': '等待時間較長。可重新偵測目前狀態，或確認伺服器與帳戶後重新登入。',
   'onboardingWaitingVirtualIpNextHint': '位址指派完成後將自動進入下一步。',
   'homeConnectConfiguredRoom': '連線目前設定房間',
+  'homePersonalLegacyOccupied': '請先中斷目前設定的房間，再啟動個人網路。',
   'homeStartPersonalNetwork': '啟動個人網路',
   'homeChooseRoom': '選擇並連線房間',
   'colonSeparator': '：',

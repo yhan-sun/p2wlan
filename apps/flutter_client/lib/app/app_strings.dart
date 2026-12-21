@@ -896,6 +896,7 @@ class AppStrings {
   String get onboardingWaitingVirtualIpNextHint =>
       _t('onboardingWaitingVirtualIpNextHint');
   String get homeConnectConfiguredRoom => _t('homeConnectConfiguredRoom');
+  String get homePersonalLegacyOccupied => _t('homePersonalLegacyOccupied');
   String get homeStartPersonalNetwork => _t('homeStartPersonalNetwork');
   String get homeChooseRoom => _t('homeChooseRoom');
   String get colonSeparator => _t('colonSeparator');

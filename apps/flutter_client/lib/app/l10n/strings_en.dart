@@ -931,6 +931,8 @@ const Map<String, String> appStringsEn = {
   'onboardingWaitingVirtualIpNextHint':
       'The setup continues automatically once an address is assigned.',
   'homeConnectConfiguredRoom': 'Connect configured room',
+  'homePersonalLegacyOccupied':
+      'Disconnect the configured room before starting your personal network.',
   'homeStartPersonalNetwork': 'Start personal network',
   'homeChooseRoom': 'Choose a room',
   'colonSeparator': ': ',

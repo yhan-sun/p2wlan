@@ -10,6 +10,7 @@ import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
+import 'package:p2wlan_flutter_client/app/session_ui_state.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -102,6 +103,33 @@ class _Store extends StatusStore {
   _Store({required super.settingsStore, required super.parallelRooms})
     : super(diagnosticsApi: DiagnosticsApi(), enableEventPolling: false);
   DiagnosticsSnapshot? primary;
+  var personalStarts = 0;
+
+  @override
+  bool get canStartPersonalNetwork => primary == null;
+
+  @override
+  String get primaryNetworkId => primary?.networkId ?? super.primaryNetworkId;
+
+  @override
+  Future<DaemonCommandResult> startPersonalNetwork({
+    bool automatic = false,
+  }) async {
+    if (!canStartPersonalNetwork) {
+      return const DaemonCommandResult(
+        ok: false,
+        message: 'Fixture primary active',
+      );
+    }
+    personalStarts++;
+    return const DaemonCommandResult(ok: true, message: '');
+  }
+
+  void replacePrimary(DiagnosticsSnapshot snapshot) {
+    primary = snapshot;
+    notifyListeners();
+  }
+
   Map<String, PeerTransferRate> directionalRates = const {};
   var revision = 0;
   @override
@@ -1191,6 +1219,118 @@ void main() {
     },
   );
 
+  for (final desktop in [true, false]) {
+    testWidgets(
+      'Home can start personal network from both All and a room without selecting or stopping that room (desktop=$desktop)',
+      (tester) async {
+        tester.view.physicalSize = desktop
+            ? const Size(820, 600)
+            : const Size(390, 840);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final harness = (await tester.runAsync(_harness))!;
+        addTearDown(harness.dispose);
+        final view = HomeUiState();
+        final roomOne = harness.store.parallelRooms.session(_roomOne)!;
+        final roomTwo = harness.store.parallelRooms.session(_roomTwo)!;
+        final scopesBefore = harness.store.parallelRooms.sessions.keys.toSet();
+        final start = find.byKey(const Key('dashboard-start-button'));
+        await tester.pumpWidget(
+          _app(
+            DashboardPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+              capabilities: PlatformCapabilities.fromPlatform(
+                desktop ? 'macos' : 'android',
+              ),
+              uiState: view,
+              onOpenRooms: () {},
+              onOpenRoom: (_) {},
+            ),
+            textScale: desktop ? 1 : 1.6,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(view.scopeId, isNull);
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        expect(start.hitTestable(), findsOneWidget);
+        expect(tester.widget<OutlinedButton>(start).onPressed, isNotNull);
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        expect(harness.store.personalStarts, 1);
+        expect(view.scopeId, isNull);
+
+        final picker = find.byKey(const Key('network-scope-picker'));
+        await tester.ensureVisible(picker);
+        await tester.pumpAndSettle();
+        expect(picker.hitTestable(), findsOneWidget);
+        await tester.tap(picker);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(CheckedPopupMenuItem<String>, 'Room 2'),
+        );
+        await tester.pumpAndSettle();
+        expect(view.scopeId, 'room:$_roomTwo');
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        expect(start.hitTestable(), findsOneWidget);
+        expect(tester.widget<OutlinedButton>(start).onPressed, isNotNull);
+        await tester.tap(start);
+        await tester.pumpAndSettle();
+        expect(harness.store.personalStarts, 2);
+        expect(view.scopeId, 'room:$_roomTwo');
+        expect(harness.store.parallelRooms.sessions.keys.toSet(), scopesBefore);
+        expect(harness.store.parallelRooms.session(_roomOne), same(roomOne));
+        expect(harness.store.parallelRooms.session(_roomTwo), same(roomTwo));
+        expect(NetworkOverview.read(harness.store).runningRooms, 2);
+
+        harness.store.replacePrimary(_snapshot('personal', 9));
+        await tester.pumpAndSettle();
+        expect(start, findsNothing);
+        expect(view.scopeId, 'room:$_roomTwo');
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(
+        desktop ? TargetPlatform.macOS : TargetPlatform.android,
+      ),
+    );
+  }
+
+  testWidgets(
+    'Home does not offer to replace an active legacy room with the personal network',
+    (tester) async {
+      final harness = (await tester.runAsync(_harness))!;
+      addTearDown(harness.dispose);
+      const legacyRoom = 'room-00000000000000000000000000000003';
+      harness.store.primary = _snapshot(legacyRoom, 3);
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onOpenRooms: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final start = find.byKey(const Key('dashboard-start-button'));
+      expect(tester.widget<OutlinedButton>(start).onPressed, isNull);
+      expect(
+        find.text(
+          'Disconnect the configured room before starting your personal network.',
+        ),
+        findsOneWidget,
+      );
+      expect(harness.store.personalStarts, 0);
+      expect(NetworkOverview.read(harness.store).runningRooms, 2);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final spec in const [(1280.0, 1.0), (390.0, 1.6)]) {
     testWidgets('home ${spec.$1} routes duplicate-node rows by room identity', (
       tester,
@@ -1217,7 +1357,7 @@ void main() {
       );
       expect(find.text('Rooms connected'), findsOneWidget);
       expect(find.text('P2WLAN is not running'), findsNothing);
-      expect(find.byKey(const Key('dashboard-start-button')), findsNothing);
+      expect(find.byKey(const Key('dashboard-start-button')), findsOneWidget);
       expect(find.byKey(const Key('dashboard-stop-button')), findsNothing);
       final overview = NetworkOverview.read(harness.store);
       for (final item in overview.peers) {
