@@ -192,7 +192,8 @@ async fn prepared_crypto_try_only_session_keeps_original_input_and_counter() {
     let gate = f.peers.network_epoch_gate();
     let epoch = gate.lock().await;
     let registry = transport.hold_session_registry_for_test().await;
-    let mut prepared = PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
+    let mut prepared =
+        PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
     prepared.require_immediate_session();
     let mut attempt = Box::pin(transport.encrypt_request_with_prepared_buffer_diagnostics(
         f.delivery.clone(),
@@ -210,7 +211,8 @@ async fn prepared_crypto_try_only_session_keeps_original_input_and_counter() {
     assert!(gate.try_lock().is_ok());
     drop(registry);
     let epoch = gate.lock().await;
-    let mut prepared = PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
+    let mut prepared =
+        PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
     prepared.require_immediate_session();
     let encrypted = transport
         .encrypt_request_with_prepared_buffer_diagnostics(f.delivery.clone(), prepared, None, None)
