@@ -89,7 +89,7 @@ pub(crate) struct DirectOriginPublicationGuard<'a> {
 
 // Final ACK authority remains in the original peer-owner transaction.
 impl UdpTransport {
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn original_udp_read_for_deferred_evidence_test(
         &self,
         generation: u64,
