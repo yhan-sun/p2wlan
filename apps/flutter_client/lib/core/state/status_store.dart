@@ -1136,9 +1136,10 @@ class StatusStore extends ChangeNotifier {
       );
     }
     final sourceSettings = settingsStore.settings;
-    final launchSettings = personal && isRoomNetwork(sourceSettings.networkId)
-        ? personalNetworkSettings(sourceSettings)
+    final launchSettings = personal
+        ? _personalLaunchSettings(sourceSettings)
         : sourceSettings;
+    final launchConfiguration = _primaryLaunchConfiguration(launchSettings);
     final revision = _refreshGeneration;
     final witness = _PrimaryStartWitness(revision);
     bool acceptsOwner() =>
@@ -1161,11 +1162,23 @@ class StatusStore extends ChangeNotifier {
               message: '无法发布 Harmony VPN 配置，已拒绝启动。',
             );
           }
-          bool acceptsLaunch() =>
-              acceptsOwner() &&
-              identical(sourceSettings, settingsStore.settings) &&
-              !parallelRooms.connectionsPaused &&
-              (!personal || !daemonReachable);
+          bool acceptsLaunch() {
+            if (!acceptsOwner() || parallelRooms.connectionsPaused) {
+              return false;
+            }
+            final current = settingsStore.settings;
+            if (!personal) return identical(sourceSettings, current);
+            // The macOS launcher may save its administrator credential while
+            // repairing the runtime directory. That changes the settings
+            // object, not the captured account, endpoint or network inputs.
+            return !daemonReachable &&
+                (!automatic ||
+                    !sourceSettings.autoStartPersonalNetwork ||
+                    current.autoStartPersonalNetwork) &&
+                _primaryLaunchConfiguration(_personalLaunchSettings(current)) ==
+                    launchConfiguration;
+          }
+
           if (!acceptsLaunch()) {
             return const DaemonCommandResult(
               ok: false,
@@ -1204,6 +1217,11 @@ class StatusStore extends ChangeNotifier {
       if (identical(_primaryStartWitness, witness)) _primaryStartWitness = null;
     }
   }
+
+  AppSettings _personalLaunchSettings(AppSettings current) =>
+      isRoomNetwork(current.networkId)
+      ? personalNetworkSettings(current)
+      : current;
 
   Future<DaemonCommandResult> stopDaemon() {
     cancelSpeedTest();

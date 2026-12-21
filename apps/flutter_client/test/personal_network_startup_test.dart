@@ -202,8 +202,50 @@ void main() {
     },
   );
 
-  test('desktop native launch refuses live or unverified diagnostics before resolving binary', () async {
-    final api = _StatusApi()..network = _roomId;
+  for (final changesNetwork in [false, true]) {
+    test(
+      'launch fence distinguishes target changes from ordinary preferences ($changesNetwork)',
+      () async {
+        final settings = _LoadedSettings(_configured);
+        final api = _StatusApi();
+        final controller = _Controller(api);
+        final store = StatusStore(
+          settingsStore: settings,
+          diagnosticsApi: api,
+          daemonController: controller,
+          enableEventPolling: false,
+          startupCatalogRefreshTimeout: Duration.zero,
+        );
+        addTearDown(store.dispose);
+        controller.onAdmission = () {
+          settings.value = changesNetwork
+              ? settings.value.copyWith(personalNetworkId: 'different-personal')
+              : settings.value.copyWith(themeMode: 'dark');
+        };
+        final result = await store.startPersonalNetwork();
+        expect(result.ok, !changesNetwork);
+        expect(controller.launches, hasLength(changesNetwork ? 0 : 1));
+        expect(controller.stops, 0);
+      },
+    );
+  }
+
+  test(
+    'desktop native launch refuses a live primary before resolving binary',
+    () async {
+      final api = _StatusApi()..network = _roomId;
+      final controller = DaemonController(diagnosticsApi: api);
+      final personal = _configured.copyWith(networkId: _personalId);
+      final result = await controller.startIfStopped(
+        personal,
+        interactive: false,
+      );
+      expect(result.ok, isFalse);
+      expect(result.message, contains('already active or busy'));
+    },
+  );
+  test('desktop native launch refuses an unknown diagnostics state', () async {
+    final api = _StatusApi()..timeoutStatus = true;
     final controller = DaemonController(diagnosticsApi: api);
     final personal = _configured.copyWith(networkId: _personalId);
     final result = await controller.startIfStopped(
@@ -242,7 +284,7 @@ Future<void> _open(
 
 class _LoadedSettings extends SettingsStore {
   _LoadedSettings(this.value);
-  final AppSettings value;
+  AppSettings value;
   @override
   AppSettings get settings => value;
   @override
@@ -257,6 +299,15 @@ class _StatusApi extends DiagnosticsApi {
   Future<bool> fetchHealth(String diagnosticsUrl) async {
     return network != null;
   }
+
+  @override
+  DiagnosticsApiException? healthFailureFor(String diagnosticsUrl) =>
+      network == null && timeoutStatus
+      ? const DiagnosticsApiException(
+          'Fake health timeout',
+          reasonCode: 'health_timeout',
+        )
+      : null;
 
   @override
   Future<DiagnosticsSnapshot> fetchStatus(String diagnosticsUrl) async {
@@ -297,6 +348,7 @@ class _Controller implements DaemonController {
   final launches = <AppSettings>[];
   final interactive = <bool>[];
   int stops = 0;
+  void Function()? onAdmission;
 
   @override
   Future<DaemonCommandResult> startIfStopped(
@@ -305,7 +357,13 @@ class _Controller implements DaemonController {
     bool interactive = true,
     bool Function()? launchAllowed,
   }) async {
-    expect(launchAllowed?.call(), isTrue);
+    onAdmission?.call();
+    if (launchAllowed?.call() == false) {
+      return const DaemonCommandResult(
+        ok: false,
+        message: 'fake admission refused',
+      );
+    }
     launches.add(settings);
     this.interactive.add(interactive);
     api.network = settings.networkId;
