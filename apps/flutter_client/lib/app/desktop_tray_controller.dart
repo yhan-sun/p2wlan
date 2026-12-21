@@ -388,6 +388,9 @@ class DesktopTrayController with TrayListener, WindowListener {
     final daemonReachable =
         statusStore.daemonReachable || statusStore.parallelRooms.hasSessions;
     final busy = statusStore.daemonBusy || statusStore.parallelRooms.busy;
+    final offerPersonalStart =
+        statusStore.parallelRooms.hasSessions &&
+        statusStore.canStartPersonalNetwork;
     final primaryControlLabel = busy
         ? strings.daemonWorking
         : daemonReachable
@@ -402,7 +405,9 @@ class DesktopTrayController with TrayListener, WindowListener {
         ),
         MenuItem(
           label: primaryControlLabel,
-          disabled: busy,
+          disabled:
+              busy ||
+              (!daemonReachable && !statusStore.canStartPersonalNetwork),
           onClick: (_) {
             if (statusStore.daemonBusy || statusStore.parallelRooms.busy) {
               return;
@@ -414,6 +419,12 @@ class DesktopTrayController with TrayListener, WindowListener {
             unawaited(running ? _stopDaemon() : _startDaemon());
           },
         ),
+        if (offerPersonalStart)
+          MenuItem(
+            label: strings.homeStartPersonalNetwork,
+            disabled: busy,
+            onClick: (_) => unawaited(_startDaemon()),
+          ),
         MenuItem(
           label: strings.refreshNow,
           disabled: busy || statusStore.refreshActivityVisible,
@@ -648,7 +659,7 @@ class DesktopTrayController with TrayListener, WindowListener {
 
   Future<void> _startDaemon() async {
     await _showWindow();
-    await statusStore.startDaemon();
+    await statusStore.startPersonalNetwork();
   }
 
   Future<DaemonCommandResult> _stopDaemon() {

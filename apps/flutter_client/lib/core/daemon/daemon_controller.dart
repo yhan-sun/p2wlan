@@ -44,6 +44,10 @@ abstract interface class AndroidRoomPreparingTransport {
   Future<String> prepareRoom(String requestJson);
 }
 
+abstract interface class AndroidIdleStartingTransport {
+  Future<bool> startIfIdle(String requestJson);
+}
+
 class AndroidVpnStatus {
   const AndroidVpnStatus({
     required this.serviceRunning,
@@ -71,7 +75,10 @@ class AndroidVpnStatus {
 }
 
 class MethodChannelAndroidVpnTransport
-    implements AndroidVpnTransport, AndroidRoomPreparingTransport {
+    implements
+        AndroidVpnTransport,
+        AndroidRoomPreparingTransport,
+        AndroidIdleStartingTransport {
   const MethodChannelAndroidVpnTransport({
     this.channel = const MethodChannel('p2wlan/android_vpn'),
   });
@@ -94,6 +101,13 @@ class MethodChannelAndroidVpnTransport
   @override
   Future<bool> start(String requestJson) async =>
       await channel.invokeMethod<bool>('start', {'requestJson': requestJson}) ??
+      false;
+
+  @override
+  Future<bool> startIfIdle(String requestJson) async =>
+      await channel.invokeMethod<bool>('startIfIdle', {
+        'requestJson': requestJson,
+      }) ??
       false;
 
   @override
@@ -155,6 +169,13 @@ class DaemonCommandResult {
   /// leave the machine stopped while the lifecycle proof must fail closed.
   final bool forcedTermination;
 }
+
+const _startOccupied = DaemonCommandResult(
+  ok: false,
+  message: 'The primary network is already active or busy.',
+);
+
+const _startChanged = DaemonCommandResult(ok: false, message: '启动期间配置已变化，请重试。');
 
 class DaemonController {
   DaemonController({
@@ -263,6 +284,27 @@ class DaemonController {
   Future<DaemonCommandResult> start(
     AppSettings settings, {
     int? vpnSettingsRevision,
+  }) => _start(settings, vpnSettingsRevision: vpnSettingsRevision);
+
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) => _start(
+    settings,
+    vpnSettingsRevision: vpnSettingsRevision,
+    preserveRunning: true,
+    interactive: interactive,
+    launchAllowed: launchAllowed,
+  );
+
+  Future<DaemonCommandResult> _start(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool preserveRunning = false,
+    bool interactive = true,
+    bool Function()? launchAllowed,
   }) async {
     final connectionError = settings.connectionRequirementError;
     if (connectionError != null) {
@@ -282,9 +324,28 @@ class DaemonController {
         );
       }
     }
-    if (Platform.isAndroid) return _startAndroidVpn(settings);
+    if (Platform.isAndroid) {
+      return _startAndroidVpn(
+        settings,
+        preserveRunning: preserveRunning,
+        interactive: interactive,
+        launchAllowed: launchAllowed,
+      );
+    }
     if (Platform.operatingSystem == 'ohos') {
+      if (preserveRunning) {
+        return const DaemonCommandResult(
+          ok: false,
+          message: 'This platform does not support non-replacing VPN startup.',
+        );
+      }
       return _startHarmonyVpn(settings, vpnSettingsRevision);
+    }
+    if (preserveRunning) {
+      if (await _primaryRuntimeMayExist(settings.diagnosticsUrl)) {
+        return _startOccupied;
+      }
+      if (launchAllowed?.call() == false) return _startChanged;
     }
     _lastDaemonBuildInfo = null;
     final startupTrace = _startupTrace = _supportsProcessControl
@@ -370,7 +431,8 @@ class DaemonController {
     // launch the binary selected above.  This also handles a daemon left by
     // an older Debug/Release app bundle on the same diagnostics port.
     await startupTrace?.stageStart(3, 'stale_daemon_check');
-    if (await _hasExistingDaemonForStart(settings.diagnosticsUrl)) {
+    if (!preserveRunning &&
+        await _hasExistingDaemonForStart(settings.diagnosticsUrl)) {
       final stopped = await stop(settings.diagnosticsUrl);
       if (!stopped.ok) {
         return _startupFailure(
@@ -437,6 +499,7 @@ class DaemonController {
           runtime: logDir,
           allowElevation: requiresElevation,
           password: macosLaunchPassword,
+          interactive: interactive,
         );
       }
       await startupTrace?.stageOk(5, 'runtime_acl');
@@ -571,6 +634,13 @@ class DaemonController {
     ];
 
     await startupTrace?.stageStart(7, 'log_prepare');
+    if (preserveRunning &&
+        await _primaryRuntimeMayExist(settings.diagnosticsUrl)) {
+      try {
+        await deleteEphemeralLaunchTokenFile(tokenFile);
+      } catch (_) {}
+      return _startOccupied;
+    }
     try {
       await configPath.parent.create(recursive: true);
       await logDir.create(recursive: true);
@@ -638,11 +708,21 @@ class DaemonController {
 
     int? launchPid;
     await startupTrace?.stageStart(8, 'uac');
+    final occupied =
+        preserveRunning &&
+        await _primaryRuntimeMayExist(settings.diagnosticsUrl);
+    if (occupied || launchAllowed?.call() == false) {
+      try {
+        await deleteEphemeralLaunchTokenFile(tokenFile);
+      } catch (_) {}
+      return occupied ? _startOccupied : _startChanged;
+    }
     try {
       if (requiresElevation && Platform.isMacOS) {
         final launched = await _startMacosElevated(
           elevatedShell,
           password: macosLaunchPassword,
+          interactive: interactive,
         );
         launchPid = launched.childPid;
         if (launchPid == null) {
@@ -697,7 +777,7 @@ class DaemonController {
           ? await _startupLogFailure(logPath)
           : null;
       try {
-        await _cleanupFailedStartup(launchPid);
+        await _cleanupFailedStartup(launchPid, ownedOnly: preserveRunning);
       } catch (_) {}
       try {
         await deleteEphemeralLaunchTokenFile(tokenFile);
@@ -743,7 +823,7 @@ class DaemonController {
     } catch (_) {}
     if (!startup.ready) {
       try {
-        await _cleanupFailedStartup(launchPid);
+        await _cleanupFailedStartup(launchPid, ownedOnly: preserveRunning);
       } catch (_) {}
       final failure =
           startup.failure ??

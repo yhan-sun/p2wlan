@@ -60,8 +60,8 @@ class NetworkOverview {
         if (!preferParallelDuplicate)
           NetworkScopeSnapshot(
             id: primaryScopeId,
-            roomId: isRoomNetwork(settings.networkId)
-                ? settings.networkId
+            roomId: isRoomNetwork(store.primaryNetworkId)
+                ? store.primaryNetworkId
                 : null,
             name: null,
             profileId: null,

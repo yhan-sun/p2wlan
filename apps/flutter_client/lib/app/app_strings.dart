@@ -860,6 +860,12 @@ class AppStrings {
   String get startupConfigChangedRetry => _t('startupConfigChangedRetry');
   String get settingsStartupWindowTitle => _t('settingsStartupWindowTitle');
   String get settingsLaunchAtLogin => _t('settingsLaunchAtLogin');
+  String get settingsAutoStartPersonalNetwork =>
+      _t('settingsAutoStartPersonalNetwork');
+  String get settingsAutoStartPersonalNetworkHelper =>
+      _t('settingsAutoStartPersonalNetworkHelper');
+  String get settingsAutoStartPersonalNetworkError =>
+      _t('settingsAutoStartPersonalNetworkError');
   String get settingsLaunchAtLoginHelper => _t('settingsLaunchAtLoginHelper');
   String get settingsLaunchAtLoginReadError =>
       _t('settingsLaunchAtLoginReadError');

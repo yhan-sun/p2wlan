@@ -868,6 +868,11 @@ const Map<String, String> appStringsJa = {
   'startupConfigChangedRetry': '起動中に設定が変更されました。もう一度お試しください。',
   'settingsStartupWindowTitle': '起動とウィンドウ',
   'settingsLaunchAtLogin': 'ログイン時に P2WLAN を起動',
+  'settingsAutoStartPersonalNetwork': 'P2WLAN の起動時に個人ネットワークを開始',
+  'settingsAutoStartPersonalNetworkHelper':
+      'アプリを新しく起動したときに個人ネットワークのみを開始します。ルームは切り替えません。システムの許可が必要な場合があります。',
+  'settingsAutoStartPersonalNetworkError':
+      '個人ネットワークの自動起動設定を保存できませんでした。もう一度お試しください。',
   'settingsLaunchAtLoginHelper':
       'デスクトップへのサインイン時に起動し、アカウントとデバイスの準備が整ったら自動接続します。',
   'settingsLaunchAtLoginReadError':

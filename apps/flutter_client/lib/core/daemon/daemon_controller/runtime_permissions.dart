@@ -65,6 +65,7 @@ extension DaemonControllerRuntimePermissions on DaemonController {
     required Directory runtime,
     required bool allowElevation,
     String? password,
+    bool interactive = true,
   }) async {
     var activePassword = password;
     final preparer = RuntimeDirectoryPreparer(
@@ -82,6 +83,7 @@ extension DaemonControllerRuntimePermissions on DaemonController {
                 final repaired = await _startMacosElevated(
                   '${_shellQuote(binary.path)} ${args.map(_shellQuote).join(' ')}',
                   password: activePassword,
+                  interactive: interactive,
                 );
                 // Retain only for this start, so a newly prompted password is
                 // reused even when no persistence callback was supplied.

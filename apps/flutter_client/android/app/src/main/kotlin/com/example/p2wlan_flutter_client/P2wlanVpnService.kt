@@ -42,6 +42,7 @@ class P2wlanVpnService : VpnService() {
         private const val HEALTHY_RUNTIME_RESET_DELAY_MS = 30_000L
         private const val NATIVE_MONITOR_INTERVAL_MS = 250L
         const val ACTION_START = "com.example.p2wlan_flutter_client.action.START"
+        const val ACTION_START_IF_IDLE = "com.example.p2wlan_flutter_client.action.START_IF_IDLE"
         const val ACTION_STOP = "com.example.p2wlan_flutter_client.action.STOP"
         const val EXTRA_REQUEST_JSON = "request_json"
 
@@ -208,7 +209,11 @@ class P2wlanVpnService : VpnService() {
         // A user-initiated START is an explicit request to try again after a
         // previous bounded crash budget. Android service recreation has a
         // null action and must retain the existing budget.
-        if (intent?.action == ACTION_START) {
+        if (intent?.action == ACTION_START_IF_IDLE &&
+            (P2wlanNative.isRunning() || restartRunnable != null)) {
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_START || intent?.action == ACTION_START_IF_IDLE) {
             restartAttempts = 0
         }
         explicitStop = false

@@ -146,13 +146,16 @@ class _GeneralSection extends StatelessWidget {
                     ? null
                     : (_) => state._saveCategory(SettingsCategory.general),
               ),
-              if (!desktop && state._capabilities.canUseSystemTray) ...[
+              if (!desktop &&
+                  state._capabilities.canAutoStartPersonalNetwork) ...[
                 const SizedBox(height: 16),
                 _ApplicationSection(state: state, strings: strings),
               ],
             ],
           ),
-        if (desktop && !appearance && state._capabilities.canUseSystemTray)
+        if (desktop &&
+            !appearance &&
+            state._capabilities.canAutoStartPersonalNetwork)
           _SettingsGroup(
             title: strings.settingsStartupWindowTitle,
             children: [_ApplicationSection(state: state, strings: strings)],

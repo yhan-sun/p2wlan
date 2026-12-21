@@ -27,6 +27,7 @@ class PlatformCapabilities {
     this.canOpenExternalUrls = false,
     this.canReadNativeBuildInfo = false,
     this.canConfigureWakeTarget = false,
+    this.canAutoStartPersonalNetwork = false,
   });
 
   /// Desktop/local can start, stop, restart the local daemon.
@@ -68,6 +69,9 @@ class PlatformCapabilities {
   /// Can register this computer as a Wake-on-LAN target.
   final bool canConfigureWakeTarget;
 
+  /// This host has a non-replacing personal-network start boundary.
+  final bool canAutoStartPersonalNetwork;
+
   /// Baseline capabilities for a normalized OS name.
   ///
   /// Platform names include windows, macos, linux, android, ios, fuchsia,
@@ -91,6 +95,7 @@ class PlatformCapabilities {
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
           canConfigureWakeTarget: os == 'windows',
+          canAutoStartPersonalNetwork: true,
         );
       case 'android':
         return const PlatformCapabilities(
@@ -105,6 +110,7 @@ class PlatformCapabilities {
           canManageRemoteDevices: true,
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
+          canAutoStartPersonalNetwork: true,
         );
       case 'ios':
         return const PlatformCapabilities(
@@ -209,6 +215,8 @@ class PlatformCapabilities {
       canOpenExternalUrls: canOpenExternalUrls,
       canReadNativeBuildInfo: canReadNativeBuildInfo,
       canConfigureWakeTarget: canConfigureWakeTarget,
+      canAutoStartPersonalNetwork:
+          canAutoStartPersonalNetwork && !off('canActAsLocalVpnNode'),
     );
   }
 }

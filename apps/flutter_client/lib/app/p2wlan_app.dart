@@ -50,6 +50,7 @@ class P2WlanApp extends StatefulWidget {
     this.enableDesktopTray = false,
     this.enableDesktopTaskbarStatus = false,
     this.connectAfterLoginStartup = false,
+    this.installedPersonalServiceProbe,
   });
 
   final bool initialRefresh;
@@ -69,8 +70,12 @@ class P2WlanApp extends StatefulWidget {
   final bool enableDesktopTaskbarStatus;
 
   /// True only for a command line created by a P2WLAN desktop login-startup
-  /// registration. Manual launches never turn on a network implicitly.
+  /// registration. Ordinary launches use the separate saved preference.
   final bool connectAfterLoginStartup;
+
+  /// Optional native service presence probe; tests can override it without
+  /// running the packaged Windows command-line client.
+  final Future<bool> Function()? installedPersonalServiceProbe;
 
   @override
   State<P2WlanApp> createState() => _P2WlanAppState();
@@ -183,7 +188,8 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     if (!mounted) return;
     _recordTraffic();
     writeDesktopTrayLifecycleTrace('bootstrap.settings-loaded');
-    _authenticated = _settingsStore.settings.hasAuthenticatedConnection;
+    final launchSettings = _settingsStore.settings;
+    _authenticated = launchSettings.hasAuthenticatedConnection;
     if (mounted) {
       setState(() => _ready = true);
     }
@@ -230,6 +236,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final canPollLocalDaemon = _capabilities.canActAsLocalVpnNode;
     if (widget.autoStartPolling && _authenticated) {
       await _statusStore.parallelRooms.credentialsChanged();
+      if (!mounted) return;
       unawaited(_statusStore.parallelRooms.recoverJoinedRooms());
     }
     if (widget.autoStartPolling && canPollLocalDaemon) {
@@ -237,28 +244,33 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     } else if (widget.initialRefresh && canPollLocalDaemon) {
       unawaited(_statusStore.refreshUntilPeerCatalogSettled(silent: true));
     }
-    final loginSettings = _settingsStore.settings;
-    if (shouldConnectAfterLoginStartup(
-      wasLaunchedAtLogin: widget.connectAfterLoginStartup,
-      hasValidSession: loginSettings.hasAuthenticatedConnection,
-      onboardingComplete: !_needsOnboarding,
-      canActAsLocalVpnNode: canPollLocalDaemon,
-    )) {
-      final serviceInstalled =
-          Platform.isWindows &&
-          !isRoomNetwork(loginSettings.networkId) &&
-          await personalWindowsServiceInstalled(
-            executablePath: Platform.resolvedExecutable,
-          );
-      if (!mounted ||
-          serviceInstalled ||
-          accountSessionKey(_settingsStore.settings) !=
-              accountSessionKey(loginSettings) ||
-          _settingsStore.settings.networkId != loginSettings.networkId) {
-        return;
-      }
-      unawaited(_statusStore.startDaemon());
+    final requested = shouldConnectAfterLoginStartup(
+      wasLaunchedAtLogin:
+          widget.connectAfterLoginStartup ||
+          launchSettings.autoStartPersonalNetwork,
+      hasValidSession: launchSettings.hasAuthenticatedConnection,
+      onboardingComplete: launchSettings.onboardingCompleted,
+      canActAsLocalVpnNode: _capabilities.canAutoStartPersonalNetwork,
+    );
+    if (!requested || !identical(launchSettings, _settingsStore.settings)) {
+      return;
     }
+    // A Windows machine-level personal service owns its startup even if a
+    // legacy room is currently selected in the UI.
+    final serviceProbe = widget.installedPersonalServiceProbe;
+    final serviceInstalled = serviceProbe != null
+        ? await serviceProbe()
+        : Platform.isWindows &&
+              await personalWindowsServiceInstalled(
+                executablePath: Platform.resolvedExecutable,
+              );
+    if (!mounted ||
+        serviceInstalled ||
+        !identical(launchSettings, _settingsStore.settings)) {
+      return;
+    }
+    // Run once from bootstrap, never when a window reopens or the app resumes.
+    unawaited(_statusStore.startPersonalNetwork(automatic: true));
   }
 
   void _scheduleAutomaticUpdateCheck() {

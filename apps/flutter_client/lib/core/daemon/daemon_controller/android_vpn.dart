@@ -18,19 +18,38 @@ const _androidWifiLowLatency = bool.fromEnvironment(
 );
 
 extension DaemonControllerAndroidVpn on DaemonController {
-  Future<DaemonCommandResult> _startAndroidVpn(AppSettings settings) async {
+  Future<DaemonCommandResult> _startAndroidVpn(
+    AppSettings settings, {
+    bool preserveRunning = false,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async {
     // Stop a previous service/runtime first. This makes repeated starts safe
     // across hot restart, debug/release installs, and stale foreground
     // services holding the previous TUN fd.
-    final stopped = await _stopAndroidVpn();
-    if (!stopped.ok) {
-      return DaemonCommandResult(
-        ok: false,
-        message: '检测到旧的 Android VPN 实例，但在启动新实例前无法停止：${stopped.message}',
-      );
+    if (preserveRunning) {
+      try {
+        final status = await androidVpnTransport.status();
+        if (status.serviceRunning || status.nativeRunning) {
+          return _startOccupied;
+        }
+      } catch (_) {
+        return _startOccupied;
+      }
+    } else {
+      final stopped = await _stopAndroidVpn();
+      if (!stopped.ok) {
+        return DaemonCommandResult(
+          ok: false,
+          message: '检测到旧的 Android VPN 实例，但在启动新实例前无法停止：${stopped.message}',
+        );
+      }
     }
 
-    final permissionGranted = await _prepareAndroidVpn();
+    if (launchAllowed?.call() == false) return _startChanged;
+    // The host checks VpnService.prepare again inside startIfIdle without
+    // showing system UI. Only an explicit manual action requests permission.
+    final permissionGranted = !interactive || await _prepareAndroidVpn();
     if (!permissionGranted) {
       return const DaemonCommandResult(
         ok: false,
@@ -74,7 +93,14 @@ extension DaemonControllerAndroidVpn on DaemonController {
         request['overlay_cidr'] = prepared['cidr'];
         requestJson = jsonEncode(request);
       }
-      final started = await androidVpnTransport.start(requestJson);
+      if (launchAllowed?.call() == false) return _startChanged;
+      final transport = androidVpnTransport;
+      final started = preserveRunning
+          ? transport is AndroidIdleStartingTransport &&
+                await (transport as AndroidIdleStartingTransport).startIfIdle(
+                  requestJson,
+                )
+          : await transport.start(requestJson);
       if (!started) {
         return const DaemonCommandResult(
           ok: false,
@@ -99,8 +125,9 @@ extension DaemonControllerAndroidVpn on DaemonController {
       // A failed readiness wait used to leave the foreground VPN/TUN alive.
       // The next start then raced the old registration loop and appeared to
       // work only after the user manually disabled TUN in Android settings.
-      // Always tear down the failed attempt before returning the error.
-      await _stopAndroidVpn();
+      // A replacing start owns the service. An idle-only request does not
+      // own whichever runtime may have won the native admission race.
+      if (!preserveRunning) await _stopAndroidVpn();
       return DaemonCommandResult(
         ok: false,
         message: nativeError == null

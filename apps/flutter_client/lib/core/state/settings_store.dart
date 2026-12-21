@@ -481,6 +481,10 @@ class SettingsStore extends ChangeNotifier {
     (current) => current.copyWith(autoDownloadClientUpdates: enabled),
   );
 
+  Future<void> updateAutoStartPersonalNetwork(bool enabled) => _mutateSettings(
+    (current) => current.copyWith(autoStartPersonalNetwork: enabled),
+  );
+
   Future<void> updateThemeMode(String themeMode) =>
       _mutateSettings((current) => current.copyWith(themeMode: themeMode));
 
