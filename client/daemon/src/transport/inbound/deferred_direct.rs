@@ -11,17 +11,27 @@ pub(super) struct Intent {
     counter: Option<u64>,
 }
 
+pub(super) struct OriginalBusinessFrame<'a> {
+    pub(super) source: Option<SocketAddr>,
+    pub(super) bytes: &'a [u8],
+    pub(super) counter: Option<u64>,
+    pub(super) received: Instant,
+}
+
 impl Intent {
     pub(super) fn capture(
         peers: Option<&PeerManager>,
         read: Option<crate::udp::OriginalUdpIngressSource>,
         timeline: Option<&crate::connection_timeline::ConnectionTimeline>,
         session: &OriginalSessionSource,
-        source: Option<SocketAddr>,
-        bytes: &[u8],
-        counter: Option<u64>,
-        received: Instant,
+        frame: OriginalBusinessFrame<'_>,
     ) -> Option<Self> {
+        let OriginalBusinessFrame {
+            source,
+            bytes,
+            counter,
+            received,
+        } = frame;
         let read = read?;
         if session.original_role() != OriginalSessionRole::Active
             || !is_real_overlay_business_packet(bytes)

@@ -267,10 +267,12 @@ impl WireGuardTransport {
                         }),
                         evidence.as_ref().and_then(|feed| feed.timeline.as_deref()),
                         &original_session_source,
-                        source,
-                        inbound_bytes,
-                        received_counter,
-                        decrypt_completed,
+                        deferred_direct::OriginalBusinessFrame {
+                            source,
+                            bytes: inbound_bytes,
+                            counter: received_counter,
+                            received: decrypt_completed,
+                        },
                     );
                     // Preserve this actual auth/read and original REQUEST room
                     // permit before the first post-decrypt await. Labels alone
