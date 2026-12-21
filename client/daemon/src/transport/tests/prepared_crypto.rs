@@ -176,6 +176,61 @@ async fn prepared_crypto_missing_and_expired_session_drop_storage_without_source
 }
 
 #[tokio::test]
+async fn prepared_crypto_try_only_session_keeps_original_input_and_counter() {
+    let f = mint_routed_request().await;
+    let capture = ResourceCapture::new([0x95; 16]);
+    let (transport, _rx) = WireGuardTransport::new_with_request_carriage();
+    let transport = transport.with_resource_capture(capture.clone()).unwrap();
+    let (session, mut remote) = establish_sessions();
+    install(
+        &transport,
+        session,
+        f.record.expected_target_lifecycle().unwrap(),
+    )
+    .await;
+    let emit = transport.acquire_outbound_emit_guard(PEER).await;
+    let gate = f.peers.network_epoch_gate();
+    let epoch = gate.lock().await;
+    let registry = transport.hold_session_registry_for_test().await;
+    let mut prepared =
+        PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
+    prepared.require_immediate_session();
+    let mut attempt = Box::pin(transport.encrypt_request_with_prepared_buffer_diagnostics(
+        f.delivery.clone(),
+        prepared,
+        None,
+        None,
+    ));
+    assert!(matches!(
+        futures_util::poll!(attempt.as_mut()),
+        std::task::Poll::Ready(Err(crate::error::DaemonError::OutboundSessionBusy))
+    ));
+    drop(attempt);
+    drained(&capture);
+    drop(epoch);
+    assert!(gate.try_lock().is_ok());
+    drop(registry);
+    let epoch = gate.lock().await;
+    let mut prepared =
+        PreparedEncryptionBuffer::new(f.delivery.packet.len(), Some(&capture)).unwrap();
+    prepared.require_immediate_session();
+    let encrypted = transport
+        .encrypt_request_with_prepared_buffer_diagnostics(f.delivery.clone(), prepared, None, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(wire_counter(&encrypted.wire_bytes), Some(0));
+    assert_eq!(
+        remote.decrypt_from_bytes(&encrypted.wire_bytes).unwrap(),
+        f.record.original_packet()
+    );
+    drop(encrypted);
+    drop(epoch);
+    drop(emit);
+    drained(&capture);
+}
+
+#[tokio::test]
 async fn prepared_crypto_cancelled_actual_session_wait_drains_and_keeps_counter() {
     let f = mint_routed_request().await;
     let capture = ResourceCapture::new([0x92; 16]);

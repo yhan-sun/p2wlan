@@ -301,6 +301,7 @@ pub(crate) const REASON_DIRECT_BUSINESS_MALFORMED: &str = "direct_business_malfo
 pub(crate) const REASON_IPV6_BUDGET_BELOW_MINIMUM_MTU: &str = "ipv6_budget_below_minimum_mtu";
 
 pub(crate) const REASON_ORIGINAL_ECHO_SOURCE_CONTENDED: &str = "original_echo_source_contended";
+const REASON_ORIGINAL_ECHO_ENCRYPTION_CONTENDED: &str = "original_echo_encryption_contended";
 
 /// Outcome of handing one business packet to the network.
 enum SendOutcome {

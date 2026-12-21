@@ -590,7 +590,16 @@ impl WireGuardTransport {
         let profiler = global_dataplane_profiler();
         let sampled = packet.trace.as_ref().map(|trace| trace.sampled);
         let session_lock_started = Instant::now();
-        let mut sessions = self.sessions.lock().await;
+        let mut sessions = if prepared
+            .as_ref()
+            .is_some_and(PreparedEncryptionBuffer::requires_immediate_session)
+        {
+            self.sessions
+                .try_lock()
+                .map_err(|_| DaemonError::OutboundSessionBusy)?
+        } else {
+            self.sessions.lock().await
+        };
         let session_lock_acquired = Instant::now();
         if let Some(sampled) = sampled {
             crate::dataplane::record_crypto_profile(
