@@ -148,8 +148,8 @@ impl ParsedEndpoint {
 // TLS connector configuration
 // ============================================================
 
-/// Build a `TlsConnector` configured for TLS 1.3 only with system root CAs
-/// and optional additional CA certificate bundle.
+/// Build a `TlsConnector` configured for TLS 1.3 only with system root CAs,
+/// bundled public roots on Android, and an optional additional CA bundle.
 pub fn build_tls_connector(ca_cert_path: Option<&PathBuf>) -> Result<TlsConnector, RelayError> {
     Ok(TlsConnector::from(Arc::new(build_client_tls(
         ca_cert_path,
@@ -159,11 +159,33 @@ pub fn build_tls_connector(ca_cert_path: Option<&PathBuf>) -> Result<TlsConnecto
 pub(crate) fn build_client_tls(
     ca_cert_path: Option<&PathBuf>,
 ) -> Result<rustls::ClientConfig, RelayError> {
+    let roots = relay_roots(
+        rustls_native_certs::load_native_certs(),
+        cfg!(target_os = "android"),
+        ca_cert_path,
+    )?;
+    Ok(client_config(roots))
+}
+
+fn relay_roots(
+    native_result: rustls_native_certs::CertificateResult,
+    include_bundled_roots: bool,
+    ca_cert_path: Option<&PathBuf>,
+) -> Result<rustls::RootCertStore, RelayError> {
     let mut root_store = rustls::RootCertStore::empty();
 
-    // Load system root certificates
-    let native_result = rustls_native_certs::load_native_certs();
-    let native_certs = native_result.certs;
+    // Android's filesystem/native loader does not reliably expose the system
+    // CA store. Mirror Control WSS's public trust anchors on Android, even if
+    // a partial native store was discovered. Other platforms retain their
+    // existing system/explicit-CA policy.
+    if include_bundled_roots {
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        debug!(
+            "Loaded {} bundled public root certificates",
+            root_store.len()
+        );
+    }
+
     if !native_result.errors.is_empty() {
         debug!(
             "Warnings loading system root certificates: {:?}",
@@ -172,7 +194,7 @@ pub(crate) fn build_client_tls(
     }
 
     let mut loaded_count = 0;
-    for cert in native_certs {
+    for cert in native_result.certs {
         if root_store.add(cert).is_ok() {
             loaded_count += 1;
         }
@@ -204,14 +226,17 @@ pub(crate) fn build_client_tls(
         );
     }
 
+    Ok(root_store)
+}
+
+fn client_config(roots: rustls::RootCertStore) -> rustls::ClientConfig {
     // Configure TLS 1.3 only. Do not rely on rustls defaults here: dev/test
     // feature unification can make TLS 1.2 available, but relay A2 requires
-    // TLS 1.3-only transport semantics.
-    Ok(
-        rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-            .with_root_certificates(root_store)
-            .with_no_client_auth(),
-    )
+    // TLS 1.3-only transport semantics. Keep Rustls's certificate, hostname
+    // and validity verification unchanged for both TCP and QUIC.
+    rustls::ClientConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+        .with_root_certificates(roots)
+        .with_no_client_auth()
 }
 
 /// Perform a TLS handshake on an already-connected TCP stream.
@@ -275,6 +300,10 @@ pub fn load_tls_server_config(
 
     Ok(config)
 }
+
+#[cfg(test)]
+#[path = "tls/trust_tests.rs"]
+mod trust_tests;
 
 #[cfg(test)]
 mod tests {

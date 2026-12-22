@@ -2,8 +2,8 @@
 //!
 //! Own the Mozilla roots explicitly so the WebSocket adapter does not pull an
 //! obsolete root compatibility crate into the dependency graph. Certificate,
-//! hostname and time verification remain Rustls defaults; relay TLS keeps its
-//! separate system-root policy.
+//! hostname and time verification remain Rustls defaults; relay TLS uses
+//! these same public roots on Android alongside its separate native/explicit CA policy.
 
 use std::sync::Arc;
 
