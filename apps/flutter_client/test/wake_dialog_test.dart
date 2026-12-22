@@ -240,4 +240,82 @@ void main() {
     expect(find.text(_strings.error('auth_expired')), findsOneWidget);
     await _close(tester);
   });
+
+  testWidgets('cancel agent selection leaves ready state without submission', (
+    tester,
+  ) async {
+    final settings = _Settings();
+    addTearDown(settings.dispose);
+    final api = _Api(_status(agents: [_agentA, _agentB]));
+    await _open(tester, settings, api);
+    await tester.tap(find.text(_strings.confirm));
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.submitting), findsNothing);
+    await tester.tap(find.text(_strings.cancel));
+    await tester.pumpAndSettle();
+    expect(api.sentTo, isEmpty);
+    expect(
+      find.text(_strings.availability(WakeAvailability.ready)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, _strings.confirm),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await _close(tester);
+  });
+
+  testWidgets(
+    'large text narrow dialog keeps actions and duplicate agent names distinguishable',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final settings = _Settings();
+      addTearDown(settings.dispose);
+      const agents = [
+        WakeAgent('first-device-id', 'Shared workstation'),
+        WakeAgent('second-device-id', 'Shared workstation'),
+      ];
+      final api = _Api(_status(agents: agents));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+          home: WakeDialog(
+            settingsStore: settings,
+            strings: _strings,
+            target: _target,
+            api: api,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(_strings.confirm));
+      await tester.pumpAndSettle();
+      expect(find.text(agents.first.id), findsOneWidget);
+      expect(find.text(agents.last.id), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text(agents.last.id));
+      await tester.tap(find.text(agents.last.id));
+      await tester.pumpAndSettle();
+      expect(api.sentTo, [agents.last.id]);
+      final refresh = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, _strings.refresh),
+      );
+      expect(refresh.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+      await _close(tester);
+    },
+  );
 }
