@@ -174,10 +174,21 @@ class _SpeedTestChart extends StatelessWidget {
                 borderRadius: BorderRadius.circular(AppTokens.radiusMd),
                 border: Border.all(color: colorScheme.outlineVariant),
               ),
-              child: CustomPaint(
-                painter: _SpeedTestChartPainter(
+              child: _SpeedChartPlot(
+                samples: samples,
+                maxSpeed: maxSpeed,
+                duration: duration,
+                strings: strings,
+                downloadColor: downloadColor,
+                uploadColor: uploadColor,
+                gridColor: colorScheme.outlineVariant,
+                plotRect: _mobilePlotRect,
+                painter: (frame) => _SpeedTestChartPainter(
                   samples: samples,
-                  maxSpeed: maxSpeed,
+                  maxSpeed: frame.maxSpeed,
+                  tickCeiling: maxSpeed,
+                  revealMs: frame.revealMs,
+                  inspected: frame.inspected,
                   duration: duration,
                   downloadColor: downloadColor,
                   uploadColor: uploadColor,
@@ -233,10 +244,20 @@ class _SpeedTestLegend extends StatelessWidget {
   }
 }
 
+Rect _mobilePlotRect(Size size) => Rect.fromLTRB(
+  42,
+  8,
+  math.max(43, size.width - 8),
+  math.max(9, size.height - 26),
+);
+
 class _SpeedTestChartPainter extends CustomPainter {
   _SpeedTestChartPainter({
     required this.samples,
     required this.maxSpeed,
+    required this.tickCeiling,
+    required this.revealMs,
+    required this.inspected,
     required this.duration,
     required this.downloadColor,
     required this.uploadColor,
@@ -246,6 +267,9 @@ class _SpeedTestChartPainter extends CustomPainter {
 
   final List<SpeedTestPoint> samples;
   final double maxSpeed;
+  final double tickCeiling;
+  final double? revealMs;
+  final SpeedTestPoint? inspected;
   final Duration duration;
   final Color downloadColor;
   final Color uploadColor;
@@ -254,16 +278,8 @@ class _SpeedTestChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 42.0;
-    const right = 8.0;
-    const top = 8.0;
-    const bottom = 26.0;
-    final chart = Rect.fromLTRB(
-      left,
-      top,
-      math.max(left + 1, size.width - right),
-      math.max(top + 1, size.height - bottom),
-    );
+    final chart = _mobilePlotRect(size);
+    final safeMax = maxSpeed.isFinite && maxSpeed > 0 ? maxSpeed : 10.0;
     final gridPaint = Paint()
       ..color = gridColor.withValues(alpha: 0.72)
       ..strokeWidth = 1;
@@ -271,15 +287,16 @@ class _SpeedTestChartPainter extends CustomPainter {
       ..color = gridColor
       ..strokeWidth = 1.2;
 
-    for (var index = 0; index <= 4; index++) {
-      final fraction = index / 4;
+    for (final tick in SpeedTestCurve.axisTicks(tickCeiling)) {
+      if (tick > safeMax * (1 + 1e-10)) continue;
+      final fraction = (tick / safeMax).clamp(0, 1);
       final y = chart.bottom - chart.height * fraction;
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), gridPaint);
       _drawText(
         canvas,
-        _formatAxisSpeed(maxSpeed * fraction),
+        _speedChartTick(tick),
         Offset(0, y - 7),
-        width: left - 6,
+        width: chart.left - 6,
         align: TextAlign.right,
       );
     }
@@ -320,12 +337,12 @@ class _SpeedTestChartPainter extends CustomPainter {
     }
 
     canvas.save();
-    canvas.clipRect(chart);
+    _clipMeasuredSpeed(canvas, chart, durationMs, revealMs);
     _drawMeasuredSpeed(
       canvas,
       chart,
       samples,
-      maxSpeed,
+      safeMax,
       durationMs,
       downloadColor,
       (sample) => sample.downloadMbps,
@@ -334,13 +351,23 @@ class _SpeedTestChartPainter extends CustomPainter {
       canvas,
       chart,
       samples,
-      maxSpeed,
+      safeMax,
       durationMs,
       uploadColor,
       (sample) => sample.uploadMbps,
       dashed: true,
     );
     canvas.restore();
+    _drawSpeedInspection(
+      canvas,
+      chart,
+      inspected,
+      durationMs,
+      safeMax,
+      labelColor,
+      downloadColor,
+      uploadColor,
+    );
   }
 
   void _drawText(
@@ -365,10 +392,21 @@ class _SpeedTestChartPainter extends CustomPainter {
       maxLines: 1,
     )..layout(maxWidth: width);
     painter.paint(canvas, offset);
+    painter.dispose();
   }
 
   @override
-  bool shouldRepaint(covariant _SpeedTestChartPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _SpeedTestChartPainter old) =>
+      !identical(samples, old.samples) ||
+      maxSpeed != old.maxSpeed ||
+      tickCeiling != old.tickCeiling ||
+      revealMs != old.revealMs ||
+      inspected != old.inspected ||
+      duration != old.duration ||
+      downloadColor != old.downloadColor ||
+      uploadColor != old.uploadColor ||
+      gridColor != old.gridColor ||
+      labelColor != old.labelColor;
 }
 
 class _SpeedTestMessage extends StatelessWidget {

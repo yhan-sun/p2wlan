@@ -798,10 +798,3 @@ String _formatSpeed(double value) {
   if (value >= 10) return '${value.toStringAsFixed(1)} Mbps';
   return '${value.toStringAsFixed(2)} Mbps';
 }
-
-String _formatAxisSpeed(double value) {
-  if (value >= 100) return value.toStringAsFixed(0);
-  if (value >= 10) return value.toStringAsFixed(1);
-  if (value >= 1) return value.toStringAsFixed(1);
-  return value.toStringAsFixed(2);
-}

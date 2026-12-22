@@ -770,6 +770,47 @@ void _registerNodesTests() {
     expect(reading, findsNothing);
     await mouse.removePointer();
 
+    // New baseline after the gap; only the next observed interval is selectable.
+    await sample(800, sent: 1001000, received: 2001000);
+    await sample(1000, sent: 1251000, received: 2501000);
+    final beforeKeyboard = tester.getRect(chart);
+    final inspectedFocus = find.byKey(const Key('speed-chart-focus'));
+    expect(inspectedFocus, findsOneWidget);
+    final focus = tester.widget<Focus>(inspectedFocus).focusNode!;
+    for (var i = 0; i < 10 && !focus.hasFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    expect(focus.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pump();
+    expect(
+      find.descendant(of: reading, matching: find.text('80.0')),
+      findsOneWidget,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(
+      find.descendant(of: reading, matching: find.text('20.0')),
+      findsOneWidget,
+    );
+    final chartSemantics = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label ==
+              AppStrings.fromCode('en').speedTestTimeline &&
+          widget.properties.value?.contains('20.0 Mbps') == true,
+    );
+    final chartLabel = tester.widget<Semantics>(chartSemantics);
+    expect(chartLabel.properties.decreasedValue, contains('80.0 Mbps'));
+    chartLabel.properties.onDecrease!();
+    await tester.pump();
+    expect(
+      find.descendant(of: reading, matching: find.text('80.0')),
+      findsOneWidget,
+    );
+    expect(tester.getRect(chart), beforeKeyboard);
+
     api.pending.complete(
       SpeedTestResult(
         peerVirtualIp: '10.20.0.11',
@@ -815,6 +856,125 @@ void _registerNodesTests() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Nodes speed test mobile inspects measured samples with touch and skips gaps',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final api = _PendingSampleSpeedApi(snapshot);
+      final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+      addTearDown(stores.dispose);
+      final status = _SampleClockSpeedStore(stores.settingsStore, api);
+      addTearDown(status.dispose);
+      await status.refresh();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.android),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: child!,
+          ),
+          home: AppStringsScope(
+            strings: AppStrings.fromCode('en'),
+            child: Scaffold(
+              body: NodesPage(
+                settingsStore: stores.settingsStore,
+                statusStore: status,
+                capabilities: PlatformCapabilities.fromPlatform('android'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
+      await tester.pumpAndSettle();
+      final speed = find.byKey(
+        const Key('node-detail-speedtest-peer-direct-001'),
+      );
+      await tester.ensureVisible(speed);
+      await tester.pumpAndSettle();
+      await tester.tap(speed);
+      await tester.pumpAndSettle();
+      final start = find.byKey(const Key('node-speedtest-start'));
+      await tester.ensureVisible(start);
+      await tester.pumpAndSettle();
+      await tester.tap(start);
+      await tester.pump();
+      final chart = find.byKey(const Key('node-speedtest-chart'));
+      await tester.ensureVisible(chart);
+      await tester.pump();
+
+      Future<void> sample(int ms, int? received) async {
+        status.elapsed = Duration(milliseconds: ms);
+        status.nextSample = received == null
+            ? null
+            : PeerSnapshot.fromJson({
+                'node_id': 'peer-direct-001',
+                'virtual_ip': '10.20.0.11',
+                'online': true,
+                'state': 'direct',
+                'active_path': 'direct',
+                'bytes_sent': received ~/ 2,
+                'bytes_received': received,
+              });
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+      }
+
+      await sample(200, 1000);
+      await sample(400, 2001000);
+      final paint = find.descendant(
+        of: chart,
+        matching: find.byType(CustomPaint),
+      );
+      final beforeTick = tester.widget<CustomPaint>(paint).painter!;
+      status.pendingSample = Completer<PeerSnapshot?>();
+      status.elapsed = const Duration(milliseconds: 600);
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      // Progress-only ticks do not repaint the reduced-motion trace.
+      final duringTick = tester.widget<CustomPaint>(paint).painter!;
+      expect(duringTick.shouldRepaint(beforeTick), isFalse);
+      status.pendingSample!.complete(null);
+      status.pendingSample = null;
+      await tester.pump();
+
+      final rect = tester.getRect(chart);
+      final reading = find.byKey(const Key('node-speedtest-chart-reading'));
+      Offset point(double fraction) =>
+          Offset(rect.left + 46 + (rect.width - 58) * fraction, rect.center.dy);
+      await tester.tapAt(point(.04));
+      await tester.pump();
+      expect(
+        find.descendant(of: reading, matching: find.text('80.0')),
+        findsOneWidget,
+      );
+      expect(tester.getRect(chart), rect);
+      await tester.tapAt(point(.06));
+      await tester.pump();
+      expect(reading, findsNothing);
+      api.pending.complete(
+        SpeedTestResult(
+          peerVirtualIp: '10.20.0.11',
+          durationMs: 10000,
+          downloadMbps: 42,
+          uploadMbps: 21,
+          downloadBytes: 10000,
+          uploadBytes: 5000,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('Nodes shows a speed-test failure and allows retry', (
     tester,
@@ -2190,11 +2350,12 @@ class _SampleClockSpeedStore extends StatusStore {
 
   Duration elapsed = Duration.zero;
   PeerSnapshot? nextSample;
+  Completer<PeerSnapshot?>? pendingSample;
 
   @override
   Duration get speedTestElapsed => elapsed;
 
   @override
   Future<PeerSnapshot?> fetchSpeedTestPeerSnapshot(PeerSnapshot peer) async =>
-      nextSample;
+      pendingSample == null ? nextSample : pendingSample!.future;
 }
