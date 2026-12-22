@@ -529,11 +529,15 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             overflow: TextOverflow.ellipsis,
             style: metricStyle,
           );
-          final latency = Text(
-            item.online ? formatLatency(peer.latencyMs) : '—',
-            maxLines: columns ? 1 : null,
-            overflow: columns ? TextOverflow.ellipsis : TextOverflow.clip,
-            style: metricStyle,
+          final reading = item.online ? formatLatency(peer.latencyMs) : '—';
+          final latency = LiveReading(
+            identity: reading,
+            child: Text(
+              reading,
+              maxLines: columns ? 1 : null,
+              overflow: columns ? TextOverflow.ellipsis : TextOverflow.clip,
+              style: metricStyle,
+            ),
           );
           final path = _CatalogDevicePath(item: item, wrap: !columns);
           final menuWidth = widget.showCopy

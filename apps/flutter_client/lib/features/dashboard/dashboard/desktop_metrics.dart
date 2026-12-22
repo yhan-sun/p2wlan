@@ -204,24 +204,27 @@ class _DesktopMetric extends StatelessWidget {
           children: [
             Text(label, style: labelStyle),
             const SizedBox(height: AppTokens.space4),
-            Text.rich(
-              TextSpan(
-                text: value,
-                children: [
-                  if (suffix.isNotEmpty)
-                    TextSpan(
-                      text: suffix,
-                      style: labelStyle?.copyWith(
-                        fontFeatures: AppTokens.tabularFontFeatures,
+            LiveReading(
+              identity: (value, suffix),
+              child: Text.rich(
+                TextSpan(
+                  text: value,
+                  children: [
+                    if (suffix.isNotEmpty)
+                      TextSpan(
+                        text: suffix,
+                        style: labelStyle?.copyWith(
+                          fontFeatures: AppTokens.tabularFontFeatures,
+                        ),
                       ),
-                    ),
-                ],
-              ),
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontSize: 19,
-                height: 1.1,
-                color: blank ? colors.textMuted : color ?? colors.textPrimary,
-                fontFeatures: AppTokens.tabularFontFeatures,
+                  ],
+                ),
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontSize: 19,
+                  height: 1.1,
+                  color: blank ? colors.textMuted : color ?? colors.textPrimary,
+                  fontFeatures: AppTokens.tabularFontFeatures,
+                ),
               ),
             ),
             if (extra case final child?) ...[
@@ -275,36 +278,47 @@ class _DesktopTrafficSplit extends StatelessWidget {
                         borderRadius: BorderRadius.circular(3),
                       ),
                     )
-                  : Row(
-                      key: const Key('home-traffic-rate-split'),
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final direction in directions.where(
-                          (direction) => direction.$1 > 0,
-                        ))
-                          Expanded(
-                            flex: (direction.$1 / total * 1000).round().clamp(
-                              1,
-                              1000,
-                            ),
-                            child: Padding(
-                              padding: EdgeInsetsDirectional.only(
-                                end:
-                                    upload > 0 &&
-                                        download > 0 &&
-                                        direction.$2 == colors.successDot
-                                    ? AppTokens.space2
-                                    : 0,
-                              ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: direction.$2,
-                                  borderRadius: BorderRadius.circular(3),
+                  : TweenAnimationBuilder<double>(
+                      duration: AppMotion.durationOf(context),
+                      curve: AppMotion.curve,
+                      tween: Tween<double>(
+                        begin: upload / total,
+                        end: upload / total,
+                      ),
+                      builder: (context, fraction, _) {
+                        final first = (fraction * 1000).round().clamp(0, 1000);
+                        final second = 1000 - first;
+                        return Row(
+                          key: const Key('home-traffic-rate-split'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final (weight, color) in [
+                              (first, colors.successDot),
+                              (second, colors.probing),
+                            ])
+                              if (weight > 0)
+                                Expanded(
+                                  flex: weight,
+                                  child: Padding(
+                                    padding: EdgeInsetsDirectional.only(
+                                      end:
+                                          first > 0 &&
+                                              second > 0 &&
+                                              color == colors.successDot
+                                          ? AppTokens.space2
+                                          : 0,
+                                    ),
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: color,
+                                        borderRadius: BorderRadius.circular(3),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ),
-                          ),
-                      ],
+                          ],
+                        );
+                      },
                     ),
             ),
           ],
@@ -467,13 +481,16 @@ class _DesktopTrafficTotal extends StatelessWidget {
           label,
           style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),
         ),
-        Text(
-          formatOptionalBytes(value),
-          key: ValueKey('home-traffic-current-$id'),
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.textPrimary,
-            fontWeight: FontWeight.w600,
-            fontFeatures: AppTokens.tabularFontFeatures,
+        LiveReading(
+          identity: formatOptionalBytes(value),
+          child: Text(
+            formatOptionalBytes(value),
+            key: ValueKey('home-traffic-current-$id'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontFeatures: AppTokens.tabularFontFeatures,
+            ),
           ),
         ),
       ],

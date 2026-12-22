@@ -139,3 +139,53 @@ class _AppEntranceState extends State<AppEntrance>
     ),
   );
 }
+
+/// The labels always expose the actual current reading, with an interruptible
+/// visual accent instead of counting through invented intermediate values.
+class LiveReading extends StatefulWidget {
+  const LiveReading({super.key, required this.identity, required this.child});
+  final Object identity;
+  final Widget child;
+
+  @override
+  State<LiveReading> createState() => _LiveReadingState();
+}
+
+class _LiveReadingState extends State<LiveReading>
+    with SingleTickerProviderStateMixin {
+  late final _fade = AnimationController(vsync: this, value: 1);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _fade.duration = AppMotion.feedbackDurationOf(context);
+    if (_fade.duration == Duration.zero) _fade.value = 1;
+  }
+
+  @override
+  void didUpdateWidget(LiveReading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.identity != widget.identity &&
+        _fade.duration != Duration.zero) {
+      _fade.forward(from: _fade.isAnimating ? _fade.value : 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _fade,
+    child: widget.child,
+    builder: (context, child) => Opacity(
+      opacity: .88 + .12 * AppMotion.curve.transform(_fade.value),
+      child: Transform.translate(
+        offset: Offset(0, 1.5 * (1 - AppMotion.curve.transform(_fade.value))),
+        child: child,
+      ),
+    ),
+  );
+}
