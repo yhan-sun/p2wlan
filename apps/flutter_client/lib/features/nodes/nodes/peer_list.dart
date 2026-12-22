@@ -168,6 +168,7 @@ class _RowContent extends StatelessWidget {
                     : '',
                 width: 72,
                 color: theme.colorScheme.onSurfaceVariant,
+                animate: true,
               ),
               const SizedBox(width: 8),
               _PeerMetricText(
@@ -176,6 +177,7 @@ class _RowContent extends StatelessWidget {
                     : '',
                 width: 48,
                 color: theme.colorScheme.onSurfaceVariant,
+                animate: true,
               ),
               const SizedBox(width: 8),
               _PeerMetricText(
@@ -222,6 +224,18 @@ class _CompactRowContent extends StatelessWidget {
     final statusColor = current
         ? _rowStatusColor(context, peer)
         : P2WlanColors.of(context).offline;
+    Widget metric(String value, String kind) => LiveReading(
+      key: ValueKey(kind),
+      identity: value,
+      child: Text(
+        value,
+        style: TextStyle(
+          fontSize: 12,
+          color: theme.colorScheme.onSurfaceVariant,
+          fontFeatures: AppTokens.tabularFontFeatures,
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -262,21 +276,9 @@ class _CompactRowContent extends StatelessWidget {
                 ),
               ),
               if (current && peer.online && peer.latencyMs != null)
-                Text(
-                  'RTT ${formatLatency(peer.latencyMs)}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
+                metric('RTT ${formatLatency(peer.latencyMs)}', 'rtt'),
               if (current && peer.online && speedBytesPerSecond != null)
-                Text(
-                  formatTransferRate(speedBytesPerSecond),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
+                metric(formatTransferRate(speedBytesPerSecond), 'rate'),
             ],
           ),
         ),
@@ -290,29 +292,34 @@ class _PeerMetricText extends StatelessWidget {
     required this.value,
     required this.width,
     required this.color,
+    this.animate = false,
   });
 
   final String value;
   final double width;
   final Color color;
+  final bool animate;
 
   @override
   Widget build(BuildContext context) {
+    final text = Text(
+      value,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.end,
+      style: TextStyle(
+        color: color,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        height: 1.2,
+        fontFeatures: AppTokens.tabularFontFeatures,
+      ),
+    );
     return SizedBox(
       width: width,
-      child: Text(
-        value,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.end,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          height: 1.2,
-          fontFeatures: AppTokens.tabularFontFeatures,
-        ),
-      ),
+      child: animate && value.isNotEmpty
+          ? LiveReading(identity: value, child: text)
+          : text,
     );
   }
 }

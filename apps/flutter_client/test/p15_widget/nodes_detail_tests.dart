@@ -1,6 +1,75 @@
 part of '../p15_widget_test.dart';
 
 void _registerNodesDetailTests() {
+  testWidgets('Nodes detail rotates without a resize tween in Reduce Motion', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final stores = (await tester.runAsync(
+      () => _makeStores(
+        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+      ),
+    ))!;
+    addTearDown(stores.dispose);
+    await stores.statusStore.refresh();
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            disableAnimations: true,
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: child!,
+        ),
+        home: AppStringsScope(
+          strings: AppStrings.fromCode('en'),
+          child: Scaffold(
+            body: NodesPage(
+              settingsStore: stores.settingsStore,
+              statusStore: stores.statusStore,
+              capabilities: PlatformCapabilities.fromPlatform('android'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final row = find.byKey(const Key('node-row-peer-direct-001'));
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    final detail = find.byKey(const Key('nodes-mobile-detail'));
+    final animatedSize = find.descendant(
+      of: detail,
+      matching: find.byType(AnimatedSize),
+    );
+    tester.view.physicalSize = const Size(568, 320);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(animatedSize, findsNothing);
+    final advanced = find.byKey(const Key('nodes-advanced-toggle'));
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('node-detail-copy-id-peer-direct-001')),
+      findsOneWidget,
+    );
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const Key('node-detail-copy-id-peer-direct-001')),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'Nodes filter by path, traverse rows and dismiss the side inspector',
     (tester) async {

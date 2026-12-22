@@ -38,6 +38,7 @@ class _PeerTrafficSection extends StatelessWidget {
       _DetailLine(
         label: strings.nodesCurrentCombinedRate,
         value: formatTransferRate(current ? transferBytesPerSecond : null),
+        animate: current && transferBytesPerSecond != null,
       ),
       if (localScope)
         _DetailLine(

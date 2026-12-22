@@ -99,7 +99,8 @@ class RoomsPageState extends State<RoomsPage> {
   int _authenticationFailureRevision = 0;
   bool _loading = true;
   bool _busy = false;
-  bool _refreshing = false;
+  Future<void>? _activeRefresh;
+  bool get _refreshing => _activeRefresh != null;
   bool _visibleRefresh = false;
   bool _refreshQueued = false;
   Timer? _timer;
@@ -319,15 +320,26 @@ class RoomsPageState extends State<RoomsPage> {
     if (!_busy) await _refresh();
   }
 
-  Future<void> _refresh({bool silent = false}) async {
-    if (!mounted ||
-        !_sameSession ||
-        _refreshing ||
-        silent && _authenticationError != null) {
-      return;
+  Future<void> _refresh({bool silent = false}) {
+    if (!mounted || !_sameSession || silent && _authenticationError != null) {
+      return Future.value();
     }
-    _refreshing = true;
-    if (!silent) setState(() => _visibleRefresh = true);
+    final current = _activeRefresh;
+    // A deliberate refresh during polling adopts the same request. The
+    // shell button and the room progress slot both wait for its result.
+    if (!silent && !_visibleRefresh) setState(() => _visibleRefresh = true);
+    if (current != null) return current;
+    final completion = Completer<void>();
+    _activeRefresh = completion.future;
+    unawaited(
+      _loadRooms(
+        silent: silent,
+      ).then((_) => completion.complete(), onError: completion.completeError),
+    );
+    return completion.future;
+  }
+
+  Future<void> _loadRooms({required bool silent}) async {
     final isCurrent = _sessionGuard();
     final generation = ++_generation;
     final authenticationFailureRevision = _authenticationFailureRevision;
@@ -449,7 +461,7 @@ class RoomsPageState extends State<RoomsPage> {
         });
       }
     } finally {
-      _refreshing = false;
+      _activeRefresh = null;
       if (mounted && (_visibleRefresh || generation == _generation)) {
         setState(() {
           _visibleRefresh = false;
@@ -2351,21 +2363,25 @@ class RoomsPageState extends State<RoomsPage> {
         : _surfaceCard(child: content);
   }
 
-  Widget _roomMetric(String label, String value) => Wrap(
-    spacing: 8,
-    runSpacing: 4,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
-      Text(
-        value,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: FontWeight.w600,
-          fontFeatures: AppTokens.tabularFontFeatures,
-        ),
+  Widget _roomMetric(String label, String value, {bool animate = false}) {
+    final theme = Theme.of(context).textTheme;
+    final reading = Text(
+      value,
+      style: theme.bodyMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        fontFeatures: AppTokens.tabularFontFeatures,
       ),
-    ],
-  );
+    );
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(label, style: theme.bodySmall),
+        if (animate) LiveReading(identity: value, child: reading) else reading,
+      ],
+    );
+  }
 
   Widget _autoConnectToggle(FriendRoom room) => SwitchListTile.adaptive(
     title: Text(_s("启动时自动连接此房间")),
@@ -2546,10 +2562,12 @@ class RoomsPageState extends State<RoomsPage> {
                 _roomMetric(
                   _s("当前上传速率"),
                   formatTransferRate(rate?.uploadBytesPerSecond),
+                  animate: rate != null,
                 ),
                 _roomMetric(
                   _s("当前下载速率"),
                   formatTransferRate(rate?.downloadBytesPerSecond),
+                  animate: rate != null,
                 ),
                 _roomMetric(
                   _s("当前合计速率"),
@@ -2559,6 +2577,7 @@ class RoomsPageState extends State<RoomsPage> {
                         : rate.uploadBytesPerSecond +
                               rate.downloadBytesPerSecond,
                   ),
+                  animate: rate != null,
                 ),
               ],
             ),
@@ -2591,7 +2610,10 @@ class RoomsPageState extends State<RoomsPage> {
     tilePadding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
     title: Text(_s("连接与自动连接")),
     children: [
-      ListTile(title: Text(_s("房间网段")), subtitle: SelectableText(room.cidr)),
+      ListTile(
+        title: Text(_s("房间网段")),
+        subtitle: SelectionArea(child: Text(room.cidr)),
+      ),
       if (_roomSnapshot(room) case final snapshot?)
         ListTile(
           title: Text(_s("连接概况")),
@@ -3086,7 +3108,10 @@ class RoomsPageState extends State<RoomsPage> {
                   for (final user in roster.bannedUserIds)
                     _managementRow(
                       title: Text(_s("已封禁账号")),
-                      subtitle: SelectableText(user),
+                      subtitle: SelectionArea(
+                        key: ValueKey(user),
+                        child: Text(user),
+                      ),
                       action: Tooltip(
                         message: _s("解除账号 {0} 的封禁", [user]),
                         child: TextButton(
@@ -3248,7 +3273,7 @@ class RoomsPageState extends State<RoomsPage> {
 
   Widget _roomRefreshButton() => IconButton(
     tooltip: _s("刷新房间"),
-    onPressed: _busy || _refreshing || _apiInstance == null
+    onPressed: _busy || _visibleRefresh || _apiInstance == null
         ? null
         : refreshRooms,
     icon: const Icon(Icons.refresh_rounded, size: AppTokens.iconMd),
@@ -3413,7 +3438,7 @@ class RoomsPageState extends State<RoomsPage> {
           child: LayoutBuilder(
             builder: (context, viewport) {
               final desktop = _isDesktop(context);
-              final pinnedBack = desktop && _selectedId != null;
+              final pinnedBack = _selectedId != null;
               final padding = desktop
                   ? widget.embedded
                         ? AppTokens.desktopPageGutter(viewport.maxWidth)
@@ -3440,11 +3465,6 @@ class RoomsPageState extends State<RoomsPage> {
                     Text(
                       _s("房间"),
                       style: Theme.of(context).textTheme.headlineSmall,
-                    ),
-                  if (_selectedId != null && !pinnedBack)
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: _roomBackButton(),
                     ),
                   SizedBox(
                     key: const Key('room-progress-slot'),
@@ -3478,7 +3498,7 @@ class RoomsPageState extends State<RoomsPage> {
               final scroll = RefreshIndicator(
                 onRefresh: _refresh,
                 child: ListView.builder(
-                  key: desktop ? PageStorageKey(('rooms', _selectedId)) : null,
+                  key: PageStorageKey(('rooms', _selectedId)),
                   padding: EdgeInsets.fromLTRB(
                     padding,
                     pinnedBack ? AppTokens.space4 : AppTokens.space8,

@@ -954,6 +954,8 @@ const Map<String, String> appStringsJa = {
   'homeUsingRelayPath': 'リレー経路を使用中',
   'homeNoRelayPaths': 'リレー接続なし',
   'homeLiveTraffic': 'リアルタイムトラフィック',
+  'homeTrafficLastMinute': '過去60秒',
+  'homeTrafficChartHint': 'リアルタイム通信量。左右キーで実測区間を確認できます。',
   'homeAwaitingRateSamples': '速度サンプル待機中',
   'homeLiveTrafficTooltip': '現在の範囲で計測されたアップロード・ダウンロード合計速度です。',
   'homeMedianRtt': '遅延の中央値',

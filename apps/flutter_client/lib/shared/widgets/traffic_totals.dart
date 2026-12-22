@@ -4,6 +4,7 @@ import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../core/presentation/traffic_statistics.dart';
 import '../formatters.dart';
+import 'app_motion.dart';
 
 /// Comparable byte totals with enough width for large text and long units.
 class TrafficTotals extends StatelessWidget {
@@ -48,14 +49,17 @@ class TrafficTotals extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      formatOptionalBytes(item.$3),
-                      key: ValueKey('$keyPrefix-${item.$1}'),
-                      style: const TextStyle(
-                        fontSize: 20,
-                        height: 1.3,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: AppTokens.tabularFontFeatures,
+                    LiveReading(
+                      identity: formatOptionalBytes(item.$3),
+                      child: Text(
+                        formatOptionalBytes(item.$3),
+                        key: ValueKey('$keyPrefix-${item.$1}'),
+                        style: const TextStyle(
+                          fontSize: 20,
+                          height: 1.3,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: AppTokens.tabularFontFeatures,
+                        ),
                       ),
                     ),
                   ],

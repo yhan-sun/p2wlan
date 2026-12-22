@@ -529,11 +529,15 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             overflow: TextOverflow.ellipsis,
             style: metricStyle,
           );
-          final latency = Text(
-            item.online ? formatLatency(peer.latencyMs) : '—',
-            maxLines: columns ? 1 : null,
-            overflow: columns ? TextOverflow.ellipsis : TextOverflow.clip,
-            style: metricStyle,
+          final reading = item.online ? formatLatency(peer.latencyMs) : '—';
+          final latency = LiveReading(
+            identity: reading,
+            child: Text(
+              reading,
+              maxLines: columns ? 1 : null,
+              overflow: columns ? TextOverflow.ellipsis : TextOverflow.clip,
+              style: metricStyle,
+            ),
           );
           final path = _CatalogDevicePath(item: item, wrap: !columns);
           final menuWidth = widget.showCopy
@@ -717,9 +721,11 @@ class _CatalogDeviceRow extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: _metricStyle(theme, colors),
     );
-    final latency = _DeviceValue(
-      value: item.online ? formatLatency(peer.latencyMs) : '—',
-    );
+    final latencyReading = item.online ? formatLatency(peer.latencyMs) : '—';
+    final latencyValue = _DeviceValue(value: latencyReading);
+    final latency = item.online && peer.latencyMs != null
+        ? LiveReading(identity: latencyReading, child: latencyValue)
+        : latencyValue;
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);

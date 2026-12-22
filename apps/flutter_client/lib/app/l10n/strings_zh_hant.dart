@@ -910,6 +910,8 @@ const Map<String, String> appStringsZhHant = {
   'homeUsingRelayPath': '透過中繼連線',
   'homeNoRelayPaths': '目前無中繼連線',
   'homeLiveTraffic': '即時流量',
+  'homeTrafficLastMinute': '過去 60 秒',
+  'homeTrafficChartHint': '即時流量趨勢。可用左右方向鍵瀏覽實際取樣區間。',
   'homeAwaitingRateSamples': '尚無速率樣本',
   'homeLiveTrafficTooltip': '目前範圍內已取樣的上傳與下載合計速率。',
   'homeMedianRtt': '延遲中位數',

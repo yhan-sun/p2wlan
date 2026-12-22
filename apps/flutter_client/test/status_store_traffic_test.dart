@@ -229,8 +229,12 @@ class _Harness {
   Future<void> prime() async {
     await sample(100);
     expectNoRates();
+    final baseline = store.peerTransferSampleAt;
+    expect(store.peerTransferIntervalStartAt, isNull);
     await sample(200);
     expectRates();
+    expect(store.peerTransferIntervalStartAt, baseline);
+    expect(store.peerTransferSampleAt!.isAfter(baseline!), isTrue);
   }
 
   Future<void> sample(

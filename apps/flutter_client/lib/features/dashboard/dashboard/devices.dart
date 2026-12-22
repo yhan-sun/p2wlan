@@ -361,17 +361,20 @@ class _HomeMetricText extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       width: width,
-      child: Text(
-        value,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        textAlign: TextAlign.end,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          height: 1.2,
-          fontFeatures: AppTokens.tabularFontFeatures,
+      child: LiveReading(
+        identity: value,
+        child: Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.end,
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+            fontFeatures: AppTokens.tabularFontFeatures,
+          ),
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/build_info.dart';
@@ -12,6 +13,7 @@ import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 
 import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
+import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
@@ -229,6 +231,55 @@ void main() {
     // Must be reset inside the test body before framework invariants run.
     debugDefaultTargetPlatformOverride = null;
   });
+
+  testWidgets(
+    'compact desktop navigation names keyboard-focused destinations',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.physicalSize = const Size(700, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await _pumpTestApp(tester);
+
+      try {
+        bool hasFocus(P2WlanSection section) {
+          final destination = tester.element(find.byKey(ValueKey(section)));
+          var reached = false;
+          FocusManager.instance.primaryFocus?.context?.visitAncestorElements((
+            element,
+          ) {
+            if (identical(element, destination)) reached = true;
+            return !reached;
+          });
+          return reached;
+        }
+
+        Future<void> tabTo(P2WlanSection section) async {
+          for (var i = 0; i < 12 && !hasFocus(section); i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+          }
+          expect(hasFocus(section), isTrue);
+        }
+
+        await tabTo(P2WlanSection.home);
+        expect(find.text('Home  ⌘1'), findsOneWidget);
+
+        await tabTo(P2WlanSection.devices);
+        expect(find.text('Home  ⌘1'), findsNothing);
+        expect(find.text('Devices  ⌘2'), findsOneWidget);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.byType(NodesPage), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
 
   testWidgets(
     'desktop 700x600 uses compact icon-only sidebar, not mobile navigation',

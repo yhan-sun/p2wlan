@@ -132,6 +132,7 @@ class StatusStore extends ChangeNotifier {
   DateTime? _lastSuccessfulStatusAt;
   DateTime? _lastAutomaticRefreshAt;
   DateTime? _lastPeerTrafficSampleAt;
+  DateTime? _peerTransferIntervalStartAt;
   DateTime? _lastRouteVerificationAt;
   Duration? _lastRequestDuration;
   var _speedTestRunning = false;
@@ -220,6 +221,10 @@ class StatusStore extends ChangeNotifier {
   /// to the first (baseline-only) sample or a stale snapshot. Consumers must
   /// independently require fresh scope data and measured directional rates.
   DateTime? get peerTransferSampleAt => _lastPeerTrafficSampleAt;
+
+  /// Start of the counter-delta interval shared by the published rates.
+  /// A baseline or a reset is not a measurement.
+  DateTime? get peerTransferIntervalStartAt => _peerTransferIntervalStartAt;
 
   Map<String, PeerTransferRate> get peerDirectionalTransferRates =>
       Map.unmodifiable(_peerDirectionalTransferRates);
@@ -883,6 +888,7 @@ class StatusStore extends ChangeNotifier {
     _peerTransferRatesBytesPerSecond = <String, int>{};
     _peerDirectionalTransferRates = <String, PeerTransferRate>{};
     _lastPeerTrafficSampleAt = null;
+    _peerTransferIntervalStartAt = null;
   }
 
   bool _shouldVerifyRoutes(DateTime now) {
@@ -997,6 +1003,12 @@ class StatusStore extends ChangeNotifier {
     _peerTrafficSamples = nextSamples;
     _peerTransferRatesBytesPerSecond = nextRates;
     _peerDirectionalTransferRates = nextDirectionalRates;
+    _peerTransferIntervalStartAt =
+        nextRates.isNotEmpty &&
+            lastSampleAt != null &&
+            fetchedAt.isAfter(lastSampleAt)
+        ? lastSampleAt
+        : null;
     _lastPeerTrafficSampleAt = fetchedAt;
   }
 

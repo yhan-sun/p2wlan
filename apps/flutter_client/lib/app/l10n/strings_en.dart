@@ -982,6 +982,8 @@ const Map<String, String> appStringsEn = {
   'homeUsingRelayPath': 'Using a relay path',
   'homeNoRelayPaths': 'No relay paths',
   'homeLiveTraffic': 'Live traffic',
+  'homeTrafficLastMinute': 'Last 60 seconds',
+  'homeTrafficChartHint': 'Live traffic history. Use the left and right arrow keys to inspect measured intervals.',
   'homeAwaitingRateSamples': 'Awaiting rate samples',
   'homeLiveTrafficTooltip':
       'Combined sampled upload and download rate for the current scope.',

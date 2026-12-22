@@ -243,242 +243,138 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final cappedElapsed = elapsed > _testDuration ? _testDuration : elapsed;
     final progress =
         cappedElapsed.inMilliseconds / _testDuration.inMilliseconds;
-    final dialogSize = MediaQuery.sizeOf(context);
-    final viewInsets = MediaQuery.viewInsetsOf(context);
-    final safePadding = MediaQuery.paddingOf(context);
-    final maxWidth = dialogSize.width > 560
-        ? 520.0
-        : math.max(280.0, dialogSize.width - 32);
-    final maxHeight = math.max(
-      240.0,
-      math.min(
-        640.0,
-        dialogSize.height - viewInsets.vertical - safePadding.vertical - 48,
-      ),
-    );
     final chartSamples = _telemetry.samples;
 
-    return Dialog(
-      key: const Key('node-speedtest-dialog'),
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space16,
-        vertical: AppTokens.space24,
-      ),
-      backgroundColor: colorScheme.surface,
-      surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
-        child: SingleChildScrollView(
-          primary: false,
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          strings.speedTestTitle,
-                          style: TextStyle(
-                            color: colorScheme.onSurface,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: AppTokens.space4),
-                        Text(
-                          strings.speedTestPeer(widget.peer.displayName),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: colorScheme.onSurfaceVariant,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+    return _MobileSpeedTestDialogFrame(
+      strings: strings,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            strings.speedTestPeer(widget.peer.displayName),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: AppTokens.space16),
+          _MobileSpeedTestLinkInfo(
+            peer: widget.peer,
+            path: _connectionLabel(strings, _currentPeer),
+            pathColor: _rowStatusColor(context, _currentPeer),
+            strings: strings,
+          ),
+          if (_runningForPeer || chartSamples.isNotEmpty || result != null) ...[
+            const SizedBox(height: AppTokens.space14),
+            _SpeedTestChart(
+              samples: chartSamples,
+              maxSpeed: _telemetry.chartMaxMbps,
+              duration: _testDuration,
+              downloadColor: colorScheme.primary,
+              uploadColor: P2WlanColors.of(context).probing,
+              strings: strings,
+            ),
+            const SizedBox(height: AppTokens.space8),
+            _SpeedSampleDetails(
+              telemetry: _telemetry,
+              strings: strings,
+              running: false,
+              complete: result != null,
+            ),
+          ],
+          _SpeedExtraMeasurements(
+            result: result,
+            jitterMs: _freshDirectPeer?.jitterMs,
+            strings: strings,
+          ),
+          const SizedBox(height: 18),
+          if (!_runningForPeer && error == null && result == null && !eligible)
+            _SpeedTestMessage(
+              icon: Icons.info_outline_rounded,
+              message: _speedTestUnavailableMessage(strings),
+              color: colorScheme.onSurfaceVariant,
+            )
+          else if (_runningElsewhere)
+            _SpeedTestMessage(
+              icon: Icons.hourglass_top_rounded,
+              message: strings.speedTestRunningOn(
+                widget.statusStore.speedTestPeerVirtualIp ?? '',
+              ),
+              color: colorScheme.onSurfaceVariant,
+            )
+          else if (_runningForPeer) ...[
+            LinearProgressIndicator(
+              value: progress,
+              semanticsLabel: strings.speedTesting,
+            ),
+            const SizedBox(height: AppTokens.space10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    strings.speedTesting,
+                    style: TextStyle(
+                      color: colorScheme.onSurface,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  const SizedBox(width: AppTokens.space12),
-                  Flexible(
-                    child: Text(
-                      _rowPathLabel(strings, _currentPeer),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: strings.close,
-                    onPressed: () => Navigator.of(context).pop(),
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close_rounded, size: 20),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppTokens.space16),
-              _MobileSpeedTestLinkInfo(
-                peer: widget.peer,
-                path: _connectionLabel(strings, _currentPeer),
-                pathColor: _rowStatusColor(context, _currentPeer),
-                strings: strings,
-              ),
-              if (_runningForPeer ||
-                  chartSamples.isNotEmpty ||
-                  result != null) ...[
-                const SizedBox(height: AppTokens.space14),
-                _SpeedTestChart(
-                  samples: chartSamples,
-                  maxSpeed: _telemetry.chartMaxMbps,
-                  duration: _testDuration,
-                  downloadColor: colorScheme.primary,
-                  uploadColor: P2WlanColors.of(context).probing,
-                  strings: strings,
                 ),
-                const SizedBox(height: AppTokens.space8),
-                _SpeedSampleDetails(
-                  telemetry: _telemetry,
-                  strings: strings,
-                  running: false,
-                  complete: result != null,
+                const SizedBox(width: AppTokens.space8),
+                Text(
+                  strings.speedTestProgress(cappedElapsed.inSeconds),
+                  style: TextStyle(
+                    color: colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: AppTokens.tabularFontFeatures,
+                  ),
                 ),
               ],
-              _SpeedExtraMeasurements(
-                result: result,
-                jitterMs: _freshDirectPeer?.jitterMs,
-                strings: strings,
-              ),
-              const SizedBox(height: 18),
-              if (!_runningForPeer &&
-                  error == null &&
-                  result == null &&
-                  !eligible)
-                _SpeedTestMessage(
-                  icon: Icons.info_outline_rounded,
-                  message: _speedTestUnavailableMessage(strings),
-                  color: colorScheme.onSurfaceVariant,
-                )
-              else if (_runningElsewhere)
-                _SpeedTestMessage(
-                  icon: Icons.hourglass_top_rounded,
-                  message: strings.speedTestRunningOn(
-                    widget.statusStore.speedTestPeerVirtualIp ?? '',
-                  ),
-                  color: colorScheme.onSurfaceVariant,
-                )
-              else if (_runningForPeer) ...[
-                LinearProgressIndicator(value: progress),
-                const SizedBox(height: AppTokens.space10),
-                Row(
-                  children: [
-                    const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Text(
-                        strings.speedTesting,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: colorScheme.onSurface,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppTokens.space8),
-                    Text(
-                      strings.speedTestProgress(cappedElapsed.inSeconds),
-                      style: TextStyle(
-                        color: colorScheme.onSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: AppTokens.tabularFontFeatures,
-                      ),
-                    ),
-                  ],
+            ),
+          ] else if (error != null && error.isNotEmpty)
+            _SpeedTestMessage(
+              icon: Icons.error_outline_rounded,
+              message: strings.speedTestFailed(error),
+              color: colorScheme.error,
+            )
+          else if (result != null)
+            _SpeedTestResult(
+              result: result,
+              latencyMs: _freshDirectPeer?.latencyMs,
+              strings: strings,
+            )
+          else
+            _SpeedTestMessage(
+              icon: Icons.speed_rounded,
+              message: strings.speedTestDuration,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          const SizedBox(height: AppTokens.space20),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final startButton = FilledButton.icon(
+                key: const Key('node-speedtest-start'),
+                onPressed: eligible && !widget.statusStore.speedTestRunning
+                    ? _run
+                    : null,
+                icon: const Icon(Icons.speed_rounded, size: 18),
+                label: Text(
+                  result != null || error != null
+                      ? strings.retrySpeedTest
+                      : strings.startSpeedTest,
                 ),
-              ] else if (error != null && error.isNotEmpty)
-                _SpeedTestMessage(
-                  icon: Icons.error_outline_rounded,
-                  message: strings.speedTestFailed(error),
-                  color: colorScheme.error,
-                )
-              else if (result != null)
-                _SpeedTestResult(
-                  result: result,
-                  latencyMs: _freshDirectPeer?.latencyMs,
-                  strings: strings,
-                )
-              else
-                _SpeedTestMessage(
-                  icon: Icons.speed_rounded,
-                  message: strings.speedTestDuration,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              const SizedBox(height: AppTokens.space20),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final startButton = FilledButton.icon(
-                    key: const Key('node-speedtest-start'),
-                    onPressed: eligible && !widget.statusStore.speedTestRunning
-                        ? _run
-                        : null,
-                    icon: const Icon(Icons.speed_rounded, size: 18),
-                    label: Text(
-                      result != null || error != null
-                          ? strings.retrySpeedTest
-                          : strings.startSpeedTest,
-                    ),
-                  );
-                  if (constraints.maxWidth < 340) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(width: double.infinity, child: startButton),
-                        const SizedBox(height: AppTokens.space4),
-                        Align(
-                          alignment: Alignment.center,
-                          child: TextButton(
-                            onPressed: () => Navigator.of(context).pop(),
-                            child: Text(strings.close),
-                          ),
-                        ),
-                      ],
-                    );
-                  }
-                  return OverflowBar(
-                    alignment: MainAxisAlignment.end,
-                    spacing: AppTokens.space8,
-                    overflowSpacing: AppTokens.space4,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    children: [
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: Text(strings.close),
-                      ),
-                      startButton,
-                    ],
-                  );
-                },
-              ),
-            ],
+              );
+              if (constraints.maxWidth < 340) {
+                return SizedBox(width: double.infinity, child: startButton);
+              }
+              return Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: startButton,
+              );
+            },
           ),
-        ),
+        ],
       ),
     );
   }
@@ -790,18 +686,4 @@ String _formatSpeedNumber(double value) {
   if (!value.isFinite || value <= 0) return '0.0';
   if (value >= 1000) return value.toStringAsFixed(0);
   return value >= 10 ? value.toStringAsFixed(1) : value.toStringAsFixed(2);
-}
-
-String _formatSpeed(double value) {
-  if (!value.isFinite || value <= 0) return '0 Mbps';
-  if (value >= 1000) return '${value.toStringAsFixed(0)} Mbps';
-  if (value >= 10) return '${value.toStringAsFixed(1)} Mbps';
-  return '${value.toStringAsFixed(2)} Mbps';
-}
-
-String _formatAxisSpeed(double value) {
-  if (value >= 100) return value.toStringAsFixed(0);
-  if (value >= 10) return value.toStringAsFixed(1);
-  if (value >= 1) return value.toStringAsFixed(1);
-  return value.toStringAsFixed(2);
 }

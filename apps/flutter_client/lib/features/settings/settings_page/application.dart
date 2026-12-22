@@ -78,12 +78,13 @@ class _PersonalStartupPreference extends StatefulWidget {
 
 class _PersonalStartupPreferenceState
     extends State<_PersonalStartupPreference> {
-  bool _saving = false;
+  bool? _pendingValue;
   bool _saveFailed = false;
 
   Future<void> _save(bool enabled) async {
+    if (_pendingValue != null) return;
     setState(() {
-      _saving = true;
+      _pendingValue = enabled;
       _saveFailed = false;
     });
     try {
@@ -91,7 +92,7 @@ class _PersonalStartupPreferenceState
     } on Object {
       if (mounted) setState(() => _saveFailed = true);
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) setState(() => _pendingValue = null);
     }
   }
 
@@ -105,10 +106,40 @@ class _PersonalStartupPreferenceState
           label: widget.strings.settingsAutoStartPersonalNetwork,
           subtitle: widget.strings.settingsAutoStartPersonalNetworkHelper,
           inlineControl: true,
-          trailing: Switch(
-            key: const ValueKey('settings-personal-at-launch-switch'),
-            value: widget.store.settings.autoStartPersonalNetwork,
-            onChanged: _saving ? null : _save,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: AppTokens.space4,
+            children: [
+              SizedBox.square(
+                dimension: AppTokens.iconSm,
+                child: _pendingValue == null
+                    ? null
+                    : Semantics(
+                        key: const Key('settings-personal-at-launch-saving'),
+                        liveRegion: true,
+                        label: widget.strings.settingsSavingChanges,
+                        child: ExcludeSemantics(
+                          child: MediaQuery.disableAnimationsOf(context)
+                              ? Icon(
+                                  Icons.more_horiz_rounded,
+                                  size: AppTokens.iconSm,
+                                  color: P2WlanColors.of(context).progress,
+                                )
+                              : CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: P2WlanColors.of(context).progress,
+                                ),
+                        ),
+                      ),
+              ),
+              Switch(
+                key: const ValueKey('settings-personal-at-launch-switch'),
+                value:
+                    _pendingValue ??
+                    widget.store.settings.autoStartPersonalNetwork,
+                onChanged: _pendingValue == null ? _save : null,
+              ),
+            ],
           ),
         ),
         if (_saveFailed)

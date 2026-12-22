@@ -92,9 +92,13 @@ class _Status extends StatusStore {
   bool healthOnly = false;
   Map<String, PeerTransferRate> rates = const {};
   DateTime? sampledAt;
+  DateTime? sampledFrom;
 
   @override
   DateTime? get peerTransferSampleAt => sampledAt;
+
+  @override
+  DateTime? get peerTransferIntervalStartAt => sampledFrom;
 
   @override
   Map<String, PeerTransferRate> get peerDirectionalTransferRates => rates;
@@ -352,6 +356,7 @@ void main() {
     );
     store
       ..sampledAt = DateTime.utc(2026)
+      ..sampledFrom = DateTime.utc(2026).subtract(const Duration(seconds: 7))
       ..rates = const {'peer-9-1': reading, 'peer-9-2': reading}
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pump();
@@ -365,9 +370,79 @@ void main() {
     expect(painter().shouldRepaint(first), isFalse);
     store
       ..sampledAt = DateTime.utc(2026, 1, 1, 0, 0, 1)
+      ..sampledFrom = DateTime.utc(2026)
+      ..rates = const {
+        'peer-9-1': PeerTransferRate(
+          uploadBytesPerSecond: 4096,
+          downloadBytesPerSecond: 8192,
+        ),
+        'peer-9-2': PeerTransferRate(
+          uploadBytesPerSecond: 4096,
+          downloadBytesPerSecond: 8192,
+        ),
+      }
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pump();
     expect(painter().shouldRepaint(first), isTrue);
+    final Animation<double> chartMotion = (painter() as dynamic).animation;
+    expect(chartMotion.value, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(chartMotion.value, inExclusiveRange(0, 1));
+    // The graph may ease between positions, but published values are exact.
+    expect(find.text('上传  8 KB/s'), findsOneWidget);
+    expect(find.text('下载  16 KB/s'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(chartMotion.value, 1);
+    final middle = tester.getCenter(chart);
+    final chartRect = tester.getRect(chart);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: middle);
+    await mouse.moveTo(
+      Offset(chartRect.right - chartRect.width * 4 / 60, middle.dy),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-activity-hover')), findsOneWidget);
+    final tooltip = find.byKey(const Key('home-activity-hover'));
+    expect(
+      find.descendant(of: tooltip, matching: find.text('2 KB/s')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: tooltip, matching: find.text('4 KB/s')),
+      findsOneWidget,
+    );
+    await mouse.moveTo(Offset(chartRect.left + chartRect.width / 4, middle.dy));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-activity-hover')), findsNothing);
+    expect(find.text('上传  —'), findsOneWidget);
+    expect(find.text('下载  —'), findsOneWidget);
+    await mouse.moveTo(const Offset(8, 8));
+    await tester.pump();
+    expect(find.text('上传  8 KB/s'), findsOneWidget);
+    final focus = tester.widget<Focus>(
+      find.byKey(const Key('home-activity-focus')),
+    );
+    focus.focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-activity-hover')), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('上传  2 KB/s'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-activity-hover')), findsNothing);
+    final totals = find.byKey(const Key('home-traffic-panel'));
+    final beforeMissing = tester.getTopLeft(totals).dy;
+    store
+      ..rates = const {}
+      ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+    await tester.pumpAndSettle();
+    expect(chart, findsNothing);
+    expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
+    expect(tester.getTopLeft(totals).dy, closeTo(beforeMissing, 8));
 
     store.updatePrimary(
       DiagnosticsSnapshot.fromJson({...raw, 'peer_snapshot_stale': true}),
