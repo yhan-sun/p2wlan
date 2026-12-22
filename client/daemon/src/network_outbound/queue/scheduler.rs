@@ -3,12 +3,16 @@ use p2pnet_tun::packet::{traffic_class, TrafficClass};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-const SCHEDULE: [usize; 13] = [0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 2];
+// Negotiation and feedback remain control traffic; FEC parity is
+// expendable redundancy over originals that have already been transmitted.
+// Interleave it with bulk data instead of letting it monopolize control turns.
+const PARITY: usize = 3;
+const SCHEDULE: [usize; 16] = [0, 0, 1, 2, 0, 0, 1, PARITY, 0, 0, 1, 2, 0, 0, 1, PARITY];
 const QUEUE_AGE: Duration = Duration::from_millis(220);
 
 #[derive(Default)]
 pub(super) struct PacketQueues {
-    lanes: [VecDeque<PendingPacket>; 3],
+    lanes: [VecDeque<PendingPacket>; 4],
     cursor: usize,
     pub(super) enabled: bool,
 }
@@ -16,7 +20,14 @@ pub(super) struct PacketQueues {
 impl PacketQueues {
     fn lane(&self, packet: &PendingPacket) -> usize {
         if crate::transport_tuning::is_internal(packet.raw_packet()) {
-            return 0;
+            return if matches!(
+                crate::transport_tuning::decode(packet.raw_packet()),
+                Some(crate::transport_tuning::Message::Parity(_))
+            ) {
+                PARITY
+            } else {
+                0
+            };
         }
         let PendingPacket::Plain { packet: raw, .. } = packet;
         if !self.enabled || !raw.tunes_transport() {
@@ -141,6 +152,292 @@ mod tests {
             })
             .mark_tun_read(),
         )
+    }
+
+    // Construct structurally valid parity via the production encoder, rather
+    // than simulating an arbitrary priority marker.
+    fn parity_records(at: Instant) -> Vec<PendingPacket> {
+        use crate::{
+            config::{FecMode, TransportConfig},
+            transport_tuning::{self, IngressKey, Message, SessionKey, Tuning},
+        };
+        let tuning = Tuning::default();
+        let key = SessionKey {
+            generation: 1,
+            instance: 1,
+        };
+        let config = TransportConfig {
+            fec_mode: FecMode::Strong,
+            ..TransportConfig::default()
+        };
+        tuning.input(
+            "selected-peer",
+            key,
+            IngressKey {
+                relay: None,
+                socket_owner: None,
+                socket_index: None,
+                address: None,
+            },
+            Some(Message::Hello {
+                acknowledgement: true,
+                fixed_fec: true,
+                accept_fec: true,
+            }),
+            0,
+            None,
+            &config,
+        );
+        (0..6)
+            .flat_map(|counter| {
+                tuning.sent(
+                    "selected-peer",
+                    key,
+                    None,
+                    None,
+                    counter,
+                    &[0; 1432],
+                    &config,
+                )
+            })
+            .map(|mut record| {
+                assert!(matches!(
+                    transport_tuning::decode(&record),
+                    Some(Message::Parity(_))
+                ));
+                transport_tuning::stamp(&mut record, key);
+                PendingPacket::plain(crate::request_carriage::RawRequestDelivery::tuning_record(
+                    OutboundPacket {
+                        room_authorization: None,
+                        peer_id: "selected-peer".into(),
+                        dst_ip: "10.80.0.2".into(),
+                        packet: record,
+                        trace: None,
+                    },
+                    tokio::time::Instant::from_std(at) + Duration::from_millis(40),
+                ))
+            })
+            .collect()
+    }
+
+    fn is_parity(packet: &PendingPacket) -> bool {
+        matches!(
+            crate::transport_tuning::decode(packet.raw_packet()),
+            Some(crate::transport_tuning::Message::Parity(_))
+        )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn saturated_queue_never_trades_unsent_originals_for_parity() {
+        let now = tokio::time::Instant::now().into_std();
+        for enabled in [true, false] {
+            let mut queue = PeerPendingQueue::new();
+            queue.queue.enabled = enabled;
+            for _ in 0..MAX_PENDING_PACKETS_PER_PEER {
+                assert!(queue.enqueue(packet(2, now)).0.is_empty());
+            }
+            let parity = parity_records(now);
+            assert_eq!(parity.len(), 6);
+            for record in parity {
+                let (dropped, _) = queue.enqueue(record);
+                assert_eq!(dropped.len(), 1);
+                assert!(
+                    is_parity(&dropped[0]),
+                    "redundancy must not evict a queued, never-transmitted original"
+                );
+            }
+            assert!(queue.queue.iter().all(|record| !is_parity(record)));
+            assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn mixed_queue_evicts_optional_redundancy_before_business() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        for record in parity_records(now) {
+            assert!(queue.enqueue(record).0.is_empty());
+        }
+        for _ in 6..MAX_PENDING_PACKETS_PER_PEER {
+            assert!(queue.enqueue(packet(2, now)).0.is_empty());
+        }
+        let (dropped, _) = queue.enqueue(packet(2, now));
+        assert_eq!(dropped.len(), 1);
+        assert!(is_parity(&dropped[0]));
+        assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn redundancy_respects_byte_limit_and_expiry() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        for _ in 0..32 {
+            let mut jumbo = packet(2, now);
+            let PendingPacket::Plain { packet, .. } = &mut jumbo;
+            let length = 65_503u16;
+            packet.packet.resize(usize::from(length), 0);
+            packet.packet[2..4].copy_from_slice(&length.to_be_bytes());
+            packet.packet[24..26].copy_from_slice(&(length - 20).to_be_bytes());
+            assert!(queue.enqueue(jumbo).0.is_empty());
+        }
+        let before = (queue.queue.len(), queue.bytes);
+        let record = parity_records(now).remove(0);
+        let len = record.stored_bytes();
+        assert!(before.1 + len > MAX_PENDING_BYTES_PER_PEER);
+        let (dropped, bytes) = queue.enqueue(record);
+        assert_eq!((dropped.len(), bytes), (1, len));
+        assert!(is_parity(&dropped[0]));
+        assert_eq!((queue.queue.len(), queue.bytes), before);
+        let record = parity_records(now).remove(0);
+        assert!(!queue.queue.is_expired(&record, None));
+        tokio::time::advance(Duration::from_millis(40)).await;
+        assert!(queue.queue.is_expired(&record, None));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn control_and_current_originals_get_service_during_parity_bursts() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        for _ in 0..4 {
+            for record in parity_records(now) {
+                assert!(queue.enqueue(record).0.is_empty());
+            }
+        }
+        for _ in 0..24 {
+            assert!(queue.enqueue(packet(2, now)).0.is_empty());
+            assert!(queue.enqueue(packet(1, now)).0.is_empty());
+            assert!(queue.enqueue(packet(0, now)).0.is_empty());
+        }
+        let control = queue.pop_front().unwrap();
+        assert_eq!(traffic_class(control.raw_packet()), TrafficClass::Control);
+        let mut counts = [0; 3];
+        let mut since_control = 0;
+        for _ in 0..15 {
+            let record = queue.pop_front().unwrap();
+            if traffic_class(record.raw_packet()) == TrafficClass::Control {
+                since_control = 0;
+            } else {
+                since_control += 1;
+            }
+            assert!(
+                since_control <= 2,
+                "control service gap exceeded three turns"
+            );
+            if is_parity(&record) {
+                counts[0] += 1;
+            } else if traffic_class(record.raw_packet()) == TrafficClass::Bulk {
+                counts[1] += 1;
+            } else {
+                counts[2] += 1;
+            }
+        }
+        assert!(counts[0] > 0, "FEC remains serviceable with spare capacity");
+        assert!(counts[1] >= counts[0], "original={:?}", counts);
+        assert!(counts[2] > 0, "control and interactive service retained");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn qos_off_preserves_business_fifo_and_backpressure_repark() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        for (index, class) in [2, 0, 1, 2, 0, 1].into_iter().enumerate() {
+            let mut record = packet(class, now);
+            let PendingPacket::Plain { packet, .. } = &mut record;
+            packet.packet[30] = index as u8;
+            assert!(queue.enqueue(record).0.is_empty());
+        }
+        for record in parity_records(now) {
+            assert!(queue.enqueue(record).0.is_empty());
+        }
+        let first = queue.pop_front().unwrap();
+        assert_eq!(first.raw_packet()[30], 0);
+        queue.push_front(first);
+        let mut originals = Vec::new();
+        let mut parity = 0;
+        while let Some(record) = queue.pop_front() {
+            if is_parity(&record) {
+                parity += 1;
+            } else {
+                originals.push(record.raw_packet()[30]);
+            }
+        }
+        assert_eq!(originals, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(parity, 6);
+        assert_eq!(queue.bytes, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn paced_udp_stream_preserves_originals_and_redundancy_with_spare_capacity() {
+        const PACKETS: usize = 600;
+        for input_mbps in [4u64, 8] {
+            // 1,400-byte original at 4 or 8 Mbit/s, with a deterministic
+            // two-times faster link to leave room for strong FEC.
+            let arrival_us = 1400 * 8 / input_mbps;
+            let link_mbps = input_mbps * 2;
+            let start = tokio::time::Instant::now();
+            let mut queue = PeerPendingQueue::new();
+            queue.queue.enabled = true;
+            let mut next_arrival = 0;
+            let mut ready = 0;
+            let mut sent = Vec::new();
+            let mut parity = 0;
+            let mut dropped = 0;
+            let mut expired = 0;
+            let mut tick = 0;
+            while tick <= PACKETS as u64 * arrival_us + 100_000 {
+                let now = tokio::time::Instant::now().into_std();
+                if next_arrival < PACKETS && tick >= next_arrival as u64 * arrival_us {
+                    dropped += queue.enqueue(packet(2, now)).0.len();
+                    next_arrival += 1;
+                }
+                if tick >= ready {
+                    while let Some(record) = queue.pop_front() {
+                        if queue.queue.is_expired(
+                            &record,
+                            Some(start.into_std() + OUTBOUND_DELIVERY_DEADLINE),
+                        ) {
+                            expired += 1;
+                            continue;
+                        }
+                        let bytes = record.stored_bytes() as u64 + 60;
+                        ready = tick + (bytes * 8).div_ceil(link_mbps);
+                        if is_parity(&record) {
+                            parity += 1;
+                        } else {
+                            let PendingPacket::Plain { packet, .. } = record;
+                            let age = now
+                                .duration_since(packet.trace.as_ref().unwrap().tun_read_completed);
+                            sent.push(age.as_micros() as u64);
+                            if sent.len().is_multiple_of(6) {
+                                for record in parity_records(now) {
+                                    dropped += queue.enqueue(record).0.len();
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+                if next_arrival == PACKETS && queue.queue.is_empty() {
+                    break;
+                }
+                tick += 100;
+                tokio::time::advance(Duration::from_micros(100)).await;
+            }
+            assert_eq!(
+                (sent.len(), parity, dropped, expired),
+                (PACKETS, PACKETS, 0, 0)
+            );
+            sent.sort_unstable();
+            let p95 = sent[(sent.len() * 95).div_ceil(100) - 1];
+            let p99 = sent[(sent.len() * 99).div_ceil(100) - 1];
+            eprintln!(
+                "{input_mbps} Mbit/s stream with strong FEC; original p95={p95}us p99={p99}us; sent {parity} parity frames"
+            );
+            assert!(p95 < 10_000);
+        }
     }
 
     #[tokio::test(start_paused = true)]
