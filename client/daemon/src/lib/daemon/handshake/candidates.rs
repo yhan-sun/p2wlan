@@ -143,7 +143,19 @@ impl Daemon {
         }
     }
 
-    async fn publish_current_candidates_to_peer(&self, node_id: &str, reason: &str) {
+    async fn publish_current_candidates_to_peer(
+        &self,
+        node_id: &str,
+        reason: &str,
+        (network_generation, peer_session): (u64, PeerSessionGeneration),
+    ) {
+        // A deferred lifecycle replay must never retag itself with a newer
+        // peer registration or network after it has waited in the work lane.
+        if self.peers.current_network_generation_sync() != network_generation
+            || !self.peers.peer_session_is_current_sync(node_id, peer_session)
+        {
+            return;
+        }
         let Some(udp) = self.udp_transport.read().await.clone() else {
             debug!(
                 "UDP transport is not ready; skipping {reason} candidate publication to {node_id}"
@@ -179,6 +191,17 @@ impl Daemon {
             return;
         }
 
+        let publication = crate::control::CandidatePublicationFence::new_lifecycle_replay(
+            self.peers.clone(),
+            self.candidate_snapshot.clone(),
+            node_id.to_string(),
+            network_generation,
+            peer_session,
+            candidate_set_hash(&candidates, &candidate_sources),
+        );
+        if !publication.is_current().await {
+            return;
+        }
         if self.peers.hard_hard_experiment_only() {
             // The dedicated Hard↔Hard matrix must not let the ordinary offer
             // lane advance candidate epochs or consume the shared recovery
@@ -202,7 +225,7 @@ impl Daemon {
                 .recommended_punch_attempts(self.config.network.punch_attempts)
                 .await;
             let signal = self.hole_punch_signal_context().await;
-            spawn_hole_punch_task(
+            spawn_hole_punch_task_with_lifecycle(
                 udp,
                 self.peers.clone(),
                 self.punch_attempts.clone(),
@@ -213,6 +236,8 @@ impl Daemon {
                 signal,
                 None,
                 None,
+                None,
+                Some(publication),
             )
             .await;
             return;
@@ -221,13 +246,14 @@ impl Daemon {
 
         if let Err(error) = self
             .control
-            .send_peer_offer_with_sources_and_punch_at(
+            .send_peer_offer_with_sources_and_punch_at_fenced(
                 node_id,
                 &candidates,
                 &candidate_sources,
                 &[],
                 punch_at_ms,
                 None,
+                Some(publication.clone()),
             )
             .await
         {
@@ -250,7 +276,7 @@ impl Daemon {
             .recommended_punch_attempts(self.config.network.punch_attempts)
             .await;
         let signal = self.hole_punch_signal_context().await;
-        spawn_hole_punch_task(
+        spawn_hole_punch_task_with_lifecycle(
             udp,
             self.peers.clone(),
             self.punch_attempts.clone(),
@@ -261,6 +287,8 @@ impl Daemon {
             signal,
             None,
             None,
+            None,
+            Some(publication),
         )
         .await;
     }

@@ -916,11 +916,14 @@ impl Daemon {
                 gate.completed.notify_one();
             }
             if remote_incarnation_reset && !*reservation.cancellation.borrow() {
-                self.publish_current_candidates_to_peer(
-                    &peer_id,
-                    "remote incarnation candidate replay",
-                )
-                .await;
+                if let Some(session) = offer.peer_session_generation {
+                    self.publish_current_candidates_to_peer(
+                        &peer_id,
+                        "remote incarnation candidate replay",
+                        (offer.network_generation, session),
+                    )
+                    .await;
+                }
                 if let Some(peer_info) = self.control.peers().await.get(&peer_id).cloned() {
                     if peer_info.online && self.should_start_initiator_handshake(&peer_info) {
                         if let Some(reservation) = self

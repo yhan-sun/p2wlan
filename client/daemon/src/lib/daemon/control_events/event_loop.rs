@@ -704,9 +704,10 @@ impl Daemon {
                                 )
                                 .await;
                         }
-                        if was_offline || update.public_key_changed || update.virtual_ip_changed || update.endpoint_changed {
-                            // A peer that comes back online or whose endpoint changed has lost its copy of
-                            // our candidate snapshot. Replay it even when our
+                        if peer_update_requires_candidate_republication(&update) {
+                            // A new registration invalidates the remote copy of our
+                            // candidates even when its endpoint is unchanged.
+                            // Replay on reachability changes too, even when our
                             // local snapshot/hash is unchanged; waiting for the
                             // next NAT/ STUN change recreates the Air-first cold
                             // start failure.

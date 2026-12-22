@@ -994,8 +994,12 @@ impl Daemon {
             }
             Ok(None) if reservation.disposition == HandshakeStartDisposition::RetryScheduled => {}
             Ok(None) if !*reservation.cancellation.borrow() => {
-                self.publish_current_candidates_to_peer(&peer_id, "peer event")
-                    .await;
+                self.publish_current_candidates_to_peer(
+                    &peer_id,
+                    "peer event",
+                    (reservation.network_generation, reservation.peer_session_generation),
+                )
+                .await;
             }
             Ok(None) => {}
             Err(err) => {

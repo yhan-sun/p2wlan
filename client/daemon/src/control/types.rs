@@ -948,6 +948,9 @@ pub(crate) struct CandidatePublicationFence {
     network_generation: u64,
     peer_session_generation: crate::peer::PeerSessionGeneration,
     candidate_hash: u64,
+    /// Lifecycle replay may need to advertise while our previously selected
+    /// Direct path still appears healthy; the actual punch remains separate.
+    allow_healthy_direct: bool,
 }
 
 impl CandidatePublicationFence {
@@ -963,6 +966,35 @@ impl CandidatePublicationFence {
         peer_session_generation: crate::peer::PeerSessionGeneration,
         candidate_hash: u64,
     ) -> Arc<Self> {
+        Self::with_policy(
+            peers, candidate_snapshot, peer_id, network_generation,
+            peer_session_generation, candidate_hash, false,
+        )
+    }
+
+    pub(crate) fn new_lifecycle_replay(
+        peers: Arc<crate::peer::PeerManager>,
+        candidate_snapshot: Arc<RwLock<Option<crate::CandidateSnapshotLease>>>,
+        peer_id: String,
+        network_generation: u64,
+        peer_session_generation: crate::peer::PeerSessionGeneration,
+        candidate_hash: u64,
+    ) -> Arc<Self> {
+        Self::with_policy(
+            peers, Some(candidate_snapshot), peer_id, network_generation,
+            peer_session_generation, candidate_hash, true,
+        )
+    }
+
+    fn with_policy(
+        peers: Arc<crate::peer::PeerManager>,
+        candidate_snapshot: Option<Arc<RwLock<Option<crate::CandidateSnapshotLease>>>>,
+        peer_id: String,
+        network_generation: u64,
+        peer_session_generation: crate::peer::PeerSessionGeneration,
+        candidate_hash: u64,
+        allow_healthy_direct: bool,
+    ) -> Arc<Self> {
         Arc::new(Self {
             peers,
             candidate_snapshot,
@@ -970,6 +1002,7 @@ impl CandidatePublicationFence {
             network_generation,
             peer_session_generation,
             candidate_hash,
+            allow_healthy_direct,
         })
     }
 
@@ -981,10 +1014,11 @@ impl CandidatePublicationFence {
             return false;
         }
         if !self.peers.peer_online(&self.peer_id).await
-            || self
-                .peers
-                .should_defer_relay_assisted_punch(&self.peer_id)
-                .await
+            || (!self.allow_healthy_direct
+                && self
+                    .peers
+                    .should_defer_relay_assisted_punch(&self.peer_id)
+                    .await)
         {
             return false;
         }
