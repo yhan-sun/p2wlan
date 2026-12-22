@@ -636,8 +636,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                     }
                                 }
                                 FreshMappingOutcome::Rejected(reason) => {
-                                    peers
-                                        .record_direct_event(
+                                    let event = peers.record_direct_event(
                                             &peer_id,
                                             "fresh_mapping_skipped",
                                             None,
@@ -647,8 +646,10 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                                 "fresh-mapping generation skipped: {}",
                                                 reason.label()
                                             ),
-                                        )
-                                        .await;
+                                        );
+                                    #[cfg(test)]
+                                    let event = udp.record_ordinary_rejection_for_test(&peer_id, reason, event);
+                                    event.await;
                                 }
                             }
                             generation

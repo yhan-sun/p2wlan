@@ -8,6 +8,51 @@ use measurement_batch::{
 const MAPPING_OBSERVATION_TARGET: &str = module_path!();
 
 #[cfg(test)]
+pub(super) type OrdinaryRejectionWitness = (String, oneshot::Sender<FreshMappingRejection>);
+
+#[cfg(test)]
+impl UdpTransport {
+    pub(crate) fn witness_ordinary_rejection_for_test(
+        &self,
+        peer_id: &str,
+    ) -> oneshot::Receiver<FreshMappingRejection> {
+        let (tx, rx) = oneshot::channel();
+        let mut slot = self.ordinary_rejection_witness.lock().unwrap();
+        assert!(slot.is_none(), "one ordinary witness per test transport");
+        *slot = Some((peer_id.to_owned(), tx));
+        rx
+    }
+
+    /// The real ring uses try_write and may legitimately omit its auxiliary
+    /// event. Force exactly that condition for this peer/transport's witness,
+    /// returning the actual worker rejection, not an inferred state or reason.
+    pub(crate) async fn record_ordinary_rejection_for_test(
+        &self,
+        peer_id: &str,
+        reason: &FreshMappingRejection,
+        record_non_queuing: impl std::future::Future<Output = ()>,
+    ) {
+        let tx = {
+            let mut slot = self.ordinary_rejection_witness.lock().unwrap();
+            if slot.as_ref().is_some_and(|(peer, _)| peer == peer_id) {
+                slot.take().map(|(_, tx)| tx)
+            } else {
+                None
+            }
+        };
+        if let Some(tx) = tx {
+            let reader = self.peers.hold_connections_reader_for_test().await;
+            // record_direct_event is a non-queuing try_write, with no awaited I/O.
+            record_non_queuing.await;
+            drop(reader);
+            let _ = tx.send(reason.clone());
+        } else {
+            record_non_queuing.await;
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "tests/dynamic_mapping.rs"]
 mod measurement_tests;
 

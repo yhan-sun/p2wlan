@@ -26,6 +26,7 @@ async fn late_stable_candidate_can_use_the_unspent_ordinary_fresh_quota() {
             .sum()
     };
     let before = observer_requests();
+    let rejection = udp.witness_ordinary_rejection_for_test(peer);
     let (stop, first_rx) = watch::channel(false);
     spawn_hole_punch_task_with_lifecycle(
         udp.clone(),
@@ -42,11 +43,20 @@ async fn late_stable_candidate_can_use_the_unspent_ordinary_fresh_quota() {
         None,
     )
     .await;
-    let rejection = wait_for_stage(peers, peer, "fresh_mapping_skipped").await;
-    assert!(
-        rejection.detail.contains("no_stable_peer_endpoint"),
-        "{rejection:?}"
-    );
+    let rejection = timeout(HARD_HARD_E2E_TIMEOUT, rejection)
+        .await
+        .expect("the ordinary worker must actually run its missing-target preflight")
+        .expect("original worker dropped its rejection witness");
+    assert_eq!(rejection, FreshMappingRejection::NoStablePeerEndpoint);
+    // The witness held a reader for the original non-queuing ring write. The
+    // rejection is positive execution evidence even though telemetry is absent.
+    assert!(!peers
+        .diagnostics()
+        .await
+        .into_iter()
+        .filter(|p| p.node_id == peer)
+        .flat_map(|p| p.direct_events)
+        .any(|e| e.stage == "fresh_mapping_skipped"));
     assert_eq!(observer_requests(), before, "no fresh STUN work ran");
     stop.send_replace(true);
     timeout(Duration::from_secs(2), async {
