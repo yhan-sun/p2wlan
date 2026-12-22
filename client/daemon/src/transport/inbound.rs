@@ -3,6 +3,7 @@ use crate::connection_timeline::HotPathObservation;
 use crate::transport::wire::wire_receiver_index;
 use crate::transport_tuning::{self, Compression, IngressKey, Message};
 
+mod business_trace;
 mod deferred_direct;
 mod overlay_ingress;
 mod tuning;
@@ -12,6 +13,13 @@ use tuning::TuningIngress;
 
 #[cfg(test)]
 mod original_ack_observer;
+
+// Counts evaluations of the packet-sized diagnostic builder, not emitted events.
+#[cfg(test)]
+tokio::task_local! {
+    pub(in crate::transport) static FIRST_BUSINESS_DETAIL_CALLS:
+        std::sync::Arc<std::sync::atomic::AtomicUsize>;
+}
 
 impl WireGuardTransport {
     /// Consume encrypted network packets, decrypt them, and emit raw inbound IP packets.
@@ -1390,68 +1398,19 @@ impl WireGuardTransport {
                                     // counter fence. Preserve each path/transport/result key
                                     // so early Direct rejection cannot hide later Relay ingress.
                                     if let Some(timeline) = feed.timeline.as_ref() {
-                                        let scope =
-                                            format!("peer:{}:{generation}", inbound.peer_id);
-                                        let path_label = match path {
-                                            crate::peer::NetworkPath::Relay => "relay",
-                                            crate::peer::NetworkPath::TcpDirect => "tcp_direct",
-                                            crate::peer::NetworkPath::Direct => "direct",
-                                        };
-                                        let first_usable_result = if first_usable_recorded {
-                                            "first_usable_recorded"
-                                        } else {
-                                            "first_usable_not_recorded"
-                                        };
-                                        let relay_transport_key = relay_connection_id.map_or_else(
-                                            || "none".to_string(),
-                                            |id| id.to_string(),
-                                        );
-                                        let packet_identity = Ipv4Packet::new(inbound_bytes)
-                                            .map(|packet| {
-                                                format!(
-                                                    "protocol={} src={} dst={}",
-                                                    packet.protocol(),
-                                                    packet.src_addr(),
-                                                    packet.dst_addr(),
-                                                )
-                                            })
-                                            .unwrap_or_else(|_| {
-                                                "protocol=unknown src=unknown dst=unknown"
-                                                    .to_string()
-                                            });
-                                        let detail = format!(
-                                            "peer={} generation={generation} path_id={} relay_id={} relay_connection_id={} counter={} bytes={} {} overlay_fp={:016x} usable_recorded={first_usable_recorded}",
-                                            inbound.peer_id,
-                                            ingress_label,
-                                            relay_id.unwrap_or("none"),
-                                            relay_transport_key,
-                                            received_counter.map_or_else(
-                                                || "none".to_string(),
-                                                |counter| counter.to_string(),
-                                            ),
-                                            inbound_bytes.len(),
-                                            packet_identity,
-                                            wire_fingerprint(inbound_bytes),
-                                        );
-                                        timeline.emit_first_scoped_with_business_attribution_identity(
-                                            &scope,
-                                            &format!(
-                                                "path={path_label} relay_connection_id={relay_transport_key} business_identity={business_attribution_identity:?} usable={first_usable_recorded}"
-                                            ),
-                                            "business_ingress_observed",
-                                            Some(path_label),
-                                            Some(first_usable_result),
-                                            Some(detail.clone()),
-                                            business_attribution_identity,
-                                        );
-                                        timeline.emit_first_scoped(
-                                            &scope,
-                                            "first_real_business_ingress",
-                                            Some(path_label),
-                                            (!first_usable_recorded)
-                                                .then_some("first_usable_gate_rejected"),
-                                            Some(detail),
-                                        );
+                                        business_trace::FirstBusinessTrace {
+                                            peer_id: &inbound.peer_id,
+                                            generation,
+                                            path,
+                                            ingress_label: &ingress_label,
+                                            relay_id,
+                                            relay_connection_id,
+                                            counter: received_counter,
+                                            bytes: inbound_bytes,
+                                            usable: first_usable_recorded,
+                                            attribution: business_attribution_identity,
+                                        }
+                                        .publish(timeline);
                                     }
                                 } else {
                                     let direct_retained = session_guard_contended
