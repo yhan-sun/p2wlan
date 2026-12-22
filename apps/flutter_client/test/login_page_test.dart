@@ -55,6 +55,39 @@ void main() {
     },
   );
 
+  testWidgets('reduced motion login resizes without losing draft or focus', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    await tester.binding.setSurfaceSize(const Size(820, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _pumpLogin(tester, stores, disableAnimations: true);
+    final identifier = find.byKey(const ValueKey('login-identifier'));
+    await tester.enterText(identifier, 'my-account');
+    await tester.pumpAndSettle();
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final field = tester.widget<TextField>(identifier);
+    expect(field.controller!.text, 'my-account');
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.binding.setSurfaceSize(const Size(820, 600));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    await _pumpLogin(tester, stores, disableAnimations: false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(identifier).controller!.text, 'my-account');
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    await _pumpLogin(tester, stores, disableAnimations: true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(identifier).controller!.text, 'my-account');
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Login page uses dark surfaces in dark theme', (tester) async {
     final stores = (await tester.runAsync(_makeStores))!;
     addTearDown(stores.dispose);
@@ -1289,6 +1322,7 @@ Future<void> _pumpLogin(
   VoidCallback? onCancel,
   bool isReauthentication = false,
   double textScale = 1,
+  bool disableAnimations = false,
   TargetPlatform? platform,
 }) async {
   if (controlServer != null) {
@@ -1301,8 +1335,10 @@ Future<void> _pumpLogin(
   await tester.pumpWidget(
     MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+          disableAnimations: disableAnimations,
+        ),
         child: child!,
       ),
       theme: AppTheme.lightTheme.copyWith(platform: platform),

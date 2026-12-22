@@ -74,6 +74,7 @@ class _LoginPageState extends State<LoginPage> {
   final _identifierFocus = FocusNode();
   final _passwordFocus = FocusNode();
   final _submissionErrorKey = GlobalKey();
+  final _formContentKey = GlobalKey();
   _ServerFieldError? _serverError;
   var _identifierError = false;
   var _passwordError = false;
@@ -138,6 +139,20 @@ class _LoginPageState extends State<LoginPage> {
     } catch (_) {
       // Keep active UI switch even if pre-auth disk persistence is unavailable.
     }
+  }
+
+  Widget _formSize({required BuildContext context, required Widget child}) {
+    // A zero-duration RenderAnimatedSize can request layout during layout.
+    // Keep the same autofill/focus subtree when the accessibility setting flips.
+    final content = KeyedSubtree(key: _formContentKey, child: child);
+    final duration = AppMotion.durationOf(context);
+    if (duration == Duration.zero) return content;
+    return AnimatedSize(
+      duration: duration,
+      curve: AppMotion.curve,
+      alignment: Alignment.topCenter,
+      child: content,
+    );
   }
 
   @override
@@ -277,10 +292,8 @@ class _LoginPageState extends State<LoginPage> {
                               padding: EdgeInsets.all(
                                 compactWidth ? 0 : AppTokens.space16,
                               ),
-                              child: AnimatedSize(
-                                duration: motionDuration,
-                                curve: AppMotion.curve,
-                                alignment: Alignment.topCenter,
+                              child: _formSize(
+                                context: themedContext,
                                 child: AutofillGroup(
                                   child: Column(
                                     crossAxisAlignment:
