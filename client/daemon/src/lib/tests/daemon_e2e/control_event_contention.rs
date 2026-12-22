@@ -1567,10 +1567,16 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
         Config::generate_default(&control_capture.base_url, "candidate-hol-responder").unwrap();
     config.control.auth_token = "candidate-hol-responder-token".to_string();
     config.node.node_id = "node-local".to_string();
-    let daemon = Daemon::new(config);
-    timeout(Duration::from_secs(2), control_capture.wait_registered())
+    let mut daemon = Daemon::new(config);
+    // The mock receiving the POST is not registration admission. Put the real
+    // Registered event ahead of PeerJoined, then wait for the actor's receipt
+    // below; neither startup writer may run under our deliberate reader.
+    let registered = timeout(Duration::from_secs(2), daemon.control_rx.recv())
         .await
-        .expect("daemon registration must complete before the HOL regression");
+        .expect("registration event must arrive before the HOL regression")
+        .expect("control receiver closed before registration");
+    assert!(matches!(registered, ControlEvent::Registered { .. }));
+    daemon.control.event_sender().send(registered).unwrap();
 
     let local_public = daemon.local_identity().unwrap().public_key();
     let remote_identity = loop {
@@ -1615,18 +1621,24 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
     });
     start.wait().await;
 
+    let roster_receipt = control::SignalDeliveryReceipt::pending();
     control
         .event_sender()
-        .send(ControlEvent::PeerJoined(peer_info))
+        .send(ControlEvent::DeliveredSignal {
+            signal_id: "setup-peer-joined".into(),
+            signal_seq: None,
+            signal_type: "test_roster".into(),
+            event: Box::new(ControlEvent::PeerJoined(peer_info)),
+            receipt: roster_receipt.clone(),
+        })
         .unwrap();
-    timeout(Duration::from_secs(1), async {
-        while !peers.peer_exists_sync(peer_id) || !health.snapshot(&[]).await.control_api_reachable
-        {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("peer lifecycle and registration must commit before the contention edge");
+    assert_eq!(
+        timeout(Duration::from_secs(1), roster_receipt.wait())
+            .await
+            .expect("serial registration and peer join must finish before the contention edge"),
+        control::SignalApplyOutcome::Applied
+    );
+    assert!(peers.peer_exists_sync(peer_id) && health.snapshot(&[]).await.control_api_reachable);
 
     // Publish the remote incarnation first so the two delivered offers take
     // the synchronous same-incarnation fast path. The contention below then
@@ -1778,6 +1790,15 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
         control::SignalApplyOutcome::Applied
     );
 
+    // The held reader pins this exact candidate owner. Its sender closes only
+    // after the last queued offer is finished; explicit cancellation sends true.
+    let mut owner_lifetime = pending
+        .lock()
+        .candidate_offer_workers
+        .get(peer_id)
+        .expect("candidate owner must retain the pending mutation")
+        .cancellation
+        .subscribe();
     drop(connection_reader);
     assert_eq!(
         timeout(Duration::from_secs(2), responder_receipt.wait())
@@ -1805,24 +1826,25 @@ async fn candidate_receipt_and_slow_work_do_not_head_of_line_block_responder_off
     );
     assert!(transport.has_session(peer_id).await);
     let candidate_completion = timeout(Duration::from_secs(2), async {
-        loop {
-            let candidate_committed =
-                peers
-                    .get_connection(peer_id)
-                    .await
-                    .is_some_and(|connection| {
-                        connection
-                            .candidates
-                            .iter()
-                            .any(|candidate| candidate == "198.51.100.80:48000")
-                    });
-            let candidate_owner_finished =
-                !pending.lock().candidate_offer_workers.contains_key(peer_id);
-            if candidate_committed && candidate_owner_finished {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        // Polling get_connection here would keep acquiring the very read lock
+        // the try-only candidate writer needs. Observe the owner, then read once.
+        assert!(
+            owner_lifetime.changed().await.is_err() && !*owner_lifetime.borrow(),
+            "the exact candidate owner must finish normally, not be cancelled"
+        );
+        assert!(!pending.lock().candidate_offer_workers.contains_key(peer_id));
+        let connection = peers
+            .get_connection(peer_id)
+            .await
+            .expect("peer connection");
+        assert!(connection
+            .candidates
+            .iter()
+            .any(|candidate| candidate == "198.51.100.80:48000"));
+        // The offers carry identical candidate content: the first revision can
+        // commit and deduplicate its successor, or coalescing can admit the latter.
+        assert!([encoded_generation(733, 2), encoded_generation(733, 3)]
+            .contains(&connection.last_candidate_generation()));
     })
     .await;
     if candidate_completion.is_err() {
