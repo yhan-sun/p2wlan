@@ -2690,3 +2690,5 @@ mod early_probe;
 mod scenarios;
 
 mod fresh_quota;
+
+mod fresh_observer_quota;

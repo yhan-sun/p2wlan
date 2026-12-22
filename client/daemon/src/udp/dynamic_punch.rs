@@ -725,6 +725,22 @@ impl UdpTransport {
             return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
         }
 
+        // Ordinary measurements need three distinct IPv4 observers. A partial
+        // roster cannot yield a model: return before allocating any generation,
+        // binding a socket or consuming the only same-epoch measurement.
+        // The separately budgeted scheduled lane keeps its existing selection.
+        let mut seen = HashSet::new();
+        let observers = observers
+            .iter()
+            .copied()
+            .filter(SocketAddr::is_ipv4)
+            .filter(|addr| measure_only || seen.insert(*addr))
+            .take(FRESH_MAPPING_OBSERVERS_PER_BATCH)
+            .collect::<Vec<_>>();
+        if !measure_only && observers.len() < 3 {
+            return FreshMappingOutcome::Rejected(FreshMappingRejection::InsufficientSamples);
+        }
+
         // Preflight did no work. Charge only when starting a real generation;
         // the previous socket stays usable until its replacement commits.
         let network_generation = self.peers.current_network_generation().await;
@@ -781,13 +797,7 @@ impl UdpTransport {
         // Without a session cancellation handle the watcher still covers a
         // dropped future via the guard's own stop signal.
 
-        let observers = observers
-            .iter()
-            .copied()
-            .filter(|observer| observer.is_ipv4())
-            .take(FRESH_MAPPING_OBSERVERS_PER_BATCH)
-            .collect::<Vec<_>>();
-        if observers.len() < 3 {
+        if measure_only && observers.len() < 3 {
             self.detach_dynamic_socket_by_index(socket_index, "insufficient_observers")
                 .await;
             return FreshMappingOutcome::Rejected(FreshMappingRejection::InsufficientSamples);
