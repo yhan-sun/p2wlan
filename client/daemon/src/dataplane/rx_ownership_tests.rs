@@ -251,3 +251,43 @@ async fn rx_ownership_original_and_normalized_tun_closed_write_drains_without_de
         held_tun_write(normalize, WriteResult::Closed).await;
     }
 }
+
+#[tokio::test]
+async fn packet_peer_address_tracks_registration_not_candidate_changes() {
+    let peers =
+        PeerManager::new(Config::generate_default("https://control.example", "net").unwrap());
+    let mut info = PeerInfo {
+        node_id: "route-peer".into(),
+        virtual_ip: "10.20.0.2".into(),
+        registration_seq: 41,
+        public_key: "fixture".into(),
+        online: true,
+        ..PeerInfo::default()
+    };
+    assert!(peers.packet_peer_address(&info.node_id).await.is_none());
+    peers.add_peer(&info).await;
+    let read = || async {
+        let address = peers.packet_peer_address("route-peer").await.unwrap();
+        (address.virtual_ip, address.registration_seq)
+    };
+    assert_eq!(read().await, ("10.20.0.2".into(), 41));
+    for generation in 1..=2 {
+        let ep = format!("192.0.2.1:{}", 4180 + generation);
+        peers
+            .add_candidates_with_metadata(
+                &info.node_id,
+                &[ep],
+                &Default::default(),
+                generation,
+                None,
+            )
+            .await;
+        assert_eq!(read().await, ("10.20.0.2".into(), 41));
+    }
+    peers.remove_peer(&info.node_id).await;
+    assert!(peers.packet_peer_address(&info.node_id).await.is_none());
+    info.registration_seq = 42;
+    info.virtual_ip = "10.20.0.7".into();
+    peers.add_peer(&info).await;
+    assert_eq!(read().await, ("10.20.0.7".into(), 42));
+}

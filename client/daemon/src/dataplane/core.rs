@@ -1008,7 +1008,7 @@ where
             crate::dataplane_resources::RxOwned::from(std::mem::take(&mut packet.packet))
         };
 
-        let Some(peer) = self.peers.get_connection(&packet.peer_id).await else {
+        let Some(peer) = self.peers.packet_peer_address(&packet.peer_id).await else {
             warn!(
                 "Dropping inbound packet from unknown peer {}",
                 packet.peer_id

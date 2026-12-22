@@ -24,7 +24,7 @@ impl<T: VirtualInterface + Send + 'static> DataPlane<T> {
                 Some((self.peers.resolve_virtual_ip(dst).await?, None, None))
             }
             SubnetOutbound::Request { peer, seq, permit } => {
-                let connection = self.peers.get_connection(&peer).await?;
+                let connection = self.peers.packet_peer_address(&peer).await?;
                 (connection.registration_seq == seq && permit.is_valid()).then_some((
                     peer,
                     Some(permit),
@@ -63,7 +63,7 @@ impl<T: VirtualInterface + Send + 'static> DataPlane<T> {
         src: &str,
         dst: &str,
         packet: &InboundPacket,
-        peer: &crate::peer::PeerConnection,
+        peer: &crate::peer::PacketPeerAddress,
     ) -> SubnetInbound {
         let decision = self
             .subnet_policy
