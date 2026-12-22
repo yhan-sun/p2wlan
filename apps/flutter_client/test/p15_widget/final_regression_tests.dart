@@ -117,6 +117,138 @@ void _registerFinalRegressionTests() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Windows platform permission follows live daemon evidence', (
+    tester,
+  ) async {
+    final fixture = (await tester.runAsync(_loadFixtureSnapshot))!;
+    DiagnosticsSnapshot windowsDaemon(
+      int pid, {
+      bool? proof,
+      bool stale = false,
+    }) => _mutateSnapshot(fixture, (raw) {
+      raw['process_id'] = pid;
+      raw['windows_network_permissions_verified'] = proof;
+      raw['peer_snapshot_stale'] = stale;
+      raw['ready_phase'] = 'discovering_peers';
+      raw['health'] = {
+        'status': 'healthy',
+        'critical_tasks': [
+          {
+            'name': 'dataplane',
+            'critical': true,
+            'running': true,
+            'finished': false,
+          },
+        ],
+      };
+      return raw;
+    });
+    final api = _FakeDiagnosticsApi(health: false);
+    final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+    addTearDown(stores.dispose);
+    var localChecks = 0;
+    await stores.statusStore.refresh();
+    await tester.pumpWidget(
+      _localeHost(
+        tester,
+        'en',
+        DiagnosticsPage(
+          statusStore: stores.statusStore,
+          capabilities: PlatformCapabilities.fromPlatform('windows'),
+          permissionCheck: () async {
+            localChecks++;
+            return const PermissionPreflight(
+              platform: 'Windows',
+              state: PermissionPreflightState.elevationRequired,
+              canCreateTun: null,
+              canModifyRoutes: null,
+              elevationSupported: true,
+              reasonCode: 'elevation_required',
+              message: '',
+              checks: [
+                PermissionCheck(
+                  label: 'admin',
+                  code: 'admin',
+                  status: 'warn',
+                  detail: '',
+                ),
+                PermissionCheck(
+                  label: 'wintun',
+                  code: 'wintun',
+                  status: 'pass',
+                  detail: '',
+                ),
+              ],
+            );
+          },
+          logPreviewLoader: _noopLogPreviewLoader,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _expandAdvanced(tester);
+    final panel = find.ancestor(
+      of: find.text('Platform permissions'),
+      matching: find.byType(AppPanel),
+    );
+    Finder within(String text) =>
+        find.descendant(of: panel, matching: find.text(text));
+    expect(panel, findsOneWidget);
+    expect(within('Unverified'), findsWidgets);
+    expect(within('Action needed'), findsNothing);
+    expect(within('yes'), findsNothing);
+    api.health = true;
+    api.snapshot = windowsDaemon(4242, proof: true);
+    await stores.statusStore.refresh();
+    await tester.pumpAndSettle();
+    expect(within('yes'), findsNWidgets(2));
+    expect(within('Unverified'), findsNothing);
+    expect(within('Pass'), findsWidgets);
+    expect(
+      find.textContaining('verified administrator rights, TUN creation'),
+      findsOneWidget,
+    );
+    api.snapshot = windowsDaemon(4243);
+    await stores.statusStore.refresh();
+    await tester.pumpAndSettle();
+    expect(within('yes'), findsNothing);
+    expect(within('Unverified'), findsWidgets);
+    // Refresh must fetch daemon status too, even on a legacy runtime.
+    api.snapshot = windowsDaemon(4243, proof: true);
+    final refreshButton = find.descendant(
+      of: panel,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is IconButton && widget.tooltip == 'Refresh',
+      ),
+    );
+    expect(refreshButton, findsOneWidget);
+    tester.widget<IconButton>(refreshButton).onPressed!();
+    await tester.pumpAndSettle();
+    expect(within('yes'), findsNWidgets(2));
+
+    api.snapshot = windowsDaemon(4243, proof: true, stale: true);
+    await stores.statusStore.refresh();
+    await tester.pumpAndSettle();
+    expect(within('yes'), findsNothing);
+    api.health = false;
+    await stores.statusStore.refresh();
+    await tester.pumpAndSettle();
+    expect(within('yes'), findsNothing);
+    expect(within('Unverified'), findsWidgets);
+    expect(localChecks, greaterThanOrEqualTo(3));
+    tester.view.physicalSize = const Size(893, 566);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(panel);
+    await tester.pumpAndSettle();
+    expect(within('Unverified'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   // --- Onboarding completion failure (localized generic) ---
   testWidgets('Onboarding completion failure shows localized generic error', (
     tester,

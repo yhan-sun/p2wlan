@@ -1,7 +1,19 @@
 part of '../diagnostics_page.dart';
 
 class _PlatformPanel extends StatefulWidget {
-  const _PlatformPanel({this.permissionCheck});
+  const _PlatformPanel({
+    super.key,
+    this.permissionCheck,
+    required this.current,
+    required this.statusStore,
+    required this.daemonReachable,
+    required this.daemonBusy,
+  });
+
+  final DiagnosticsSnapshot? current;
+  final StatusStore statusStore;
+  final bool daemonReachable;
+  final bool daemonBusy;
 
   /// Test seam: replaces the real platform permission preflight.
   final Future<PermissionPreflight> Function()? permissionCheck;
@@ -20,20 +32,52 @@ class _PlatformPanelState extends State<_PlatformPanel> {
   }
 
   @override
+  void didUpdateWidget(covariant _PlatformPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // When a runtime stops, the next-start local prerequisite check should
+    // be current too. FutureBuilder will discard the previous async result.
+    if (oldWidget.daemonReachable && !widget.daemonReachable) {
+      _permissionFuture = (widget.permissionCheck ?? _checkPermissions)();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     return FutureBuilder<_PermissionSnapshot>(
       future: _permissionFuture,
       builder: (context, snapshot) {
-        final permission = snapshot.data;
-        final tone = permission == null
+        final local = snapshot.connectionState == ConnectionState.done
+            ? snapshot.data
+            : null;
+        final windows =
+            Platform.isWindows || snapshot.data?.platform == 'Windows';
+        final permission = windows
+            ? windowsDiagnosticPermission(
+                preflight: local,
+                current: widget.current,
+                daemonReachable: widget.daemonReachable,
+                daemonBusy: widget.daemonBusy,
+              )
+            : local;
+        final unverified =
+            permission?.reasonCode == 'windows_runtime_waiting' ||
+            permission?.reasonCode == 'windows_runtime_unverified';
+        final failedCheck = snapshot.hasError && permission == null;
+        final tone = unverified || failedCheck
+            ? StatusTone.neutral
+            : permission == null
             ? StatusTone.warn
             : permission.bad
             ? StatusTone.bad
             : permission.warn
             ? StatusTone.warn
             : StatusTone.good;
-        final label = permission == null
+        final label = unverified || failedCheck
+            ? strings.diagnosticsPermUnverified
+            : permission?.reasonCode == 'windows_runtime_verified'
+            ? strings.permCheckStatusPass()
+            : permission == null
             ? strings.diagnosticsPermChecking
             : permission.bad
             ? strings.diagnosticsPermActionNeeded
@@ -49,12 +93,18 @@ class _PlatformPanelState extends State<_PlatformPanel> {
               StatusBadge(label: label, tone: tone),
               IconButton(
                 tooltip: strings.refresh,
-                onPressed: _refresh,
+                onPressed: () => _refresh(windows),
                 icon: const Icon(Icons.refresh_rounded, size: 18),
               ),
             ],
           ),
-          child: permission == null
+          child: failedCheck
+              ? Text(
+                  windows
+                      ? strings.permActionWindowsRuntimeUnverified()
+                      : strings.unavailable,
+                )
+              : permission == null
               ? const SizedBox(
                   height: 72,
                   child: Center(
@@ -74,11 +124,21 @@ class _PlatformPanelState extends State<_PlatformPanel> {
                         ),
                         MetricTile(
                           label: strings.diagnosticsCreateTun,
-                          value: permission.canCreateTunLabel,
+                          value: windows
+                              ? _permissionFact(
+                                  strings,
+                                  permission.canCreateTun,
+                                )
+                              : permission.canCreateTunLabel,
                         ),
                         MetricTile(
                           label: strings.diagnosticsModifyRoutes,
-                          value: permission.canModifyRoutesLabel,
+                          value: windows
+                              ? _permissionFact(
+                                  strings,
+                                  permission.canModifyRoutes,
+                                )
+                              : permission.canModifyRoutesLabel,
                         ),
                       ],
                     ),
@@ -108,10 +168,17 @@ class _PlatformPanelState extends State<_PlatformPanel> {
     );
   }
 
-  void _refresh() {
+  String _permissionFact(AppStrings strings, bool? fact) => fact == null
+      ? strings.diagnosticsPermUnverified
+      : strings.boolLabel(fact);
+
+  void _refresh(bool windows) {
     setState(() {
       _permissionFuture = (widget.permissionCheck ?? _checkPermissions)();
     });
+    if (windows) {
+      widget.statusStore.refresh();
+    }
   }
 }
 
@@ -125,6 +192,7 @@ class _PermissionCheckRow extends StatelessWidget {
     final tone = switch (presentation.status) {
       'pass' => StatusTone.good,
       'warn' => StatusTone.warn,
+      'unknown' => StatusTone.neutral,
       _ => StatusTone.bad,
     };
     return Padding(
@@ -152,7 +220,8 @@ class _PermissionCheckRow extends StatelessWidget {
               ),
             ],
           );
-          if (constraints.maxWidth < 360) {
+          if (constraints.maxWidth < 360 ||
+              MediaQuery.textScalerOf(context).scale(12) > 14) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -166,7 +235,7 @@ class _PermissionCheckRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                width: 76,
+                width: 108,
                 child: StatusBadge(label: presentation.statusLabel, tone: tone),
               ),
               const SizedBox(width: AppTokens.space10),

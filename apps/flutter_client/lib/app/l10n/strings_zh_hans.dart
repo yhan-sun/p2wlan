@@ -702,6 +702,10 @@ const Map<String, String> appStringsZhHans = {
   'permActionTunRuntimeVerification': '已获得管理员权限；macOS utun 创建需要 daemon 运行时验证。',
   'permActionTunDeviceMissing': '当前权限已满足，但缺少 /dev/net/tun，无法创建 Linux TUN。',
   'permActionReady': '权限已满足，daemon 可以创建 TUN 并维护路由。',
+  'permActionWindowsRuntimeVerified':
+      '当前 daemon 启动时已验证管理员权限、TUN 创建和路由设置。实时路由状态请查看网络与路由。',
+  'permActionWindowsRuntimeWaiting': '本地服务启动时会验证权限；如出现 Windows 授权窗口，请确认。',
+  'permActionWindowsRuntimeUnverified': '暂无当前 daemon 的权限验证证据，不代表权限不足；服务就绪后可刷新。',
   'permActionWintunMissing':
       '请把 wintun.dll 放到客户端/daemon 同级目录，或设置 P2WLAN_WINTUN_DLL。',
   'permActionPlatformUnsupported':
@@ -1020,6 +1024,7 @@ const Map<String, String> appStringsZhHans = {
   'diagnosticsPermChecking': '检查中',
   'diagnosticsPermActionNeeded': '需处理',
   'diagnosticsPermReview': '需确认',
+  'diagnosticsPermUnverified': '未验证',
   'diagnosticsPlatformLabel': '平台',
   'diagnosticsCreateTun': '创建 TUN',
   'diagnosticsModifyRoutes': '修改路由',

@@ -1056,6 +1056,7 @@ class AppStrings {
   String get diagnosticsPermChecking => _t('diagnosticsPermChecking');
   String get diagnosticsPermActionNeeded => _t('diagnosticsPermActionNeeded');
   String get diagnosticsPermReview => _t('diagnosticsPermReview');
+  String get diagnosticsPermUnverified => _t('diagnosticsPermUnverified');
   String get diagnosticsPlatformLabel => _t('diagnosticsPlatformLabel');
   String get diagnosticsCreateTun => _t('diagnosticsCreateTun');
   String get diagnosticsModifyRoutes => _t('diagnosticsModifyRoutes');
@@ -1174,6 +1175,12 @@ class AppStrings {
       _t('permActionTunRuntimeVerification');
   String permActionTunDeviceMissing() => _t('permActionTunDeviceMissing');
   String permActionReady() => _t('permActionReady');
+  String permActionWindowsRuntimeVerified() =>
+      _t('permActionWindowsRuntimeVerified');
+  String permActionWindowsRuntimeWaiting() =>
+      _t('permActionWindowsRuntimeWaiting');
+  String permActionWindowsRuntimeUnverified() =>
+      _t('permActionWindowsRuntimeUnverified');
   String permActionWintunMissing() => _t('permActionWintunMissing');
   String permActionPlatformUnsupported() => _t('permActionPlatformUnsupported');
   String permActionGeneric(String platform) =>

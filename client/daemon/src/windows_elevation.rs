@@ -5,7 +5,7 @@
 /// belong to that group while still lacking the elevated token required by
 /// Wintun and route configuration.
 #[cfg(target_os = "windows")]
-fn windows_elevated_token() -> std::io::Result<bool> {
+pub fn windows_elevated_token() -> std::io::Result<bool> {
     use std::mem::size_of;
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
     use windows_sys::Win32::Security::{

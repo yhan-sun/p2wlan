@@ -526,6 +526,7 @@ impl Daemon {
                 self.config.diagnostics.auth_token.clone(),
                 runtime_incarnation,
             )
+            .with_startup_permission_evidence(tun.is_some())
             .with_room_authorization(self.control.room_authorization().await)
             .with_resource_capture(self.resource_capture.clone())
             .with_wake_status(self.control.wake_status())

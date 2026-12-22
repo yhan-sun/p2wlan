@@ -117,6 +117,12 @@ impl MtuDiagnostics {
 pub struct DiagnosticsSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub room_dataplane: Option<crate::rooms::RoomDataPlaneDiagnostics>,
+    /// Windows-only evidence: this runtime has a real system TUN, completed
+    /// overlay route setup, and an elevated process token. It is published
+    /// only while the real dataplane task is alive. Missing is unverified,
+    /// never missing administrator permission or proof of current route health.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_network_permissions_verified: Option<bool>,
     pub version: String,
     pub process_id: u32,
     /// Additive native runtime identity. Android can replace the embedded
@@ -222,6 +228,22 @@ pub struct PeerScopedDiagnosticsSnapshot {
     pub network_peer_count: usize,
     pub captured_at_ms: u64,
     pub peer: Option<PeerDiagnostics>,
+}
+
+fn windows_permission_evidence(
+    startup_verified: bool,
+    shutting_down: bool,
+    health: &crate::tasks::HealthSnapshot,
+) -> Option<bool> {
+    use crate::tasks::HealthStatus;
+    (startup_verified
+        && !shutting_down
+        && matches!(health.status, HealthStatus::Healthy | HealthStatus::Degraded)
+        && health.critical_tasks.iter().any(|task| {
+            task.name == "dataplane" && task.critical && task.running && !task.finished
+                && task.error.is_none()
+        }))
+    .then_some(true)
 }
 
 /// Process-scoped diagnostics used by supervisors and acceptance harnesses.
@@ -426,6 +448,7 @@ pub struct PermissionPreflightResponse {
 /// Shared state needed to build diagnostics responses.
 #[derive(Clone)]
 pub struct DiagnosticsContext {
+    windows_startup_permissions_verified: bool,
     subnet_status: Option<Arc<crate::subnet_status::SubnetStatus>>,
     wake_status: Arc<crate::control::remote_wake::WakeStatus>,
     resource_capture: Option<Arc<crate::dataplane_resources::RuntimeResourceCapture>>,
@@ -468,6 +491,22 @@ pub struct DiagnosticsContext {
 }
 
 impl DiagnosticsContext {
+    /// Called only after the daemon's real TUN creation and overlay route
+    /// setup succeeded. No diagnostics constructor or mock TUN can grant proof.
+    pub(crate) fn with_startup_permission_evidence(mut self, system_tun: bool) -> Self {
+        #[cfg(windows)]
+        {
+            self.windows_startup_permissions_verified =
+                system_tun && crate::windows_elevation::windows_elevated_token().unwrap_or(false);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = system_tun;
+            self.windows_startup_permissions_verified = false;
+        }
+        self
+    }
+
     pub(crate) fn with_subnet_status(
         mut self,
         status: Option<Arc<crate::subnet_status::SubnetStatus>>,
@@ -521,6 +560,7 @@ impl DiagnosticsContext {
         runtime_incarnation: Option<u64>,
     ) -> Self {
         Self {
+            windows_startup_permissions_verified: false,
             subnet_status: None,
             wake_status: Arc::new(crate::control::remote_wake::WakeStatus::default()),
             room_authorization: None,
@@ -664,6 +704,34 @@ mod ready_phase_tests {
             last_device_lease_success_secs_ago: None,
             reauth_required: false,
         }
+    }
+
+    #[test]
+    fn windows_permission_evidence_requires_real_startup_and_live_dataplane() {
+        let mut state = health(false);
+        assert_eq!(windows_permission_evidence(true, false, &state), None);
+        state.critical_tasks.push(crate::tasks::TaskStatus {
+            name: "dataplane".into(),
+            critical: true,
+            running: true,
+            finished: false,
+            error: None,
+        });
+        assert_eq!(windows_permission_evidence(false, false, &state), None);
+        assert_eq!(windows_permission_evidence(true, false, &state), Some(true));
+        assert_eq!(windows_permission_evidence(true, true, &state), None);
+        state.status = HealthStatus::Degraded;
+        assert_eq!(windows_permission_evidence(true, false, &state), Some(true));
+        state.status = HealthStatus::Unhealthy;
+        assert_eq!(windows_permission_evidence(true, false, &state), None);
+        state.status = HealthStatus::ShuttingDown;
+        assert_eq!(windows_permission_evidence(true, false, &state), None);
+        state.status = HealthStatus::Healthy;
+        state.critical_tasks[0].running = false;
+        assert_eq!(windows_permission_evidence(true, false, &state), None);
+        state.critical_tasks[0].running = true;
+        state.critical_tasks[0].finished = true;
+        assert_eq!(windows_permission_evidence(true, false, &state), None);
     }
 
     #[test]

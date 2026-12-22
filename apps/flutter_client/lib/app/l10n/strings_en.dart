@@ -752,6 +752,9 @@ const Map<String, String> appStringsEn = {
   'permActionTunRuntimeVerification': 'Elevated privileges are active; macOS utun creation is verified at daemon runtime.',
   'permActionTunDeviceMissing': 'Permissions are satisfied, but /dev/net/tun is missing so a Linux TUN cannot be created.',
   'permActionReady': 'Permissions are satisfied; the daemon can create the TUN and maintain routes.',
+  'permActionWindowsRuntimeVerified': 'The current daemon verified administrator rights, TUN creation and route setup at startup. See Network & routes for current route health.',
+  'permActionWindowsRuntimeWaiting': 'Permissions are verified when the local service starts. Approve the Windows authorization prompt if requested.',
+  'permActionWindowsRuntimeUnverified': 'Current daemon permission evidence is unavailable. This is not a permission failure; refresh after the service is ready.',
   'permActionWintunMissing':
       'Place wintun.dll next to the client/daemon, or set P2WLAN_WINTUN_DLL.',
   'permActionPlatformUnsupported': 'Local TUN control is not supported on this platform; use macOS, Linux, or Windows.',
@@ -1112,6 +1115,7 @@ const Map<String, String> appStringsEn = {
   'diagnosticsPermChecking': 'Checking',
   'diagnosticsPermActionNeeded': 'Action needed',
   'diagnosticsPermReview': 'Review',
+  'diagnosticsPermUnverified': 'Unverified',
   'diagnosticsPlatformLabel': 'Platform',
   'diagnosticsCreateTun': 'Create TUN',
   'diagnosticsModifyRoutes': 'Modify routes',

@@ -87,6 +87,11 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
     let transport = transport_diagnostics(&context, network_generation, relay_mode, &peers);
 
     DiagnosticsSnapshot {
+        windows_network_permissions_verified: windows_permission_evidence(
+            context.windows_startup_permissions_verified,
+            *context.shutdown_tx.borrow(),
+            &health_snap,
+        ),
         room_dataplane: context
             .room_authorization
             .as_ref()

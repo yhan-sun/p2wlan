@@ -24,6 +24,12 @@ String permissionRecommendedAction(
       return strings.permActionTunRuntimeVerification();
     case 'tun_device_missing':
       return strings.permActionTunDeviceMissing();
+    case 'windows_runtime_verified':
+      return strings.permActionWindowsRuntimeVerified();
+    case 'windows_runtime_waiting':
+      return strings.permActionWindowsRuntimeWaiting();
+    case 'windows_runtime_unverified':
+      return strings.permActionWindowsRuntimeUnverified();
     case 'ready':
       return strings.permActionReady();
     case 'wintun_missing':
@@ -127,6 +133,7 @@ PermissionCheckPresentation _presentCheck(
   final statusLabel = switch (check.status) {
     'pass' => strings.permCheckStatusPass(),
     'fail' => strings.permCheckStatusFail(),
+    'unknown' => strings.diagnosticsPermUnverified,
     _ => strings.permCheckStatusWarn(),
   };
   final detail = _checkDetail(strings, check);
@@ -140,6 +147,7 @@ PermissionCheckPresentation _presentCheck(
 
 String _checkDetail(AppStrings strings, PermissionCheck check) {
   final status = check.status;
+  if (status == 'unknown') return strings.diagnosticsPermUnverified;
   switch (check.code) {
     case 'euid':
       return status == 'pass'
