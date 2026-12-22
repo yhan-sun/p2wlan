@@ -246,6 +246,12 @@ pub struct PeerConnection {
     /// Direct UDP path health.
     pub direct_health: PathHealth,
     transport_loss: Option<TransportPathLoss>,
+    /// Admitted, timed observations on one confirmed Direct route/socket only.
+    fec_direct_delay: Option<(
+        DirectValidationIdentity,
+        SocketAddr,
+        crate::transport_tuning::DelayEvidence,
+    )>,
     /// Relay path health.
     pub relay_health: PathHealth,
     /// Local network generation in which the direct path was last confirmed.
@@ -665,6 +671,7 @@ impl PeerConnection {
             candidate_sources: HashMap::new(),
             direct_health: PathHealth::default(),
             transport_loss: None,
+            fec_direct_delay: None,
             relay_health: PathHealth::default(),
             direct_generation: 0,
             direct_commit_seq: 0,
@@ -997,7 +1004,53 @@ impl PeerConnection {
         self.path_state_machine.active_path()
     }
 
-    /// Record bytes sent.
+    /// Establish an RTT baseline on an owned Direct commit. Later probe ACKs
+    /// can refresh it only for the same commit identity and local socket.
+    pub(super) fn observe_fec_direct_rtt(
+        &mut self,
+        remote: SocketAddr,
+        local: Option<SocketAddr>,
+        sample: Duration,
+        commit: bool,
+    ) {
+        let (Some(active), Some(local)) =
+            (self.path_state_machine.active_direct_validation(), local)
+        else {
+            return;
+        };
+        if active.owner_token.is_none() || active.commit_endpoint() != Some(remote) {
+            return;
+        }
+        let now = tokio::time::Instant::now().into_std();
+        match &mut self.fec_direct_delay {
+            Some((old, socket, trend)) if *old == active && *socket == local => {
+                trend.observe(sample, now)
+            }
+            _ if commit => {
+                self.fec_direct_delay = Some((
+                    active,
+                    local,
+                    crate::transport_tuning::DelayEvidence::new(sample, now),
+                ))
+            }
+            _ => {} // An ordinary probe on an alternate socket cannot claim the active route.
+        }
+    }
+
+    pub(super) fn fec_downstream_pressure(&self, path: &ActiveBusinessPath, loss_bp: u16) -> bool {
+        let ActiveBusinessPath::Direct(wanted) = path else {
+            return false;
+        };
+        self.path_state_machine.active_direct_validation() == Some(*wanted)
+            && self
+                .fec_direct_delay
+                .as_ref()
+                .is_some_and(|(active, _, trend)| {
+                    *active == *wanted
+                        && trend.congested(loss_bp, tokio::time::Instant::now().into_std())
+                })
+    }
+
     pub(super) fn record_transport_loss(&mut self, path: ActiveBusinessPath, loss_bp: u16) {
         if path != self.path_state_machine.snapshot().state.active {
             return;

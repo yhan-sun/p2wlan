@@ -59,8 +59,18 @@ impl WireGuardTransport {
             self.send_tuning_reply(peers, &inbound.peer_id, key, record);
         }
         drop(guard);
-        if let Some((path, loss)) = input.path_loss {
-            peers.record_transport_loss(&inbound.peer_id, path, loss);
+        if let Some((path, loss, through)) = input.path_loss {
+            if peers.record_transport_loss(&inbound.peer_id, &path, loss)
+                && ingress.source.matches_downstream(&path)
+            {
+                peers.tuning().hold_downstream(
+                    &inbound.peer_id,
+                    key,
+                    &path,
+                    through,
+                    peers.transport_config().fec_mode,
+                );
+            }
         }
         for ciphertext in input.recovered {
             self.deliver_recovered_wire(peers, sink, &inbound.peer_id, key, &ciphertext)

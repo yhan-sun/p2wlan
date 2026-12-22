@@ -58,7 +58,7 @@ Windows、macOS 和 Linux 桌面客户端可在「设置 → 高级网络 → �
 | --- | --- | --- | --- |
 | `mtu_mode` | `"auto"` | `mtu-mode` | `auto` 沿用 `network.mtu` 作为 TUN 上限。整数 576–65503 指定 TUN 上限。实际 Direct UDP 尺寸仍受已确认的路径 MTU 限制。 |
 | `enable_mss_clamping` | `true` | `mss-clamping` | 读取 TUN 后钳制合格 TCP SYN 和 SYN-ACK 的 MSS。 |
-| `fec_mode` | `"auto"` | `fec-mode` | `auto` 按接收序列缺口估计与本地发送积压选择冗余；实际业务积压时短暂停止新增可选纠错，恢复后根据反馈重新启用。`light` 和 `strong` 固定发送档位，`off` 关闭冗余。需对端支持。 |
+| `fec_mode` | `"auto"` | `fec-mode` | `auto` 按对端反馈的丢包情况选择冗余。若本地发送积压，或同一直连路径同时出现高丢包和最新实测往返时延明显升高，会短暂停止新增可选纠错；仅丢包不会触发这项保护。`light` 和 `strong` 固定发送档位，`off` 关闭冗余。需对端支持。 |
 | `compression` | `"auto"` | `compression` | 只对协商成功且收益足够的报文使用 LZ4。`off` 关闭本端发送压缩。 |
 | `enable_qos` | `true` | `qos` | 控制、交互和吞吐流量使用有界加权队列。纠错冗余独立调度，不会在队列满时驱逐未发送的原始业务包。 |
 | `max_tx_mbps` | 未设置 | `max-tx-mbps` | 使用正整数限制数据面发送速率，或用 `off` 清除。 |

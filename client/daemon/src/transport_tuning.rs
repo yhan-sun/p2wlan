@@ -1,6 +1,8 @@
 //! Optional negotiated extensions to the encrypted business data plane.
 
 mod compression;
+mod downstream_delay;
+pub(crate) use downstream_delay::DelayEvidence;
 mod erasure;
 mod field;
 mod loss;

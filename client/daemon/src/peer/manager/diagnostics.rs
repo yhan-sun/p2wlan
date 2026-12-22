@@ -48,12 +48,20 @@ impl PeerManager {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(peers.to_vec());
     }
 
-    pub(crate) fn record_transport_loss(&self, id: &str, path: ActiveBusinessPath, loss_bp: u16) {
+    pub(crate) fn record_transport_loss(
+        &self,
+        id: &str,
+        path: &ActiveBusinessPath,
+        loss_bp: u16,
+    ) -> bool {
         if let Ok(mut connections) = self.connections.try_write() {
             if let Some(peer) = connections.get_mut(id) {
-                peer.record_transport_loss(path, loss_bp);
+                let congested = peer.fec_downstream_pressure(path, loss_bp);
+                peer.record_transport_loss(path.clone(), loss_bp);
+                return congested;
             }
         }
+        false
     }
 
     /// Record bytes sent to a peer.

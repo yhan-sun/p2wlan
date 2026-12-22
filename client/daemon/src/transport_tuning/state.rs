@@ -35,6 +35,22 @@ pub(crate) struct IngressKey {
     pub(crate) address: Option<SocketAddr>,
 }
 
+impl IngressKey {
+    /// Do not use a relay, unknown socket, or an alternate Direct endpoint to
+    /// corroborate congestion on the selected outbound route.
+    pub(crate) fn matches_downstream(&self, path: &ActiveBusinessPath) -> bool {
+        let ActiveBusinessPath::Direct(identity) = path else {
+            return false;
+        };
+        self.relay.is_none()
+            && self.socket_owner.is_some()
+            && self.socket_index.is_some()
+            && identity.owner_token.is_some()
+            && self.address.is_some()
+            && self.address == identity.commit_endpoint()
+    }
+}
+
 struct Peer {
     key: SessionKey,
     touched: Instant,
@@ -150,7 +166,7 @@ struct RateSample {
 #[derive(Default)]
 pub(crate) struct Input {
     pub(crate) record: Option<Vec<u8>>,
-    pub(crate) path_loss: Option<(ActiveBusinessPath, u16)>,
+    pub(crate) path_loss: Option<(ActiveBusinessPath, u16, u64)>,
     pub(crate) recovered: Vec<Vec<u8>>,
 }
 
@@ -296,7 +312,7 @@ impl Tuning {
                 0
             };
             if config.fec_mode == FecMode::Auto && local_queue_pressure {
-                peer.auto_fec_suppressed_until = Some(now + AUTO_FEC_PRESSURE_HOLD);
+                hold_auto_fec(peer, now + AUTO_FEC_PRESSURE_HOLD);
             }
             let rows = if wanted > 0 && auto_fec_suppressed(peer, config.fec_mode, now) {
                 self.fec_auto_suppressed_originals
@@ -322,6 +338,34 @@ impl Tuning {
         self.with_peer(id, key, Instant::now(), |peer| {
             mark_send_path(peer, current_path, counter)
         });
+    }
+
+    /// Advisory only. Never wait, create a peer, or transfer pressure to a
+    /// replacement session/path or to a newer, clean feedback observation.
+    pub(crate) fn hold_downstream(
+        &self,
+        id: &str,
+        key: SessionKey,
+        path: &ActiveBusinessPath,
+        through: u64,
+        mode: FecMode,
+    ) {
+        if mode != FecMode::Auto {
+            return;
+        }
+        let Ok(mut peers) = self.peers.try_lock() else {
+            return;
+        };
+        if let Some(peer) = peers.get_mut(id).filter(|peer| {
+            peer.key == key
+                && peer.encoding_path.as_ref() == Some(path)
+                && peer.last_feedback_counter == Some(through)
+        }) {
+            hold_auto_fec(
+                peer,
+                Instant::now() + super::downstream_delay::DOWNSTREAM_HOLD,
+            );
+        }
     }
 
     pub(crate) fn needs_wire_copy(
@@ -397,7 +441,10 @@ impl Tuning {
                 {
                     peer.last_feedback_counter = Some(through_counter);
                     peer.tx_loss.receive_feedback(loss_bp, now);
-                    input.path_loss = peer.encoding_path.clone().map(|path| (path, loss_bp));
+                    input.path_loss = peer
+                        .encoding_path
+                        .clone()
+                        .map(|path| (path, loss_bp, through_counter));
                 }
             }
             if config.fec_mode != FecMode::Off {
@@ -567,6 +614,13 @@ fn mark_send_path(peer: &mut Peer, path: Option<ActiveBusinessPath>, counter: u6
     peer.encoder_last_counter = counter;
 }
 
+fn hold_auto_fec(peer: &mut Peer, until: Instant) {
+    peer.auto_fec_suppressed_until = Some(
+        peer.auto_fec_suppressed_until
+            .map_or(until, |old| old.max(until)),
+    );
+}
+
 fn auto_fec_suppressed(peer: &Peer, mode: FecMode, now: Instant) -> bool {
     mode == FecMode::Auto
         && peer
@@ -628,6 +682,143 @@ mod receive_loss_tests {
             None,
             config,
         );
+    }
+
+    #[test]
+    fn downstream_feedback_requires_current_direct_source() {
+        let remote = "127.0.0.1:3201".parse().unwrap();
+        let other = "127.0.0.1:3202".parse().unwrap();
+        let epoch = crate::peer::PathEpoch::unbound(7, 11);
+        let current =
+            ActiveBusinessPath::Direct(crate::peer::DirectValidationIdentity::authenticated_ack(
+                epoch,
+                13,
+                42,
+                Some(remote),
+                remote,
+            ));
+        let source = IngressKey {
+            address: Some(remote),
+            ..TEST_PATH
+        };
+        assert!(source.matches_downstream(&current));
+        for alternate in [
+            IngressKey {
+                relay: Some(4),
+                ..source
+            },
+            IngressKey {
+                socket_owner: None,
+                ..source
+            },
+            IngressKey {
+                socket_index: None,
+                ..source
+            },
+            IngressKey {
+                address: None,
+                ..source
+            },
+            IngressKey {
+                address: Some(other),
+                ..source
+            },
+        ] {
+            assert!(!alternate.matches_downstream(&current));
+        }
+        assert!(!source.matches_downstream(&ActiveBusinessPath::Unavailable));
+        assert!(!source.matches_downstream(&ActiveBusinessPath::Direct(
+            crate::peer::DirectValidationIdentity::compatibility(epoch, Some(remote))
+        )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn downstream_hold_fences_reports_and_paths_without_changing_manual_fec() {
+        let config = TransportConfig::default();
+        let tuning = Tuning::default();
+        let key = SessionKey {
+            generation: 7,
+            instance: 9,
+        };
+        ready_tuning(&tuning, key, &config);
+        let path =
+            ActiveBusinessPath::Direct(crate::peer::DirectValidationIdentity::compatibility(
+                crate::peer::PathEpoch::unbound(7, 11),
+                Some("127.0.0.1:3201".parse().unwrap()),
+            ));
+        for counter in 65..=130 {
+            tuning.sent(
+                "peer",
+                key,
+                Some(path.clone()),
+                None,
+                counter,
+                &[0; 1432],
+                &config,
+                false,
+            );
+        }
+        let report = tuning.input(
+            "peer",
+            key,
+            TEST_PATH,
+            Some(Message::Feedback {
+                loss_bp: 900,
+                through_counter: 130,
+            }),
+            6,
+            None,
+            &config,
+        );
+        assert_eq!(report.path_loss, Some((path.clone(), 900, 130)));
+        for mode in [FecMode::Off, FecMode::Light, FecMode::Strong] {
+            tuning.hold_downstream("peer", key, &path, 130, mode);
+        }
+        tuning.hold_downstream("peer", key, &path, 129, FecMode::Auto);
+        tuning.hold_downstream(
+            "peer",
+            SessionKey {
+                generation: 6,
+                instance: 9,
+            },
+            &path,
+            130,
+            FecMode::Auto,
+        );
+        tuning.hold_downstream(
+            "peer",
+            key,
+            &ActiveBusinessPath::Unavailable,
+            130,
+            FecMode::Auto,
+        );
+        assert_eq!(tuning.peer_metrics("peer", 7, FecMode::Auto).1, "strong");
+        tuning.hold_downstream("peer", key, &path, 130, FecMode::Auto);
+        assert_eq!(
+            tuning.peer_metrics("peer", 7, FecMode::Auto).1,
+            "congestion_suppressed"
+        );
+        assert_eq!(tuning.peer_metrics("peer", 7, FecMode::Strong).1, "strong");
+        tuning.sent(
+            "peer",
+            key,
+            Some(path.clone()),
+            None,
+            131,
+            &[0; 1432],
+            &config,
+            true,
+        );
+        tokio::time::advance(Duration::from_millis(351)).await;
+        assert_eq!(
+            tuning.peer_metrics("peer", 7, FecMode::Auto).1,
+            "congestion_suppressed"
+        );
+        tokio::time::advance(Duration::from_millis(250)).await;
+        assert_eq!(tuning.peer_metrics("peer", 7, FecMode::Auto).1, "strong");
+        tuning.sent_unmodified("peer", key, Some(ActiveBusinessPath::Unavailable), 132);
+        tuning.hold_downstream("peer", key, &path, 130, FecMode::Auto);
+        assert_eq!(tuning.peer_metrics("peer", 7, FecMode::Auto).1, "off");
     }
 
     #[test]
