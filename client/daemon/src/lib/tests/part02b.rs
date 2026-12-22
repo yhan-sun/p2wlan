@@ -112,6 +112,61 @@ fn peer_reflexive_candidate_update_is_idempotent_after_first_advertisement() {
 }
 
 #[test]
+fn observed_peer_reflexive_candidate_replaces_ordinary_prediction_evidence() {
+    // Exercise a full 96-port ordinary prediction window. An authorized
+    // peer-reflexive observation of the last guessed port must not stay a low-ranked guess.
+    let mut candidates = (0..MAX_SIGNAL_CANDIDATES)
+        .map(|offset| format!("93.184.216.34:{}", 40_000 + offset))
+        .collect::<Vec<_>>();
+    let mut sources = candidates.iter().map(|endpoint| {
+        (endpoint.clone(), "predicted".to_string())
+    }).collect::<HashMap<_, _>>();
+    let observed = candidates.last().unwrap().clone();
+    assert!(add_peer_reflexive_candidate_to_set(&observed, &mut candidates, &mut sources).unwrap());
+    assert_eq!(candidates.len(), MAX_SIGNAL_CANDIDATES);
+    assert_eq!(candidates[0], observed);
+    assert_eq!(sources.get(&observed).map(String::as_str), Some("peer_reflexive"));
+    assert!(!add_peer_reflexive_candidate_to_set(&observed, &mut candidates, &mut sources).unwrap());
+
+    // The actual mapping may instead be outside the predicted window.
+    let outside = "93.184.216.34:49000";
+    assert!(add_peer_reflexive_candidate_to_set(outside, &mut candidates, &mut sources).unwrap());
+    assert_eq!(candidates.len(), MAX_SIGNAL_CANDIDATES);
+    assert_eq!(candidates[0], outside);
+    assert!(candidates.contains(&observed));
+    assert_eq!(sources.get(outside).map(String::as_str), Some("peer_reflexive"));
+    assert_eq!(sources.len(), candidates.len());
+}
+
+#[test]
+fn existing_fresh_prediction_candidate_is_not_relabelled_peer_reflexive() {
+    // A tagged frozen generation is a transport identity, not an ordinary
+    // guess. An observation cannot rewrite that committed window's metadata.
+    let endpoint = "93.184.216.34:49001".to_string();
+    let label = fresh_prediction_source_label(FreshPredictionId {
+        boot_epoch: 1_742_987_654_321, generation: 7,
+    });
+    let mut candidates = vec![endpoint.clone()];
+    let mut sources = HashMap::from([(endpoint.clone(), label.clone())]);
+    assert!(!add_peer_reflexive_candidate_to_set(&endpoint, &mut candidates, &mut sources).unwrap());
+    assert_eq!(sources.get(&endpoint), Some(&label));
+}
+
+#[test]
+fn existing_gateway_mapping_candidate_is_not_relabelled_peer_reflexive() {
+    for source in ["manual", "upnp", "pcp", "nat_pmp", "port_mapping"] {
+        let endpoint = "93.184.216.34:49002".to_string();
+        let mut candidates = vec![endpoint.clone()];
+        let mut sources = HashMap::from([(endpoint.clone(), source.to_string())]);
+        assert!(!add_peer_reflexive_candidate_to_set(
+            &endpoint, &mut candidates, &mut sources,
+        ).unwrap());
+        assert_eq!(candidates, vec![endpoint.clone()]);
+        assert_eq!(sources.get(&endpoint).map(String::as_str), Some(source));
+    }
+}
+
+#[test]
 fn existing_stun_candidate_is_not_relabelled_peer_reflexive() {
     let mut candidates = vec!["93.184.216.34:45000".to_string()];
     let mut sources = HashMap::from([(

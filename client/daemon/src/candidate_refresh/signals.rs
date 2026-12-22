@@ -835,10 +835,16 @@ pub(super) fn add_peer_reflexive_candidate_to_set(
 ) -> std::result::Result<bool, std::net::AddrParseError> {
     let endpoint = observed_endpoint.parse::<SocketAddr>()?.to_string();
     if candidates.contains(&endpoint) {
-        // The endpoint is already advertised. Keep its existing global source
-        // evidence (especially STUN or gateway mapping) instead of repeatedly
-        // relabeling it as peer-specific evidence on every observation.
-        return Ok(false);
+        // An ordinary prediction was only a guess. An authorized
+        // peer-reflexive observation of the same endpoint is new evidence even though the
+        // address set did not change; rank it as observed and re-advertise
+        // once. This does not confirm a Direct path.
+        // Keep independently observed mappings (STUN/gateway), existing
+        // peer-reflexive evidence and immutable fresh prediction labels.
+        if candidate_sources.get(&endpoint).map(String::as_str) != Some("predicted") {
+            return Ok(false);
+        }
+        candidates.retain(|candidate| candidate != &endpoint);
     }
     candidates.insert(0, endpoint.clone());
     candidate_sources.insert(endpoint, "peer_reflexive".to_string());
