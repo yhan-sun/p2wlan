@@ -36,13 +36,21 @@ class _MobileSpeedTestDialogFrame extends StatelessWidget {
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 4),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        strings.speedTestTitle,
-                        style: theme.textTheme.titleLarge,
+                    child: Container(
+                      alignment: AlignmentDirectional.centerStart,
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          strings.speedTestTitle,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ),
                     ),
                   ),
