@@ -111,6 +111,7 @@ class StatusStore extends ChangeNotifier {
   var _showRefreshActivity = false;
   var _daemonBusy = false;
   var _daemonStarting = false;
+  ({int revision, String networkId})? _primaryLaunchIntent;
   var _autoRefreshEnabled = false;
   var _appInForeground = true;
   var _snapshotStale = false;
@@ -192,6 +193,16 @@ class StatusStore extends ChangeNotifier {
   bool get refreshActivityVisible => _refreshing && _showRefreshActivity;
   bool get daemonBusy => _daemonBusy;
   bool get daemonStarting => _daemonStarting;
+
+  /// Read-only presentation hint for the in-flight command, not a running
+  /// network or permission to route an action. Never carry it across owners.
+  String? get primaryStartingNetworkId {
+    final intent = _primaryLaunchIntent;
+    return _daemonStarting && intent?.revision == _refreshGeneration
+        ? intent?.networkId
+        : null;
+  }
+
   bool get autoRefreshEnabled => _autoRefreshEnabled;
   bool get appInForeground => _appInForeground;
   int get eventLoopGeneration => lifecycleCoordinator.eventLoopGeneration;
@@ -1393,6 +1404,9 @@ class StatusStore extends ChangeNotifier {
     }
     _daemonBusy = true;
     _daemonStarting = settlePeerCatalog;
+    _primaryLaunchIntent = settlePeerCatalog && launchedSettings != null
+        ? (revision: _refreshGeneration, networkId: launchedSettings.networkId)
+        : null;
     _lastDaemonMessage = null;
     _lastDaemonManualCommand = null;
     _lastDaemonFailureCode = null;
@@ -1449,6 +1463,7 @@ class StatusStore extends ChangeNotifier {
     } finally {
       _daemonBusy = false;
       _daemonStarting = false;
+      _primaryLaunchIntent = null;
       if (!_disposed) notifyListeners();
     }
   }
