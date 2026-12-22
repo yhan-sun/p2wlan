@@ -235,7 +235,8 @@ class _NetworkActivityState extends State<_NetworkActivity>
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || _points.isEmpty) {
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        _points.isEmpty) {
       return KeyEventResult.ignored;
     }
     if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -456,6 +457,11 @@ class _NetworkActivityState extends State<_NetworkActivity>
   ) {
     return Semantics(
       label: strings.homeTrafficChartHint,
+      value: selected == null
+          ? null
+          : '${formatDateTime(selected.start)} – ${formatDateTime(selected.at)}, '
+                '${strings.trafficUpload}: ${formatTransferRate(selected.up)}, '
+                '${strings.trafficDownload}: ${formatTransferRate(selected.down)}',
       child: Focus(
         key: const Key('home-activity-focus'),
         focusNode: _focus,
@@ -535,11 +541,26 @@ class _NetworkActivityState extends State<_NetworkActivity>
                             width: cardWidth,
                             child: IgnorePointer(
                               child: ExcludeSemantics(
-                                child: _hoverCard(
-                                  selected,
-                                  style,
-                                  strings,
-                                  colors,
+                                child: TweenAnimationBuilder<double>(
+                                  tween: Tween<double>(begin: 0, end: 1),
+                                  duration: AppMotion.feedbackDurationOf(
+                                    context,
+                                  ),
+                                  curve: AppMotion.curve,
+                                  builder: (context, progress, child) =>
+                                      Opacity(
+                                        opacity: progress,
+                                        child: Transform.translate(
+                                          offset: Offset(0, 2 * (1 - progress)),
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: _hoverCard(
+                                    selected,
+                                    style,
+                                    strings,
+                                    colors,
+                                  ),
                                 ),
                               ),
                             ),
@@ -657,8 +678,24 @@ class _ActivityPainter extends CustomPainter {
     final peak = fromPeak + (toPeak - fromPeak) * progress;
     const inset = 5.0;
     final bottom = size.height - inset;
-    double y(int value) =>
+    double y(double value) =>
         bottom - (bottom - inset) * (value / peak).clamp(0.0, 1.0);
+    final last = points.last;
+    final previous = points.length > 1 ? points[points.length - 2] : null;
+    final animatingAppend =
+        previous != null &&
+        previous.at == last.start &&
+        fromEnd != toEnd &&
+        progress < 1;
+    double visualY(_TrafficPoint point, bool upload) {
+      var value = (upload ? point.up : point.down).toDouble();
+      if (animatingAppend && point.at == last.at) {
+        final oldValue = (upload ? previous.up : previous.down).toDouble();
+        value = oldValue + (value - oldValue) * progress;
+      }
+      return y(value);
+    }
+
     double x(DateTime at) =>
         size.width *
         (1 - (end - at.microsecondsSinceEpoch) / window.inMicroseconds);
@@ -719,11 +756,7 @@ class _ActivityPainter extends CustomPainter {
         final right = x(sample.at);
         if (right < 0 || left > size.width) continue;
         if (previousAt != sample.start) drawRun();
-        run.add((
-          left: left,
-          right: right,
-          y: y(upload ? sample.up : sample.down),
-        ));
+        run.add((left: left, right: right, y: visualY(sample, upload)));
         previousAt = sample.at;
       }
       drawRun();
@@ -744,8 +777,8 @@ class _ActivityPainter extends CustomPainter {
             ..color = divider
             ..strokeWidth = 1.25,
         );
-        for (final (reading, color) in [(point.down, down), (point.up, up)]) {
-          final mark = Offset(center, y(reading));
+        for (final (upload, color) in [(false, down), (true, up)]) {
+          final mark = Offset(center, visualY(point, upload));
           canvas.drawCircle(mark, 3.5, Paint()..color = markerBackground);
           canvas.drawCircle(mark, 2.25, Paint()..color = color);
         }
