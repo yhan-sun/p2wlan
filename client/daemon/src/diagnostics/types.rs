@@ -55,6 +55,59 @@ pub struct MtuDiagnostics {
     pub risks: Vec<MtuRiskDiagnostics>,
 }
 
+/// Fixed-shape count snapshot: no address, port, payload or flow identifiers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalQueueDropTrafficClasses {
+    pub control: u64,
+    pub interactive: u64,
+    pub bulk: u64,
+}
+
+impl From<[u64; 3]> for LocalQueueDropTrafficClasses {
+    fn from([control, interactive, bulk]: [u64; 3]) -> Self {
+        Self {
+            control,
+            interactive,
+            bulk,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalQueueDropProtocols {
+    pub tcp: LocalQueueDropTrafficClasses,
+    pub udp: LocalQueueDropTrafficClasses,
+    pub other_or_unparsed: LocalQueueDropTrafficClasses,
+}
+
+impl From<[[u64; 3]; 3]> for LocalQueueDropProtocols {
+    fn from([tcp, udp, other_or_unparsed]: [[u64; 3]; 3]) -> Self {
+        Self {
+            tcp: tcp.into(),
+            udp: udp.into(),
+            other_or_unparsed: other_or_unparsed.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LocalOriginalQueueDropBreakdown {
+    pub capacity: LocalQueueDropProtocols,
+    pub expiry: LocalQueueDropProtocols,
+}
+
+impl From<[[[u64; 3]; 3]; 2]> for LocalOriginalQueueDropBreakdown {
+    fn from([capacity, expiry]: [[[u64; 3]; 3]; 2]) -> Self {
+        Self {
+            capacity: capacity.into(),
+            expiry: expiry.into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TransportDiagnostics {
@@ -69,6 +122,7 @@ pub struct TransportDiagnostics {
     pub fec_auto_suppressed_originals: u64,
     /// Original TUN and parity records lost in local queue capacity/age handling.
     pub local_original_queue_drops: u64,
+    pub local_original_queue_drop_breakdown: LocalOriginalQueueDropBreakdown,
     pub local_parity_queue_drops: u64,
     pub compression_saved_bytes: u64,
     /// Wire plaintext divided by original plaintext for compressed packets.

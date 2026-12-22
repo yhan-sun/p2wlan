@@ -315,11 +315,20 @@ mod tests {
         let (dropped, _) = queue.enqueue(packet(2, now));
         assert_eq!(dropped.len(), 1);
         let tuning = crate::transport_tuning::Tuning::default();
-        dropped[0].count_local_queue_drop(&tuning);
+        dropped[0].count_local_queue_drop(
+            &tuning,
+            crate::transport_tuning::LocalQueueDropReason::Capacity,
+        );
         let (dropped, _) = queue.enqueue(parity_records(now).remove(0));
-        dropped[0].count_local_queue_drop(&tuning);
+        dropped[0].count_local_queue_drop(
+            &tuning,
+            crate::transport_tuning::LocalQueueDropReason::Capacity,
+        );
         assert_eq!(tuning.local_original_queue_drops.load(Ordering::Relaxed), 1);
         assert_eq!(tuning.local_parity_queue_drops.load(Ordering::Relaxed), 1);
+        let counts = tuning.local_original_queue_drop_breakdown();
+        assert_eq!(counts[0][1][2], 1);
+        assert_eq!(counts.iter().flatten().flatten().sum::<u64>(), 1);
         let shell = queue.timing_shell();
         assert!(
             shell.local_fec_pressure(now),
@@ -873,5 +882,19 @@ mod tests {
         let delivery = Some(now.into_std() + OUTBOUND_DELIVERY_DEADLINE);
         assert!(lanes.is_expired(&bulk, delivery));
         assert!(!lanes.is_expired(&control, delivery));
+        let tuning = crate::transport_tuning::Tuning::default();
+        bulk.count_local_queue_drop(
+            &tuning,
+            crate::transport_tuning::LocalQueueDropReason::Expiry,
+        );
+        let counts = tuning.local_original_queue_drop_breakdown();
+        assert_eq!(counts[1][1][2], 1);
+        assert_eq!(counts.iter().flatten().flatten().sum::<u64>(), 1);
+        assert_eq!(
+            tuning
+                .local_original_queue_drops
+                .load(std::sync::atomic::Ordering::Relaxed),
+            1
+        );
     }
 }

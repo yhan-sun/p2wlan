@@ -85,6 +85,23 @@ impl Peer {
     }
 }
 
+/// The existing local queue-drop aggregate counts exactly these two classes
+/// of discard. Other lifecycle or terminal send failures are not included.
+#[derive(Clone, Copy)]
+pub(crate) enum LocalQueueDropReason {
+    Capacity,
+    Expiry,
+}
+
+impl LocalQueueDropReason {
+    fn index(self) -> usize {
+        match self {
+            Self::Capacity => 0,
+            Self::Expiry => 1,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tuning {
     peers: Mutex<HashMap<String, Peer>>,
@@ -97,6 +114,8 @@ pub(crate) struct Tuning {
     pub(crate) fec_parity_queued: AtomicU64,
     pub(crate) fec_auto_suppressed_originals: AtomicU64,
     pub(crate) local_original_queue_drops: AtomicU64,
+    // [reason][validated protocol][intrinsic traffic class], fixed 18 cells.
+    local_original_queue_drop_breakdown: [[[AtomicU64; 3]; 3]; 2],
     pub(crate) local_parity_queue_drops: AtomicU64,
     pub(crate) replay_rejected: AtomicU64,
 }
@@ -136,6 +155,44 @@ pub(crate) struct Input {
 }
 
 impl Tuning {
+    pub(crate) fn record_local_original_queue_drop(
+        &self,
+        reason: LocalQueueDropReason,
+        packet: &[u8],
+    ) {
+        use p2pnet_tun::packet::{
+            drop_transport_protocol, traffic_class, DropTransportProtocol, TrafficClass,
+        };
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let protocol = match drop_transport_protocol(packet) {
+            DropTransportProtocol::Tcp => 0,
+            DropTransportProtocol::Udp => 1,
+            DropTransportProtocol::OtherOrUnparsed => 2,
+        };
+        let class = match traffic_class(packet) {
+            TrafficClass::Control => 0,
+            TrafficClass::Interactive => 1,
+            TrafficClass::Bulk => 2,
+        };
+        // No address, port, payload or flow key is retained. This work is paid
+        // only on the same actual drop path as the preexisting total.
+        self.local_original_queue_drops.fetch_add(1, Relaxed);
+        self.local_original_queue_drop_breakdown[reason.index()][protocol][class]
+            .fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn local_original_queue_drop_breakdown(&self) -> [[[u64; 3]; 3]; 2] {
+        std::array::from_fn(|reason| {
+            std::array::from_fn(|protocol| {
+                std::array::from_fn(|class| {
+                    self.local_original_queue_drop_breakdown[reason][protocol][class]
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                })
+            })
+        })
+    }
+
     fn with_peer<R>(
         &self,
         id: &str,
@@ -570,6 +627,76 @@ mod receive_loss_tests {
             1,
             None,
             config,
+        );
+    }
+
+    #[test]
+    fn local_original_queue_drop_breakdown_counts_all_fixed_cells_and_total() {
+        fn ipv4(protocol: u8, size: u16) -> Vec<u8> {
+            let mut ip = vec![0; usize::from(size)];
+            ip[0] = 0x45;
+            ip[2..4].copy_from_slice(&size.to_be_bytes());
+            ip[9] = protocol;
+            if protocol == 6 {
+                ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+                ip[32] = 0x50;
+                ip[33] = 0x18;
+            } else if protocol == 17 {
+                ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+                ip[24..26].copy_from_slice(&(size - 20).to_be_bytes());
+            }
+            ip
+        }
+        let tuning = Tuning::default();
+        let tcp_control = ipv4(6, 40);
+        let tcp_interactive = ipv4(6, 64);
+        let tcp_bulk = ipv4(6, 1415);
+        let mut udp_control = ipv4(17, 64);
+        udp_control[22..24].copy_from_slice(&53u16.to_be_bytes());
+        let udp_interactive = ipv4(17, 64);
+        let udp_bulk = ipv4(17, 1415);
+        let other_control = ipv4(1, 64);
+        // Intrinsic QoS still sees small transport-shaped UDP. Its invalid
+        // length must prevent attribution to the validated UDP bucket.
+        let mut other_interactive = ipv4(17, 64);
+        other_interactive[24..26].copy_from_slice(&7u16.to_be_bytes());
+        let mut other_bulk = ipv4(6, 1415);
+        other_bulk[6] = 0x20; // fragmented, not a validated TCP segment
+        let packets = [
+            tcp_control,
+            tcp_interactive,
+            tcp_bulk,
+            udp_control,
+            udp_interactive,
+            udp_bulk,
+            other_control,
+            other_interactive,
+            other_bulk,
+        ];
+        for reason in [LocalQueueDropReason::Capacity, LocalQueueDropReason::Expiry] {
+            for packet in &packets {
+                tuning.record_local_original_queue_drop(reason, packet);
+            }
+        }
+        assert_eq!(
+            tuning.local_original_queue_drop_breakdown(),
+            [[[1; 3]; 3]; 2]
+        );
+        assert_eq!(
+            tuning
+                .local_original_queue_drops
+                .load(std::sync::atomic::Ordering::Relaxed),
+            18
+        );
+        tuning.record_local_original_queue_drop(LocalQueueDropReason::Capacity, &packets[5]);
+        let counts = tuning.local_original_queue_drop_breakdown();
+        assert_eq!(counts[0][1][2], 2);
+        assert_eq!(counts.iter().flatten().flatten().sum::<u64>(), 19);
+        assert_eq!(
+            tuning
+                .local_original_queue_drops
+                .load(std::sync::atomic::Ordering::Relaxed),
+            19
         );
     }
 

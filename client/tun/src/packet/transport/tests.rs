@@ -52,6 +52,63 @@ fn syn(tcp_start: usize, flags: u8, options: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn queue_drop_protocol_checks_transport_headers_and_rejects_fragments() {
+    for start in [20, 24, 40, 48] {
+        let mut packet = syn(start, 2, &[]);
+        assert_eq!(drop_transport_protocol(&packet), DropTransportProtocol::Tcp);
+        packet[start + 12] = 0;
+        assert_eq!(
+            drop_transport_protocol(&packet),
+            DropTransportProtocol::OtherOrUnparsed
+        );
+    }
+    let mut ipv4_fragment = syn(20, 2, &[]);
+    ipv4_fragment[6] = 0x20;
+    assert_eq!(
+        drop_transport_protocol(&ipv4_fragment),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+    let mut ipv6_fragment = syn(48, 2, &[]);
+    ipv6_fragment[6] = 44;
+    assert_eq!(
+        drop_transport_protocol(&ipv6_fragment),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+    let mut ipv6_ipsec = syn(48, 2, &[]);
+    ipv6_ipsec[6] = 50;
+    assert_eq!(
+        drop_transport_protocol(&ipv6_ipsec),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+
+    let mut udp = vec![0; 64];
+    udp[0] = 0x45;
+    udp[2..4].copy_from_slice(&64u16.to_be_bytes());
+    udp[9] = 17;
+    udp[24..26].copy_from_slice(&44u16.to_be_bytes());
+    assert_eq!(drop_transport_protocol(&udp), DropTransportProtocol::Udp);
+    udp[24..26].copy_from_slice(&45u16.to_be_bytes());
+    assert_eq!(
+        drop_transport_protocol(&udp),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+    udp[24..26].copy_from_slice(&7u16.to_be_bytes());
+    assert_eq!(
+        drop_transport_protocol(&udp),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+    udp[24..26].copy_from_slice(&44u16.to_be_bytes());
+    assert_eq!(
+        drop_transport_protocol(&udp[..60]),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+    assert_eq!(
+        drop_transport_protocol(&[]),
+        DropTransportProtocol::OtherOrUnparsed
+    );
+}
+
+#[test]
 fn clamping_matches_independent_checksum_for_both_families_and_alignments() {
     for start in [20, 24, 40, 48] {
         for flags in [0x02, 0x12] {

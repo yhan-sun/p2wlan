@@ -66,7 +66,7 @@ Windows、macOS 和 Linux 桌面客户端可在「设置 → 高级网络 → �
 
 `p2wlan doctor` 显示已加载的配置和运行指标。`p2wlan status --json` 的 `transport` 对象包含 MSS 钳制、FEC 恢复、压缩节省、QoS 丢弃、防重放拒绝和当前 Relay 模式。其 `peers` 列表包含当前路径 MTU、RTT、最小 RTT、抖动、接收丢包估计、发送 FEC 档位和采样吞吐。Auto 的发送档位为 `congestion_suppressed` 时代表根据近期本地原包队列积压暂停生成冗余，并非永久关闭。首次读取吞吐需要建立采样基线，RTT 和 Relay 模式在未获得证据时为空。
 
-`transport.fec_auto_suppressed_originals` 统计已经发送的原包中、远端反馈要求 Auto 冗余但因本地积压暂停编码的包数；`local_original_queue_drops` 和 `local_parity_queue_drops` 分别统计本地发送队列中因容量或排队超时丢弃的 TUN 原包和纠错冗余记录，不是公网丢包率。接收序列缺口覆盖同一认证 WireGuard 会话中的业务、冗余和反馈记录，无法单凭未收到的 counter 判断丢失的记录种类；分配 counter 前的本地队列驱逐不产生这类缺口。
+`transport.fec_auto_suppressed_originals` 统计已经发送的原包中、远端反馈要求 Auto 冗余但因本地积压暂停编码的包数；`local_original_queue_drops` 和 `local_parity_queue_drops` 分别统计本地发送队列中因容量或排队超时丢弃的 TUN 原包和纠错冗余记录，不是公网丢包率。新字段 `local_original_queue_drop_breakdown` 按容量不足（`capacity`）和排队超时（`expiry`）、TCP/UDP/其他或无法解析、控制/交互/吞吐类共 18 个固定计数，仅统计上述本地原包丢弃；类别根据原始包判断，不代表关闭 QoS 时的实际队列调度顺序。分片、受保护和无法解析的传输头归入 `other_or_unparsed`，不保留地址、端口、数据内容或流标识。计数在并发采样中可能短暂不同步。接收序列缺口覆盖同一认证 WireGuard 会话中的业务、冗余和反馈记录，无法单凭未收到的 counter 判断丢失的记录种类；分配 counter 前的本地队列驱逐不产生这类缺口。
 
 客户端的 `relay.allow_insecure_plaintext` 默认是 `false`。HTTP Control 或服务端下发的明文 Relay 地址不会自动开启它。隔离开发测试可在本地配置中显式设为 `true`，也可以向 daemon 传入 `--allow-insecure-plaintext-relay`。公网部署保持关闭。
 

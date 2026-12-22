@@ -206,6 +206,7 @@ fn transport_diagnostics(
         fec_parity_queued: tuning.fec_parity_queued.load(Relaxed),
         fec_auto_suppressed_originals: tuning.fec_auto_suppressed_originals.load(Relaxed),
         local_original_queue_drops: tuning.local_original_queue_drops.load(Relaxed),
+        local_original_queue_drop_breakdown: tuning.local_original_queue_drop_breakdown().into(),
         local_parity_queue_drops: tuning.local_parity_queue_drops.load(Relaxed),
         compression_saved_bytes: saved,
         compressed_ratio: (original > 0)

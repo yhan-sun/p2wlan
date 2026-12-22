@@ -11,5 +11,5 @@ mod wire;
 mod impairment_tests;
 
 pub(crate) use compression::Compression;
-pub(crate) use state::{IngressKey, SessionKey, Tuning};
+pub(crate) use state::{IngressKey, LocalQueueDropReason, SessionKey, Tuning};
 pub(crate) use wire::{decode, is_internal, queued_key, stamp, Message};

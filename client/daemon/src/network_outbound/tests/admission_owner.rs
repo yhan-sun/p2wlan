@@ -223,6 +223,42 @@ async fn unusable_peer_renews_consumed_retry_backoff() {
 }
 
 #[tokio::test]
+async fn original_capacity_drop_records_only_the_evicted_udp_bulk_cell() {
+    let ctx = context().await;
+    let mut pending = HashMap::new();
+    let (probe_tx, _) = watch::channel(0);
+    // Real actor ingress hits its existing 512 plaintext-record capacity.
+    for sequence in 0..=MAX_PENDING_PACKETS_PER_PEER {
+        append_ingress(
+            stream_packet(sequence as u16),
+            &mut pending,
+            &ctx,
+            &mut 0,
+            &probe_tx,
+        );
+    }
+    let queue = &pending["peer-a"];
+    assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    let counts = ctx.peers.tuning().local_original_queue_drop_breakdown();
+    assert_eq!(counts[0][1][2], 1);
+    assert_eq!(counts.iter().flatten().flatten().sum::<u64>(), 1);
+    assert_eq!(
+        ctx.peers
+            .tuning()
+            .local_original_queue_drops
+            .load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(
+        ctx.peers
+            .tuning()
+            .local_parity_queue_drops
+            .load(Ordering::Relaxed),
+        0
+    );
+}
+
+#[tokio::test]
 async fn canonical_connection_writers_complete_after_contention_release() {
     let ctx = context().await;
     let held = ctx.peers.hold_connections_writer_for_test().await;

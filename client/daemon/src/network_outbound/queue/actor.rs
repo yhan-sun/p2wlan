@@ -69,8 +69,8 @@ pub(super) fn append_ingress(
     let (dropped, bytes) = entry.enqueue(PendingPacket::plain(packet));
     let count = dropped.len();
     for mut dropped in dropped {
-        dropped.count_local_queue_drop(ctx.peers.tuning());
-        finish_discard(&mut dropped, &peer_id, ctx);
+        dropped.count_local_queue_drop(ctx.peers.tuning(), LocalQueueDropReason::Capacity);
+        finish_discard(&mut dropped, &peer_id, QueueLossReason::QueueFull, ctx);
     }
     defer_loss(
         entry,
@@ -207,8 +207,8 @@ pub(super) fn merge_peer_work(
         count = count.saturating_add(dropped.len());
         bytes = bytes.saturating_add(dropped_bytes);
         for mut packet in dropped {
-            packet.count_local_queue_drop(ctx.peers.tuning());
-            finish_discard(&mut packet, &peer_id, ctx);
+            packet.count_local_queue_drop(ctx.peers.tuning(), LocalQueueDropReason::Capacity);
+            finish_discard(&mut packet, &peer_id, QueueLossReason::QueueFull, ctx);
         }
     }
     for loss in newer.deferred_losses {
@@ -239,12 +239,20 @@ fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
     }
 }
 
-pub(super) fn finish_discard(packet: &mut PendingPacket, peer_id: &str, ctx: &PeerWorkContext) {
-    let _ = ctx.peers.emit_local_mtu_feedback(
-        peer_id,
-        packet.raw_packet(),
-        crate::business_mtu::LocalMtuFeedbackKind::Unreachable,
-    );
+pub(super) fn finish_discard(
+    packet: &mut PendingPacket,
+    peer_id: &str,
+    reason: QueueLossReason,
+    ctx: &PeerWorkContext,
+) {
+    // Internal tuning traffic has no local application socket to notify.
+    if reason.emits_unreachable() && !crate::transport_tuning::is_internal(packet.raw_packet()) {
+        let _ = ctx.peers.emit_local_mtu_feedback(
+            peer_id,
+            packet.raw_packet(),
+            crate::business_mtu::LocalMtuFeedbackKind::Unreachable,
+        );
+    }
     record_pending_residence(
         packet.take_pending_residence(),
         "tx_pending_residence_dropped_us",
@@ -275,7 +283,7 @@ pub(super) fn discard_packets(
         );
     }
     while let Some(mut packet) = queue.pop_front() {
-        finish_discard(&mut packet, peer_id, ctx);
+        finish_discard(&mut packet, peer_id, reason, ctx);
     }
     defer_loss(queue, peer_id, generation, reason, count, bytes, ctx);
 }
@@ -607,6 +615,10 @@ pub(super) async fn process_peer_queue(
 #[cfg(test)]
 #[path = "../tests/admission_owner.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/discard_feedback.rs"]
+mod discard_feedback_tests;
 
 #[cfg(test)]
 #[path = "../tests/resource_capture_queue.rs"]

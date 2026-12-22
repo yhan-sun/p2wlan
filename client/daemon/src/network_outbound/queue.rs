@@ -1,6 +1,7 @@
 use super::*;
 use crate::dataplane::{NetworkOutboundResourceSnapshot, PendingQueueResidence};
 use crate::dataplane_resources::{QueueAggregateLease, QueueStage, QueueTotals, ResourceCapture};
+use crate::transport_tuning::LocalQueueDropReason;
 
 mod actor;
 mod scheduler;
@@ -46,6 +47,21 @@ impl QueueLossReason {
             Self::Offline => REASON_OUTBOUND_PEER_OFFLINE,
             Self::DeliveryExpired => REASON_OUTBOUND_DELIVERY_DEADLINE,
             Self::BackpressureExpired => REASON_DIRECT_LOCAL_BACKPRESSURE_DEADLINE,
+        }
+    }
+
+    /// Local queue pressure is ordinary packet loss, not evidence of an
+    /// unreachable destination. An injected ICMP hard error could terminate
+    /// a UDP application or poison a concurrent transport's error state.
+    fn emits_unreachable(self) -> bool {
+        match self {
+            Self::QueueFull | Self::QosExpired | Self::BackpressureExpired => false,
+            Self::GenerationChanged
+            | Self::WorkerStopped
+            | Self::DirectOnly
+            | Self::StartupExpired
+            | Self::Offline
+            | Self::DeliveryExpired => true,
         }
     }
 }
@@ -119,11 +135,13 @@ impl PendingPacket {
         packet.tunes_transport()
     }
 
-    fn count_local_queue_drop(&self, tuning: &crate::transport_tuning::Tuning) {
+    fn count_local_queue_drop(
+        &self,
+        tuning: &crate::transport_tuning::Tuning,
+        reason: LocalQueueDropReason,
+    ) {
         if self.is_tuned_business() {
-            tuning
-                .local_original_queue_drops
-                .fetch_add(1, Ordering::Relaxed);
+            tuning.record_local_original_queue_drop(reason, self.raw_packet());
         } else if matches!(
             crate::transport_tuning::decode(self.raw_packet()),
             Some(crate::transport_tuning::Message::Parity(_))
@@ -1013,7 +1031,7 @@ pub(super) async fn flush_one_peer_until_stopped(
             break;
         };
         if queue.queue.is_expired(&front, queue.delivery_deadline) {
-            front.count_local_queue_drop(peers.tuning());
+            front.count_local_queue_drop(peers.tuning(), LocalQueueDropReason::Expiry);
             let mut front = front;
             record_pending_residence(
                 front.take_pending_residence(),
@@ -1086,8 +1104,16 @@ pub(super) async fn flush_one_peer_until_stopped(
                                 .fetch_add(1, Ordering::Relaxed);
                         }
                         for mut packet in dropped {
-                            packet.count_local_queue_drop(peers.tuning());
-                            actor::finish_discard(&mut packet, &peer_id, &ctx);
+                            packet.count_local_queue_drop(
+                                peers.tuning(),
+                                LocalQueueDropReason::Capacity,
+                            );
+                            actor::finish_discard(
+                                &mut packet,
+                                &peer_id,
+                                QueueLossReason::QueueFull,
+                                &ctx,
+                            );
                         }
                         defer_loss(
                             &mut queue,
