@@ -420,6 +420,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
                 iconAlignment: IconAlignment.end,
                 onPressed: () => showDialog<void>(
                   context: context,
+                  animationStyle: AppMotion.dialogStyleOf(context),
                   builder: (_) => AppStringsScope(
                     strings: strings,
                     child: _TrafficDetailsDialog(

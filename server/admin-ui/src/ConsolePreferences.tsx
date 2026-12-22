@@ -5,6 +5,7 @@ import { setTheme, useTheme } from './theme'
 import { DensityToggle } from './density'
 import { RefreshToggle } from './refresh'
 import { useOverlay } from './useOverlay'
+import { MotionIconSlot } from './shared/MotionIconSlot'
 
 export function LanguageSwitch() {
   const locale = useLocale()
@@ -19,7 +20,7 @@ export function ThemeSwitch() {
   const label = tr(theme === 'system' ? '主题：跟随系统' : theme === 'light' ? '主题：浅色' : '主题：深色')
   const next = theme === 'system' ? 'light' : theme === 'light' ? 'dark' : 'system'
   return <button type="button" className="theme-switch" onClick={() => setTheme(next)} title={label} aria-label={label}>
-    {theme === 'system' ? <Monitor size={16} /> : theme === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+    <MotionIconSlot active={theme} icons={{ system: <Monitor size={16} />, light: <Sun size={16} />, dark: <Moon size={16} /> }} />
   </button>
 }
 

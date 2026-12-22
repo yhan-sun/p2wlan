@@ -18,6 +18,7 @@ Future<void> showWakeCatalog(
   bool includeDevices = false,
 }) => showDialog<void>(
   context: context,
+  animationStyle: AppMotion.dialogStyleOf(context),
   builder: (_) => _WakeCatalog(
     settingsStore: settingsStore,
     strings: strings,
@@ -112,6 +113,7 @@ class _WakeCatalogState extends State<_WakeCatalog> {
   Future<void> _edit([WakeTarget? target]) async {
     final data = await showDialog<({String name, String? mac, bool? enabled})>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (_) => _TargetEditor(strings: _s, target: target),
     );
     if (!_live || data == null) return;
@@ -129,6 +131,7 @@ class _WakeCatalogState extends State<_WakeCatalog> {
   Future<void> _remove(WakeTarget target) async {
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(_s.remove),
         content: Text(_s.removeNamed(target.name)),

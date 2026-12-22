@@ -891,6 +891,7 @@ class _NodesPageState extends State<NodesPage> {
     final settings = widget.settingsStore.settings;
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (dialogContext) => AlertDialog(
         title: Text(strings.removeDevice),
         content: _RemoveDeviceDialogContent(peer: peer, strings: strings),
@@ -1035,6 +1036,7 @@ class _NodesPageState extends State<NodesPage> {
   }) async {
     await showDialog<void>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       // The hidden device inspector already dims the page behind this route.
       barrierColor: fromInspector ? Colors.transparent : null,
       builder: (dialogContext) => _SpeedTestDialog(
@@ -1055,6 +1057,7 @@ class _NodesPageState extends State<NodesPage> {
     try {
       final result = await showDialog<String>(
         context: context,
+        animationStyle: AppMotion.dialogStyleOf(context),
         builder: (dialogContext) {
           return StatefulBuilder(
             builder: (context, setDialogState) {
@@ -1120,6 +1123,7 @@ class _NodesPageState extends State<NodesPage> {
     try {
       final result = await showDialog<_LocalNodeProfileResult>(
         context: context,
+        animationStyle: AppMotion.dialogStyleOf(context),
         builder: (dialogContext) {
           return StatefulBuilder(
             builder: (context, setDialogState) {

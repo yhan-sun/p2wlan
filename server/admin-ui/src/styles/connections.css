@@ -321,7 +321,7 @@
 .connection-workspace-tabs a, .connection-topology-head button, .connection-drawer button, .connection-mobile-card, .connection-neighbor-list button { transition: color 200ms ease, border-color 200ms ease, background-color 200ms ease; }
 .connection-topology-head button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-subtle); }
 .connection-topology-head button:active:not(:disabled) { background: var(--surface-hover, var(--surface-subtle)); }
-@keyframes connection-drawer-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes connection-drawer-in { from { opacity: .85; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes connection-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes connection-fullscreen-in { from { opacity: .65; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {

@@ -20,7 +20,7 @@
     border-color var(--motion-fast) var(--ease-ui), box-shadow var(--motion-fast) var(--ease-ui), transform var(--motion-fast) var(--ease-ui);
 }
 .button:not(:disabled):active, .icon-button-v2:not(:disabled):active,
-.theme-switch:active, .copy-value-button:not(:disabled):active { transform: scale(.975); }
+.theme-switch:active, .copy-value-button:not(:disabled):active { transform: scale(.96); }
 .search-field, .input-with-icon, .select-field {
   transition: border-color var(--motion-fast) var(--ease-ui), box-shadow var(--motion-fast) var(--ease-ui);
 }
@@ -37,10 +37,11 @@
   .overview-account-row:hover .overview-row-arrow, .overview-attention-row:hover .overview-row-arrow { transform: translateX(2px); }
 }
 .copy-value-button[data-copy-state='copied'] { color: var(--success-text); }
-.copy-value-button[data-copy-state='copied'] > svg { animation: copy-confirm 160ms var(--ease-ui); }
-@keyframes copy-confirm { from { opacity: .4; transform: scale(.8); } to { opacity: 1; transform: none; } }
-.theme-switch > svg { animation: theme-change var(--motion-normal) var(--ease-ui); }
-@keyframes theme-change { from { opacity: .35; transform: rotate(-12deg); } to { opacity: 1; transform: none; } }
+/* Stable icon slots let rapid changes reverse from their current visual
+   position instead of replacing the glyph and replaying an entrance. */
+.motion-icon-slot { display: inline-grid; flex: 0 0 auto; place-items: center; }
+.motion-icon-slot > span { display: grid; place-items: center; grid-area: 1 / 1; opacity: 1; transform: scale(1); filter: blur(0); transition: opacity var(--motion-normal) var(--ease-ui), transform var(--motion-normal) var(--ease-ui), filter var(--motion-normal) var(--ease-ui); }
+.motion-icon-slot > span[data-visible="false"] { opacity: 0; transform: scale(.25); filter: blur(4px); }
 
 /* Browsers without interpolated details keep their native immediate disclosure. */
 @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
