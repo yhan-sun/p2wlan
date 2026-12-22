@@ -6,6 +6,149 @@ use crate::udp::probe_budget::{
     RELAY_BACKOFF_HEARTBEAT_GLOBAL_PER_WINDOW, RELAY_BACKOFF_HEARTBEAT_PER_REMOTE_IP_PER_WINDOW,
 };
 
+// A real ordinary sweep finishes without spending a packet. Its accounting
+// callback may be scheduled after a newly committed candidate handover.
+#[tokio::test]
+async fn delayed_zero_send_does_not_refreeze_recovery_after_real_candidate_handover() {
+    let peers = peer_manager();
+    let id = "peer-b";
+    peers.add_peer(&peer(id, "10.20.0.9", None)).await;
+    let old = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let new = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let old_addr = old.local_addr().unwrap();
+    let new_addr = new.local_addr().unwrap();
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    let install = |endpoint: SocketAddr, revision| {
+        let peers = &peers;
+        async move {
+            assert_eq!(
+                peers
+                    .add_candidates_with_metadata(
+                        id,
+                        &[endpoint.to_string()],
+                        &HashMap::new(),
+                        revision,
+                        Some(u64::MAX)
+                    )
+                    .await,
+                crate::peer::CandidateSetApplyResult::Applied
+            );
+            peers.current_remote_candidate_epoch(id).await.unwrap()
+        }
+    };
+    let old_candidate_epoch = install(old_addr, 10).await;
+    let member = peers.peer_session_generation_sync(id).unwrap();
+    let (_, old_scope) = peers.admit_recovery_sweep(id).await;
+    assert!(old_scope.is_some());
+    while peers.try_consume_recovery_probe_credit(id).await {}
+    let old_report = transport
+        .punch_candidates_until_not_direct_report(id, vec![old_addr], Duration::ZERO, 1)
+        .await
+        .unwrap();
+    assert_eq!(old_report.packets_sent, 0);
+    assert!(old_report.epoch_budget_exhausted, "{old_report:?}");
+
+    // The same authenticated peer then contributes a genuinely different
+    // candidate; this reopens the same numeric recovery window, not a new
+    // peer incarnation. Reordering only the old result's completion is enough.
+    assert_ne!(install(new_addr, 11).await, old_candidate_epoch);
+    assert_eq!(peers.peer_session_generation_sync(id), Some(member));
+    let live = peers.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert!(!live.budget_exhausted && live.probe_credit_remaining > 0);
+    assert!(
+        !peers
+            .record_zero_send_for_scope(
+                id,
+                old_scope,
+                1,
+                1,
+                u64::from(old_report.budget_skipped),
+                "recovery_epoch_credit_exhausted",
+            )
+            .await
+    );
+    let after = peers.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert!(
+        !after.budget_exhausted,
+        "a delayed zero-send result from a retired candidate must not freeze the reopened window"
+    );
+    assert_eq!(after.probe_credit_remaining, live.probe_credit_remaining);
+    let new_report = transport
+        .punch_candidates_until_not_direct_report(id, vec![new_addr], Duration::ZERO, 1)
+        .await
+        .unwrap();
+    assert!(new_report.packets_sent > 0);
+    let mut packet = [0; 256];
+    let (n, _) = timeout(Duration::from_secs(1), new.recv_from(&mut packet))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(n > 0);
+    // A current zero-send result still freezes recovery under the original policy.
+    let (_, fresh_scope) = peers.admit_recovery_sweep(id).await;
+    while peers.try_consume_recovery_probe_credit(id).await {}
+    let failed = transport
+        .punch_candidates_until_not_direct_report(id, vec![new_addr], Duration::ZERO, 1)
+        .await
+        .unwrap();
+    assert!(failed.epoch_budget_exhausted && failed.packets_sent == 0);
+    assert!(
+        peers
+            .record_zero_send_for_scope(
+                id,
+                fresh_scope,
+                1,
+                1,
+                u64::from(failed.budget_skipped),
+                "recovery_epoch_credit_exhausted"
+            )
+            .await
+    );
+    assert!(
+        peers
+            .recovery_epoch_work_budget_report(id)
+            .await
+            .unwrap()
+            .budget_exhausted
+    );
+}
+
+#[tokio::test]
+async fn zero_send_feedback_cannot_freeze_reused_numeric_epoch_or_overtake_new_ack() {
+    let peers = peer_manager();
+    let id = "peer-b";
+    let endpoint = "127.0.0.1:41002".parse().unwrap();
+    peers.add_peer(&peer(id, "10.20.0.9", None)).await;
+    let (first, old) = peers.admit_recovery_sweep(id).await;
+    peers.recovery_epoch_end(id, "test_retired_owner").await;
+    let (second, active) = peers.admit_recovery_sweep(id).await;
+    assert_eq!(first, second, "numeric epoch is reused");
+    assert!(old.is_some() && active.is_some() && old != active);
+    assert!(
+        !peers
+            .record_zero_send_for_scope(id, old, 1, 1, 1, "old_allocation")
+            .await
+    );
+    peers.record_recovery_ack_feedback(id, endpoint).await;
+    assert!(
+        !peers
+            .record_zero_send_for_scope(id, active, 1, 1, 1, "before_ack")
+            .await
+    );
+    assert!(!peers.recovery_budget_frozen(id).await);
+    // An old diagnostic must not replace the current epoch's last budget event.
+    assert!(peers.recovery_last_budget_event(id).await.is_none());
+    let (_, current) = peers.admit_recovery_sweep(id).await;
+    assert!(
+        peers
+            .record_zero_send_for_scope(id, current, 1, 1, 1, "current")
+            .await
+    );
+    assert!(peers.recovery_budget_frozen(id).await);
+}
+
 #[tokio::test]
 async fn nat_maintainer_never_consumes_recovery_epoch_probe_credit() {
     let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();

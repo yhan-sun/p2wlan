@@ -52,6 +52,7 @@ async fn run_direct_probe_loop(
         }
 
         for target in peers.direct_probe_targets_due(retry_after).await {
+            let zero_send_scope = target.zero_send_scope;
             let peer_id = target.peer_id;
             let candidates = target.candidates;
             let preferred_fast_candidates = target.preferred_fast_candidates;
@@ -816,8 +817,9 @@ async fn run_direct_probe_loop(
                                 )
                             };
                             peers
-                                .record_zero_send_recovery_session(
+                                .record_zero_send_for_scope(
                                     &peer_id,
+                                    zero_send_scope,
                                     candidates.len() as u64,
                                     visited,
                                     skipped,

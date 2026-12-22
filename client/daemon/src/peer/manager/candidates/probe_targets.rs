@@ -11,6 +11,7 @@ pub(crate) struct DirectProbeTargetSet {
     pub birthday_plan: Option<BirthdayProbePlan>,
     /// Recovery epoch this target set was planned for.
     pub recovery_epoch: u64,
+    pub(crate) zero_send_scope: Option<ZeroSendRecoveryScope>,
 }
 
 /// Trusted relay-backoff heartbeat targets, separated before the UDP sender
@@ -284,6 +285,7 @@ impl PeerManager {
                 preferred_fast_candidates,
                 birthday_plan,
                 recovery_epoch,
+                zero_send_scope: None,
             })
         }
     }
@@ -808,6 +810,7 @@ impl PeerManager {
                 continue;
             }
             let preferred_fast_candidates = conn.preferred_fast_candidates(&endpoints);
+            let zero_send_scope = Some(grant.feedback_scope(conn.remote_candidate_epoch()));
             emitted_grants.push(grant);
             sets.push(DirectProbeTargetSet {
                 peer_id: conn.node_id.clone(),
@@ -820,6 +823,7 @@ impl PeerManager {
                 preferred_fast_candidates,
                 birthday_plan,
                 recovery_epoch: epoch,
+                zero_send_scope,
             });
         }
         // No suspension between publication and returning the whole batch.

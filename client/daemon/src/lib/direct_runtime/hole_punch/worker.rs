@@ -257,7 +257,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
     {
         return;
     }
-    let admission = peers.recovery_epoch_admit(&peer_id).await;
+    let (admission, zero_send_scope) = peers.admit_recovery_sweep(&peer_id).await;
     if peers.current_network_generation_sync() != network_generation
         || !peers.peer_session_is_current_sync(&peer_id, peer_session_generation)
     {
@@ -748,6 +748,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                         Some(ordinary)
                     }
                     None if !frozen.is_empty() => Some(DirectProbeTargetSet {
+                        zero_send_scope: None,
                         peer_id: peer_id.clone(),
                         preferred_fast_candidates,
                         candidates: frozen,
@@ -1515,8 +1516,9 @@ async fn spawn_hole_punch_task_with_lifecycle(
                         )
                     };
                     peers
-                        .record_zero_send_recovery_session(
+                        .record_zero_send_for_scope(
                             &peer_id,
+                            zero_send_scope,
                             candidates.len() as u64,
                             visited,
                             skipped,
