@@ -382,8 +382,8 @@ pub struct UdpTransport {
 use p2pnet_nat::adaptive::{DirectionPattern, ReverseDetector, StepLearner};
 
 use p2pnet_nat::mapping::{
-    build_model_for_batch, infer_allocation_model, predict_ports_with_learning, MappingBatch,
-    MappingObservation, ModelRejection, PortModel, PortModelKind,
+    build_model_for_batch, infer_allocation_model, MappingBatch, MappingObservation,
+    ModelRejection, PortModel, PortModelKind,
 };
 
 use learning::LearningCache;

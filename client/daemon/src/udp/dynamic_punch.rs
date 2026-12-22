@@ -998,7 +998,7 @@ impl UdpTransport {
             .await
             .map(|snapshot| snapshot.direction);
         let direction = peer_direction.unwrap_or(learning.direction);
-        let predicted = if let Some((send_at_ms, max_send_delay_ms)) = scheduled_send {
+        let predicted_ports = if let Some((send_at_ms, max_send_delay_ms)) = scheduled_send {
             // The measure-only lane has not pinned a peer-facing mapping yet.
             // Shared allocators keep moving until the scheduled first send.
             let timing = p2pnet_nat::mapping::rendezvous::RendezvousPredictionTiming {
@@ -1016,7 +1016,7 @@ impl UdpTransport {
                 effective_step,
                 direction == DirectionPattern::Reverse,
             ) {
-                Ok(predicted) => predicted,
+                Ok(predicted) => predicted.into_iter().map(|c| c.port).collect::<Vec<_>>(),
                 Err(_) => {
                     self.detach_dynamic_socket_by_index(socket_index, "forecast_stale")
                         .await;
@@ -1024,7 +1024,7 @@ impl UdpTransport {
                 }
             }
         } else {
-            predict_ports_with_learning(
+            p2pnet_nat::mapping::immediate::predict_peer_ports(
                 &model,
                 last,
                 measurement_span_ms,
@@ -1033,10 +1033,6 @@ impl UdpTransport {
                 direction == DirectionPattern::Reverse,
             )
         };
-        let predicted_ports = predicted
-            .iter()
-            .map(|candidate| candidate.port)
-            .collect::<Vec<_>>();
 
         let sequence_label = format!("{:?}", ports);
         let deltas_label = format!("{:?}", model.deltas);

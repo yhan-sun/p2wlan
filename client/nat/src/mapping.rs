@@ -33,6 +33,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 pub mod allocation;
+pub mod immediate;
 pub mod rendezvous;
 
 /// One STUN mapping observation on a dedicated punch socket.
