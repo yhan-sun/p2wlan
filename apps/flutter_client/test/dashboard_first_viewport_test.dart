@@ -428,6 +428,15 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('home-activity-hover')), findsNothing);
+    final totals = find.byKey(const Key('home-traffic-panel'));
+    final beforeMissing = tester.getTopLeft(totals).dy;
+    store
+      ..rates = const {}
+      ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+    await tester.pumpAndSettle();
+    expect(chart, findsNothing);
+    expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
+    expect(tester.getTopLeft(totals).dy, closeTo(beforeMissing, 8));
 
     store.updatePrimary(
       DiagnosticsSnapshot.fromJson({...raw, 'peer_snapshot_stale': true}),

@@ -51,6 +51,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
   int? _uptime;
   DateTime? _inspection;
   bool _inspectionGap = false;
+  bool _hadChart = false;
   double _fromEnd = 0, _toEnd = 0, _fromPeak = 1, _toPeak = 1;
   static const _window = Duration(seconds: 60);
 
@@ -128,6 +129,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
     _uptime = snapshot.uptimeMs;
     if (_points.isNotEmpty && _points.last.at == at) return;
     if (start == null || !at.isAfter(start)) return;
+    _hadChart = true;
     final old = _points.lastOrNull;
     final cutoff = at.subtract(_window);
     _points = [
@@ -235,10 +237,55 @@ class _NetworkActivityState extends State<_NetworkActivity>
     );
     final current = widget.rate;
     if (current == null) {
-      return Text(
+      final pending = Text(
         strings.homeAwaitingRateSamples,
         key: const Key('home-activity-pending'),
         style: style,
+      );
+      // A lost sample must clear its live reading immediately, but must not
+      // yank the rest of a populated dashboard up and down on every poll.
+      if (!_hadChart && !widget.scope.peers.any((peer) => peer.online)) {
+        return pending;
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: AppTokens.space16,
+            runSpacing: AppTokens.space4,
+            children: [
+              for (final (icon, label, color) in [
+                ('arrow-up', strings.trafficUpload, colors.direct),
+                ('arrow-down', strings.trafficDownload, colors.probing),
+              ])
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: AppTokens.space4,
+                  children: [
+                    DesktopIcon(icon, size: 14, color: color),
+                    Text('$label  —', style: style),
+                  ],
+                ),
+              Text(
+                formatElapsedTime(_window.inMilliseconds, strings: strings),
+                style: style,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppTokens.space8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceMuted.withValues(alpha: .35),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: SizedBox(height: 78, child: Center(child: pending)),
+          ),
+          // Space normally occupied by the timeline labels.
+          SizedBox(
+            height:
+                MediaQuery.textScalerOf(context).scale(12) + AppTokens.space4,
+          ),
+        ],
       );
     }
     final selected = _inspected;

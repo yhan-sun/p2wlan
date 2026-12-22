@@ -120,7 +120,7 @@ class _DesktopLiveMetrics extends StatelessWidget {
                 detail: strings.homeAwaitingRateSamples,
                 tooltip: strings.homeLiveTrafficTooltip,
                 extra: measured == null
-                    ? null
+                    ? const SizedBox(height: 5)
                     : _DesktopTrafficSplit(rate: measured),
               ),
               _DesktopMetric(
