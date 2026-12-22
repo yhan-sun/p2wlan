@@ -64,6 +64,19 @@ struct Cli {
     #[arg(long)]
     mtu: Option<u32>,
 
+    /// Runtime-only FEC override (auto, off, light, strong).
+    #[arg(long, value_parser = parse_fec_override, conflicts_with = "init")]
+    fec_mode: Option<FecMode>,
+
+    /// Runtime-only compression override (auto or off).
+    #[arg(long, value_parser = parse_compression_override, conflicts_with = "init")]
+    compression: Option<CompressionMode>,
+
+    /// Runtime-only traffic prioritization override (true or false).
+    #[arg(long, action = clap::ArgAction::Set, conflicts_with = "init")]
+    qos: Option<bool>,
+
+
     /// Override heartbeat interval (seconds)
     #[arg(long, name = "heartbeat-interval")]
     heartbeat_interval: Option<u64>,

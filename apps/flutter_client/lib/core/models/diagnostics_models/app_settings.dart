@@ -165,6 +165,57 @@ enum AppLanguage {
   }
 }
 
+/// Desktop launch-only preferences. Inherit means the profile's native
+/// configuration (including CLI edits) stays authoritative.
+enum FecOverride { inherit, auto, off, light, strong }
+
+enum CompressionOverride { inherit, auto, off }
+
+enum QosOverride { inherit, enabled, disabled }
+
+typedef DesktopTransportOverrides = ({
+  FecOverride fec,
+  CompressionOverride compression,
+  QosOverride qos,
+});
+
+const defaultDesktopTransportOverrides = (
+  fec: FecOverride.inherit,
+  compression: CompressionOverride.inherit,
+  qos: QosOverride.inherit,
+);
+
+DesktopTransportOverrides _desktopTransportOverrides(Object? json) {
+  final map = json is Map<String, dynamic> ? json : const <String, dynamic>{};
+  T parse<T extends Enum>(List<T> values, Object? code) => values.firstWhere(
+    (value) => value.name == code,
+    orElse: () => values.first,
+  );
+  return (
+    fec: parse(FecOverride.values, map['fec']),
+    compression: parse(CompressionOverride.values, map['compression']),
+    qos: parse(QosOverride.values, map['qos']),
+  );
+}
+
+/// Arguments are deliberately absent for inherited values. These overrides
+/// are consumed only by the desktop daemon launch path, not the native mobile
+/// engine or the profile's persistent configuration file.
+List<String> desktopTransportArguments(DesktopTransportOverrides overrides) => [
+  if (overrides.fec != FecOverride.inherit) ...[
+    '--fec-mode',
+    overrides.fec.name,
+  ],
+  if (overrides.compression != CompressionOverride.inherit) ...[
+    '--compression',
+    overrides.compression.name,
+  ],
+  if (overrides.qos != QosOverride.inherit) ...[
+    '--qos',
+    (overrides.qos == QosOverride.enabled).toString(),
+  ],
+];
+
 class AppSettings {
   const AppSettings({
     this.diagnosticsUrl = defaultDiagnosticsUrl,
@@ -187,6 +238,7 @@ class AppSettings {
     this.udpAdvertise = '',
     this.socketPool = defaultSocketPool,
     this.relayServers = '',
+    this.desktopTransportOverrides = defaultDesktopTransportOverrides,
     this.closeBehavior = defaultCloseBehavior,
     this.languageCode = defaultLanguageCode,
     this.themeMode = 'system',
@@ -229,6 +281,7 @@ class AppSettings {
   final String udpAdvertise;
   final String socketPool;
   final String relayServers;
+  final DesktopTransportOverrides desktopTransportOverrides;
   final String closeBehavior;
   final String languageCode;
   final String themeMode;
@@ -288,6 +341,7 @@ class AppSettings {
     String? udpAdvertise,
     String? socketPool,
     String? relayServers,
+    DesktopTransportOverrides? desktopTransportOverrides,
     String? closeBehavior,
     String? languageCode,
     String? themeMode,
@@ -320,6 +374,8 @@ class AppSettings {
       udpAdvertise: udpAdvertise ?? this.udpAdvertise,
       socketPool: socketPool ?? this.socketPool,
       relayServers: relayServers ?? this.relayServers,
+      desktopTransportOverrides:
+          desktopTransportOverrides ?? this.desktopTransportOverrides,
       closeBehavior: _normalizeCloseBehavior(
         closeBehavior ?? this.closeBehavior,
       ),
@@ -370,6 +426,9 @@ class AppSettings {
         _string(json['socketPool'], defaultSocketPool),
       ),
       relayServers: _string(json['relayServers']),
+      desktopTransportOverrides: _desktopTransportOverrides(
+        json['desktopTransportOverrides'],
+      ),
       closeBehavior: _normalizeCloseBehavior(
         _string(json['closeBehavior'], defaultCloseBehavior),
       ),
@@ -412,6 +471,12 @@ class AppSettings {
     'udpAdvertise': udpAdvertise,
     'socketPool': _normalizeSocketPool(socketPool),
     'relayServers': relayServers,
+    if (desktopTransportOverrides != defaultDesktopTransportOverrides)
+      'desktopTransportOverrides': {
+        'fec': desktopTransportOverrides.fec.name,
+        'compression': desktopTransportOverrides.compression.name,
+        'qos': desktopTransportOverrides.qos.name,
+      },
     'closeBehavior': _normalizeCloseBehavior(closeBehavior),
     'languageCode': languageCode,
     'themeMode': themeMode,

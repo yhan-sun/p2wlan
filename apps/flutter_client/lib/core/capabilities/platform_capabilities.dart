@@ -28,6 +28,7 @@ class PlatformCapabilities {
     this.canReadNativeBuildInfo = false,
     this.canConfigureWakeTarget = false,
     this.canAutoStartPersonalNetwork = false,
+    this.canConfigureTransportOverrides = false,
   });
 
   /// Desktop/local can start, stop, restart the local daemon.
@@ -72,6 +73,9 @@ class PlatformCapabilities {
   /// This host has a non-replacing personal-network start boundary.
   final bool canAutoStartPersonalNetwork;
 
+  /// This desktop host can pass validated runtime-only transport overrides.
+  final bool canConfigureTransportOverrides;
+
   /// Baseline capabilities for a normalized OS name.
   ///
   /// Platform names include windows, macos, linux, android, ios, fuchsia,
@@ -95,6 +99,7 @@ class PlatformCapabilities {
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
           canConfigureWakeTarget: os == 'windows',
+          canConfigureTransportOverrides: true,
           canAutoStartPersonalNetwork: true,
         );
       case 'android':
@@ -215,6 +220,8 @@ class PlatformCapabilities {
       canOpenExternalUrls: canOpenExternalUrls,
       canReadNativeBuildInfo: canReadNativeBuildInfo,
       canConfigureWakeTarget: canConfigureWakeTarget,
+      canConfigureTransportOverrides:
+          canConfigureTransportOverrides && !off('canControlLocalDaemon'),
       canAutoStartPersonalNetwork:
           canAutoStartPersonalNetwork && !off('canActAsLocalVpnNode'),
     );

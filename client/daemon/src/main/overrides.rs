@@ -173,3 +173,28 @@ fn validate_room_profile_overrides(config: &Config, cli: &Cli) -> Result<(), Dae
     }
     Ok(())
 }
+
+// These desktop launch overrides intentionally do not participate in the
+// persisted config initialization. Removing a GUI override must restore the
+// profile file's native value, including any explicit CLI changes.
+fn apply_runtime_transport_overrides(config: &mut Config, cli: &Cli) {
+    config.apply_runtime_transport_overrides(cli.fec_mode, cli.compression, cli.qos);
+}
+
+fn parse_fec_override(value: &str) -> Result<FecMode, &'static str> {
+    match value {
+        "auto" => Ok(FecMode::Auto),
+        "off" => Ok(FecMode::Off),
+        "light" => Ok(FecMode::Light),
+        "strong" => Ok(FecMode::Strong),
+        _ => Err("FEC must be auto, off, light, or strong"),
+    }
+}
+
+fn parse_compression_override(value: &str) -> Result<CompressionMode, &'static str> {
+    match value {
+        "auto" => Ok(CompressionMode::Auto),
+        "off" => Ok(CompressionMode::Off),
+        _ => Err("compression must be auto or off"),
+    }
+}

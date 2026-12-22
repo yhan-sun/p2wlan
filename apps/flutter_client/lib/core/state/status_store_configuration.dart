@@ -11,6 +11,7 @@ typedef _PrimaryLaunchConfiguration = ({
   String udpAdvertise,
   String socketPool,
   String relayServers,
+  DesktopTransportOverrides desktopTransportOverrides,
   bool? wakeAllowRemote,
 });
 
@@ -30,6 +31,10 @@ _PrimaryLaunchConfiguration _primaryLaunchConfiguration(
   udpAdvertise: settings.udpAdvertise.trim(),
   socketPool: normalizeSocketPool(settings.socketPool),
   relayServers: settings.relayServers.trim(),
+  desktopTransportOverrides:
+      (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
+      ? settings.desktopTransportOverrides
+      : defaultDesktopTransportOverrides,
   wakeAllowRemote: Platform.isWindows ? wakeAllowRemoteSetting(settings) : null,
 );
 

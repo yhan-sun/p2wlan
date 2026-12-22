@@ -123,6 +123,139 @@ Future<void> _openAppSelect(WidgetTester tester, Key key) async {
 }
 
 void _registerSettingsTests() {
+  for (final size in [
+    const Size(800, 600),
+    const Size(1024, 768),
+    const Size(1280, 800),
+    const Size(1440, 900),
+  ]) {
+    testWidgets('desktop transport override controls fit $size', (
+      tester,
+    ) async {
+      await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('macos'),
+        physicalSize: size,
+      );
+      await _openCategory(tester, 'Advanced Network');
+      for (final id in ['fec', 'compression', 'qos']) {
+        final control = find.byKey(ValueKey('settings-transport-$id'));
+        expect(control, findsOneWidget);
+        await tester.ensureVisible(control);
+        await tester.pumpAndSettle();
+        expect(control.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    });
+  }
+
+  testWidgets(
+    'desktop transport override can be saved and restored to the profile',
+    (tester) async {
+      final stores = await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('macos'),
+        physicalSize: const Size(390, 844),
+      );
+      await _openCategory(tester, 'Advanced Network');
+      final fec = const ValueKey('settings-transport-fec');
+      expect(
+        stores.settingsStore.settings.desktopTransportOverrides,
+        defaultDesktopTransportOverrides,
+      );
+      await _openAppSelect(tester, fec);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Off').last);
+      await tester.pumpAndSettle();
+      expect(
+        stores.settingsStore.settings.desktopTransportOverrides,
+        defaultDesktopTransportOverrides,
+      );
+      // A draft survives the overview round-trip before explicit save.
+      await _openCategory(tester, 'General');
+      await _openCategory(tester, 'Advanced Network');
+      expect(
+        find.descendant(of: find.byKey(fec), matching: find.text('Off')),
+        findsOneWidget,
+      );
+      final compression = const ValueKey('settings-transport-compression');
+      final qos = const ValueKey('settings-transport-qos');
+      for (final key in [compression, qos]) {
+        await _openAppSelect(tester, key);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Off').last);
+        await tester.pumpAndSettle();
+      }
+      await _tapSave(tester);
+      await _waitFor(
+        tester,
+        () =>
+            stores.settingsStore.settings.desktopTransportOverrides ==
+            (
+              fec: FecOverride.off,
+              compression: CompressionOverride.off,
+              qos: QosOverride.disabled,
+            ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        desktopTransportArguments(
+          stores.settingsStore.settings.desktopTransportOverrides,
+        ),
+        ['--fec-mode', 'off', '--compression', 'off', '--qos', 'false'],
+      );
+      for (final key in [fec, compression, qos]) {
+        await _openAppSelect(tester, key);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Use profile configuration').last);
+        await tester.pumpAndSettle();
+      }
+      await _tapSave(tester);
+      await _waitFor(
+        tester,
+        () =>
+            stores.settingsStore.settings.desktopTransportOverrides ==
+            defaultDesktopTransportOverrides,
+      );
+      await tester.pumpAndSettle();
+      expect(
+        desktopTransportArguments(
+          stores.settingsStore.settings.desktopTransportOverrides,
+        ),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'native mobile engines do not expose desktop transport overrides',
+    (tester) async {
+      await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('android'),
+        physicalSize: const Size(390, 844),
+      );
+      await _openCategory(tester, 'Advanced Network');
+      expect(
+        find.byKey(const ValueKey('settings-transport-fec')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-transport-compression')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-transport-qos')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('Settings entry rows show useful summaries and all fit a phone', (
     tester,
   ) async {

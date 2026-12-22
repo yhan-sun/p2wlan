@@ -25,6 +25,11 @@ impl Config {
     /// and sets 0600 permissions on Unix. An elevated daemon inherits the
     /// owner of the pinned config directory, including on first creation.
     pub fn save_to_file(&self, path: &Path) -> Result<()> {
+        if self.runtime_transport_original != (None, None, None) {
+            let mut persisted = self.clone();
+            persisted.restore_profile_transport_values();
+            return persisted.save_with_expected_protection(path, self.identity_protection.as_ref());
+        }
         self.save_with_expected_protection(path, self.identity_protection.as_ref())
     }
 
@@ -43,6 +48,7 @@ impl Config {
                 control: self.control.clone(),
                 relay: self.relay.clone(),
                 transport: self.transport.clone(),
+                runtime_transport_original: Default::default(),
                 diagnostics: self.diagnostics.clone(),
                 port_mappings: self.port_mappings.clone(),
                 dns: self.dns.clone(),
@@ -200,6 +206,7 @@ impl Config {
                 ca_cert_path: None,
             },
             transport: TransportConfig::default(),
+            runtime_transport_original: Default::default(),
             diagnostics: DiagnosticsConfig::default(),
             port_mappings: Vec::new(),
             dns: DnsConfig::default(),

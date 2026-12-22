@@ -110,6 +110,12 @@ class _AdvancedNetworkSection extends StatelessWidget {
             const SizedBox(height: 16),
           ],
         ),
+        if (state._capabilities.canConfigureTransportOverrides)
+          _DesktopTransportSection(
+            state: state,
+            strings: strings,
+            enabled: !saving && !daemonBusy,
+          ),
         _SettingsGroup(
           title: strings.relaySubsection,
           children: [
@@ -124,6 +130,130 @@ class _AdvancedNetworkSection extends StatelessWidget {
                         state._saveCategory(SettingsCategory.advancedNetwork),
             ),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// These preferences are optional launch overrides, not a claim of the
+/// running daemon's current profile; inherit preserves native CLI edits.
+class _DesktopTransportSection extends StatelessWidget {
+  const _DesktopTransportSection({
+    required this.state,
+    required this.strings,
+    required this.enabled,
+  });
+
+  final _SettingsPageState state;
+  final AppStrings strings;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final current = state._desktopTransportOverrides;
+    return _SettingsGroup(
+      title: strings.transportOverridesTitle,
+      children: [
+        Text(
+          strings.transportOverridesDescription,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+        const SizedBox(height: 12),
+        _PreferenceRow(
+          label: strings.transportFec,
+          subtitle: strings.transportFecHelper,
+          trailing: AppSelect<FecOverride>(
+            key: const ValueKey('settings-transport-fec'),
+            width: 248,
+            menuTitle: strings.transportFec,
+            value: current.fec,
+            options: [
+              for (final mode in FecOverride.values)
+                AppSelectOption(
+                  value: mode,
+                  label: switch (mode) {
+                    FecOverride.inherit => strings.transportInherit,
+                    FecOverride.auto => strings.transportAuto,
+                    FecOverride.off => strings.transportOff,
+                    FecOverride.light => strings.transportFecLight,
+                    FecOverride.strong => strings.transportFecStrong,
+                  },
+                ),
+            ],
+            onChanged: enabled
+                ? (value) => state._updateState(() {
+                    state._desktopTransportOverrides = (
+                      fec: value,
+                      compression: current.compression,
+                      qos: current.qos,
+                    );
+                  })
+                : null,
+          ),
+        ),
+        const SizedBox(height: 12),
+        _PreferenceRow(
+          label: strings.transportCompression,
+          subtitle: strings.transportCompressionHelper,
+          trailing: AppSelect<CompressionOverride>(
+            key: const ValueKey('settings-transport-compression'),
+            width: 248,
+            menuTitle: strings.transportCompression,
+            value: current.compression,
+            options: [
+              for (final mode in CompressionOverride.values)
+                AppSelectOption(
+                  value: mode,
+                  label: switch (mode) {
+                    CompressionOverride.inherit => strings.transportInherit,
+                    CompressionOverride.auto => strings.transportAuto,
+                    CompressionOverride.off => strings.transportOff,
+                  },
+                ),
+            ],
+            onChanged: enabled
+                ? (value) => state._updateState(() {
+                    state._desktopTransportOverrides = (
+                      fec: current.fec,
+                      compression: value,
+                      qos: current.qos,
+                    );
+                  })
+                : null,
+          ),
+        ),
+        const SizedBox(height: 12),
+        _PreferenceRow(
+          label: strings.transportQos,
+          subtitle: strings.transportQosHelper,
+          trailing: AppSelect<QosOverride>(
+            key: const ValueKey('settings-transport-qos'),
+            width: 248,
+            menuTitle: strings.transportQos,
+            value: current.qos,
+            options: [
+              for (final mode in QosOverride.values)
+                AppSelectOption(
+                  value: mode,
+                  label: switch (mode) {
+                    QosOverride.inherit => strings.transportInherit,
+                    QosOverride.enabled => strings.transportOn,
+                    QosOverride.disabled => strings.transportOff,
+                  },
+                ),
+            ],
+            onChanged: enabled
+                ? (value) => state._updateState(() {
+                    state._desktopTransportOverrides = (
+                      fec: current.fec,
+                      compression: current.compression,
+                      qos: value,
+                    );
+                  })
+                : null,
+          ),
         ),
       ],
     );

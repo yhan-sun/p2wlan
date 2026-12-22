@@ -188,6 +188,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ? _restartPhase
       : LocalConnectionRestartPhase.idle;
   var _socketPool = defaultSocketPool;
+  var _desktopTransportOverrides = defaultDesktopTransportOverrides;
   var _closeBehavior = defaultCloseBehavior;
   var _showTokenField = false;
   var _uploadingLogs = false;
@@ -294,6 +295,7 @@ class _SettingsPageState extends State<SettingsPage> {
       text: settings.relayServers,
     );
     _socketPool = normalizeSocketPool(settings.socketPool);
+    _desktopTransportOverrides = settings.desktopTransportOverrides;
     _closeBehavior = normalizeCloseBehavior(settings.closeBehavior);
     widget.controller?._attach(_handleBackRequest);
     // Live dirty detection: any controller edit triggers a rebuild so the
@@ -541,7 +543,11 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsCategory.about => _developerSummary(strings),
       SettingsCategory.accountNetwork => _accountSummary(strings),
       SettingsCategory.advancedNetwork =>
-        _usesDefaultNetworkSettings
+        _capabilities.canConfigureTransportOverrides &&
+                settings.desktopTransportOverrides !=
+                    defaultDesktopTransportOverrides
+            ? strings.transportOverridesTitle
+            : _usesDefaultNetworkSettings
             ? strings.settingsSummaryDefaultAuto
             : strings.settingsSummaryCustomMtu(settings.mtu),
       SettingsCategory.developer =>

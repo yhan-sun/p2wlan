@@ -36,6 +36,39 @@ void main() {
     },
   );
 
+  test('desktop transport override requires an owned restart and inherit restores profile launch', () async {
+    await harness.status.refresh();
+    const override = (
+      fec: FecOverride.light,
+      compression: CompressionOverride.off,
+      qos: QosOverride.disabled,
+    );
+    await harness.settings.updateSettings(
+      harness.settings.settings.copyWith(desktopTransportOverrides: override),
+    );
+    expect(harness.status.primaryConfigurationPending, isTrue);
+    expect((await harness.status.startDaemon()).ok, isTrue);
+    expect(
+      harness.controller.launched.last.desktopTransportOverrides,
+      override,
+    );
+    expect(harness.status.primaryConfigurationPending, isFalse);
+    await harness.settings.updateSettings(
+      harness.settings.settings.copyWith(
+        desktopTransportOverrides: defaultDesktopTransportOverrides,
+      ),
+    );
+    expect(harness.status.primaryConfigurationPending, isTrue);
+    expect((await harness.status.startDaemon()).ok, isTrue);
+    expect(
+      desktopTransportArguments(
+        harness.controller.launched.last.desktopTransportOverrides,
+      ),
+      isEmpty,
+    );
+    expect(harness.status.primaryConfigurationPending, isFalse);
+  });
+
   test('failed saves do not create or replace pending configuration', () async {
     await harness.status.refresh();
     harness.tokens.failNextWrite = true;

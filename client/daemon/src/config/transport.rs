@@ -90,6 +90,48 @@ impl Default for TransportConfig {
 }
 
 impl Config {
+    /// Apply explicit, non-persistent launch preferences. Re-registration can
+    /// persist assigned IP/credentials during this process, but that save
+    /// must retain the original profile's selected transport preferences.
+    pub fn apply_runtime_transport_overrides(
+        &mut self,
+        fec: Option<FecMode>,
+        compression: Option<CompressionMode>,
+        qos: Option<bool>,
+    ) {
+        if let Some(mode) = fec {
+            self.runtime_transport_original
+                .0
+                .get_or_insert(self.transport.fec_mode);
+            self.transport.fec_mode = mode;
+        }
+        if let Some(mode) = compression {
+            self.runtime_transport_original
+                .1
+                .get_or_insert(self.transport.compression);
+            self.transport.compression = mode;
+        }
+        if let Some(enabled) = qos {
+            self.runtime_transport_original
+                .2
+                .get_or_insert(self.transport.enable_qos);
+            self.transport.enable_qos = enabled;
+        }
+    }
+
+    pub(super) fn restore_profile_transport_values(&mut self) {
+        let (fec, compression, qos) = std::mem::take(&mut self.runtime_transport_original);
+        if let Some(mode) = fec {
+            self.transport.fec_mode = mode;
+        }
+        if let Some(mode) = compression {
+            self.transport.compression = mode;
+        }
+        if let Some(enabled) = qos {
+            self.transport.enable_qos = enabled;
+        }
+    }
+
     pub fn tun_mtu(&self) -> u32 {
         match self.transport.mtu_mode {
             MtuMode::Auto(_) => self.network.mtu,

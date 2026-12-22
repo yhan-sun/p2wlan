@@ -52,13 +52,15 @@ Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemet
 
 配置文件的 `transport` 段可省略，旧配置按以下默认值读取。通过 `p2wlan config set` 修改后重启对应客户端。
 
+Windows、macOS 和 Linux 桌面客户端可在「设置 → 高级网络 → 传输策略覆盖」分别设置 FEC、压缩和 QoS。默认使用配置文件中的值，不覆盖原有 CLI 设置。显式选择是仅在启动本机网络时传给 daemon 的运行时覆盖；配置文件仍保留原值。已运行的个人网络及房间网络需要分别重新连接才会使用新设置。选择「使用配置文件」并重新连接即可恢复本机 profile 的原值。强 FEC 需要额外带宽；高码率串流排障时建议每次只调整一项，对比实际吞吐、丢包与排队时间，再决定是否保留。
+
 | 字段 | 默认值 | CLI 键 | 说明 |
 | --- | --- | --- | --- |
 | `mtu_mode` | `"auto"` | `mtu-mode` | `auto` 沿用 `network.mtu` 作为 TUN 上限。整数 576–65503 指定 TUN 上限。实际 Direct UDP 尺寸仍受已确认的路径 MTU 限制。 |
 | `enable_mss_clamping` | `true` | `mss-clamping` | 读取 TUN 后钳制合格 TCP SYN 和 SYN-ACK 的 MSS。 |
 | `fec_mode` | `"auto"` | `fec-mode` | `auto` 按丢包估计选择冗余，`light` 和 `strong` 固定发送档位，`off` 关闭冗余。需对端支持。 |
 | `compression` | `"auto"` | `compression` | 只对协商成功且收益足够的报文使用 LZ4。`off` 关闭本端发送压缩。 |
-| `enable_qos` | `true` | `qos` | 控制、交互和吞吐流量使用有界加权队列。 |
+| `enable_qos` | `true` | `qos` | 控制、交互和吞吐流量使用有界加权队列。纠错冗余独立调度，不会在队列满时驱逐未发送的原始业务包。 |
 | `max_tx_mbps` | 未设置 | `max-tx-mbps` | 使用正整数限制数据面发送速率，或用 `off` 清除。 |
 | `relay_transport` | `"auto_udp_first"` | `relay-transport` | Relay 候选优先尝试认证 UDP。选择 `tls_only` 时只使用 TLS。 |
 
