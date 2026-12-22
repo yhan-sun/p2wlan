@@ -10,8 +10,12 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, TryLockError};
 
+#[cfg(all(unix, test))]
+mod interleave;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 mod trace;
+#[cfg(all(unix, test))]
+pub(crate) use interleave::Point as OriginalTryTestPoint;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 use trace::Site;
 #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -45,6 +49,8 @@ pub(crate) enum OutboundEpochPhase {
 }
 
 pub(crate) struct NetworkEpochGate {
+    #[cfg(all(unix, test))]
+    test_interleave: interleave::Probe,
     inner: Arc<Mutex<()>>,
     #[cfg(any(target_os = "linux", all(unix, test)))]
     trace_claimed: AtomicBool,
@@ -75,6 +81,8 @@ impl NetworkEpochGate {
     pub(crate) fn new(_: ()) -> Self {
         Self {
             inner: Arc::new(Mutex::new(())),
+            #[cfg(all(unix, test))]
+            test_interleave: interleave::Probe::default(),
             #[cfg(any(target_os = "linux", all(unix, test)))]
             trace_claimed: AtomicBool::new(false),
             #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -120,6 +128,18 @@ impl NetworkEpochGate {
         &self,
         context: Option<EpochTryContext>,
     ) -> Result<NetworkEpochGuard<'_>, TryLockError> {
+        self.try_lock_original_with_refusal(context, |error| error)
+    }
+
+    /// Seal a caller's already-observed metadata at the actual original
+    /// refusal, before optional holder diagnostics. Never yields a lock grant.
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    #[track_caller]
+    pub(super) fn try_lock_original_with_refusal<E>(
+        &self,
+        context: Option<EpochTryContext>,
+        seal_refusal: impl FnOnce(TryLockError) -> E,
+    ) -> Result<NetworkEpochGuard<'_>, E> {
         let site = caller_site();
         let observed = context.and_then(|context| {
             self.trace
@@ -128,15 +148,23 @@ impl NetworkEpochGate {
                 .map(|trace| (trace, context))
         });
         let started = observed.and_then(|_| trace::now_ns());
+        #[cfg(all(unix, test))]
+        self.test_interleave.visit(OriginalTryTestPoint::BeforeTry);
         let result = self.inner.try_lock(); // The one original actual try.
         let returned = observed.and_then(|_| trace::now_ns());
+        #[cfg(all(unix, test))]
+        self.test_interleave.visit(OriginalTryTestPoint::AfterTry);
         match result {
             Ok(guard) => Ok(self.wrap(guard, site)),
             Err(error) => {
+                let sealed = seal_refusal(error);
                 if let Some((trace, context)) = observed {
                     trace.refused(context, started, returned);
                 }
-                Err(error)
+                #[cfg(all(unix, test))]
+                self.test_interleave
+                    .visit(OriginalTryTestPoint::AfterDiagnostics);
+                Err(sealed)
             }
         }
     }

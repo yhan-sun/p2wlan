@@ -179,38 +179,45 @@ impl PeerManager {
         >,
     ) -> std::result::Result<OriginalKernelReadPeer, OverlayCreditOutcome> {
         let preobserved = self.kernel_read_views.observe(peer, target);
-        let original = self.try_kernel_read_peer_values(
-            peer,
-            target,
-            #[cfg(any(target_os = "linux", all(unix, test)))]
-            context,
-        );
-        let (generation, lifecycle, used_view) = match original {
-            Ok((generation, lifecycle)) => (generation, lifecycle, false),
-            Err(OverlayCreditOutcome::Contended(CreditLock::Epoch)) => {
-                let Some((_, generation, lifecycle)) = preobserved.as_ref() else {
-                    return Err(OverlayCreditOutcome::Contended(CreditLock::Epoch));
-                };
-                (*generation, *lifecycle, true)
-            }
-            Err(error) => return Err(error),
+        // Only the same single-publication view seen *before* the real try is
+        // eligible. If its scope expired or its owner retired in the meantime,
+        // fail closed. Never look the peer up again after a refusal.
+        let seal_refusal = |_| {
+            let (view, generation, lifecycle) = preobserved.as_ref()?;
+            let observed_at = Instant::now();
+            view.is_live(observed_at)
+                .then_some((*generation, *lifecycle, observed_at))
         };
-        let captured = OriginalKernelReadPeer {
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        let epoch = self
+            .network_epoch_gate
+            .try_lock_original_with_refusal(context, seal_refusal);
+        #[cfg(not(any(target_os = "linux", all(unix, test))))]
+        let epoch = self.network_epoch_gate.try_lock().map_err(seal_refusal);
+
+        let (generation, lifecycle, observed_at) = match epoch {
+            Ok(guard) => {
+                let values = self.try_kernel_read_peer_values_in_epoch(
+                    &guard,
+                    peer,
+                    target,
+                    #[cfg(any(target_os = "linux", all(unix, test)))]
+                    context,
+                );
+                drop(guard);
+                let (generation, lifecycle) = values?;
+                (generation, lifecycle, Instant::now())
+            }
+            Err(sealed) => sealed.ok_or(OverlayCreditOutcome::Contended(CreditLock::Epoch))?,
+        };
+        Ok(OriginalKernelReadPeer {
             owner: Arc::downgrade(self),
             peer: peer.to_owned(),
             target,
             generation,
             lifecycle,
-            observed_at: Instant::now(),
-        };
-        if used_view
-            && !preobserved
-                .as_ref()
-                .is_some_and(|(view, _, _)| view.is_live(captured.observed_at))
-        {
-            return Err(OverlayCreditOutcome::Contended(CreditLock::Epoch));
-        }
-        Ok(captured)
+            observed_at,
+        })
     }
 
     fn try_kernel_read_peer_values(

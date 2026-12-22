@@ -327,3 +327,6 @@ mod preparation_phase;
 
 #[path = "kernel_read_view/preparation_grant.rs"]
 mod preparation_grant;
+
+#[path = "kernel_read_view/refusal_observation.rs"]
+mod refusal_observation;
