@@ -28,6 +28,7 @@ import '../shared/network_overview_presentation.dart';
 import '../shared/widgets/app_back_button.dart';
 import '../shared/widgets/app_nav_rail.dart';
 import '../shared/widgets/app_motion.dart';
+import '../shared/widgets/app_notice.dart';
 import '../shared/widgets/desktop_sidebar.dart';
 import '../shared/widgets/desktop_card.dart';
 import '../shared/widgets/desktop_icon.dart';
@@ -72,10 +73,7 @@ class P2WlanShell extends StatefulWidget {
 class _P2WlanShellState extends State<P2WlanShell> {
   var _section = P2WlanSection.home;
 
-  /// Home previews hand the selected peer to the Devices page. Keeping only
-  /// the id avoids passing a stale snapshot while the list is mounting; the
-  /// list resolves the newest peer and opens its own full detail surface.
-  String? _pendingPeerId;
+  bool _homeDetailOpen = false;
   String? _selectedRoomId;
   String? _pendingRoomDeviceId;
   P2WlanSection? _roomDeviceReturnSection;
@@ -85,10 +83,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
   DateTime? _roomsSampledAt;
   bool _roomsRefreshRequested = false;
 
-  /// Home opens a peer through the canonical Devices detail flow. Remember
-  /// the originating section so dismissing that detail returns to Home rather
-  /// than leaving the shell on the intermediate Devices section.
-  P2WlanSection? _peerDetailsReturnSection;
   VoidCallback? _closeDeviceInspector;
 
   /// Last primary (bottom-bar) section, kept so the mobile bar keeps a valid
@@ -251,12 +245,10 @@ class _P2WlanShellState extends State<P2WlanShell> {
       return;
     }
     setState(() {
-      _pendingPeerId = null;
       _pendingRoomDeviceId = null;
       _roomDeviceReturnSection = null;
       _selectedRoomId = null;
       _roomsSampledAt = null;
-      _peerDetailsReturnSection = null;
       _settingsDirty = false;
     });
   }
@@ -665,7 +657,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onOpenTroubleshooting: () => _select(P2WlanSection.troubleshooting),
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
-        onOpenRoomDevice: _openRoomDevice,
+        onOpenRoomDevice: _openRoomDeviceFromHome,
         onReauthenticate: widget.onReauthenticate,
       ),
       P2WlanSection.devices => NodesPage(
@@ -674,9 +666,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
         statusStore: widget.statusStore,
         showHeader: showPageHeader,
         capabilities: widget.capabilities,
-        initialPeerId: _pendingPeerId,
-        onInitialPeerOpened: _consumePendingPeer,
-        onPeerDetailsClosed: _handlePeerDetailsClosed,
         onInspectorCloseChanged: (close) => _closeDeviceInspector = close,
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
@@ -770,10 +759,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
 
   void _doSelect(P2WlanSection section) {
     setState(() {
-      if (section != P2WlanSection.devices) {
-        _pendingPeerId = null;
-        _peerDetailsReturnSection = null;
-      }
       _section = section;
       if (section != P2WlanSection.interconnect) {
         _roomsSampledAt = null;
@@ -786,14 +771,49 @@ class _P2WlanShellState extends State<P2WlanShell> {
     });
   }
 
-  void _openPeerFromHome(PeerSnapshot peer) {
-    if (!mounted) return;
-    setState(() {
-      _pendingPeerId = peer.nodeId;
-      _peerDetailsReturnSection = P2WlanSection.home;
-      _section = P2WlanSection.devices;
-      _lastPrimarySection = P2WlanSection.devices;
-    });
+  void _openPeerFromHome(PeerSnapshot peer) => _openHomeDetail(
+    NetworkOverview.read(widget.statusStore).peers
+        .where((item) => item.isPrimary && item.peer.nodeId == peer.nodeId)
+        .firstOrNull,
+  );
+
+  void _openRoomDeviceFromHome(String roomId, String deviceId) =>
+      _openHomeDetail(
+        NetworkOverview.read(widget.statusStore).peers
+            .where(
+              (item) =>
+                  !item.isPrimary &&
+                  item.roomId == roomId &&
+                  item.peer.nodeId == deviceId,
+            )
+            .firstOrNull,
+      );
+
+  Future<void> _openHomeDetail(NetworkPeerSnapshot? selection) async {
+    if (!mounted || _section != P2WlanSection.home || _homeDetailOpen) return;
+    if (selection == null) {
+      showAppNotice(
+        context,
+        content: Text(AppStringsScope.of(context).deviceUnavailableBody),
+      );
+      return;
+    }
+    _homeDetailOpen = true;
+    try {
+      final capabilities =
+          widget.capabilities ?? PlatformCapabilities.current();
+      await showNetworkPeerDetails(
+        context,
+        settingsStore: widget.settingsStore,
+        statusStore: widget.statusStore,
+        selection: selection,
+        mobile:
+            !capabilities.canUseSystemTray ||
+            MediaQuery.sizeOf(context).width < 600,
+      );
+    } finally {
+      _homeDetailOpen = false;
+    }
   }
 
   void _openRoom(String roomId) {
@@ -844,26 +864,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
       if (!mounted || discard != true) return;
     }
     onReauthenticate();
-  }
-
-  void _consumePendingPeer() {
-    if (!mounted || _pendingPeerId == null) return;
-    setState(() => _pendingPeerId = null);
-  }
-
-  void _handlePeerDetailsClosed() {
-    final returnSection = _peerDetailsReturnSection;
-    if (!mounted || returnSection == null) return;
-
-    // A detail dialog/route blocks the underlying shell, but keep this guard
-    // so a future non-modal surface cannot unexpectedly change the section
-    // after the user has navigated elsewhere.
-    if (_section != P2WlanSection.devices) {
-      _peerDetailsReturnSection = null;
-      return;
-    }
-    _peerDetailsReturnSection = null;
-    _doSelect(returnSection);
   }
 
   void _handleSystemBack() {
