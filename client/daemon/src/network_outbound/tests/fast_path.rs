@@ -1734,3 +1734,6 @@ async fn lan_direct_fast_path_publishes_and_retires_kernel_read_view_for_dplpmtu
     active.store(false, Ordering::Release);
     let _ = (setup.udp, setup.remote_endpoint);
 }
+
+#[path = "fast_profile_blocked.rs"]
+mod fast_profile_blocked;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::dataplane::{DeferredFastProfile, FastProfileStage};
 use futures_util::FutureExt;
 
 /// Sender-owned extension of [`ActivePathSnapshot`]. The peer manager owns
@@ -234,6 +235,7 @@ pub(super) fn try_lan_direct_fast_path(
     // These diagnostics outlive every original guard and PhysicalAttempt.
     let mut crypto_profile = crate::dataplane::DeferredCryptoProfile::new(profiler);
     let mut encryption_log = crate::transport::DeferredEncryptionLog::new(peer_id.to_owned());
+    let mut fast_profile = DeferredFastProfile::new(profiler);
     let emit_guard_wait_started = Instant::now();
     let Some(emit_guard) = transport.try_acquire_outbound_emit_guard(peer_id) else {
         return FastPathAttempt::Fallback(packet);
@@ -241,9 +243,9 @@ pub(super) fn try_lan_direct_fast_path(
     let mut physical_attempt = PhysicalAttempt::new(emit_guard, None);
     let emit_guard_acquired = Instant::now();
     if let Some(trace) = sampled_trace.as_ref() {
-        profiler.record(
+        fast_profile.record(
             trace.sampled,
-            "tx_emit_guard_wait_us",
+            FastProfileStage::EmitWait,
             emit_guard_acquired.duration_since(emit_guard_wait_started),
         );
     }
@@ -281,9 +283,9 @@ pub(super) fn try_lan_direct_fast_path(
             epoch_gate_wait_us = epoch_gate_acquired
                 .duration_since(epoch_gate_wait_started)
                 .as_micros() as u64;
-            profiler.record(
+            fast_profile.record(
                 trace.sampled,
-                "tx_epoch_gate_wait_us",
+                FastProfileStage::EpochWait,
                 Duration::from_micros(epoch_gate_wait_us),
             );
         }
@@ -302,16 +304,12 @@ pub(super) fn try_lan_direct_fast_path(
         let udp = udp_guard.clone();
         let udp_read_hold = udp_read_acquired.elapsed();
         if let Some(trace) = sampled_trace.as_ref() {
-            profiler.record(
+            fast_profile.record(
                 trace.sampled,
-                "tx_udp_transport_rwlock_wait_us",
+                FastProfileStage::UdpWait,
                 udp_read_acquired.duration_since(udp_read_started),
             );
-            profiler.record(
-                trace.sampled,
-                "tx_udp_transport_rwlock_hold_us",
-                udp_read_hold,
-            );
+            fast_profile.record(trace.sampled, FastProfileStage::UdpHold, udp_read_hold);
         }
         let Some(udp) = udp else {
             physical_attempt.finish(false);
@@ -367,9 +365,9 @@ pub(super) fn try_lan_direct_fast_path(
             .as_micros() as u64;
         udp_socket_lookup_us = udp_socket_lookup_us.saturating_add(socket_lookup_us);
         if let Some(trace) = sampled_trace.as_ref() {
-            profiler.record(
+            fast_profile.record(
                 trace.sampled,
-                "udp_socket_lookup_us",
+                FastProfileStage::SocketLookup,
                 Duration::from_micros(socket_lookup_us),
             );
         }
@@ -444,26 +442,26 @@ pub(super) fn try_lan_direct_fast_path(
     let peer_id = encrypted.peer_id.as_str();
     let encrypt_completed = Instant::now();
     if let Some(trace) = sampled_trace.as_ref() {
-        profiler.record(
+        fast_profile.record(
             trace.sampled,
-            "tun_read_to_encrypt_us",
+            FastProfileStage::TunToEncrypt,
             encrypt_started.duration_since(trace.tun_read_completed),
         );
         if let Some(route_ready) = trace.route_ready {
-            profiler.record(
+            fast_profile.record(
                 trace.sampled,
-                "route_to_encrypt_us",
+                FastProfileStage::RouteToEncrypt,
                 encrypt_started.duration_since(route_ready),
             );
         }
-        profiler.record(
+        fast_profile.record(
             trace.sampled,
-            "encrypt_us",
+            FastProfileStage::Encrypt,
             encrypt_completed.duration_since(encrypt_started),
         );
-        profiler.record(
+        fast_profile.record(
             trace.sampled,
-            "tx_fast_path_encrypt_us",
+            FastProfileStage::FastEncrypt,
             encrypt_completed.duration_since(encrypt_started),
         );
     }
@@ -537,6 +535,7 @@ pub(super) fn try_lan_direct_fast_path(
     // The original UDP call and its slot/epoch guards have ended. Seal that
     // result and release emit before profiler locks or diagnostic callbacks.
     physical_attempt.finish(definitely_not_handed);
+    drop(fast_profile);
     if let Some(trace) = sampled_trace.as_ref() {
         profiler.record(
             trace.sampled,

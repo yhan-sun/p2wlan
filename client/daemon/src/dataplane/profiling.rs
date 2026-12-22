@@ -509,6 +509,8 @@ impl DataplaneProfiler {
         unit: ProfileUnit,
         observed_at_us: u64,
     ) {
+        #[cfg(test)]
+        fast_profile_test_gate::before_publication(stage);
         let report = {
             let mut state = self
                 .state
