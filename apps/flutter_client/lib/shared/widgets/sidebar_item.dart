@@ -65,10 +65,39 @@ class SidebarItem extends StatefulWidget {
 
 class _SidebarItemState extends State<SidebarItem> {
   late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
+  final _tooltipKey = GlobalKey<TooltipState>();
   var _focused = false;
   var _pressed = false;
+  var _pointerInside = false;
+  var _focusHintShown = false;
 
   void _onHoverChanged() => setState(() {});
+
+  void _onHover(bool inside) {
+    _pointerInside = inside;
+    _hover.update(inside);
+  }
+
+  void _onFocusChanged(bool focused) {
+    setState(() => _focused = focused);
+    if (!focused && _focusHintShown) {
+      _focusHintShown = false;
+      if (!_pointerInside) Tooltip.dismissAllToolTips();
+    }
+    if (!focused || !widget.iconOnly || _pointerInside) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_focused ||
+          !widget.iconOnly ||
+          _pointerInside ||
+          FocusManager.instance.highlightMode !=
+              FocusHighlightMode.traditional) {
+        return;
+      }
+      _focusHintShown =
+          _tooltipKey.currentState?.ensureTooltipVisible() ?? false;
+    });
+  }
 
   @override
   void dispose() {
@@ -114,8 +143,8 @@ class _SidebarItemState extends State<SidebarItem> {
           borderRadius: radius,
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           splashFactory: NoSplash.splashFactory,
-          onFocusChange: (value) => setState(() => _focused = value),
-          onHover: _hover.update,
+          onFocusChange: _onFocusChanged,
+          onHover: _onHover,
           onHighlightChanged: (value) => setState(() => _pressed = value),
           onTap: widget.onTap,
           child: ExcludeSemantics(
@@ -218,6 +247,7 @@ class _SidebarItemState extends State<SidebarItem> {
       label: widget.label,
       child: widget.iconOnly
           ? Tooltip(
+              key: _tooltipKey,
               message: [widget.label, ?widget.shortcut].join('  '),
               excludeFromSemantics: true,
               waitDuration: SidebarItem.tooltipDelay,
