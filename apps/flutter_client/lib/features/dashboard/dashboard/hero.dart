@@ -467,6 +467,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                       duration: AppMotion.feedbackDurationOf(context),
                       switchInCurve: AppMotion.revealCurve,
                       switchOutCurve: AppMotion.collapseCurve,
+                      layoutBuilder: AppMotion.iconLayout,
                       transitionBuilder: AppMotion.iconTransition,
                       child: Icon(
                         _copied ? Icons.check_rounded : Icons.copy_rounded,

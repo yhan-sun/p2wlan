@@ -1160,6 +1160,7 @@ class _ShellRefresh extends StatelessWidget {
               duration: AppMotion.feedbackDurationOf(context),
               switchInCurve: AppMotion.revealCurve,
               switchOutCurve: AppMotion.collapseCurve,
+              layoutBuilder: AppMotion.iconLayout,
               transitionBuilder: AppMotion.iconTransition,
               child: refreshing
                   ? SizedBox.square(

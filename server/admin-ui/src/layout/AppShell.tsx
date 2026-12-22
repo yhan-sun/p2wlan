@@ -10,6 +10,7 @@ import { IconButton } from '../components/ui/console'
 import { getLocale, tr } from '../i18n'
 import { useAutoRefresh } from '../refresh'
 import { useOverlay } from '../useOverlay'
+import { MotionIconSlot } from '../shared/MotionIconSlot'
 import { ConsoleNavIcon, type ConsoleNavIconName } from '../shared/ConsoleNavIcon'
 
 const navGroups: { label: string; items: { to: string; end?: boolean; icon: ConsoleNavIconName; label: string }[] }[] = [
@@ -97,7 +98,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
     }}>
       <div className="sidebar-brand-row">
         <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><P2WlanBrandIcon /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
-        <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
+        <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={<MotionIconSlot active={sidebarCollapsed ? 'open' : 'close'} icons={{ open: <PanelLeftOpen size={16} />, close: <PanelLeftClose size={16} /> }} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
         <button ref={navClose} type="button" className="icon-button-v2 sidebar-mobile-close" aria-label={tr('关闭导航')} onClick={closeNavigation}><X size={18} /></button>
       </div>
       <nav className="sidebar-nav" aria-label={tr('主导航')}>{navGroups.map((group) => <div className="nav-group" key={group.label}><span className="nav-group-label">{tr(group.label)}</span>{group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} title={sidebarCollapsed ? tr(item.label) : undefined} aria-label={tr(item.label)} onClick={(event) => {

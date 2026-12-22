@@ -1964,7 +1964,11 @@ class RoomsPageState extends State<RoomsPage> {
         ),
       );
     } else {
-      await showDialog<void>(context: context, builder: details);
+      await showDialog<void>(
+        context: context,
+        animationStyle: AppMotion.dialogStyleOf(context),
+        builder: details,
+      );
     }
     if (mounted) widget.onDeviceDetailsClosed?.call();
   }

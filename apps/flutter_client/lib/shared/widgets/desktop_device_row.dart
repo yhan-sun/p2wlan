@@ -284,6 +284,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                   duration: AppMotion.feedbackDurationOf(context),
                   switchInCurve: AppMotion.revealCurve,
                   switchOutCurve: AppMotion.collapseCurve,
+                  layoutBuilder: AppMotion.iconLayout,
                   transitionBuilder: AppMotion.iconTransition,
                   child: Icon(
                     copied ? Icons.check_rounded : Icons.copy_outlined,
