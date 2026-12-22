@@ -43,7 +43,7 @@ impl<'a> DeferredFastProfile<'a> {
     }
     pub(crate) fn record(&mut self, sampled: bool, stage: FastProfileStage, duration: Duration) {
         if sampled {
-            self.samples.get_or_insert_with(|| [None; KEYS.len()])[stage as usize] = Some((
+            self.samples.get_or_insert_default()[stage as usize] = Some((
                 duration_us(duration),
                 duration_us(self.profiler.started_at.elapsed()),
             ));
