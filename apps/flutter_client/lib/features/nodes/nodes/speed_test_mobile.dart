@@ -1,5 +1,77 @@
 part of '../nodes_page.dart';
 
+class _MobileSpeedTestDialogFrame extends StatelessWidget {
+  const _MobileSpeedTestDialogFrame({
+    required this.strings,
+    required this.child,
+  });
+
+  final AppStrings strings;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Dialog(
+      key: const Key('node-speedtest-dialog'),
+      // Starting, finishing and scrolling the test never move the close
+      // control. Short viewports scroll the content, not the header.
+      alignment: Alignment.topCenter,
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: AppTokens.space16,
+        vertical: AppTokens.space24,
+      ),
+      backgroundColor: theme.colorScheme.surface,
+      surfaceTintColor: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        strings.speedTestTitle,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppTokens.space8),
+                  SizedBox.square(
+                    dimension: 48,
+                    child: IconButton(
+                      tooltip: strings.close,
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 20),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                child: child,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _MobileSpeedTestLinkInfo extends StatelessWidget {
   const _MobileSpeedTestLinkInfo({
     required this.peer,
@@ -27,30 +99,44 @@ class _MobileSpeedTestLinkInfo extends StatelessWidget {
         borderRadius: BorderRadius.circular(AppTokens.radiusMd),
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _MobileSpeedTestLinkValue(
-              icon: Icons.computer_outlined,
-              label: strings.virtualIp,
-              value: dash(peer.virtualIp),
-            ),
-          ),
-          Container(
-            width: 1,
-            height: 34,
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            color: theme.colorScheme.outlineVariant,
-          ),
-          Expanded(
-            child: _MobileSpeedTestLinkValue(
-              icon: Icons.route_outlined,
-              label: strings.path,
-              value: path,
-              valueColor: pathColor,
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final address = _MobileSpeedTestLinkValue(
+            icon: Icons.computer_outlined,
+            label: strings.virtualIp,
+            value: dash(peer.virtualIp),
+          );
+          final route = _MobileSpeedTestLinkValue(
+            icon: Icons.route_outlined,
+            label: strings.path,
+            value: path,
+            valueColor: pathColor,
+          );
+          // Give both fields enough room for an IPv4 address or a short
+          // translated path. The breakpoint must not react to live labels.
+          final textWidth = MediaQuery.textScalerOf(context).scale(14) * 7.2;
+          if (constraints.maxWidth < 2 * (18 + 8 + textWidth) + 21) {
+            return Column(
+              children: [
+                address,
+                const Divider(height: AppTokens.space16, thickness: 1),
+                route,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: address),
+              Container(
+                width: 1,
+                height: 34,
+                margin: const EdgeInsets.symmetric(horizontal: 10),
+                color: theme.colorScheme.outlineVariant,
+              ),
+              Expanded(child: route),
+            ],
+          );
+        },
       ),
     );
   }
@@ -82,8 +168,6 @@ class _MobileSpeedTestLinkValue extends StatelessWidget {
             children: [
               Text(
                 label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: theme.colorScheme.onSurfaceVariant,
                   fontSize: 11,
@@ -93,8 +177,6 @@ class _MobileSpeedTestLinkValue extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: valueColor ?? theme.colorScheme.onSurface,
                   fontSize: 14,
@@ -134,30 +216,65 @@ class _SpeedTestChart extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final chartHeight = constraints.maxWidth < 320 ? 132.0 : 150.0;
+        final legendValueStyle = TextStyle(
+          color: colorScheme.onSurface,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          fontFeatures: AppTokens.tabularFontFeatures,
+        );
+        double legendTextWidth(String text) => TextPainter.computeWidth(
+          text: TextSpan(
+            text: text,
+            style: DefaultTextStyle.of(context).style.merge(legendValueStyle),
+          ),
+          textScaler: MediaQuery.textScalerOf(context),
+          textDirection: Directionality.of(context),
+        );
+        const legendGap = AppTokens.space12;
+        final columnWidth = (constraints.maxWidth - legendGap) / 2;
+        // Reserve room for the digits and the unit independent of live values.
+        // Only a width or font change can choose a different layout.
+        final stackLegends = columnWidth < legendTextWidth('000000');
+        final splitUnit =
+            (stackLegends ? constraints.maxWidth : columnWidth) <
+            legendTextWidth('000000 ${strings.speedTestMbps}');
+        final downloadLegend = _SpeedTestLegend(
+          color: downloadColor,
+          label: strings.speedTestDownload,
+          value: latest?.measured == true ? latest!.downloadMbps : null,
+          unit: strings.speedTestMbps,
+          splitUnit: splitUnit,
+          valueStyle: legendValueStyle,
+        );
+        final uploadLegend = _SpeedTestLegend(
+          color: uploadColor,
+          label: strings.speedTestUpload,
+          value: latest?.measured == true ? latest!.uploadMbps : null,
+          unit: strings.speedTestMbps,
+          splitUnit: splitUnit,
+          valueStyle: legendValueStyle,
+        );
+        const legendKey = Key('node-speedtest-legend');
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _SpeedTestLegend(
-                    color: downloadColor,
-                    label: strings.speedTestDownload,
-                    value: latest?.measured == true
-                        ? latest!.downloadMbps
-                        : null,
-                  ),
-                ),
-                const SizedBox(width: AppTokens.space12),
-                Expanded(
-                  child: _SpeedTestLegend(
-                    color: uploadColor,
-                    label: strings.speedTestUpload,
-                    value: latest?.measured == true ? latest!.uploadMbps : null,
-                  ),
-                ),
-              ],
-            ),
+            if (stackLegends)
+              Column(
+                key: legendKey,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: AppTokens.space8,
+                children: [downloadLegend, uploadLegend],
+              )
+            else
+              Row(
+                key: legendKey,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: downloadLegend),
+                  const SizedBox(width: legendGap),
+                  Expanded(child: uploadLegend),
+                ],
+              ),
             const SizedBox(height: AppTokens.space8),
             Container(
               key: const Key('node-speedtest-chart'),
@@ -209,37 +326,49 @@ class _SpeedTestLegend extends StatelessWidget {
     required this.color,
     required this.label,
     required this.value,
+    required this.unit,
+    required this.splitUnit,
+    required this.valueStyle,
   });
 
   final Color color;
   final String label;
   final double? value;
+  final String unit;
+  final bool splitUnit;
+  final TextStyle valueStyle;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            '$label ${value == null ? '—' : _formatSpeed(value!)}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: colorScheme.onSurface,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
+    final number = value == null ? '—' : _formatSpeedNumber(value!);
+    final labelStyle = valueStyle.copyWith(
+      color: colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    );
+    return MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 2,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 6),
+              Expanded(child: Text(label, style: labelStyle)),
+            ],
           ),
-        ),
-      ],
+          Text(
+            splitUnit || value == null ? number : '$number $unit',
+            style: valueStyle,
+          ),
+          if (splitUnit) Text(unit, style: labelStyle),
+        ],
+      ),
     );
   }
 }
@@ -558,8 +687,6 @@ class _MobileSpeedTestMetric extends StatelessWidget {
         children: [
           Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: colorScheme.onSurfaceVariant,
               fontSize: 11,
@@ -569,8 +696,6 @@ class _MobileSpeedTestMetric extends StatelessWidget {
           const SizedBox(height: 3),
           Text(
             value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: colorScheme.onSurface,
               fontSize: 13,
@@ -582,8 +707,6 @@ class _MobileSpeedTestMetric extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               detail!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: colorScheme.onSurfaceVariant,
                 fontSize: 10,

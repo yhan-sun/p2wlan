@@ -857,124 +857,209 @@ void _registerNodesTests() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-    'Nodes speed test mobile inspects measured samples with touch and skips gaps',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
-      final api = _PendingSampleSpeedApi(snapshot);
-      final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
-      addTearDown(stores.dispose);
-      final status = _SampleClockSpeedStore(stores.settingsStore, api);
-      addTearDown(status.dispose);
-      await status.refresh();
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.android),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(
-              disableAnimations: true,
-              textScaler: TextScaler.linear(1.5),
+  for (final (size, scale) in const [
+    (Size(390, 844), 1.5),
+    (Size(320, 568), 2.0),
+    (Size(568, 320), 1.5),
+  ]) {
+    testWidgets(
+      'Nodes speed test mobile inspects actual samples and fits $size at $scale×',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        const longerPeerName = 'Lab workspace direct-laptop upstairs';
+        final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+        final snapshot = _snapshotWithPeers(base, [
+          for (final peer
+              in (base.raw['peers'] as List).cast<Map<String, dynamic>>())
+            {
+              ...peer,
+              if (peer['node_id'] == 'peer-direct-001')
+                'device_name': longerPeerName,
+            },
+        ]);
+        final api = _PendingSampleSpeedApi(snapshot);
+        final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+        addTearDown(stores.dispose);
+        final status = _SampleClockSpeedStore(stores.settingsStore, api);
+        addTearDown(status.dispose);
+        await status.refresh();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme.copyWith(
+              platform: TargetPlatform.android,
             ),
-            child: child!,
-          ),
-          home: AppStringsScope(
-            strings: AppStrings.fromCode('en'),
-            child: Scaffold(
-              body: NodesPage(
-                settingsStore: stores.settingsStore,
-                statusStore: status,
-                capabilities: PlatformCapabilities.fromPlatform('android'),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations: true,
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: child!,
+            ),
+            home: AppStringsScope(
+              strings: AppStrings.fromCode('en'),
+              child: Scaffold(
+                body: NodesPage(
+                  settingsStore: stores.settingsStore,
+                  statusStore: status,
+                  capabilities: PlatformCapabilities.fromPlatform('android'),
+                ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
-      await tester.pumpAndSettle();
-      final speed = find.byKey(
-        const Key('node-detail-speedtest-peer-direct-001'),
-      );
-      await tester.ensureVisible(speed);
-      await tester.pumpAndSettle();
-      await tester.tap(speed);
-      await tester.pumpAndSettle();
-      final start = find.byKey(const Key('node-speedtest-start'));
-      await tester.ensureVisible(start);
-      await tester.pumpAndSettle();
-      await tester.tap(start);
-      await tester.pump();
-      final chart = find.byKey(const Key('node-speedtest-chart'));
-      await tester.ensureVisible(chart);
-      await tester.pump();
+        );
+        final row = find.byKey(const Key('node-row-peer-direct-001'));
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final speed = find.byKey(
+          const Key('node-detail-speedtest-peer-direct-001'),
+        );
+        await tester.ensureVisible(speed);
+        await tester.pumpAndSettle();
+        await tester.tap(speed);
+        await tester.pumpAndSettle();
 
-      Future<void> sample(int ms, int? received) async {
-        status.elapsed = Duration(milliseconds: ms);
-        status.nextSample = received == null
-            ? null
-            : PeerSnapshot.fromJson({
-                'node_id': 'peer-direct-001',
-                'virtual_ip': '10.20.0.11',
-                'online': true,
-                'state': 'direct',
-                'active_path': 'direct',
-                'bytes_sent': received ~/ 2,
-                'bytes_received': received,
-              });
+        final dialog = find.byKey(const Key('node-speedtest-dialog'));
+        final close = find.descendant(
+          of: dialog,
+          matching: find.byTooltip('Close'),
+        );
+        final title = find.descendant(
+          of: dialog,
+          matching: find.text('Device speed test'),
+        );
+        final subtitle = find.descendant(
+          of: dialog,
+          matching: find.text('Connection test · $longerPeerName'),
+        );
+        final link = find.byKey(const Key('node-speedtest-link-info'));
+        final ip = find.descendant(of: link, matching: find.text('10.20.0.11'));
+        final path = find.descendant(
+          of: link,
+          matching: find.text('Public direct'),
+        );
+        bool isClipped(Finder text) =>
+            tester.renderObject<RenderParagraph>(text).didExceedMaxLines;
+        expect(isClipped(subtitle), isFalse);
+        expect(isClipped(ip), isFalse);
+        expect(isClipped(path), isFalse);
+        if (size.width < 400) {
+          expect(
+            tester.getTopLeft(path).dy,
+            greaterThan(tester.getTopLeft(ip).dy),
+          );
+        } else {
+          expect(tester.getTopLeft(path).dy, tester.getTopLeft(ip).dy);
+        }
+        final titleRect = tester.getRect(title);
+        final closeRect = tester.getRect(close);
+        expect(titleRect.top, greaterThan(tester.getRect(dialog).top));
+        expect(closeRect.shortestSide, greaterThanOrEqualTo(48));
+
+        final start = find.byKey(const Key('node-speedtest-start'));
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        await tester.tap(start);
+        await tester.pump();
+        final chart = find.byKey(const Key('node-speedtest-chart'));
+        await tester.ensureVisible(chart);
+        await tester.pump();
+
+        Future<void> sample(int ms, int? received) async {
+          status.elapsed = Duration(milliseconds: ms);
+          status.nextSample = received == null
+              ? null
+              : PeerSnapshot.fromJson({
+                  'node_id': 'peer-direct-001',
+                  'virtual_ip': '10.20.0.11',
+                  'online': true,
+                  'state': 'direct',
+                  'active_path': 'direct',
+                  'bytes_sent': received ~/ 2,
+                  'bytes_received': received,
+                });
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pump();
+        }
+
+        await sample(200, 1000);
+        await sample(400, 2001000);
+        final paint = find.descendant(
+          of: chart,
+          matching: find.byType(CustomPaint),
+        );
+        final beforeTick = tester.widget<CustomPaint>(paint).painter!;
+        status.pendingSample = Completer<PeerSnapshot?>();
+        status.elapsed = const Duration(milliseconds: 600);
         await tester.pump(const Duration(milliseconds: 200));
         await tester.pump();
-      }
+        // Progress-only ticks do not repaint the reduced-motion trace.
+        final duringTick = tester.widget<CustomPaint>(paint).painter!;
+        expect(duringTick.shouldRepaint(beforeTick), isFalse);
+        status.pendingSample!.complete(null);
+        status.pendingSample = null;
+        await tester.pump();
 
-      await sample(200, 1000);
-      await sample(400, 2001000);
-      final paint = find.descendant(
-        of: chart,
-        matching: find.byType(CustomPaint),
-      );
-      final beforeTick = tester.widget<CustomPaint>(paint).painter!;
-      status.pendingSample = Completer<PeerSnapshot?>();
-      status.elapsed = const Duration(milliseconds: 600);
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pump();
-      // Progress-only ticks do not repaint the reduced-motion trace.
-      final duringTick = tester.widget<CustomPaint>(paint).painter!;
-      expect(duringTick.shouldRepaint(beforeTick), isFalse);
-      status.pendingSample!.complete(null);
-      status.pendingSample = null;
-      await tester.pump();
+        final rect = tester.getRect(chart);
+        expect(tester.getRect(title), titleRect);
+        expect(tester.getRect(close), closeRect);
+        final reading = find.byKey(const Key('node-speedtest-chart-reading'));
+        Offset point(double fraction) => Offset(
+          rect.left + 46 + (rect.width - 58) * fraction,
+          rect.center.dy,
+        );
+        await tester.tapAt(point(.04));
+        await tester.pump();
+        expect(
+          find.descendant(of: reading, matching: find.text('80.0')),
+          findsOneWidget,
+        );
+        expect(tester.getRect(chart), rect);
+        await tester.tapAt(point(.06));
+        await tester.pump();
+        expect(reading, findsNothing);
+        await sample(800, 3001000);
+        final beforeLargeSpeed = tester.getRect(chart);
+        await sample(1000, 402001000);
+        final download = find.descendant(
+          of: find.byKey(const Key('node-speedtest-legend')),
+          matching: find.textContaining(RegExp(r'^15960(?: Mbps)?$')),
+        );
+        expect(isClipped(download), isFalse);
+        expect(tester.getRect(chart), beforeLargeSpeed);
+        expect(tester.getRect(close), closeRect);
 
-      final rect = tester.getRect(chart);
-      final reading = find.byKey(const Key('node-speedtest-chart-reading'));
-      Offset point(double fraction) =>
-          Offset(rect.left + 46 + (rect.width - 58) * fraction, rect.center.dy);
-      await tester.tapAt(point(.04));
-      await tester.pump();
-      expect(
-        find.descendant(of: reading, matching: find.text('80.0')),
-        findsOneWidget,
-      );
-      expect(tester.getRect(chart), rect);
-      await tester.tapAt(point(.06));
-      await tester.pump();
-      expect(reading, findsNothing);
-      api.pending.complete(
-        SpeedTestResult(
-          peerVirtualIp: '10.20.0.11',
-          durationMs: 10000,
-          downloadMbps: 42,
-          uploadMbps: 21,
-          downloadBytes: 10000,
-          uploadBytes: 5000,
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+        final scroll = find.descendant(
+          of: dialog,
+          matching: find.byType(SingleChildScrollView),
+        );
+        await tester.drag(scroll, const Offset(0, -200));
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(tester.getRect(close), closeRect);
+        expect(closeRect.top, greaterThanOrEqualTo(0));
+        expect(closeRect.bottom, lessThan(size.height));
+        expect(tester.takeException(), isNull);
+
+        api.pending.complete(
+          SpeedTestResult(
+            peerVirtualIp: '10.20.0.11',
+            durationMs: 10000,
+            downloadMbps: 42,
+            uploadMbps: 21,
+            downloadBytes: 10000,
+            uploadBytes: 5000,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets('Nodes shows a speed-test failure and allows retry', (
     tester,
