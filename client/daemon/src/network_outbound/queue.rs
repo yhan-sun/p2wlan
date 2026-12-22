@@ -1292,6 +1292,16 @@ pub(super) async fn flush_one_peer_until_stopped(
     if flushed > 0 {
         record_outbound_flush_batch(&timeline, &peers, &peer_id, flushed, queue.queue.len());
     }
+    // Exhausting the fair work quota is not local backpressure. A completed
+    // task already yielded to the actor and all other per-peer tasks; there
+    // is no reason to sleep 50ms before the next bounded batch. Only an
+    // actual early repark (e.g. pending MTU budget) needs the fallback delay.
+    // Explicit socket/pacing/admission retry deadlines still take priority.
+    if flushed < MAX_FLUSH_PER_PEER_PER_TICK && !queue.queue.is_empty() {
+        queue
+            .retry_after
+            .get_or_insert_with(|| Instant::now() + OUTBOUND_RETRY_DELAY);
+    }
     (peer_id, queue)
 }
 

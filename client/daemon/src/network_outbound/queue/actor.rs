@@ -501,6 +501,16 @@ pub(super) async fn process_peer_queue(
 ) -> (String, PeerPendingQueue) {
     #[cfg(test)]
     ctx.transport.pause_resource_queue_for_test().await;
+    // Eligibility consumed the old retry deadline. A subsequent failed
+    // attempt must earn a fresh retry delay; an expired delay must never
+    // suppress a real repark or cause a busy loop.
+    if queue
+        .retry_after
+        .is_some_and(|deadline| deadline <= Instant::now())
+    {
+        queue.retry_after = None;
+    }
+    let mut ran_flush = false;
     if ctx.stopping.load(Ordering::Acquire) {
         discard_packets(&mut queue, &peer_id, QueueLossReason::WorkerStopped, &ctx);
     } else if !queue.queue.is_empty() {
@@ -542,6 +552,7 @@ pub(super) async fn process_peer_queue(
                             .delivery_deadline
                             .get_or_insert_with(|| Instant::now() + OUTBOUND_DELIVERY_DEADLINE);
                         if budget_ready {
+                            ran_flush = true;
                             let (_, remaining) = flush_one_peer_until_stopped(
                                 peer_id.clone(),
                                 queue,
@@ -581,7 +592,11 @@ pub(super) async fn process_peer_queue(
         discard_packets(&mut queue, &peer_id, QueueLossReason::WorkerStopped, &ctx);
     }
     report_deferred_losses(&mut queue, &peer_id, &ctx).await;
-    if queue.has_work() {
+    // A flush owns its own repark decision. If it exhausted its fair
+    // packet quota while making progress, the actor can immediately
+    // schedule a fresh independent task after merging live ingress.
+    // Admission not attempted/ready still uses the bounded fallback.
+    if !ran_flush && queue.has_work() {
         queue
             .retry_after
             .get_or_insert_with(|| Instant::now() + OUTBOUND_RETRY_DELAY);
