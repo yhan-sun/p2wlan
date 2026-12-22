@@ -486,6 +486,27 @@ class _DetailHeader extends StatelessWidget {
 
 /// Collapsed by default: Node ID, version, state, path decision, and the
 /// copy-ping command stay out of the way until explicitly requested.
+class _PeerDetailDisclosureMotion extends StatelessWidget {
+  const _PeerDetailDisclosureMotion({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = AppMotion.durationOf(context);
+    // RenderAnimatedSize with a zero-duration controller can re-dirty itself
+    // during layout when the viewport changes. Do not mount a tween when
+    // animation is disabled.
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      curve: AppMotion.curve,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
+}
+
 class _AdvancedSection extends StatefulWidget {
   const _AdvancedSection({
     required this.peer,
@@ -577,10 +598,7 @@ class _AdvancedSectionState extends State<_AdvancedSection> {
                 ),
               ),
             ),
-            AnimatedSize(
-              duration: AppMotion.durationOf(context),
-              curve: AppMotion.curve,
-              alignment: Alignment.topCenter,
+            _PeerDetailDisclosureMotion(
               child: _expanded
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -855,10 +873,7 @@ class _DetailIssueNoteState extends State<_DetailIssueNote> {
                   : widget.strings.technicalDetails,
             ),
           ),
-          AnimatedSize(
-            duration: AppMotion.durationOf(context),
-            curve: AppMotion.curve,
-            alignment: Alignment.topCenter,
+          _PeerDetailDisclosureMotion(
             child: _showTechnicalDetails
                 ? Container(
                     key: const Key('peer-detail-raw-error'),
