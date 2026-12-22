@@ -676,9 +676,12 @@ async fn overlapping_nat_maintainer_call_renews_existing_socket_tasks() {
 #[test]
 fn stale_nat_maintainer_worker_cannot_remove_replacement_lease() {
     let key = ("peer-b".to_string(), "127.0.0.1:24567".parse().unwrap(), 0);
-    let old_lease = NatMaintainerLease::new(Instant::now());
+    let old_lease = NatMaintainerLease::new(Instant::now(), crate::peer::PathEpoch::unbound(1, 1));
     let old_worker_token = old_lease.worker_token.clone();
-    let replacement_lease = NatMaintainerLease::new(Instant::now() + Duration::from_secs(1));
+    let replacement_lease = NatMaintainerLease::new(
+        Instant::now() + Duration::from_secs(1),
+        crate::peer::PathEpoch::unbound(1, 1),
+    );
     let replacement_worker_token = replacement_lease.worker_token.clone();
     let replacement_deadline = replacement_lease.expires_at;
     let mut maintainers = HashMap::from([(key.clone(), replacement_lease)]);
@@ -705,7 +708,8 @@ fn renewed_nat_maintainer_lease_remains_active_past_original_deadline() {
     let now = Instant::now();
     let original_deadline = now + Duration::from_millis(10);
     let renewed_deadline = now + Duration::from_secs(1);
-    let mut lease = NatMaintainerLease::new(original_deadline);
+    let mut lease =
+        NatMaintainerLease::new(original_deadline, crate::peer::PathEpoch::unbound(1, 1));
     let worker_token = lease.worker_token.clone();
     lease.renew_until(renewed_deadline);
     let mut maintainers = HashMap::from([(key.clone(), lease)]);
@@ -718,6 +722,80 @@ fn renewed_nat_maintainer_lease_remains_active_past_original_deadline() {
             original_deadline + Duration::from_millis(1),
         ),
         NatMaintainerLeaseStatus::Active(renewed_deadline)
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nat_binding_maintainer_cannot_retarget_retired_candidate_under_new_epoch() {
+    let old = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let fresh = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let old_addr = old.local_addr().unwrap();
+    let fresh_addr = fresh.local_addr().unwrap();
+    let peers = peer_manager();
+    peers.add_peer(&peer("peer-b", "10.20.0.9", None)).await;
+    let install = |addr: SocketAddr, generation: u64| {
+        let manager = peers.clone();
+        async move {
+            assert_eq!(
+                manager
+                    .add_candidates_with_metadata(
+                        "peer-b",
+                        &[addr.to_string()],
+                        &HashMap::new(),
+                        generation,
+                        Some(u64::MAX),
+                    )
+                    .await,
+                crate::peer::CandidateSetApplyResult::Applied
+            );
+        }
+    };
+    install(old_addr, 10).await;
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    let beat = Duration::from_millis(40);
+    let lease = Duration::from_secs(3);
+    assert!(
+        transport
+            .spawn_nat_binding_maintainer("peer-b", old_addr, beat, lease)
+            .await
+    );
+    let mut buf = [0u8; 512];
+    timeout(Duration::from_secs(1), old.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+
+    install(fresh_addr, 11).await;
+    assert_eq!(
+        peers
+            .current_remote_endpoints_for("peer-b", vec![old_addr, fresh_addr])
+            .await,
+        vec![fresh_addr]
+    );
+    assert!(
+        transport
+            .spawn_nat_binding_maintainer("peer-b", fresh_addr, beat, lease)
+            .await
+    );
+    timeout(Duration::from_secs(1), fresh.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    // A datagram physically emitted just before the candidate commit may be
+    // queued at the old receiver. Drain after two beats; the old lease must
+    // not continue sending under the new epoch and stealing mapping budget.
+    sleep(beat * 2).await;
+    while old.try_recv_from(&mut buf).is_ok() {}
+    while fresh.try_recv_from(&mut buf).is_ok() {}
+    assert!(
+        timeout(beat * 4, old.recv_from(&mut buf)).await.is_err(),
+        "withdrawn candidate received a new maintainer datagram after the new epoch committed"
+    );
+    assert!(
+        matches!(timeout(beat * 4, fresh.recv_from(&mut buf)).await, Ok(Ok((n, _))) if n > 0),
+        "stopping the old candidate must not stop the new authorized target"
     );
 }
 

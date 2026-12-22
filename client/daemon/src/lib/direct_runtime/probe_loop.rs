@@ -707,16 +707,17 @@ async fn run_direct_probe_loop(
                         })
                     });
 
-                    for endpoint in peers.direct_nat_maintainer_targets_for(&peer_id).await {
+                    for (epoch, endpoint) in peers.scoped_nat_maintainer_targets_for(&peer_id).await {
                         if session.is_cancelled()
                             || !peers
                                 .peer_session_is_current_sync(&peer_id, peer_session_generation)
                         {
                             return;
                         }
-                        udp.spawn_nat_binding_maintainer(
+                        udp.spawn_nat_binding_maintainer_in_epoch(
                             &peer_id,
                             endpoint,
+                            epoch,
                             HARD_NAT_MAINTAINER_CONNECTING_INTERVAL,
                             HARD_NAT_MAINTAINER_CONNECTING_DURATION,
                         )

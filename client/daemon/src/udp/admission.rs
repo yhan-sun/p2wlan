@@ -1039,6 +1039,15 @@ impl UdpTransport {
         live_recorder: Option<BirthdayLiveRecorder>,
         mut ordinary_call: Option<&mut OrdinaryProbeCall>,
     ) -> std::result::Result<ProbeSendResult, ProbeSendFailure> {
+        // Keep ordinary connectivity-check wire and ACK semantics; only the
+        // physical send inherits the binding maintainer's original target.
+        let (purpose, maintainer) = match purpose {
+            PendingProbePurpose::NatMaintainer(epoch) => (
+                PendingProbePurpose::ConnectivityCheck,
+                Some((epoch, peer_addr)),
+            ),
+            other => (other, None),
+        };
         let mode = self.hard_hard_socket_mode(socket_index).await;
         let committed_ordinary = hard_hard_session_token.is_none()
             && mode
@@ -1138,6 +1147,10 @@ impl UdpTransport {
                 None => None,
             }
         };
+        let probe_send_fence = probe_send_fence.map(|mut fence| {
+            fence.maintainer = maintainer;
+            fence
+        });
         let opaque_mode = probe_send_fence.as_ref().is_some_and(|fence| fence.opaque);
         let requires_legacy_probe = !negotiated
             && !opaque_mode

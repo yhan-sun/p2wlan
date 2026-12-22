@@ -298,16 +298,27 @@ impl PeerManager {
     /// the live mapping's binding dead.  The set is already bounded by the
     /// stable-pool role gate (≤ `ASYMMETRIC_STABLE_MAX_PUBLIC_ENDPOINTS`).
     pub async fn direct_nat_maintainer_targets_for(&self, node_id: &str) -> Vec<SocketAddr> {
-        let generation = self.current_network_generation().await;
+        self.scoped_nat_maintainer_targets_for(node_id)
+            .await
+            .into_iter()
+            .map(|(_, ep)| ep)
+            .collect()
+    }
+
+    pub(crate) async fn scoped_nat_maintainer_targets_for(
+        &self,
+        node_id: &str,
+    ) -> Vec<(PathEpoch, SocketAddr)> {
         let local_nat_profile = self.local_nat_profile_for_probe_budget().await;
 
-        let conns = self.connections.read().await;
+        let (_gate, conns) = self.lock_epoch_and_connections_read().await;
+        let generation = self.current_network_generation_sync();
         let Some(conn) = conns.get(node_id) else {
             return Vec::new();
         };
-        if !conn.online || conn.state == ConnectionState::Direct {
+        let Some(epoch) = self.nat_maintainer_epoch(conn) else {
             return Vec::new();
-        }
+        };
         if !conn.should_maintain_nat_binding_toward_stable_remote(local_nat_profile.as_ref()) {
             return Vec::new();
         }
@@ -319,6 +330,36 @@ impl PeerManager {
             .collect::<Vec<_>>();
         endpoints.dedup();
         endpoints
+            .into_iter()
+            .map(|endpoint| (epoch, endpoint))
+            .collect()
+    }
+
+    /// Caller pins the epoch gate and connection reader across the immediate action.
+    pub(crate) async fn with_nat_maintainer_target<T>(
+        &self,
+        peer: &str,
+        endpoint: SocketAddr,
+        action: impl FnOnce(Option<PathEpoch>) -> T,
+    ) -> T {
+        let (_gate, conns) = self.lock_epoch_and_connections_read().await;
+        action(
+            conns
+                .get(peer)
+                .filter(|c| c.is_current_remote_endpoint(endpoint))
+                .and_then(|c| self.nat_maintainer_epoch(c)),
+        )
+    }
+
+    fn nat_maintainer_epoch(&self, conn: &PeerConnection) -> Option<PathEpoch> {
+        if !conn.online || conn.state == ConnectionState::Direct {
+            return None;
+        }
+        Some(PathEpoch::new(
+            self.current_network_generation_sync(),
+            self.peer_session_generation_sync(&conn.node_id)?,
+            conn.remote_candidate_epoch(),
+        ))
     }
 
     /// Return candidate endpoints that should continue receiving direct-path probes.

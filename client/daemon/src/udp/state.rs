@@ -1317,13 +1317,15 @@ impl FreshMappingRejection {
 
 #[derive(Debug, Clone)]
 struct NatMaintainerLease {
+    epoch: crate::peer::PathEpoch,
     expires_at: Instant,
     worker_token: Arc<()>,
 }
 
 impl NatMaintainerLease {
-    fn new(expires_at: Instant) -> Self {
+    fn new(expires_at: Instant, epoch: crate::peer::PathEpoch) -> Self {
         Self {
+            epoch,
             expires_at,
             worker_token: Arc::new(()),
         }
@@ -1614,6 +1616,7 @@ impl PendingProbe {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingProbePurpose {
+    NatMaintainer(crate::peer::PathEpoch),
     Negotiated(u32),
     ConnectivityCheck,
     HardHardNomination,

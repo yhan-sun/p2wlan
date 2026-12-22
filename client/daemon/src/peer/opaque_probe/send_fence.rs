@@ -12,6 +12,7 @@ pub(crate) struct ProbeSendFence {
     key_fingerprint: Option<[u8; 32]>,
     local_registration: Option<(Option<u64>, bool)>,
     pub(crate) opaque: bool,
+    pub(crate) maintainer: Option<(PathEpoch, SocketAddr)>,
     unknown: bool,
 }
 
@@ -47,6 +48,7 @@ impl PeerManager {
             key_fingerprint: effective_probe_mac_key(conn).map(|key| p2pnet_crypto::hash(&key)),
             local_registration,
             opaque,
+            maintainer: None,
             unknown: false,
         })
     }
@@ -90,6 +92,7 @@ impl PeerManager {
             key_fingerprint: None,
             local_registration,
             opaque: false,
+            maintainer: None,
             unknown: true,
         })
     }
@@ -116,12 +119,20 @@ impl PeerManager {
         bytes: &[u8],
         write: impl FnOnce() -> T,
     ) -> std::result::Result<T, ProbeSendFenceError> {
+        // Only mapping keepalives need this extra gate. It pins network,
+        // membership and candidate state through the nonblocking UDP write.
+        let _gate = expected
+            .maintainer
+            .map(|_| self.network_epoch_gate.try_lock())
+            .transpose()
+            .map_err(|_| ProbeSendFenceError::Busy)?;
         let connections = self
             .connections
             .try_read()
             .map_err(|_| ProbeSendFenceError::Busy)?;
         if expected.unknown {
-            if connections.contains_key(&expected.peer)
+            if expected.maintainer.is_some()
+                || connections.contains_key(&expected.peer)
                 || bytes.len() != 14
                 || bytes.get(..5) != Some(b"PNCH\x01")
             {
@@ -136,6 +147,11 @@ impl PeerManager {
         // The connection read guard pins lifecycle, capabilities and the exact
         // active binding through write. No auth borrow is held while looking up
         // connection state, avoiding a second state owner or reversed lock order.
+        if expected.maintainer.is_some_and(|(epoch, ep)| {
+            self.nat_maintainer_epoch(conn) != Some(epoch) || !conn.is_current_remote_endpoint(ep)
+        }) {
+            return Err(ProbeSendFenceError::Revoked);
+        }
         if !conn.online
             || conn.registration_seq != expected.registration
             || self.peer_session_generation_sync(&expected.peer) != expected.generation
