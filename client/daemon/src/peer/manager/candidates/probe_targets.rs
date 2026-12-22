@@ -624,10 +624,10 @@ impl PeerManager {
         }
         ordered.sort_by_key(|(priority, peer_id)| (*priority, peer_id.clone()));
 
-        let mut granted = 0usize;
+        let mut emitted_grants = Vec::new();
         let mut sets = Vec::new();
         for (_, peer_id) in ordered {
-            if granted >= RECOVERY_WORK_SLOTS_PER_TICK {
+            if sets.len() >= RECOVERY_WORK_SLOTS_PER_TICK {
                 // The per-tick work budget is spent: remaining peers are
                 // deferred to the next tick.  One exhausted peer must not
                 // consume the whole shared scheduler.
@@ -638,15 +638,14 @@ impl PeerManager {
                     None,
                     None,
                     format!(
-                        "deferred recovery work to the next tick: {granted} peer(s) already hold this tick's {} work slot(s)",
-                        RECOVERY_WORK_SLOTS_PER_TICK
+                        "deferred recovery work to the next tick: {} peer(s) already hold this tick's {} work slot(s)",
+                        sets.len(), RECOVERY_WORK_SLOTS_PER_TICK
                     ),
                 )
                 .await;
                 continue;
             }
-            let RecoveryAdmission::Accepted { epoch } = self.recovery_epoch_admit(&peer_id).await
-            else {
+            let Ok(owner) = self.recovery_owner_admit(&peer_id).await else {
                 continue;
             };
             // Eligibility (retry due, reclaim window, viable NAT window) is
@@ -710,50 +709,51 @@ impl PeerManager {
                 }
                 reclaim_active
             };
-            granted += 1;
-            if !self.try_consume_recovery_plan_build(&peer_id).await {
-                if self
-                    .recovery_quota_event_report_due(&peer_id, "plan_build")
-                    .await
-                {
-                    self.record_direct_event(
-                        &peer_id,
-                        "recovery_plan_build_quota_exhausted",
-                        None,
-                        None,
-                        None,
-                        format!("recovery epoch {epoch} used its plan-build quota; no new plan until the epoch rotates"),
-                    )
-                    .await;
+            let epoch = owner.epoch;
+            let generation = owner.generation;
+            let mut grant = match self.reserve_background_work(&peer_id, owner).await {
+                Ok(grant) => grant,
+                Err(BackgroundSlotDenial::Stale) => continue,
+                Err(reason) => {
+                    let (quota, event) = match reason {
+                        BackgroundSlotDenial::Plan => {
+                            ("plan_build", "recovery_plan_build_quota_exhausted")
+                        }
+                        BackgroundSlotDenial::Session => {
+                            ("session", "recovery_session_quota_exhausted")
+                        }
+                        BackgroundSlotDenial::Stale => continue,
+                    };
+                    if self.recovery_quota_event_report_due(&peer_id, quota).await {
+                        self.record_direct_event(
+                            &peer_id,
+                            event,
+                            None,
+                            None,
+                            None,
+                            format!(
+                                "recovery epoch {epoch} used its {quota} quota; no work scheduled"
+                            ),
+                        )
+                        .await;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if !self.try_consume_recovery_session(&peer_id).await {
-                if self
-                    .recovery_quota_event_report_due(&peer_id, "session")
-                    .await
-                {
-                    self.record_direct_event(
-                        &peer_id,
-                        "recovery_session_quota_exhausted",
-                        None,
-                        None,
-                        None,
-                        format!("recovery epoch {epoch} used its session quota; no new session until the epoch rotates"),
-                    )
-                    .await;
-                }
-                continue;
-            }
+            };
             let stage = self.recovery_stage_for(&peer_id).await;
             let relay_safety_net = self.has_relay_safety_net(&peer_id).await;
             let mut conns = self.connections.write().await;
             let Some(conn) = conns.get_mut(&peer_id) else {
                 continue;
             };
-            if !conn.online || conn.state == ConnectionState::Direct {
+            if !conn.online
+                || conn.state == ConnectionState::Direct
+                || self.current_network_generation_sync() != owner.generation
+                || !self.peer_session_is_current_sync(&peer_id, owner.session)
+            {
                 continue;
             }
+            grant.plan_started = true;
             let (endpoints, birthday_plan) = conn.candidate_probe_endpoints(
                 generation,
                 &history,
@@ -804,7 +804,11 @@ impl PeerManager {
                 relay_safety_net,
                 self.config.network.socket_pool_size,
             );
+            if endpoints.is_empty() {
+                continue;
+            }
             let preferred_fast_candidates = conn.preferred_fast_candidates(&endpoints);
+            emitted_grants.push(grant);
             sets.push(DirectProbeTargetSet {
                 peer_id: conn.node_id.clone(),
                 stable_remote_scatter: remote_scatter_pool
@@ -817,6 +821,10 @@ impl PeerManager {
                 birthday_plan,
                 recovery_epoch: epoch,
             });
+        }
+        // No suspension between publication and returning the whole batch.
+        for grant in emitted_grants {
+            grant.publish();
         }
         sets
     }
