@@ -19,23 +19,24 @@ class _DashboardDetailsLayout extends StatelessWidget {
         key: const Key('home-traffic-panel'),
         child: traffic,
       );
-      if (constraints.maxWidth >= 900 &&
-          MediaQuery.textScalerOf(context).scale(14) <= 18) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 7, child: main),
-            const SizedBox(width: AppTokens.space16),
-            Expanded(flex: 3, child: aside),
-          ],
-        );
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      final wide =
+          constraints.maxWidth >= 900 &&
+          MediaQuery.textScalerOf(context).scale(14) <= 18;
+      // Keep the same element tree when changing orientation or text size.
+      // Replacing Row with Column would discard the live chart's samples,
+      // inspected interval, and keyboard focus.
+      return Flex(
+        direction: wide ? Axis.horizontal : Axis.vertical,
+        crossAxisAlignment: wide
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.stretch,
         children: [
-          main,
-          const SizedBox(height: AppTokens.space16),
-          aside,
+          Flexible(flex: wide ? 7 : 0, fit: FlexFit.tight, child: main),
+          SizedBox(
+            width: wide ? AppTokens.space16 : 0,
+            height: wide ? 0 : AppTokens.space16,
+          ),
+          Flexible(flex: wide ? 3 : 0, fit: FlexFit.tight, child: aside),
         ],
       );
     },

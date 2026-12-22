@@ -215,6 +215,70 @@ Widget _host(
 }
 
 void main() {
+  testWidgets('Home traffic history survives tablet width changes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('primary')))!;
+    addTearDown(fixture.dispose);
+    final store = fixture.status;
+    final raw = store.primary!.raw;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.android),
+        home: AppStringsScope(
+          strings: AppStrings.fromCode('zh'),
+          child: Scaffold(
+            body: DashboardPage(
+              settingsStore: fixture.settings,
+              statusStore: store,
+              capabilities: PlatformCapabilities.fromPlatform('android'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final focus = find.byKey(const Key('home-activity-focus'));
+    final start = DateTime.utc(2026);
+    for (var index = 0; index < 2; index++) {
+      store
+        ..sampledAt = start.add(Duration(seconds: index + 1))
+        ..sampledFrom = start.add(Duration(seconds: index))
+        ..rates = {
+          for (final id in ['peer-9-1', 'peer-9-2'])
+            id: PeerTransferRate(
+              uploadBytesPerSecond: (index + 1) * 1024,
+              downloadBytesPerSecond: 2048,
+            ),
+        }
+        ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+      await tester.pumpAndSettle();
+    }
+    final node = tester.widget<Focus>(focus).focusNode!;
+    node.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    final before = tester.getRect(find.byKey(const Key('home-traffic-panel')));
+    tester.view.physicalSize = const Size(800, 1300);
+    await tester.pumpAndSettle();
+    final after = tester.getRect(find.byKey(const Key('home-traffic-panel')));
+    expect(after.top, greaterThan(before.top));
+    expect(tester.widget<Focus>(focus).focusNode, same(node));
+    expect(node.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('上传  2 KB/s'), findsOneWidget);
+    tester.view.physicalSize = const Size(1280, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Focus>(focus).focusNode, same(node));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('Desktop diagnostic surface responds in its horizontal gutter', (
     tester,
   ) async {
