@@ -558,7 +558,7 @@ impl UdpTransport {
         probe_interval: Duration,
         attempts: u32,
         cancellation: Option<&Arc<crate::PunchSessionCancellation>>,
-        ordinary_cost: &OrdinaryProbeCost,
+        ordinary: (&OrdinaryProbeCost, crate::peer::FreshGenerationReservation),
     ) -> FreshMappingOutcome {
         self.run_fresh_mapping_generation_internal_observed(
             peer_id,
@@ -570,7 +570,7 @@ impl UdpTransport {
             cancellation,
             false,
             None,
-            Some(ordinary_cost),
+            Some(ordinary),
             None,
         )
         .await
@@ -655,7 +655,7 @@ impl UdpTransport {
         cancellation: Option<&Arc<crate::PunchSessionCancellation>>,
         measure_only: bool,
         scheduled_send: Option<(u64, u64)>,
-        ordinary_cost: Option<&OrdinaryProbeCost>,
+        ordinary: Option<(&OrdinaryProbeCost, crate::peer::FreshGenerationReservation)>,
         measurement_out: Option<&mut Option<HardHardMeasurementStats>>,
     ) -> FreshMappingOutcome {
         if !self.peers.local_nat_requires_fresh_mapping_punch().await {
@@ -680,13 +680,13 @@ impl UdpTransport {
             return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
         }
 
-        // The previous generation's dedicated socket stays attached until the
-        // new one is measured, modeled and punched: if this generation fails
-        // (insufficient STUN samples, rejected model, superseded by an older
-        // session), the old peer-facing mapping must keep working instead of
-        // being destroyed preemptively.
-
+        // Preflight did no work. Charge only when starting a real generation;
+        // the previous socket stays usable until its replacement commits.
         let network_generation = self.peers.current_network_generation().await;
+        let ordinary_cost = ordinary.map(|(cost, reservation)| {
+            reservation.commit();
+            cost
+        });
         let punch_generation = self.peers.next_punch_generation(peer_id).await;
         if let Some(cost) = ordinary_cost {
             cost.observe_generation(network_generation, punch_generation);

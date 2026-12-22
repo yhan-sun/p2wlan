@@ -543,7 +543,6 @@ async fn run_direct_probe_loop(
                                 return;
                             }
                             let recovery_identity = reservation.identity();
-                            reservation.commit();
                             let mut generation = udp
                                 .run_fresh_mapping_generation_observed(
                                     &peer_id,
@@ -553,7 +552,7 @@ async fn run_direct_probe_loop(
                                     probe_interval,
                                     attempts.min(2),
                                     Some(&cancellation),
-                                    &child_cost,
+                                    (&child_cost, reservation),
                                 )
                                 .await;
                             if cancellation.is_cancelled()

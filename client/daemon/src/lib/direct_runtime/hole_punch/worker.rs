@@ -499,7 +499,6 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                 return;
                             }
                             let recovery_identity = reservation.identity();
-                            reservation.commit();
                             let targets = peers.stable_remote_punch_targets_for(&peer_id).await;
                             let mut generation = udp
                                 .run_fresh_mapping_generation_observed(
@@ -510,7 +509,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                     probe_interval,
                                     attempts.min(2),
                                     Some(&cancellation),
-                                    &child_cost,
+                                    (&child_cost, reservation),
                                 )
                                 .await;
                             debug!(
