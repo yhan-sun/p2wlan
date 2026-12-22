@@ -997,7 +997,10 @@ impl Daemon {
                 self.publish_current_candidates_to_peer(
                     &peer_id,
                     "peer event",
-                    (reservation.network_generation, reservation.peer_session_generation),
+                    (
+                        reservation.network_generation,
+                        reservation.peer_session_generation,
+                    ),
                 )
                 .await;
             }

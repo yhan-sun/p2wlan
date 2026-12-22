@@ -297,9 +297,15 @@ fn windows_permission_evidence(
     use crate::tasks::HealthStatus;
     (startup_verified
         && !shutting_down
-        && matches!(health.status, HealthStatus::Healthy | HealthStatus::Degraded)
+        && matches!(
+            health.status,
+            HealthStatus::Healthy | HealthStatus::Degraded
+        )
         && health.critical_tasks.iter().any(|task| {
-            task.name == "dataplane" && task.critical && task.running && !task.finished
+            task.name == "dataplane"
+                && task.critical
+                && task.running
+                && !task.finished
                 && task.error.is_none()
         }))
     .then_some(true)

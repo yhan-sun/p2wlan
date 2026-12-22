@@ -76,7 +76,6 @@ struct Cli {
     #[arg(long, action = clap::ArgAction::Set, conflicts_with = "init")]
     qos: Option<bool>,
 
-
     /// Override heartbeat interval (seconds)
     #[arg(long, name = "heartbeat-interval")]
     heartbeat_interval: Option<u64>,

@@ -793,7 +793,16 @@ fn optional_transport_overrides_preserve_native_profile_and_validate_values() {
     assert_eq!(profile.transport.compression, CompressionMode::Off);
     assert!(!profile.transport.enable_qos);
 
-    let args = Cli::try_parse_from(["p2wlan-daemon", "--fec-mode", "auto", "--compression", "auto", "--qos", "true"]).unwrap();
+    let args = Cli::try_parse_from([
+        "p2wlan-daemon",
+        "--fec-mode",
+        "auto",
+        "--compression",
+        "auto",
+        "--qos",
+        "true",
+    ])
+    .unwrap();
     // Fresh profile persisted by the runtime uses apply_cli_overrides only,
     // before the distinct runtime-only application.
     apply_cli_overrides(&mut profile, &args);
@@ -827,7 +836,11 @@ fn optional_transport_overrides_preserve_native_profile_and_validate_values() {
     assert_eq!(profile.transport.fec_mode, FecMode::Light);
     assert_eq!(profile.transport.compression, CompressionMode::Off);
     assert!(!profile.transport.enable_qos);
-    for invalid in [["--fec-mode", "invalid"], ["--compression", "strong"], ["--qos", "unknown"]] {
+    for invalid in [
+        ["--fec-mode", "invalid"],
+        ["--compression", "strong"],
+        ["--qos", "unknown"],
+    ] {
         assert!(Cli::try_parse_from(["p2wlan-daemon", invalid[0], invalid[1]]).is_err());
     }
     assert!(Cli::try_parse_from(["p2wlan-daemon", "--init", "--qos", "false"]).is_err());

@@ -28,7 +28,8 @@ impl Config {
         if self.runtime_transport_original != (None, None, None) {
             let mut persisted = self.clone();
             persisted.restore_profile_transport_values();
-            return persisted.save_with_expected_protection(path, self.identity_protection.as_ref());
+            return persisted
+                .save_with_expected_protection(path, self.identity_protection.as_ref());
         }
         self.save_with_expected_protection(path, self.identity_protection.as_ref())
     }

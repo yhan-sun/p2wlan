@@ -152,7 +152,9 @@ impl Daemon {
         // A deferred lifecycle replay must never retag itself with a newer
         // peer registration or network after it has waited in the work lane.
         if self.peers.current_network_generation_sync() != network_generation
-            || !self.peers.peer_session_is_current_sync(node_id, peer_session)
+            || !self
+                .peers
+                .peer_session_is_current_sync(node_id, peer_session)
         {
             return;
         }

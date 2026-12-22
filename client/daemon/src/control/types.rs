@@ -967,8 +967,13 @@ impl CandidatePublicationFence {
         candidate_hash: u64,
     ) -> Arc<Self> {
         Self::with_policy(
-            peers, candidate_snapshot, peer_id, network_generation,
-            peer_session_generation, candidate_hash, false,
+            peers,
+            candidate_snapshot,
+            peer_id,
+            network_generation,
+            peer_session_generation,
+            candidate_hash,
+            false,
         )
     }
 
@@ -981,8 +986,13 @@ impl CandidatePublicationFence {
         candidate_hash: u64,
     ) -> Arc<Self> {
         Self::with_policy(
-            peers, Some(candidate_snapshot), peer_id, network_generation,
-            peer_session_generation, candidate_hash, true,
+            peers,
+            Some(candidate_snapshot),
+            peer_id,
+            network_generation,
+            peer_session_generation,
+            candidate_hash,
+            true,
         )
     }
 
