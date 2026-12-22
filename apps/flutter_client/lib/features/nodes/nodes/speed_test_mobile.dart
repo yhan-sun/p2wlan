@@ -382,6 +382,8 @@ class _SpeedTestChartPainter extends CustomPainter {
         text: text,
         style: TextStyle(
           color: labelColor,
+          fontFamily: AppTokens.primaryFontFamily,
+          fontFamilyFallback: AppTokens.fontFamilyFallback,
           fontSize: 9,
           fontWeight: FontWeight.w600,
           fontFeatures: AppTokens.tabularFontFeatures,
