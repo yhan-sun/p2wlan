@@ -194,6 +194,7 @@ class _FakeRoomApi extends RoomApi {
 
 class _RoomCatalogClient implements HttpClient {
   var listCalls = 0;
+  Completer<void>? pendingList;
   @override
   Duration? connectionTimeout;
   @override
@@ -204,14 +205,16 @@ class _RoomCatalogClient implements HttpClient {
     if (method != 'GET' || url.path != '/api/v1/rooms') {
       throw StateError('Unexpected catalog request: $method ${url.path}');
     }
-    listCalls++;
+    final call = ++listCalls;
+    final pending = pendingList;
+    if (pending != null) await pending.future;
     return _RoomCatalogRequest({
       'room_protocol_version': 1,
       'user_id': 'member',
       'rooms': [
         {
           ..._room('member'),
-          'name': '联机房间 $listCalls',
+          'name': '联机房间 $call',
           'member_count': 2,
           'online_member_count': 1,
         },
@@ -1359,6 +1362,43 @@ void main() {
       expect(find.text('联机房间 2'), findsNothing);
       expect(find.text('联机房间 3'), findsOneWidget);
       expect(catalog.listCalls, 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, createHttpClient: (_) => catalog);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('desktop refresh adopts a silent room refresh in flight', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final catalog = _RoomCatalogClient();
+    await HttpOverrides.runZoned(() async {
+      await pump(tester, shell: true, platform: TargetPlatform.macOS);
+      await tester.tap(find.byKey(const Key('sidebar-interconnect')));
+      await tester.pumpAndSettle();
+      expect(find.text('联机房间 1'), findsOneWidget);
+      final pending = Completer<void>();
+      catalog.pendingList = pending;
+      await tester.pump(const Duration(seconds: 6));
+      expect(catalog.listCalls, 2);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      final refresh = find.byKey(const Key('shell-refresh'));
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(tester.widget<IconButton>(refresh).onPressed, isNull);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f5);
+      await tester.pump();
+      expect(catalog.listCalls, 2);
+      pending.complete();
+      catalog.pendingList = null;
+      await tester.pumpAndSettle();
+      expect(find.text('联机房间 2'), findsOneWidget);
+      expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(catalog.listCalls, 2);
       await tester.pumpWidget(const SizedBox.shrink());
     }, createHttpClient: (_) => catalog);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -2537,6 +2577,84 @@ void main() {
     expect(find.byKey(const ValueKey('room-card-$_roomId')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'mobile room opens at the top, pins Back, and restores the catalog scroll',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final rooms = List.generate(
+        12,
+        (index) => {
+          ..._room('member'),
+          'id': 'room-${index.toRadixString(16).padLeft(32, '0')}',
+          'name': '房间 $index',
+          'member_count': 1,
+          'online_member_count': 1,
+        },
+      );
+      final targetId = rooms[8]['id'] as String;
+      await pump(
+        tester,
+        enterRoom: false,
+        platform: TargetPlatform.android,
+        configureApi: (api) {
+          api.roomListOverride = rooms.map(FriendRoom.fromJson).toList();
+          api.rosterOverrides = {
+            targetId: RoomRoster.fromJson({
+              'room': rooms[8],
+              'members': [
+                {'user_id': 'owner', 'role': 'owner', 'username': '房主小林'},
+              ],
+              'devices': List.generate(
+                16,
+                (index) => {
+                  'id': 'device-$index',
+                  'user_id': 'owner',
+                  'device_name': '测试设备 $index',
+                  'virtual_ip': '10.21.1.${index + 2}',
+                  'online': true,
+                },
+              ),
+            }),
+          };
+        },
+      );
+
+      final list = find.byType(ListView).first;
+      Finder scroller() =>
+          find.descendant(of: list, matching: find.byType(Scrollable)).first;
+      double offset() =>
+          tester.state<ScrollableState>(scroller()).position.pixels;
+      final card = find.byKey(ValueKey('room-card-$targetId'));
+      await tester.scrollUntilVisible(card, 250, scrollable: scroller());
+      await tester.ensureVisible(card);
+      await tester.pumpAndSettle();
+      final catalogOffset = offset();
+      expect(catalogOffset, greaterThan(0));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+
+      final back = find.byKey(const ValueKey('rooms-detail-back'));
+      final toolbar = find.byKey(const Key('rooms-detail-toolbar'));
+      expect(toolbar, findsOneWidget);
+      expect(offset(), 0);
+      final backBounds = tester.getRect(back);
+      await tester.drag(list, const Offset(0, -520));
+      await tester.pumpAndSettle();
+      expect(offset(), greaterThan(0));
+      expect(tester.getRect(back), backBounds);
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+      expect(toolbar, findsNothing);
+      expect(offset(), closeTo(catalogOffset, 1));
+      expect(card.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'overview cards show people counts and open a separate detail view',
