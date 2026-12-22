@@ -187,3 +187,6 @@ mod negotiated_matrix;
 
 #[path = "tests/negotiated_tcp.rs"]
 mod negotiated_tcp;
+
+#[path = "tests/consent_while_full.rs"]
+mod consent_while_full;
