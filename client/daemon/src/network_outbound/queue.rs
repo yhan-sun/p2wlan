@@ -818,6 +818,17 @@ pub(super) mod admission_test_hooks {
         HashMap::from([(peer_id, queue)])
     }
 
+    pub(in crate::network_outbound) fn append_test_packet(
+        queue: &mut PeerPendingQueue,
+        packet: OutboundPacket,
+    ) {
+        assert!(queue.enqueue(PendingPacket::plain(packet)).0.is_empty());
+    }
+
+    pub(in crate::network_outbound) fn has_retry_deadline(queue: &PeerPendingQueue) -> bool {
+        queue.retry_after.is_some()
+    }
+
     pub(in crate::network_outbound) fn set_delivery_deadline(
         queue: &mut PeerPendingQueue,
         deadline: Instant,
@@ -945,7 +956,7 @@ pub(super) async fn flush_one_peer(
 }
 
 /// Flush one peer's queue. This is the sole owner of that peer's queue while
-/// it is in flight. A terminal/uncertain handoff stops the batch immediately:
+/// it is in flight. A terminal/uncertain physical handoff stops the batch:
 /// that counter is consumed, while later plaintext packets remain available
 /// for a replacement path and receive fresh counters.
 #[allow(clippy::too_many_arguments)]
@@ -975,9 +986,11 @@ pub(super) async fn flush_one_peer_until_stopped(
         stopping,
     };
     let mut flushed = 0usize;
+    // A rejected packet consumes a fair work turn, but was never sent.
+    let mut preflight_rejected = 0usize;
     let mut writable_retries = 0usize;
     let mut writable_retry_deadline = None;
-    while flushed < MAX_FLUSH_PER_PEER_PER_TICK && !queue.queue.is_empty() {
+    while flushed + preflight_rejected < MAX_FLUSH_PER_PEER_PER_TICK && !queue.queue.is_empty() {
         let generation = peers.current_network_generation_sync();
         let expired = queue
             .delivery_deadline
@@ -1292,6 +1305,14 @@ pub(super) async fn flush_one_peer_until_stopped(
                     &timeline,
                 )
                 .await;
+                // This is a per-datagram size check before counter allocation or
+                // any UDP handoff. Its ICMP feedback/terminal accounting stand.
+                // The suffix may fit; it must run its own full admission and
+                // budget checks instead of inheriting a 50ms peer failure.
+                if reason_code == REASON_DIRECT_BUDGET_OVERSIZE {
+                    preflight_rejected += 1;
+                    continue;
+                }
                 // The failed packet's counter is terminal, but later entries
                 // are still plaintext and have no counter yet. Keep them in
                 // FIFO order so a newly confirmed path can encrypt them with
@@ -1323,7 +1344,7 @@ pub(super) async fn flush_one_peer_until_stopped(
     // is no reason to sleep 50ms before the next bounded batch. Only an
     // actual early repark (e.g. pending MTU budget) needs the fallback delay.
     // Explicit socket/pacing/admission retry deadlines still take priority.
-    if flushed < MAX_FLUSH_PER_PEER_PER_TICK && !queue.queue.is_empty() {
+    if flushed + preflight_rejected < MAX_FLUSH_PER_PEER_PER_TICK && !queue.queue.is_empty() {
         queue
             .retry_after
             .get_or_insert_with(|| Instant::now() + OUTBOUND_RETRY_DELAY);
