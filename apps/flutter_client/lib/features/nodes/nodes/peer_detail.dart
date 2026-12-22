@@ -6,12 +6,14 @@ class _DetailLine extends StatelessWidget {
     required this.value,
     this.onCopy,
     this.copyKey,
+    this.animate = false,
   });
 
   final String label;
   final String value;
   final VoidCallback? onCopy;
   final Key? copyKey;
+  final bool animate;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +30,7 @@ class _DetailLine extends StatelessWidget {
               color: theme.colorScheme.onSurfaceVariant,
             ),
           );
-          final valueText = SelectableText(
+          final reading = SelectableText(
             value,
             style: TextStyle(
               fontSize: 12,
@@ -36,6 +38,9 @@ class _DetailLine extends StatelessWidget {
               fontFeatures: AppTokens.tabularFontFeatures,
             ),
           );
+          final valueText = animate
+              ? LiveReading(identity: value, child: reading)
+              : reading;
           if (onCopy != null) {
             final strings = stringsOf(context);
             return Row(
@@ -109,6 +114,7 @@ class _ConnectionSummary extends StatelessWidget {
             icon: Icons.speed_rounded,
             label: strings.latency,
             value: formatLatency(current ? peer.latencyMs : null),
+            animate: current && peer.online && peer.latencyMs != null,
           ),
         ];
         return Container(
@@ -161,16 +167,30 @@ class _DetailMetric extends StatelessWidget {
     required this.label,
     required this.value,
     this.valueColor,
+    this.animate = false,
   });
 
   final IconData icon;
   final String label;
   final String value;
   final Color? valueColor;
+  final bool animate;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final reading = Text(
+      value,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: valueColor ?? theme.colorScheme.onSurface,
+        fontSize: 15,
+        fontWeight: FontWeight.w700,
+        height: 1.15,
+        fontFeatures: AppTokens.tabularFontFeatures,
+      ),
+    );
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -193,18 +213,10 @@ class _DetailMetric extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: AppTokens.space4),
-              Text(
-                value,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: valueColor ?? theme.colorScheme.onSurface,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  height: 1.15,
-                  fontFeatures: AppTokens.tabularFontFeatures,
-                ),
-              ),
+              if (animate)
+                LiveReading(identity: value, child: reading)
+              else
+                reading,
             ],
           ),
         ),
@@ -305,6 +317,7 @@ class _PeerDetailsContent extends StatelessWidget {
             _DetailLine(
               label: strings.homeJitter,
               value: formatLatency(current ? peer.jitterMs : null),
+              animate: current && peer.online && peer.jitterMs != null,
             ),
             // Packet loss is only measured by the separate speed test.
             // The peer snapshot has no current loss sample.

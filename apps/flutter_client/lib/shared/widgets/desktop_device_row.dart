@@ -721,9 +721,11 @@ class _CatalogDeviceRow extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: _metricStyle(theme, colors),
     );
-    final latency = _DeviceValue(
-      value: item.online ? formatLatency(peer.latencyMs) : '—',
-    );
+    final latencyReading = item.online ? formatLatency(peer.latencyMs) : '—';
+    final latencyValue = _DeviceValue(value: latencyReading);
+    final latency = item.online && peer.latencyMs != null
+        ? LiveReading(identity: latencyReading, child: latencyValue)
+        : latencyValue;
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);

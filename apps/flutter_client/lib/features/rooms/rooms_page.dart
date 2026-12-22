@@ -2363,21 +2363,25 @@ class RoomsPageState extends State<RoomsPage> {
         : _surfaceCard(child: content);
   }
 
-  Widget _roomMetric(String label, String value) => Wrap(
-    spacing: 8,
-    runSpacing: 4,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
-      Text(
-        value,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          fontWeight: FontWeight.w600,
-          fontFeatures: AppTokens.tabularFontFeatures,
-        ),
+  Widget _roomMetric(String label, String value, {bool animate = false}) {
+    final theme = Theme.of(context).textTheme;
+    final reading = Text(
+      value,
+      style: theme.bodyMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        fontFeatures: AppTokens.tabularFontFeatures,
       ),
-    ],
-  );
+    );
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(label, style: theme.bodySmall),
+        if (animate) LiveReading(identity: value, child: reading) else reading,
+      ],
+    );
+  }
 
   Widget _autoConnectToggle(FriendRoom room) => SwitchListTile.adaptive(
     title: Text(_s("启动时自动连接此房间")),
@@ -2558,10 +2562,12 @@ class RoomsPageState extends State<RoomsPage> {
                 _roomMetric(
                   _s("当前上传速率"),
                   formatTransferRate(rate?.uploadBytesPerSecond),
+                  animate: rate != null,
                 ),
                 _roomMetric(
                   _s("当前下载速率"),
                   formatTransferRate(rate?.downloadBytesPerSecond),
+                  animate: rate != null,
                 ),
                 _roomMetric(
                   _s("当前合计速率"),
@@ -2571,6 +2577,7 @@ class RoomsPageState extends State<RoomsPage> {
                         : rate.uploadBytesPerSecond +
                               rate.downloadBytesPerSecond,
                   ),
+                  animate: rate != null,
                 ),
               ],
             ),

@@ -23,6 +23,7 @@ import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 
 final _token =
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'member'})))}.b';
@@ -2823,6 +2824,37 @@ void main() {
       expect(find.text('1 KB/s'), findsOneWidget);
       expect(find.text('2 KB/s'), findsOneWidget);
       expect(find.text('3 KB/s'), findsOneWidget);
+      status.ratesOverride!['device-1'] = const PeerTransferRate(
+        uploadBytesPerSecond: 4 * 1024,
+        downloadBytesPerSecond: 8 * 1024,
+      );
+      status.pulse();
+      await tester.pump();
+      for (final value in ['4 KB/s', '8 KB/s', '12 KB/s']) {
+        final displayed = find.text(value);
+        expect(displayed, findsOneWidget);
+        final reading = find.ancestor(
+          of: displayed,
+          matching: find.byType(LiveReading),
+        );
+        expect(reading, findsOneWidget);
+        expect(
+          tester
+              .widget<Opacity>(
+                find.descendant(of: reading, matching: find.byType(Opacity)),
+              )
+              .opacity,
+          lessThan(1),
+        );
+      }
+      expect(
+        find.ancestor(
+          of: find.text('1 小时 2 分钟'),
+          matching: find.byType(LiveReading),
+        ),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
       status.staleOverride = true;
       status.pulse();
       await tester.pump();
@@ -2835,8 +2867,9 @@ void main() {
             .data,
         '3.0 MB',
       );
-      expect(find.text('1 KB/s'), findsNothing);
-      expect(find.text('2 KB/s'), findsNothing);
+      expect(find.text('4 KB/s'), findsNothing);
+      expect(find.text('8 KB/s'), findsNothing);
+      expect(find.text('12 KB/s'), findsNothing);
       status.staleOverride = false;
       status.snapshotOverride = _trafficSnapshot(upload: 1024, download: 2048);
       status.ratesOverride = {};
