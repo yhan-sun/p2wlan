@@ -886,6 +886,85 @@ void _registerDiagnosticsTests() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'log refresh keeps filtered text and mounted controls during delay or failure',
+    (tester) async {
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final stores = (await tester.runAsync(
+        () => _makeStores(
+          api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+        ),
+      ))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+      const oldLog = DiagnosticsLogPreview(
+        path: '/tmp/fixture.log',
+        content: 'selected old entry',
+        shownLineCount: 1,
+      );
+      final pending = Completer<DiagnosticsLogPreview>();
+      final recovered = Completer<DiagnosticsLogPreview>();
+      var reads = 0;
+      await tester.pumpWidget(
+        _TestApp(
+          child: DiagnosticsPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            permissionCheck: _noopPermissionCheck,
+            logPreviewLoader: () => switch (++reads) {
+              1 => Future.value(oldLog),
+              2 => pending.future,
+              _ => recovered.future,
+            },
+          ),
+        ),
+      );
+      await _expandAdvanced(tester);
+      final search = find.byKey(const Key('daemon-log-search'));
+      await tester.ensureVisible(search);
+      await tester.pumpAndSettle();
+      await tester.enterText(search, 'old');
+      await tester.pump();
+      final searchElement = tester.element(search);
+      final log = find.text('selected old entry');
+      final logScroll = Scrollable.of(tester.element(log));
+      final refresh = find.widgetWithText(OutlinedButton, 'Refresh').last;
+      await tester.ensureVisible(refresh);
+      await tester.pumpAndSettle();
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(reads, 2);
+      expect(tester.element(search), same(searchElement));
+      expect(Scrollable.of(tester.element(log)), same(logScroll));
+      expect(find.text('Refreshing...'), findsOneWidget);
+
+      pending.completeError(StateError('internal fixture read error'));
+      await tester.pumpAndSettle();
+      expect(find.text('Unable to read logs'), findsOneWidget);
+      expect(find.textContaining('internal fixture'), findsNothing);
+      expect(tester.element(search), same(searchElement));
+      expect(Scrollable.of(tester.element(log)), same(logScroll));
+      expect(tester.widget<TextField>(search).controller!.text, 'old');
+      await tester.tap(refresh);
+      await tester.pump();
+      expect(reads, 3);
+      expect(Scrollable.of(tester.element(log)), same(logScroll));
+      recovered.complete(
+        const DiagnosticsLogPreview(
+          path: '/tmp/fixture.log',
+          content: 'old text, new log data',
+          shownLineCount: 1,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('old text, new log data'), findsOneWidget);
+      expect(find.text('Unable to read logs'), findsNothing);
+      expect(tester.element(search), same(searchElement));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('log preview is redacted before display and copy', (
     tester,
   ) async {
