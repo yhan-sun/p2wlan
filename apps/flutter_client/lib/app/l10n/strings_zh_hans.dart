@@ -907,6 +907,8 @@ const Map<String, String> appStringsZhHans = {
   'homeUsingRelayPath': '通过中继连接',
   'homeNoRelayPaths': '当前无中继连接',
   'homeLiveTraffic': '实时流量',
+  'homeTrafficLastMinute': '过去 60 秒',
+  'homeTrafficChartHint': '实时流量趋势。可用左右方向键浏览真实取样区间。',
   'homeAwaitingRateSamples': '暂无速率样本',
   'homeLiveTrafficTooltip': '当前范围内已采样的上传与下载合计速率。',
   'homeMedianRtt': '延迟中位数',

@@ -944,6 +944,8 @@ class AppStrings {
   String get homeNoRelayPaths => _t('homeNoRelayPaths');
   String get homeLiveTraffic => _t('homeLiveTraffic');
   String get homeAwaitingRateSamples => _t('homeAwaitingRateSamples');
+  String get homeTrafficChartHint => _t('homeTrafficChartHint');
+  String get homeTrafficLastMinute => _t('homeTrafficLastMinute');
   String get homeLiveTrafficTooltip => _t('homeLiveTrafficTooltip');
   String get homeMedianRtt => _t('homeMedianRtt');
   String get homeRecentVerifiedSamples => _t('homeRecentVerifiedSamples');

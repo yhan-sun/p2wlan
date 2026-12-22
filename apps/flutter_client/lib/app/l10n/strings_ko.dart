@@ -954,6 +954,8 @@ const Map<String, String> appStringsKo = {
   'homeUsingRelayPath': '릴레이 경로 사용 중',
   'homeNoRelayPaths': '릴레이 연결 없음',
   'homeLiveTraffic': '실시간 트래픽',
+  'homeTrafficLastMinute': '최근 60초',
+  'homeTrafficChartHint': '실시간 트래픽 추이. 좌우 방향키를 사용해 측정 구간을 확인하세요.',
   'homeAwaitingRateSamples': '속도 샘플 대기 중',
   'homeLiveTrafficTooltip': '현재 범위에서 샘플링된 업로드 및 다운로드 합계 속도입니다.',
   'homeMedianRtt': '지연 시간 중앙값',

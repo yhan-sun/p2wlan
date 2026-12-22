@@ -46,6 +46,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
   late final _motion = AnimationController(vsync: this, value: 1);
   final _focus = FocusNode(debugLabel: 'traffic timeline');
   bool _keyboardFocused = false;
+  bool _keyboardInspection = false;
   List<_TrafficPoint> _points = const [];
   Object? _owner;
   int? _uptime;
@@ -54,6 +55,29 @@ class _NetworkActivityState extends State<_NetworkActivity>
   bool _hadChart = false;
   double _fromEnd = 0, _toEnd = 0, _fromPeak = 1, _toPeak = 1;
   static const _window = Duration(seconds: 60);
+  static const _chartHeight = 100.0;
+  double _axisCeiling(int bytes) {
+    const kb = 1024.0;
+    final unit = bytes >= kb * kb * kb
+        ? kb * kb * kb
+        : bytes >= kb * kb
+        ? kb * kb
+        : kb;
+    final value = math.max(1.0, bytes / unit);
+    final magnitude = math
+        .pow(10, (math.log(value) / math.ln10).floor())
+        .toDouble();
+    final step = value / magnitude;
+    return (step <= 1
+            ? 1
+            : step <= 2
+            ? 2
+            : step <= 5
+            ? 5
+            : 10) *
+        magnitude *
+        unit;
+  }
 
   double get _progress => AppMotion.curve.transform(_motion.value);
   double get _end => _fromEnd + (_toEnd - _fromEnd) * _progress;
@@ -68,7 +92,9 @@ class _NetworkActivityState extends State<_NetworkActivity>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _motion.duration = AppMotion.durationOf(context);
+    _motion.duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 260);
     if (_motion.duration == Duration.zero) _motion.value = 1;
   }
 
@@ -143,10 +169,11 @@ class _NetworkActivityState extends State<_NetworkActivity>
       ),
     ];
     if (_inspected == null) _inspection = null;
-    final peak = _points.fold<int>(
+    final observedPeak = _points.fold<int>(
       1,
       (value, point) => math.max(value, math.max(point.up, point.down)),
     );
+    final peak = _axisCeiling(observedPeak);
     // Smooth the rolling time window and scale, never the reported values.
     // Interrupted animations start from the currently painted frame.
     final animate =
@@ -156,9 +183,9 @@ class _NetworkActivityState extends State<_NetworkActivity>
         _motion.duration != null &&
         _motion.duration != Duration.zero;
     _fromEnd = animate ? _end : at.microsecondsSinceEpoch.toDouble();
-    _fromPeak = animate ? _peak : peak.toDouble();
+    _fromPeak = animate ? _peak : peak;
     _toEnd = at.microsecondsSinceEpoch.toDouble();
-    _toPeak = peak.toDouble();
+    _toPeak = peak;
     if (animate) {
       _motion.forward(from: 0);
     } else {
@@ -186,10 +213,13 @@ class _NetworkActivityState extends State<_NetworkActivity>
       }
     }
     final gap = width > 0 && x >= 0 && x <= width && selected == null;
-    if (selected != _inspection || gap != _inspectionGap) {
+    if (selected != _inspection ||
+        gap != _inspectionGap ||
+        _keyboardInspection) {
       setState(() {
         _inspection = selected;
         _inspectionGap = gap;
+        _keyboardInspection = false;
       });
     }
   }
@@ -199,6 +229,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
       setState(() {
         _inspection = null;
         _inspectionGap = false;
+        _keyboardInspection = false;
       });
     }
   }
@@ -223,6 +254,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
     setState(() {
       _inspection = _points[next].at;
       _inspectionGap = false;
+      _keyboardInspection = true;
     });
     return KeyEventResult.handled;
   }
@@ -236,296 +268,364 @@ class _NetworkActivityState extends State<_NetworkActivity>
       fontFeatures: AppTokens.tabularFontFeatures,
     );
     final current = widget.rate;
-    if (current == null) {
-      final pending = Text(
-        strings.homeAwaitingRateSamples,
-        key: const Key('home-activity-pending'),
-        style: style,
-      );
-      // A lost sample must clear its live reading immediately, but must not
-      // yank the rest of a populated dashboard up and down on every poll.
-      if (!_hadChart && !widget.scope.peers.any((peer) => peer.online)) {
-        return pending;
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: AppTokens.space16,
-            runSpacing: AppTokens.space4,
-            children: [
-              for (final (icon, label, color) in [
-                ('arrow-up', strings.trafficUpload, colors.direct),
-                ('arrow-down', strings.trafficDownload, colors.probing),
-              ])
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: AppTokens.space4,
-                  children: [
-                    DesktopIcon(icon, size: 14, color: color),
-                    Text('$label  —', style: style),
-                  ],
-                ),
-              Text(
-                formatElapsedTime(_window.inMilliseconds, strings: strings),
-                style: style,
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.space8),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceMuted.withValues(alpha: .35),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: SizedBox(height: 78, child: Center(child: pending)),
-          ),
-          // Space normally occupied by the timeline labels.
-          SizedBox(
-            height:
-                MediaQuery.textScalerOf(context).scale(12) + AppTokens.space4,
-          ),
-        ],
-      );
-    }
     final selected = _inspected;
-    final directions = [
-      (
-        'arrow-up',
-        strings.trafficUpload,
-        _inspectionGap ? null : selected?.up ?? current.uploadBytesPerSecond,
-        colors.direct,
-      ),
-      (
-        'arrow-down',
-        strings.trafficDownload,
-        _inspectionGap
-            ? null
-            : selected?.down ?? current.downloadBytesPerSecond,
-        colors.probing,
-      ),
-    ];
-    final label = _inspectionGap
-        ? strings.unavailable
-        : selected == null
-        ? formatElapsedTime(_window.inMilliseconds, strings: strings)
-        : '${formatDateTime(selected.start)} – ${formatDateTime(selected.at)}';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: AppTokens.space16,
-          runSpacing: AppTokens.space4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+    final pending = Text(
+      strings.homeAwaitingRateSamples,
+      key: const Key('home-activity-pending'),
+      style: style,
+    );
+    if (current == null &&
+        !_hadChart &&
+        !widget.scope.peers.any((peer) => peer.online)) {
+      return pending;
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
+        final showAxis = constraints.maxWidth >= 255 * textScale;
+        final axisWidth = showAxis ? 72 * textScale : 0.0;
+        final width = constraints.maxWidth - axisWidth;
+        final showOverlay = width >= 245 && textScale <= 1.35;
+        final inlineInspection = !showOverlay || _keyboardInspection;
+        final directions = [
+          (
+            'arrow-up',
+            strings.trafficUpload,
+            _inspectionGap
+                ? null
+                : (inlineInspection ? selected?.up : null) ??
+                      current?.uploadBytesPerSecond,
+            colors.direct,
+          ),
+          (
+            'arrow-down',
+            strings.trafficDownload,
+            _inspectionGap
+                ? null
+                : (inlineInspection ? selected?.down : null) ??
+                      current?.downloadBytesPerSecond,
+            colors.probing,
+          ),
+        ];
+        final label = _inspectionGap
+            ? strings.unavailable
+            : selected != null && inlineInspection
+            ? '${formatDateTime(selected.start)} – ${formatDateTime(selected.at)}'
+            : strings.homeTrafficLastMinute;
+        final chartReady = current != null && _points.isNotEmpty;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final direction in directions)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: AppTokens.space4,
-                children: [
-                  DesktopIcon(direction.$1, size: 14, color: direction.$4),
-                  Flexible(
-                    child: LiveReading(
-                      identity: formatTransferRate(direction.$3),
-                      child: Text(
-                        '${direction.$2}  ${formatTransferRate(direction.$3)}',
-                        style: style,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            Text(label, key: const Key('home-activity-time'), style: style),
-          ],
-        ),
-        if (_points.isNotEmpty) ...[
-          const SizedBox(height: AppTokens.space8),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final width = constraints.maxWidth;
-              final last = _points.last.at;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Focus(
-                    key: const Key('home-activity-focus'),
-                    focusNode: _focus,
-                    onKeyEvent: _onKey,
-                    onFocusChange: (focused) {
-                      if (!mounted) return;
-                      setState(
-                        () => _keyboardFocused =
-                            focused &&
-                            FocusManager.instance.highlightMode ==
-                                FocusHighlightMode.traditional,
-                      );
-                      if (!focused) _leave();
-                    },
-                    child: MouseRegion(
-                      onHover: (event) =>
-                          _inspect(event.localPosition.dx, width),
-                      onExit: (_) => _leave(),
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapDown: (event) {
-                          _focus.requestFocus();
-                          _inspect(event.localPosition.dx, width);
-                        },
-                        onHorizontalDragUpdate: (event) =>
-                            _inspect(event.localPosition.dx, width),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.surfaceMuted.withValues(alpha: .35),
-                            borderRadius: BorderRadius.circular(6),
-                            border: _keyboardFocused
-                                ? Border.all(color: colors.direct)
-                                : null,
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: Stack(
+            Wrap(
+              spacing: AppTokens.space16,
+              runSpacing: AppTokens.space4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final direction in directions)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: AppTokens.space4,
+                    children: [
+                      DesktopIcon(direction.$1, size: 14, color: direction.$4),
+                      Flexible(
+                        child: LiveReading(
+                          identity: formatTransferRate(direction.$3),
+                          child: Text.rich(
+                            TextSpan(
+                              text: '${direction.$2}  ',
                               children: [
-                                RepaintBoundary(
-                                  child: CustomPaint(
-                                    key: const Key('home-activity-plot'),
-                                    size: const Size(double.infinity, 78),
-                                    painter: _ActivityPainter(
-                                      points: _points,
-                                      window: _window,
-                                      up: colors.direct,
-                                      down: colors.probing,
-                                      divider: colors.divider,
-                                      animation: _motion,
-                                      fromEnd: _fromEnd,
-                                      toEnd: _toEnd,
-                                      fromPeak: _fromPeak,
-                                      toPeak: _toPeak,
-                                      inspection: selected?.at,
-                                    ),
+                                TextSpan(
+                                  text: formatTransferRate(direction.$3),
+                                  style: style?.copyWith(
+                                    color: colors.textPrimary,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                if (selected != null &&
-                                    width >= 260 &&
-                                    MediaQuery.textScalerOf(context)
-                                            .scale(12) <=
-                                        16)
-                                  AnimatedBuilder(
-                                    animation: _motion,
-                                    builder: (context, _) {
-                                      const cardWidth = 170.0;
-                                      final x =
-                                          width *
-                                          (1 -
-                                              (_end -
-                                                      selected
-                                                          .at
-                                                          .microsecondsSinceEpoch) /
-                                                  _window.inMicroseconds);
-                                      final left =
-                                          (x > width - cardWidth - 12
-                                                  ? x - cardWidth - 10
-                                                  : x + 10)
-                                              .clamp(
-                                                4.0,
-                                                width - cardWidth - 4,
-                                              );
-                                      return Positioned(
-                                        top: 5,
-                                        left: left,
-                                        width: cardWidth,
-                                        child: IgnorePointer(
-                                          child: ExcludeSemantics(
-                                            child: DecoratedBox(
-                                              key: const Key(
-                                                'home-activity-hover',
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: colors.surfaceElevated,
-                                                border: Border.all(
-                                                  color: colors.divider,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(6),
-                                              ),
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4,
-                                                    ),
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    for (final direction
-                                                        in directions)
-                                                      Row(
-                                                        children: [
-                                                          DesktopIcon(
-                                                            direction.$1,
-                                                            size: 13,
-                                                            color: direction.$4,
-                                                          ),
-                                                          const SizedBox(
-                                                            width: 5,
-                                                          ),
-                                                          Expanded(
-                                                            child: Text(
-                                                              direction.$2,
-                                                              style: style,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                            ),
-                                                          ),
-                                                          Text(
-                                                            formatTransferRate(
-                                                              direction.$3,
-                                                            ),
-                                                            style: style,
-                                                          ),
-                                                        ],
-                                                      ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                  ),
                               ],
                             ),
+                            style: style,
                           ),
                         ),
                       ),
+                    ],
+                  ),
+                Text(label, key: const Key('home-activity-time'), style: style),
+              ],
+            ),
+            const SizedBox(height: AppTokens.space8),
+            if (!chartReady) ...[
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surfaceMuted.withValues(alpha: .24),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: SizedBox(
+                  height: _chartHeight,
+                  child: Center(child: pending),
+                ),
+              ),
+              SizedBox(
+                height:
+                    MediaQuery.textScalerOf(context).scale(12) +
+                    AppTokens.space4,
+              ),
+            ] else ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: width,
+                    child: _timeline(
+                      context,
+                      width,
+                      selected,
+                      showOverlay,
+                      style,
+                      strings,
+                      colors,
                     ),
                   ),
-                  const SizedBox(height: AppTokens.space4),
-                  Wrap(
+                  if (showAxis)
+                    SizedBox(
+                      width: axisWidth,
+                      height: _chartHeight,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 8),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final value in [_toPeak, _toPeak / 2, 0.0])
+                              Text(
+                                formatTransferRate(value.round()),
+                                style: style?.copyWith(
+                                  color: colors.textMuted,
+                                  fontSize: 10,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: AppTokens.space4),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: SizedBox(
+                  width: width,
+                  child: Wrap(
                     alignment: WrapAlignment.spaceBetween,
                     spacing: AppTokens.space8,
                     children: [
                       Text(
-                        formatDateTime(last.subtract(_window)),
+                        formatDateTime(_points.last.at.subtract(_window)),
                         style: style,
                       ),
-                      Text(formatDateTime(last), style: style),
+                      if (width >= 300 * textScale)
+                        Text(
+                          formatDateTime(
+                            _points.last.at.subtract(
+                              const Duration(seconds: 30),
+                            ),
+                          ),
+                          style: style,
+                        ),
+                      Text(formatDateTime(_points.last.at), style: style),
                     ],
                   ),
-                ],
-              );
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _timeline(
+    BuildContext context,
+    double width,
+    _TrafficPoint? selected,
+    bool showOverlay,
+    TextStyle? style,
+    AppStrings strings,
+    P2WlanColors colors,
+  ) {
+    return Semantics(
+      label: strings.homeTrafficChartHint,
+      child: Focus(
+        key: const Key('home-activity-focus'),
+        focusNode: _focus,
+        onKeyEvent: _onKey,
+        onFocusChange: (focused) {
+          if (!mounted) return;
+          setState(
+            () => _keyboardFocused =
+                focused &&
+                FocusManager.instance.highlightMode ==
+                    FocusHighlightMode.traditional,
+          );
+          if (!focused) _leave();
+        },
+        child: MouseRegion(
+          onHover: (event) => _inspect(event.localPosition.dx, width),
+          onExit: (_) => _leave(),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (event) {
+              _focus.requestFocus();
+              _inspect(event.localPosition.dx, width);
             },
+            onHorizontalDragUpdate: (event) =>
+                _inspect(event.localPosition.dx, width),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: _keyboardFocused
+                    ? Border.all(color: colors.direct)
+                    : null,
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(5),
+                child: Stack(
+                  children: [
+                    RepaintBoundary(
+                      child: CustomPaint(
+                        key: const Key('home-activity-plot'),
+                        size: const Size(double.infinity, _chartHeight),
+                        painter: _ActivityPainter(
+                          points: _points,
+                          window: _window,
+                          up: colors.direct,
+                          down: colors.probing,
+                          divider: colors.divider,
+                          markerBackground: colors.surface,
+                          animation: _motion,
+                          fromEnd: _fromEnd,
+                          toEnd: _toEnd,
+                          fromPeak: _fromPeak,
+                          toPeak: _toPeak,
+                          inspection: selected?.at,
+                        ),
+                      ),
+                    ),
+                    if (selected != null && showOverlay)
+                      AnimatedBuilder(
+                        animation: _motion,
+                        builder: (context, _) {
+                          const cardWidth = 180.0;
+                          final center =
+                              (selected.start.microsecondsSinceEpoch +
+                                  selected.at.microsecondsSinceEpoch) /
+                              2;
+                          final x =
+                              width *
+                              (1 - (_end - center) / _window.inMicroseconds);
+                          final left =
+                              (x > width - cardWidth - 12
+                                      ? x - cardWidth - 12
+                                      : x + 12)
+                                  .clamp(4.0, width - cardWidth - 4);
+                          return Positioned(
+                            top: 6,
+                            left: left,
+                            width: cardWidth,
+                            child: IgnorePointer(
+                              child: ExcludeSemantics(
+                                child: _hoverCard(
+                                  selected,
+                                  style,
+                                  strings,
+                                  colors,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _hoverCard(
+    _TrafficPoint point,
+    TextStyle? style,
+    AppStrings strings,
+    P2WlanColors colors,
+  ) {
+    return DecoratedBox(
+      key: const Key('home-activity-hover'),
+      decoration: BoxDecoration(
+        color: colors.surfaceElevated,
+        border: Border.all(color: colors.divider),
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .06),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
           ),
         ],
-      ],
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 3,
+          children: [
+            Text(
+              '${formatDateTime(point.start)} – ${formatDateTime(point.at)}',
+              style: style?.copyWith(fontSize: 10, color: colors.textMuted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            for (final (icon, label, value, color) in [
+              ('arrow-up', strings.trafficUpload, point.up, colors.direct),
+              (
+                'arrow-down',
+                strings.trafficDownload,
+                point.down,
+                colors.probing,
+              ),
+            ])
+              Row(
+                spacing: 5,
+                children: [
+                  DesktopIcon(icon, size: 13, color: color),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: style,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    formatTransferRate(value),
+                    style: style?.copyWith(
+                      color: colors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-/// Actual interval averages; rounded steps keep changes honest, and the subtle
-/// fills make low/sparse traffic visible without invented point samples.
+/// Actual interval averages, smooth visual interpolation within measured runs.
+/// The hover markers always report the original interval, not the interpolant.
 class _ActivityPainter extends CustomPainter {
   _ActivityPainter({
     required this.points,
@@ -533,6 +633,7 @@ class _ActivityPainter extends CustomPainter {
     required this.up,
     required this.down,
     required this.divider,
+    required this.markerBackground,
     required this.animation,
     required this.fromEnd,
     required this.toEnd,
@@ -543,7 +644,7 @@ class _ActivityPainter extends CustomPainter {
 
   final List<_TrafficPoint> points;
   final Duration window;
-  final Color up, down, divider;
+  final Color up, down, divider, markerBackground;
   final Animation<double> animation;
   final double fromEnd, toEnd, fromPeak, toPeak;
   final DateTime? inspection;
@@ -554,54 +655,58 @@ class _ActivityPainter extends CustomPainter {
     final progress = AppMotion.curve.transform(animation.value);
     final end = fromEnd + (toEnd - fromEnd) * progress;
     final peak = fromPeak + (toPeak - fromPeak) * progress;
-    final middle = size.height / 2;
+    const inset = 5.0;
+    final bottom = size.height - inset;
+    double y(int value) =>
+        bottom - (bottom - inset) * (value / peak).clamp(0.0, 1.0);
     double x(DateTime at) =>
         size.width *
         (1 - (end - at.microsecondsSinceEpoch) / window.inMicroseconds);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final rule = Paint()..strokeWidth = 1;
-    for (final fraction in [.18, .5, .82]) {
-      rule.color = divider.withValues(alpha: fraction == .5 ? 1 : .55);
-      canvas.drawLine(
-        Offset(0, size.height * fraction),
-        Offset(size.width, size.height * fraction),
-        rule,
-      );
+    for (final fraction in [0.0, .5, 1.0]) {
+      final level = inset + (bottom - inset) * fraction;
+      rule.color = divider.withValues(alpha: fraction == 1 ? .85 : .55);
+      canvas.drawLine(Offset(0, level), Offset(size.width, level), rule);
     }
-    for (final upload in [true, false]) {
+
+    // Both directions share a conventional positive scale. Each curve passes
+    // through the genuine interval-average midpoint; monotone cubic segments
+    // stay within the adjacent observed values and never bridge a gap.
+    for (final upload in [false, true]) {
       final color = upload ? up : down;
       final pen = Paint()
         ..color = color
-        ..strokeWidth = 1.4
+        ..strokeWidth = 1.65
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-      final fill = Paint()..color = color.withValues(alpha: .12);
+      final fill = Paint()..color = color.withValues(alpha: .07);
       final run = <({double left, double right, double y})>[];
       void drawRun() {
         if (run.isEmpty) return;
-        final trace = Path()..moveTo(run.first.left, run.first.y);
-        for (var i = 1; i < run.length; i++) {
-          final before = run[i - 1];
-          final after = run[i];
-          // Only round the joint in screen space. Keep plateaus on their
-          // measured interval averages; never join across a missing interval.
-          final radius = math.min(
-            4.0,
-            math.min(
-              (before.right - before.left) * .25,
-              (after.right - after.left) * .25,
-            ),
+        final first = run.first;
+        final trace = Path()..moveTo(first.left, first.y);
+        var previous = Offset((first.left + first.right) / 2, first.y);
+        trace.lineTo(previous.dx, previous.dy);
+        for (final sample in run.skip(1)) {
+          final next = Offset((sample.left + sample.right) / 2, sample.y);
+          final control = (next.dx + previous.dx) / 2;
+          trace.cubicTo(
+            control,
+            previous.dy,
+            control,
+            next.dy,
+            next.dx,
+            next.dy,
           );
-          final edge = after.left;
-          trace.lineTo(edge - radius, before.y);
-          trace.cubicTo(edge, before.y, edge, after.y, edge + radius, after.y);
+          previous = next;
         }
         trace.lineTo(run.last.right, run.last.y);
         final area = Path.from(trace)
-          ..lineTo(run.last.right, middle)
-          ..lineTo(run.first.left, middle)
+          ..lineTo(run.last.right, bottom)
+          ..lineTo(first.left, bottom)
           ..close();
         canvas.drawPath(area, fill);
         canvas.drawPath(trace, pen);
@@ -613,12 +718,12 @@ class _ActivityPainter extends CustomPainter {
         final left = x(sample.start);
         final right = x(sample.at);
         if (right < 0 || left > size.width) continue;
-        final value = upload ? sample.up : sample.down;
-        final y =
-            middle +
-            (upload ? -1 : 1) * (middle - 5) * (value / peak).clamp(0.0, 1.0);
         if (previousAt != sample.start) drawRun();
-        run.add((left: left, right: right, y: y));
+        run.add((
+          left: left,
+          right: right,
+          y: y(upload ? sample.up : sample.down),
+        ));
         previousAt = sample.at;
       }
       drawRun();
@@ -628,17 +733,22 @@ class _ActivityPainter extends CustomPainter {
           .where((sample) => sample.at == inspection)
           .firstOrNull;
       if (point != null) {
-        final left = x(point.start).clamp(0.0, size.width);
-        final right = x(point.at).clamp(0.0, size.width);
-        final stripe = Paint()..color = divider.withValues(alpha: .28);
-        canvas.drawRect(Rect.fromLTRB(left, 0, right, size.height), stripe);
+        final center = ((x(point.start) + x(point.at)) / 2).clamp(
+          0.0,
+          size.width,
+        );
         canvas.drawLine(
-          Offset(right, 0),
-          Offset(right, size.height),
+          Offset(center, inset),
+          Offset(center, bottom),
           Paint()
             ..color = divider
-            ..strokeWidth = 1.5,
+            ..strokeWidth = 1.25,
         );
+        for (final (reading, color) in [(point.down, down), (point.up, up)]) {
+          final mark = Offset(center, y(reading));
+          canvas.drawCircle(mark, 3.5, Paint()..color = markerBackground);
+          canvas.drawCircle(mark, 2.25, Paint()..color = color);
+        }
       }
     }
     canvas.restore();
@@ -651,6 +761,7 @@ class _ActivityPainter extends CustomPainter {
       up != old.up ||
       down != old.down ||
       divider != old.divider ||
+      markerBackground != old.markerBackground ||
       fromEnd != old.fromEnd ||
       toEnd != old.toEnd ||
       fromPeak != old.fromPeak ||
