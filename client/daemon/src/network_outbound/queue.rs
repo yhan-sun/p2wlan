@@ -11,6 +11,7 @@ use scheduler::PacketQueues;
 /// ciphertext or a second report task. At saturation, reason totals remain
 /// exact while generation detail is explicitly omitted.
 const MAX_DEFERRED_LOSS_RECORDS: usize = 18;
+const AUTO_FEC_CAPACITY_PRESSURE: Duration = Duration::from_millis(150);
 
 struct DeferredLoss {
     generation: Option<u64>,
@@ -113,6 +114,26 @@ impl PendingPacket {
         }
     }
 
+    fn is_tuned_business(&self) -> bool {
+        let Self::Plain { packet, .. } = self;
+        packet.tunes_transport()
+    }
+
+    fn count_local_queue_drop(&self, tuning: &crate::transport_tuning::Tuning) {
+        if self.is_tuned_business() {
+            tuning
+                .local_original_queue_drops
+                .fetch_add(1, Ordering::Relaxed);
+        } else if matches!(
+            crate::transport_tuning::decode(self.raw_packet()),
+            Some(crate::transport_tuning::Message::Parity(_))
+        ) {
+            tuning
+                .local_parity_queue_drops
+                .fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     fn experienced_local_backpressure(&self) -> bool {
         match self {
             Self::Plain {
@@ -196,6 +217,9 @@ pub(super) struct PeerPendingQueue {
     /// Prevent the maintenance tick from flooding diagnostics while the same
     /// queue remains behind one missing Direct business budget.
     budget_pending_reported: bool,
+    /// Evidence of TUN business dropped before encryption by this generation's
+    /// bounded queue. Not a receiver/network loss estimate.
+    fec_capacity_pressure_at: Option<Instant>,
     deferred_losses: VecDeque<DeferredLoss>,
     loss_report_deadline: Option<tokio::time::Instant>,
 }
@@ -219,6 +243,7 @@ impl PeerPendingQueue {
             retry_after: None,
             delivery_deadline: None,
             budget_pending_reported: false,
+            fec_capacity_pressure_at: None,
             deferred_losses: VecDeque::new(),
             loss_report_deadline: None,
         }
@@ -317,11 +342,13 @@ impl PeerPendingQueue {
         {
             if let Some(old) = self.queue.evict_for(&packet) {
                 let mut old = self.finish_pop(old);
+                self.note_fec_capacity_pressure(&old);
                 old.relocate_residency(crate::dataplane_resources::ResidencyStage::DiscardBatch);
                 let old_len = old.stored_bytes();
                 dropped_bytes = dropped_bytes.saturating_add(old_len);
                 dropped_packets.push(old);
             } else {
+                self.note_fec_capacity_pressure(&packet);
                 packet.relocate_residency(crate::dataplane_resources::ResidencyStage::DiscardBatch);
                 dropped_packets.push(packet);
                 return (dropped_packets, dropped_bytes.saturating_add(packet_len));
@@ -336,6 +363,29 @@ impl PeerPendingQueue {
 
     fn pop_front(&mut self) -> Option<PendingPacket> {
         let packet = self.queue.pop_front()?;
+        Some(self.finish_pop(packet))
+    }
+
+    fn note_fec_capacity_pressure(&mut self, dropped: &PendingPacket) {
+        if self.delivery_deadline.is_some() && dropped.is_tuned_business() {
+            self.fec_capacity_pressure_at = Some(tokio::time::Instant::now().into_std());
+        }
+    }
+
+    fn local_fec_pressure(&self, now: Instant) -> bool {
+        let Some(ready) = self
+            .delivery_deadline
+            .and_then(|deadline| deadline.checked_sub(OUTBOUND_DELIVERY_DEADLINE))
+        else {
+            return false;
+        };
+        self.fec_capacity_pressure_at
+            .is_some_and(|at| now.saturating_duration_since(at) < AUTO_FEC_CAPACITY_PRESSURE)
+            || self.queue.local_fec_pressure(ready, now)
+    }
+
+    fn pop_front_for_delivery(&mut self, auto_fec_pressure: bool) -> Option<PendingPacket> {
+        let packet = self.queue.pop_front_with_pressure(auto_fec_pressure)?;
         Some(self.finish_pop(packet))
     }
 
@@ -384,6 +434,7 @@ impl PeerPendingQueue {
         shell.wait_generation = self.wait_generation;
         shell.delivery_deadline = self.delivery_deadline;
         shell.budget_pending_reported = self.budget_pending_reported;
+        shell.fec_capacity_pressure_at = self.fec_capacity_pressure_at;
         shell.loss_report_deadline = self.loss_report_deadline;
         shell
     }
@@ -954,10 +1005,15 @@ pub(super) async fn flush_one_peer_until_stopped(
             discard_packets(&mut queue, &peer_id, QueueLossReason::WorkerStopped, &ctx);
             break;
         }
-        let Some(front) = queue.pop_front() else {
+        // The current generation-owned plaintext queue can prove local
+        // pressure, unlike receiver counter gaps. Only adaptive FEC yields.
+        let auto_fec_pressure = peers.transport_config().fec_mode == crate::config::FecMode::Auto
+            && queue.local_fec_pressure(tokio::time::Instant::now().into_std());
+        let Some(front) = queue.pop_front_for_delivery(auto_fec_pressure) else {
             break;
         };
         if queue.queue.is_expired(&front, queue.delivery_deadline) {
+            front.count_local_queue_drop(peers.tuning());
             let mut front = front;
             record_pending_residence(
                 front.take_pending_residence(),
@@ -997,7 +1053,7 @@ pub(super) async fn flush_one_peer_until_stopped(
         // whose padded datagram was rejected before reaching the network.
         let unpadded_transport = (direct_budget_reroute == DirectBudgetReroute::WithoutPadding)
             .then(|| transport.clone().with_business_padding_16(false));
-        match encrypt_then_send_with_deadline(
+        match super::send::encrypt_then_send_with_fec_pressure(
             packet,
             unpadded_transport.as_ref().unwrap_or(&transport),
             &peers,
@@ -1008,6 +1064,7 @@ pub(super) async fn flush_one_peer_until_stopped(
             relay_expected,
             queue.delivery_deadline,
             Some(&ctx.stopping),
+            auto_fec_pressure,
         )
         .await
         {
@@ -1029,6 +1086,7 @@ pub(super) async fn flush_one_peer_until_stopped(
                                 .fetch_add(1, Ordering::Relaxed);
                         }
                         for mut packet in dropped {
+                            packet.count_local_queue_drop(peers.tuning());
                             actor::finish_discard(&mut packet, &peer_id, &ctx);
                         }
                         defer_loss(

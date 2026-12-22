@@ -126,3 +126,31 @@ impl Loss {
         f64::from(self.estimate) / 10_000.0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receive_counter_estimate_includes_lost_redundant_wire_records() {
+        // Missing ciphertext counters have no type tag until received,
+        // authenticated and decoded. Every original (even counter) arrives;
+        // only a subset of parity (odd counter) is lost.
+        let start = Instant::now();
+        let mut receiver = Loss::default();
+        let mut received_originals = 0;
+        for counter in 0..512u64 {
+            if counter % 4 == 3 {
+                continue;
+            }
+            received_originals += usize::from(counter % 2 == 0);
+            receiver.observe(counter, start + Duration::from_millis(counter));
+        }
+        assert_eq!(received_originals, 256);
+        let (expected, missing) = receiver.totals();
+        assert!(expected > 400 && missing > 100);
+        let mut sender = Loss::default();
+        sender.receive_feedback((receiver.estimate() * 10_000.0) as u16, start);
+        assert_eq!(sender.rows(FecMode::Auto, start), 3);
+    }
+}

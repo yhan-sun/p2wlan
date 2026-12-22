@@ -65,6 +65,11 @@ pub struct TransportDiagnostics {
     pub relay_mode: Option<String>,
     pub fec_recovered: u64,
     pub fec_parity_queued: u64,
+    /// Successfully sent originals for which requested Auto redundancy was held.
+    pub fec_auto_suppressed_originals: u64,
+    /// Original TUN and parity records lost in local queue capacity/age handling.
+    pub local_original_queue_drops: u64,
+    pub local_parity_queue_drops: u64,
     pub compression_saved_bytes: u64,
     /// Wire plaintext divided by original plaintext for compressed packets.
     pub compressed_ratio: Option<f64>,

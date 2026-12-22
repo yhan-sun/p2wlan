@@ -35,6 +35,7 @@ pub(super) async fn encrypt_then_send(
 
 /// Encrypt a RAW packet (holding the peer's emit lock) and send it while the
 /// guard is still held.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encrypt_then_send_with_deadline<'a>(
     packet: impl Into<RawRequestDelivery> + Send + 'a,
@@ -47,6 +48,35 @@ pub(super) fn encrypt_then_send_with_deadline<'a>(
     relay_expected: bool,
     admission_deadline: Option<Instant>,
     stopping: Option<&'a AtomicBool>,
+) -> impl std::future::Future<Output = EncryptSendOutcome> + Send + 'a {
+    encrypt_then_send_with_fec_pressure(
+        packet,
+        transport,
+        peers,
+        expected_generation,
+        prefer_direct,
+        udp_transport,
+        relay_transport,
+        relay_expected,
+        admission_deadline,
+        stopping,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn encrypt_then_send_with_fec_pressure<'a>(
+    packet: impl Into<RawRequestDelivery> + Send + 'a,
+    transport: &'a WireGuardTransport,
+    peers: &'a PeerManager,
+    expected_generation: u64,
+    prefer_direct: bool,
+    udp_transport: &'a RwLock<Option<UdpTransport>>,
+    relay_transport: &'a RwLock<Option<RelayTransport>>,
+    relay_expected: bool,
+    admission_deadline: Option<Instant>,
+    stopping: Option<&'a AtomicBool>,
+    local_queue_pressure: bool,
 ) -> impl std::future::Future<Output = EncryptSendOutcome> + Send + 'a {
     // Return a small heap-owned frame to callers that nest several sends.
     // Boxing acquires no guards; original clocks still start on first poll.
@@ -61,6 +91,7 @@ pub(super) fn encrypt_then_send_with_deadline<'a>(
         relay_expected,
         admission_deadline,
         stopping,
+        local_queue_pressure,
     ))
 }
 
@@ -76,6 +107,7 @@ async fn encrypt_then_send_bounded(
     relay_expected: bool,
     admission_deadline: Option<Instant>,
     stopping: Option<&AtomicBool>,
+    local_queue_pressure: bool,
 ) -> EncryptSendOutcome {
     // This outer owner outlives preparation (including its cancellation) and
     // the physical attempt. A selector log never calls subscribers while this
@@ -754,6 +786,7 @@ async fn encrypt_then_send_bounded(
                 counter,
                 &encrypted.wire_bytes,
                 peers.transport_config(),
+                local_queue_pressure,
             ) {
                 transport_tuning::stamp(&mut record, key);
                 let limit = if matches!(

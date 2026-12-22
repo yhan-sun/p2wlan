@@ -204,6 +204,9 @@ fn transport_diagnostics(
         relay_mode: relay_mode.map(str::to_owned),
         fec_recovered: tuning.fec_recovered.load(Relaxed),
         fec_parity_queued: tuning.fec_parity_queued.load(Relaxed),
+        fec_auto_suppressed_originals: tuning.fec_auto_suppressed_originals.load(Relaxed),
+        local_original_queue_drops: tuning.local_original_queue_drops.load(Relaxed),
+        local_parity_queue_drops: tuning.local_parity_queue_drops.load(Relaxed),
         compression_saved_bytes: saved,
         compressed_ratio: (original > 0)
             .then(|| original.saturating_sub(saved) as f64 / original as f64),

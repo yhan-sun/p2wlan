@@ -19,6 +19,7 @@ use tokio::time::Instant;
 
 const MAX_PEERS: usize = 128;
 const HELLO_INTERVAL: Duration = Duration::from_secs(2);
+const AUTO_FEC_PRESSURE_HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SessionKey {
@@ -48,6 +49,7 @@ struct Peer {
     encoding_path: Option<ActiveBusinessPath>,
     encoding_start: u64,
     encoder_last_counter: u64,
+    auto_fec_suppressed_until: Option<Instant>,
     last_feedback_counter: Option<u64>,
     encoding_room: Option<RoomSendPermit>,
     ingress: Option<IngressKey>,
@@ -72,6 +74,7 @@ impl Peer {
             encoding_path: None,
             encoding_start: 0,
             encoder_last_counter: 0,
+            auto_fec_suppressed_until: None,
             last_feedback_counter: None,
             encoding_room: None,
             ingress: None,
@@ -92,6 +95,9 @@ pub(crate) struct Tuning {
     rates: Mutex<HashMap<String, RateSample>>,
     pub(crate) fec_recovered: AtomicU64,
     pub(crate) fec_parity_queued: AtomicU64,
+    pub(crate) fec_auto_suppressed_originals: AtomicU64,
+    pub(crate) local_original_queue_drops: AtomicU64,
+    pub(crate) local_parity_queue_drops: AtomicU64,
     pub(crate) replay_rejected: AtomicU64,
 }
 
@@ -203,6 +209,7 @@ impl Tuning {
         counter: u64,
         wire: &[u8],
         config: &TransportConfig,
+        local_queue_pressure: bool,
     ) -> Vec<Vec<u8>> {
         if config.fec_mode == FecMode::Off && config.compression == CompressionMode::Off {
             return Vec::new();
@@ -226,11 +233,23 @@ impl Tuning {
                 }
                 return Vec::new();
             }
-            let rows = if peer.peer_accepts_fec {
+            let wanted = if peer.peer_accepts_fec {
                 peer.tx_loss.rows(config.fec_mode, now)
             } else {
                 0
             };
+            if config.fec_mode == FecMode::Auto && local_queue_pressure {
+                peer.auto_fec_suppressed_until = Some(now + AUTO_FEC_PRESSURE_HOLD);
+            }
+            let rows = if wanted > 0 && auto_fec_suppressed(peer, config.fec_mode, now) {
+                self.fec_auto_suppressed_originals
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                0
+            } else {
+                wanted
+            };
+            // Changing rows to zero also retires any incomplete parity block.
+            // Keep remote feedback intact so Auto can recover after the hold.
             peer.encoder.add(counter, wire, rows, now)
         })
         .unwrap_or_default()
@@ -459,15 +478,22 @@ impl Tuning {
             .get(id)
             .filter(|peer| peer.supports && peer.key.generation == generation)
             .map_or((0.0, "off"), |peer| {
-                let rows = peer.tx_loss.rows(configured, Instant::now());
-                (
-                    peer.rx_loss.estimate(),
+                let now = Instant::now();
+                let rows = if peer.peer_accepts_fec {
+                    peer.tx_loss.rows(configured, now)
+                } else {
+                    0
+                };
+                let state = if rows > 0 && auto_fec_suppressed(peer, configured, now) {
+                    "congestion_suppressed"
+                } else {
                     match rows {
                         1 => "light",
                         3 => "strong",
                         _ => "off",
-                    },
-                )
+                    }
+                };
+                (peer.rx_loss.estimate(), state)
             })
     }
 }
@@ -478,9 +504,17 @@ fn mark_send_path(peer: &mut Peer, path: Option<ActiveBusinessPath>, counter: u6
         peer.encoding_start = counter;
         peer.last_feedback_counter = None;
         peer.encoder = Encoder::default();
+        peer.auto_fec_suppressed_until = None;
         peer.encoding_path = path;
     }
     peer.encoder_last_counter = counter;
+}
+
+fn auto_fec_suppressed(peer: &Peer, mode: FecMode, now: Instant) -> bool {
+    mode == FecMode::Auto
+        && peer
+            .auto_fec_suppressed_until
+            .is_some_and(|until| now < until)
 }
 
 fn hello_due(peer: &Peer, now: Instant) -> bool {
@@ -500,6 +534,201 @@ fn fixed(mode: FecMode) -> bool {
 #[cfg(test)]
 mod receive_loss_tests {
     use super::*;
+
+    const TEST_PATH: IngressKey = IngressKey {
+        relay: None,
+        socket_owner: Some(1),
+        socket_index: Some(1),
+        address: None,
+    };
+
+    fn ready_tuning(tuning: &Tuning, key: SessionKey, config: &TransportConfig) {
+        tuning.input(
+            "peer",
+            key,
+            TEST_PATH,
+            Some(Message::Hello {
+                acknowledgement: true,
+                fixed_fec: false,
+                accept_fec: true,
+            }),
+            0,
+            None,
+            config,
+        );
+        for counter in 1..=64 {
+            tuning.sent("peer", key, None, None, counter, &[0; 1432], config, false);
+        }
+        tuning.input(
+            "peer",
+            key,
+            TEST_PATH,
+            Some(Message::Feedback {
+                loss_bp: 1000,
+                through_counter: 64,
+            }),
+            1,
+            None,
+            config,
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn adaptive_redundancy_suspends_on_pressure_recovers_and_fences_generation() {
+        use std::sync::atomic::Ordering;
+        let tuning = Tuning::default();
+        let config = TransportConfig::default();
+        let key = SessionKey {
+            generation: 1,
+            instance: 1,
+        };
+        ready_tuning(&tuning, key, &config);
+        assert_eq!(tuning.peer_metrics("peer", 1, config.fec_mode).1, "strong");
+
+        for counter in 65..=70 {
+            assert!(tuning
+                .sent(
+                    "peer",
+                    key,
+                    None,
+                    None,
+                    counter,
+                    &[0; 1432],
+                    &config,
+                    counter == 65
+                )
+                .is_empty());
+        }
+        assert_eq!(
+            tuning.fec_auto_suppressed_originals.load(Ordering::Relaxed),
+            6
+        );
+        assert_eq!(
+            tuning.peer_metrics("peer", 1, config.fec_mode).1,
+            "congestion_suppressed"
+        );
+        tokio::time::advance(AUTO_FEC_PRESSURE_HOLD - Duration::from_millis(1)).await;
+        assert!(tuning
+            .sent("peer", key, None, None, 71, &[0; 1432], &config, false)
+            .is_empty());
+        tokio::time::advance(Duration::from_millis(2)).await;
+        let records = (72..=77)
+            .flat_map(|counter| {
+                tuning.sent("peer", key, None, None, counter, &[0; 1432], &config, false)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 6);
+        assert_eq!(tuning.peer_metrics("peer", 1, config.fec_mode).1, "strong");
+
+        // A real newer incarnation must not inherit the old hold or allow a
+        // delayed old-generation send to mutate the new session.
+        tuning.sent("peer", key, None, None, 78, &[0; 1432], &config, true);
+        let next = SessionKey {
+            generation: 2,
+            instance: 1,
+        };
+        ready_tuning(&tuning, next, &config);
+        assert!(tuning
+            .sent("peer", key, None, None, 79, &[0; 1432], &config, true)
+            .is_empty());
+        assert_eq!(tuning.peer_metrics("peer", 2, config.fec_mode).1, "strong");
+        let records = (65..=70)
+            .flat_map(|counter| {
+                tuning.sent(
+                    "peer", next, None, None, counter, &[0; 1432], &config, false,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(records.len(), 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pressure_does_not_survive_path_or_session_incarnation_change() {
+        let tuning = Tuning::default();
+        let config = TransportConfig::default();
+        let key = SessionKey {
+            generation: 1,
+            instance: 1,
+        };
+        ready_tuning(&tuning, key, &config);
+        tuning.sent("peer", key, None, None, 65, &[0; 1432], &config, true);
+        assert_eq!(
+            tuning.peer_metrics("peer", 1, config.fec_mode).1,
+            "congestion_suppressed"
+        );
+        let path = Some(ActiveBusinessPath::Direct(
+            crate::peer::DirectValidationIdentity::compatibility(
+                crate::peer::PathEpoch::unbound(1, 2),
+                Some("127.0.0.1:12000".parse().unwrap()),
+            ),
+        ));
+        tuning.sent(
+            "peer",
+            key,
+            path.clone(),
+            None,
+            66,
+            &[0; 1432],
+            &config,
+            false,
+        );
+        tuning
+            .with_peer("peer", key, Instant::now(), |peer| {
+                assert_eq!(peer.encoding_path, path);
+                assert!(peer.auto_fec_suppressed_until.is_none());
+            })
+            .unwrap();
+
+        tuning.sent("peer", key, path, None, 67, &[0; 1432], &config, true);
+        let next = SessionKey {
+            generation: 1,
+            instance: 2,
+        };
+        ready_tuning(&tuning, next, &config);
+        assert!(tuning
+            .sent("peer", key, None, None, 68, &[0; 1432], &config, true)
+            .is_empty());
+        assert_eq!(tuning.peer_metrics("peer", 1, config.fec_mode).1, "strong");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fixed_redundancy_is_not_modified_by_local_pressure() {
+        use std::sync::atomic::Ordering;
+        for (mode, expected) in [(FecMode::Light, 2), (FecMode::Strong, 6)] {
+            let tuning = Tuning::default();
+            let config = TransportConfig {
+                fec_mode: mode,
+                ..TransportConfig::default()
+            };
+            let key = SessionKey {
+                generation: 1,
+                instance: 1,
+            };
+            tuning.input(
+                "peer",
+                key,
+                TEST_PATH,
+                Some(Message::Hello {
+                    acknowledgement: true,
+                    fixed_fec: true,
+                    accept_fec: true,
+                }),
+                0,
+                None,
+                &config,
+            );
+            let records = (1..=6)
+                .flat_map(|counter| {
+                    tuning.sent("peer", key, None, None, counter, &[0; 1432], &config, true)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(records.len(), expected);
+            assert_eq!(
+                tuning.fec_auto_suppressed_originals.load(Ordering::Relaxed),
+                0
+            );
+        }
+    }
 
     #[test]
     fn speedtest_checkpoint_reports_missing_sequences_and_an_explicit_zero() {

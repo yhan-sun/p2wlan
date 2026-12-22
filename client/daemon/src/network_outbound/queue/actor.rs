@@ -69,6 +69,7 @@ pub(super) fn append_ingress(
     let (dropped, bytes) = entry.enqueue(PendingPacket::plain(packet));
     let count = dropped.len();
     for mut dropped in dropped {
+        dropped.count_local_queue_drop(ctx.peers.tuning());
         finish_discard(&mut dropped, &peer_id, ctx);
     }
     defer_loss(
@@ -160,6 +161,7 @@ pub(super) fn merge_peer_work(
         completed.wait_deadline = None;
         completed.delivery_deadline = None;
         completed.retry_after = None;
+        completed.fec_capacity_pressure_at = None;
     }
     let mut newer = pending
         .remove(&peer_id)
@@ -176,6 +178,7 @@ pub(super) fn merge_peer_work(
         newer.wait_deadline = None;
         newer.delivery_deadline = None;
         newer.retry_after = None;
+        newer.fec_capacity_pressure_at = None;
     }
     if completed.wait_generation.is_none() {
         completed.wait_generation = newer.wait_generation;
@@ -188,6 +191,11 @@ pub(super) fn merge_peer_work(
     completed.wait_deadline = earliest(completed.wait_deadline, newer.wait_deadline);
     completed.delivery_deadline = earliest(completed.delivery_deadline, newer.delivery_deadline);
     completed.budget_pending_reported |= newer.budget_pending_reported;
+    // The two owners may independently observe capacity pressure while the
+    // prior batch drains. Merge only the newest same-generation evidence.
+    completed.fec_capacity_pressure_at = completed
+        .fec_capacity_pressure_at
+        .max(newer.fec_capacity_pressure_at);
     completed.loss_report_deadline =
         match (completed.loss_report_deadline, newer.loss_report_deadline) {
             (Some(old), Some(new)) => Some(old.min(new)),
@@ -199,6 +207,7 @@ pub(super) fn merge_peer_work(
         count = count.saturating_add(dropped.len());
         bytes = bytes.saturating_add(dropped_bytes);
         for mut packet in dropped {
+            packet.count_local_queue_drop(ctx.peers.tuning());
             finish_discard(&mut packet, &peer_id, ctx);
         }
     }

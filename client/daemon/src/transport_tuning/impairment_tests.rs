@@ -161,7 +161,7 @@ impl Exchange {
         let wire = self.sender.encrypt_to_bytes(&ip).unwrap();
         let records = self
             .tx
-            .sent(PEER, KEY, None, None, counter, &wire, &self.config);
+            .sent(PEER, KEY, None, None, counter, &wire, &self.config, false);
         self.link.send(wire, true);
         for record in records {
             self.parity += usize::from(matches!(decode(&record), Some(Message::Parity(_))));

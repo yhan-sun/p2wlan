@@ -58,13 +58,15 @@ Windows、macOS 和 Linux 桌面客户端可在「设置 → 高级网络 → �
 | --- | --- | --- | --- |
 | `mtu_mode` | `"auto"` | `mtu-mode` | `auto` 沿用 `network.mtu` 作为 TUN 上限。整数 576–65503 指定 TUN 上限。实际 Direct UDP 尺寸仍受已确认的路径 MTU 限制。 |
 | `enable_mss_clamping` | `true` | `mss-clamping` | 读取 TUN 后钳制合格 TCP SYN 和 SYN-ACK 的 MSS。 |
-| `fec_mode` | `"auto"` | `fec-mode` | `auto` 按丢包估计选择冗余，`light` 和 `strong` 固定发送档位，`off` 关闭冗余。需对端支持。 |
+| `fec_mode` | `"auto"` | `fec-mode` | `auto` 按接收序列缺口估计与本地发送积压选择冗余；实际业务积压时短暂停止新增可选纠错，恢复后根据反馈重新启用。`light` 和 `strong` 固定发送档位，`off` 关闭冗余。需对端支持。 |
 | `compression` | `"auto"` | `compression` | 只对协商成功且收益足够的报文使用 LZ4。`off` 关闭本端发送压缩。 |
 | `enable_qos` | `true` | `qos` | 控制、交互和吞吐流量使用有界加权队列。纠错冗余独立调度，不会在队列满时驱逐未发送的原始业务包。 |
 | `max_tx_mbps` | 未设置 | `max-tx-mbps` | 使用正整数限制数据面发送速率，或用 `off` 清除。 |
 | `relay_transport` | `"auto_udp_first"` | `relay-transport` | Relay 候选优先尝试认证 UDP。选择 `tls_only` 时只使用 TLS。 |
 
-`p2wlan doctor` 显示已加载的配置和运行指标。`p2wlan status --json` 的 `transport` 对象包含 MSS 钳制、FEC 恢复、压缩节省、QoS 丢弃、防重放拒绝和当前 Relay 模式。其 `peers` 列表包含当前路径 MTU、RTT、最小 RTT、抖动、接收丢包估计、发送 FEC 档位和采样吞吐。首次读取吞吐需要建立采样基线，RTT 和 Relay 模式在未获得证据时为空。
+`p2wlan doctor` 显示已加载的配置和运行指标。`p2wlan status --json` 的 `transport` 对象包含 MSS 钳制、FEC 恢复、压缩节省、QoS 丢弃、防重放拒绝和当前 Relay 模式。其 `peers` 列表包含当前路径 MTU、RTT、最小 RTT、抖动、接收丢包估计、发送 FEC 档位和采样吞吐。Auto 的发送档位为 `congestion_suppressed` 时代表根据近期本地原包队列积压暂停生成冗余，并非永久关闭。首次读取吞吐需要建立采样基线，RTT 和 Relay 模式在未获得证据时为空。
+
+`transport.fec_auto_suppressed_originals` 统计已经发送的原包中、远端反馈要求 Auto 冗余但因本地积压暂停编码的包数；`local_original_queue_drops` 和 `local_parity_queue_drops` 分别统计本地发送队列中因容量或排队超时丢弃的 TUN 原包和纠错冗余记录，不是公网丢包率。接收序列缺口覆盖同一认证 WireGuard 会话中的业务、冗余和反馈记录，无法单凭未收到的 counter 判断丢失的记录种类；分配 counter 前的本地队列驱逐不产生这类缺口。
 
 客户端的 `relay.allow_insecure_plaintext` 默认是 `false`。HTTP Control 或服务端下发的明文 Relay 地址不会自动开启它。隔离开发测试可在本地配置中显式设为 `true`，也可以向 daemon 传入 `--allow-insecure-plaintext-relay`。公网部署保持关闭。
 
