@@ -7,6 +7,7 @@ pub(super) struct TuningIngress<'a> {
     pub(super) generation: Option<u64>,
     pub(super) counter: Option<u64>,
     pub(super) source: IngressKey,
+    pub(super) local_endpoint: Option<std::net::SocketAddr>,
     pub(super) wire: Option<&'a [u8]>,
 }
 
@@ -60,9 +61,15 @@ impl WireGuardTransport {
         }
         drop(guard);
         if let Some((path, loss, through)) = input.path_loss {
-            if peers.record_transport_loss(&inbound.peer_id, &path, loss)
-                && ingress.source.matches_downstream(&path)
-            {
+            // Feedback remains valid for the sender loss estimate even when its
+            // return socket is unknown or differs. Only same-pair feedback may
+            // combine that loss with the active route's RTT and suppress Auto.
+            let feedback_local = if ingress.source.matches_downstream(&path) {
+                ingress.local_endpoint
+            } else {
+                None
+            };
+            if peers.record_transport_loss(&inbound.peer_id, &path, loss, feedback_local) {
                 peers.tuning().hold_downstream(
                     &inbound.peer_id,
                     key,

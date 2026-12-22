@@ -465,3 +465,8 @@ async fn inbound_actor_authenticates_recovered_fragments_and_counts_replays() {
     assert_eq!(peers.tuning().fec_recovered.load(Ordering::Relaxed), 2);
     assert_eq!(peers.tuning().replay_rejected.load(Ordering::Relaxed), 1);
 }
+
+mod return_socket {
+    use super::*;
+    include!("return_socket_tests.rs");
+}

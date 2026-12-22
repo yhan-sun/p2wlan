@@ -53,10 +53,11 @@ impl PeerManager {
         id: &str,
         path: &ActiveBusinessPath,
         loss_bp: u16,
+        feedback_local: Option<SocketAddr>,
     ) -> bool {
         if let Ok(mut connections) = self.connections.try_write() {
             if let Some(peer) = connections.get_mut(id) {
-                let congested = peer.fec_downstream_pressure(path, loss_bp);
+                let congested = peer.fec_downstream_pressure(path, loss_bp, feedback_local);
                 peer.record_transport_loss(path.clone(), loss_bp);
                 return congested;
             }

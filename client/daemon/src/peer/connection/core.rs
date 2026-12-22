@@ -1037,7 +1037,12 @@ impl PeerConnection {
         }
     }
 
-    pub(super) fn fec_downstream_pressure(&self, path: &ActiveBusinessPath, loss_bp: u16) -> bool {
+    pub(super) fn fec_downstream_pressure(
+        &self,
+        path: &ActiveBusinessPath,
+        loss_bp: u16,
+        feedback_local: Option<SocketAddr>,
+    ) -> bool {
         let ActiveBusinessPath::Direct(wanted) = path else {
             return false;
         };
@@ -1045,8 +1050,9 @@ impl PeerConnection {
             && self
                 .fec_direct_delay
                 .as_ref()
-                .is_some_and(|(active, _, trend)| {
+                .is_some_and(|(active, socket, trend)| {
                     *active == *wanted
+                        && Some(*socket) == feedback_local
                         && trend.congested(loss_bp, tokio::time::Instant::now().into_std())
                 })
     }

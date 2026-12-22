@@ -231,6 +231,7 @@ impl WireGuardTransport {
                 generation: packet_network_generation,
                 counter: received_counter,
                 wire,
+                local_endpoint,
                 source: IngressKey {
                     relay: relay_connection_id,
                     socket_owner: udp_transport_owner,
