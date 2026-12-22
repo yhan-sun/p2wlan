@@ -12,6 +12,7 @@ import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/session_ui_state.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
+import 'package:p2wlan_flutter_client/core/api/control_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
@@ -152,6 +153,32 @@ class _Store extends StatusStore {
   Map<String, int> get peerTransferRatesBytesPerSecond => const {
     'same-node': 8192,
   };
+}
+
+class _PeerActionApi extends ControlApi {
+  final renames = <(String, String)>[];
+  final deletions = <String>[];
+  VoidCallback? onDelete;
+  @override
+  Future<String> renameDevice({
+    required String controlServer,
+    required String authToken,
+    required String deviceId,
+    required String deviceName,
+  }) async {
+    renames.add((deviceId, deviceName));
+    return deviceName;
+  }
+
+  @override
+  Future<void> deleteDevice({
+    required String controlServer,
+    required String authToken,
+    required String deviceId,
+  }) async {
+    deletions.add(deviceId);
+    onDelete?.call();
+  }
 }
 
 class _Harness {
@@ -618,12 +645,20 @@ void main() {
       final home = tester.widget<DashboardPage>(find.byType(DashboardPage));
       home.onOpenRoomDevice!(_roomTwo, 'same-node');
       await tester.pumpAndSettle();
-      final roomPage = tester.widget<RoomsPage>(find.byType(RoomsPage));
-      expect(roomPage.initialRoomId, _roomTwo);
-      expect(roomPage.initialDeviceId, 'same-node');
-      roomPage.onDeviceDetailsClosed!();
+      expect(find.byType(RoomsPage, skipOffstage: false), findsNothing);
+      final detail = find.byType(DeviceDetailsDialog);
+      expect(
+        find.descendant(of: detail, matching: find.text('Room 2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: detail, matching: find.text('10.21.2.3')),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
       await tester.pumpAndSettle();
       expect(find.byType(DashboardPage), findsOneWidget);
+      expect(restoredList.controller!.offset, closeTo(homeOffset, 1));
       expect(
         tester
             .widget<DashboardPage>(find.byType(DashboardPage))
@@ -831,6 +866,235 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Home peer quick double activation opens one detail at the reported Mac width',
+    (tester) async {
+      tester.view.physicalSize = const Size(893, 566);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.primary = _snapshot(defaultNetworkId, 9);
+      await tester.pumpWidget(
+        _app(
+          P2WlanShell(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final home = find.byType(DashboardPage);
+      final state = tester.state(home);
+      final page = tester.widget<DashboardPage>(home);
+      final peer = harness.store.snapshot!.peers.single;
+      page.onOpenPeer!(peer);
+      page.onOpenPeer!(peer);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+      expect(tester.state(home), same(state));
+      expect(
+        find.byKey(const Key('node-detail-speedtest-same-node')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.state(home), same(state));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'standalone detail refuses a rename after the selected runtime is replaced',
+    (tester) async {
+      tester.view.physicalSize = const Size(893, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.primary = _snapshot(defaultNetworkId, 9);
+      final api = _PeerActionApi();
+      addTearDown(api.close);
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showNetworkPeerDetails(
+                context,
+                settingsStore: harness.settings,
+                statusStore: harness.store,
+                selection: NetworkOverview.read(harness.store).peers.single,
+                mobile: false,
+                controlApi: api,
+              ),
+              child: const Text('Open detail'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open detail'));
+      await tester.pumpAndSettle();
+      final strings = AppStrings.fromCode('en');
+      final rename = find.text(strings.renameDevice);
+      await tester.ensureVisible(rename);
+      await tester.tap(rename);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'New label');
+      harness.store.replacePrimary(_snapshot(defaultNetworkId, 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(strings.save));
+      await tester.pumpAndSettle();
+      expect(api.renames, isEmpty);
+      expect(find.text(strings.deviceUnavailableBody), findsOneWidget);
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
+      await tester.pumpAndSettle();
+      expect(find.text('Open detail'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'standalone detail removes only the selected device and dismisses its route mobile=$mobile',
+      (tester) async {
+        tester.view.physicalSize = mobile
+            ? const Size(390, 844)
+            : const Size(893, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+        addTearDown(harness.dispose);
+        harness.store.primary = _snapshot(defaultNetworkId, 9);
+        final api = _PeerActionApi();
+        addTearDown(api.close);
+        api.onDelete = () {
+          final raw = Map<String, dynamic>.from(harness.store.primary!.raw)
+            ..['peers'] = <Object>[];
+          harness.store.replacePrimary(DiagnosticsSnapshot.fromJson(raw));
+        };
+        await tester.pumpWidget(
+          _app(
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNetworkPeerDetails(
+                  context,
+                  settingsStore: harness.settings,
+                  statusStore: harness.store,
+                  selection: NetworkOverview.read(harness.store).peers.single,
+                  mobile: mobile,
+                  controlApi: api,
+                ),
+                child: const Text('Open detail'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open detail'));
+        await tester.pumpAndSettle();
+        final strings = AppStrings.fromCode('en');
+        final remove = find.text(strings.removeDevice);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.removeDevice),
+        );
+        await tester.pumpAndSettle();
+        expect(api.deletions, ['same-node']);
+        expect(find.byType(DeviceDetailsDialog), findsNothing);
+        expect(find.byKey(const Key('nodes-mobile-detail')), findsNothing);
+        expect(find.text('Open detail').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'Home opens exact room peer without visiting Rooms or Devices mobile=$mobile',
+      (tester) async {
+        final size = mobile ? const Size(390, 844) : const Size(820, 700);
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = (await tester.runAsync(_harness))!;
+        addTearDown(harness.dispose);
+        await tester.pumpWidget(
+          _app(
+            P2WlanShell(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+              capabilities: PlatformCapabilities.fromPlatform(
+                mobile ? 'android' : 'macos',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final home = tester.state(find.byType(DashboardPage));
+        final selection = NetworkOverview.read(harness.store).peers.last;
+        final row = find.byKey(Key('home-device-row-${selection.identity}'));
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final detail = find.byType(DeviceDetailsDialog);
+        expect(detail, findsOneWidget);
+        expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+        expect(find.byType(RoomsPage, skipOffstage: false), findsNothing);
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.2.3')),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.1.3')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: detail, matching: find.text('Room 2')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: detail,
+            matching: find.text(AppStrings.fromCode('en').renameDevice),
+          ),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('nodes-detail-close')));
+        await tester.pumpAndSettle();
+        expect(tester.state(find.byType(DashboardPage)), same(home));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        harness.store.nextSession();
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.2.3')),
+          findsNothing,
+        );
+        expect(
+          find.text(AppStrings.fromCode('en').deviceUnavailableBody),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('nodes-detail-close')));
+        await tester.pumpAndSettle();
+        // Account/session changes intentionally replace the Home state.
+        expect(find.byType(DashboardPage), findsOneWidget);
+        expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'home traffic deduplicates a room across owners and limits selected scope',

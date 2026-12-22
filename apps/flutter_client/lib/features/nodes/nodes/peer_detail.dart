@@ -1405,8 +1405,9 @@ class _MobilePeerDetails extends StatelessWidget {
     required this.peer,
     required this.strings,
     this.showDiagnostics = false,
-    this.statusStore,
     this.networkId,
+    required this.current,
+    this.transferBytesPerSecond,
     this.copiedKey,
     this.busyPeerId,
     this.onCopy,
@@ -1418,8 +1419,9 @@ class _MobilePeerDetails extends StatelessWidget {
   final PeerSnapshot peer;
   final bool showDiagnostics;
   final AppStrings strings;
-  final StatusStore? statusStore;
   final String? networkId;
+  final bool current;
+  final int? transferBytesPerSecond;
   final String? copiedKey;
   final String? busyPeerId;
   final Future<void> Function(String value, String key)? onCopy;
@@ -1435,16 +1437,8 @@ class _MobilePeerDetails extends StatelessWidget {
       peer: currentPeer,
       showDiagnostics: showDiagnostics,
       strings: strings,
-      current: _primaryPeerCurrent(
-        statusStore,
-        currentPeer.nodeId,
-        networkId: networkId,
-      ),
-      transferBytesPerSecond: _primaryPeerRate(
-        statusStore,
-        currentPeer.nodeId,
-        networkId,
-      ),
+      current: current,
+      transferBytesPerSecond: transferBytesPerSecond,
       networkId: networkId,
       copiedKey: copiedKey,
       busy: busyPeerId == currentPeer.nodeId,
@@ -1490,18 +1484,7 @@ class _MobilePeerDetails extends StatelessWidget {
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 620),
-                  child: statusStore == null
-                      ? details(peer)
-                      : AnimatedBuilder(
-                          animation: statusStore!,
-                          builder: (context, _) => details(
-                            _latestPeer(
-                              statusStore,
-                              peer,
-                              networkId: networkId,
-                            ),
-                          ),
-                        ),
+                  child: details(peer),
                 ),
               ),
             ),
@@ -1555,9 +1538,17 @@ Future<bool> _closeDetailOnRemoved(
   BuildContext context,
   Future<bool> Function() remove,
 ) async {
+  // The device may disappear from the live snapshot (and replace this
+  // subtree) before the request finishes. Dismiss only the captured route.
+  final route = ModalRoute.of(context);
+  final navigator = Navigator.of(context);
   final removed = await remove();
-  if (removed && context.mounted) {
-    Navigator.of(context).pop();
+  if (removed && navigator.mounted && route?.isActive == true) {
+    if (route!.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
   }
   return removed;
 }
