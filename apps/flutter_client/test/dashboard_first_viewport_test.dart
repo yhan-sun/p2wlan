@@ -384,9 +384,15 @@ void main() {
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pump();
     expect(painter().shouldRepaint(first), isTrue);
+    final Animation<double> chartMotion = (painter() as dynamic).animation;
+    expect(chartMotion.value, lessThan(1));
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(chartMotion.value, inExclusiveRange(0, 1));
+    // The graph may ease between positions, but published values are exact.
     expect(find.text('上传  8 KB/s'), findsOneWidget);
     expect(find.text('下载  16 KB/s'), findsOneWidget);
     await tester.pumpAndSettle();
+    expect(chartMotion.value, 1);
     final middle = tester.getCenter(chart);
     final chartRect = tester.getRect(chart);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
