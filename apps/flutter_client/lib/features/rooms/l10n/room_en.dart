@@ -1,5 +1,9 @@
 // English translations for RoomStrings.
 const Map<String, String> roomStringsEn = {
+  '连接本机后即可访问房间设备。': 'Connect this device to reach devices in the room.',
+  '已加入的房间': 'Joined rooms',
+  '在线成员 / 总数': 'Members online / total',
+  '已加入房间': 'Joined',
   '该房间已不可用，请刷新房间列表。':
       'This room is no longer available. Refresh the room list.',
   '设备信息存在冲突，请刷新后重试。': 'Device identities conflict. Refresh before retrying.',

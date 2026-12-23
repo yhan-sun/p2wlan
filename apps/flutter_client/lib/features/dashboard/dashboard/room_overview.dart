@@ -4,7 +4,6 @@ class _RoomHomeOverview extends StatelessWidget {
   const _RoomHomeOverview({
     required this.overview,
     required this.selectedId,
-    required this.trafficSection,
     required this.statusStore,
     required this.canStartLocalNetworks,
     this.onOpenDevices,
@@ -18,7 +17,6 @@ class _RoomHomeOverview extends StatelessWidget {
 
   final NetworkOverview overview;
   final String? selectedId;
-  final Widget trafficSection;
   final VoidCallback? onOpenDevices;
   final VoidCallback? onOpenRooms;
   final ValueChanged<String>? onOpenRoom;
@@ -63,7 +61,8 @@ class _RoomHomeOverview extends StatelessWidget {
     final scopes = overview.selected(selectedId);
     final peers = [for (final scope in scopes) ...scope.peers];
     final online = peers.where((item) => item.online).toList();
-    final available = peers.where((item) => item.available).length;
+    final available = online.where((item) => item.available).toList();
+    final preview = [...available, ...online.where((item) => !item.available)];
     final running = scopes
         .where((scope) => !scope.isPrimary && scope.isRunning)
         .length;
@@ -165,26 +164,28 @@ class _RoomHomeOverview extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: AppTokens.space8),
-              Wrap(
-                spacing: AppTokens.space16,
-                runSpacing: AppTokens.space6,
-                children: [
-                  _RoomHomeMetric(
-                    label: strings.homeRunningRoomsLabel,
-                    value: '$running',
-                  ),
-                  _RoomHomeMetric(
-                    label: strings.homeOnlineConnectionsLabel,
-                    value: '${online.length}',
-                  ),
-                  _RoomHomeMetric(
-                    label: strings.confirmedPaths,
-                    value: '$available',
-                    tooltip: strings.confirmedPathsTooltip,
-                  ),
-                ],
-              ),
+              if (hasRunning) ...[
+                const SizedBox(height: AppTokens.space8),
+                Wrap(
+                  spacing: AppTokens.space16,
+                  runSpacing: AppTokens.space6,
+                  children: [
+                    _RoomHomeMetric(
+                      label: strings.homeRunningRoomsLabel,
+                      value: '$running',
+                    ),
+                    _RoomHomeMetric(
+                      label: strings.homeOnlineConnectionsLabel,
+                      value: '${online.length}',
+                    ),
+                    _RoomHomeMetric(
+                      label: strings.confirmedPaths,
+                      value: '${available.length}',
+                      tooltip: strings.confirmedPathsTooltip,
+                    ),
+                  ],
+                ),
+              ],
               if (displayedScopes.isNotEmpty)
                 ExpansionTile(
                   key: const Key('home-room-connections-details'),
@@ -234,70 +235,79 @@ class _RoomHomeOverview extends StatelessWidget {
           ),
         ),
         const SizedBox(height: AppTokens.space16),
-        _DashboardDetailsLayout(
-          traffic: trafficSection,
-          devices: _DashboardSectionSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
+        if (!hasRunning)
+          _TrafficHistoryEntry(statusStore: statusStore, selectedId: selectedId)
+        else
+          _DashboardDetailsLayout(
+            traffic: _TrafficOverviewSection(
+              statusStore: statusStore,
+              selectedId: selectedId,
+            ),
+            devices: _DashboardSectionSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        strings.devices,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      TextButton(
+                        key: const Key('home-view-all-devices'),
+                        onPressed: onOpenDevices,
+                        child: Text(strings.viewAllDevices),
+                      ),
+                    ],
+                  ),
+                  if (online.isEmpty) ...[
+                    const SizedBox(height: AppTokens.space8),
                     Text(
-                      strings.devices,
+                      strings.noDevicesOnline,
                       style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    TextButton(
-                      key: const Key('home-view-all-devices'),
-                      onPressed: onOpenDevices,
-                      child: Text(strings.viewAllDevices),
+                    const SizedBox(height: AppTokens.space4),
+                    Text(
+                      strings.homeInviteDeviceHint,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: colors.textSecondary,
+                      ),
                     ),
-                  ],
-                ),
-                if (online.isEmpty) ...[
-                  const SizedBox(height: AppTokens.space8),
-                  Text(
-                    strings.noDevicesOnline,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.space4),
-                  Text(
-                    strings.homeInviteDeviceHint,
-                    style: TextStyle(fontSize: 13, color: colors.textSecondary),
-                  ),
-                ] else
-                  for (final item in online.take(5))
-                    _DeviceRow(
-                      peer: item.peer,
-                      scopeIdentity: item.identity,
-                      roomName: item.roomName ?? strings.homeCurrentNetwork,
-                      speedBytesPerSecond: item.transferBytesPerSecond,
-                      onTap: item.isPrimary
-                          ? (onOpenPeer == null
-                                ? onOpenDevices
-                                : () => onOpenPeer!(item.peer))
-                          : () {
-                              if (onOpenRoomDevice != null) {
-                                onOpenRoomDevice!(
-                                  item.roomId!,
-                                  item.peer.nodeId,
-                                );
-                              } else {
-                                onOpenRoom?.call(item.roomId!);
-                              }
-                            },
-                    ),
-              ],
+                  ] else
+                    for (final item in preview.take(5))
+                      _DeviceRow(
+                        peer: item.peer,
+                        scopeIdentity: item.identity,
+                        roomName: item.roomName ?? strings.homeCurrentNetwork,
+                        speedBytesPerSecond: item.transferBytesPerSecond,
+                        onTap: item.isPrimary
+                            ? (onOpenPeer == null
+                                  ? onOpenDevices
+                                  : () => onOpenPeer!(item.peer))
+                            : () {
+                                if (onOpenRoomDevice != null) {
+                                  onOpenRoomDevice!(
+                                    item.roomId!,
+                                    item.peer.nodeId,
+                                  );
+                                } else {
+                                  onOpenRoom?.call(item.roomId!);
+                                }
+                              },
+                      ),
+                ],
+              ),
             ),
           ),
-        ),
       ],
     );
   }

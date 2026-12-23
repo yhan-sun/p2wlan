@@ -896,6 +896,7 @@ const Map<String, String> appStringsZhHans = {
   'homePrimaryNetworkSession': '主网络 · 当前会话',
   'homeSelectDiagnosticDeviceTooltip': '选择诊断设备',
   'homeCurrentPath': '当前通信路径',
+  'homeLatestRtt': '最近一次 RTT',
   'homeJitter': '抖动',
   'homePacketLoss': '丢包',
   'homeHolePunching': '打洞状态',

@@ -1269,6 +1269,19 @@ void main() {
     );
     final first = find.byKey(const ValueKey('room-card-$_roomId'));
     final second = find.byKey(const ValueKey('room-card-$secondId'));
+    expect(find.text('已加入的房间 · 2'), findsOneWidget);
+    expect(
+      find.descendant(of: second, matching: find.text('在线成员 / 总数')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: second, matching: find.text('本机未连接')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: second, matching: find.text('1 / 2')),
+      findsOneWidget,
+    );
     expect(tester.getSize(first).width, closeTo(1040, 1));
     expect(tester.getSize(first).height, lessThan(100));
     expect(tester.getSize(first).width, tester.getSize(second).width);
@@ -2052,6 +2065,17 @@ void main() {
     final connection = find.byKey(
       const ValueKey('room-detail-connection-$_roomId'),
     );
+    final heading = find.byKey(const ValueKey('room-detail-heading-$_roomId'));
+    expect(
+      find.descendant(of: heading, matching: find.text('已加入房间')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: heading, matching: find.text('本机未连接')),
+      findsOneWidget,
+    );
+    expect(find.text('当前上传速率'), findsNothing);
+    expect(find.text('本机在此房间的流量'), findsNothing);
     expect(hint, findsOneWidget);
     expect(find.text('连接本机'), findsOneWidget);
     await tester.tap(connection);
@@ -2234,7 +2258,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('room-operation-failure')), findsOneWidget);
     expect(find.textContaining('当前显示上次加载的房间'), findsOneWidget);
-    expect(find.textContaining('我的房间 ·'), findsNothing);
+    expect(find.textContaining('已加入的房间 ·'), findsNothing);
     await tester.tap(find.byTooltip('关闭提示'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('room-operation-failure')), findsNothing);
@@ -2252,7 +2276,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(retry, findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.text('我的房间 · 1'), findsOneWidget);
+    expect(find.text('已加入的房间 · 1'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -3000,13 +3024,10 @@ void main() {
         },
       );
       expect(
-        tester
-            .widget<Text>(
-              find.byKey(const ValueKey('room-traffic-$_roomId-total')),
-            )
-            .data,
-        '—',
+        find.byKey(const ValueKey('room-traffic-$_roomId-total')),
+        findsNothing,
       );
+      expect(find.text('当前上传速率'), findsNothing);
       expect(
         tester
             .widget<Text>(find.byKey(const ValueKey('traffic-history-total')))

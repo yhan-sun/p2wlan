@@ -89,11 +89,13 @@ class _ConnectionSummary extends StatelessWidget {
     required this.peer,
     required this.strings,
     required this.current,
+    this.onSpeedTest,
   });
 
   final PeerSnapshot peer;
   final AppStrings strings;
   final bool current;
+  final Future<void> Function(PeerSnapshot)? onSpeedTest;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +119,11 @@ class _ConnectionSummary extends StatelessWidget {
             animate: current && peer.online && peer.latencyMs != null,
           ),
         ];
+        final latest = current ? peer.latestRttMs : null;
+        final jitter = current ? peer.jitterMs : null;
+        final stack =
+            constraints.maxWidth < 330 ||
+            MediaQuery.textScalerOf(context).scale(12) > 16;
         return Container(
           key: const Key('peer-detail-connection-summary'),
           width: double.infinity,
@@ -125,10 +132,11 @@ class _ConnectionSummary extends StatelessWidget {
             color: colors.surfaceMuted,
             borderRadius: BorderRadius.circular(AppTokens.radiusSm),
           ),
-          child:
-              constraints.maxWidth < 300 ||
-                  MediaQuery.textScalerOf(context).scale(12) > 16
-              ? Column(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (stack)
+                Column(
                   children: [
                     metrics[0],
                     Padding(
@@ -140,7 +148,8 @@ class _ConnectionSummary extends StatelessWidget {
                     metrics[1],
                   ],
                 )
-              : Row(
+              else
+                Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(child: metrics[0]),
@@ -155,6 +164,35 @@ class _ConnectionSummary extends StatelessWidget {
                     Expanded(child: metrics[1]),
                   ],
                 ),
+              if (latest != null || jitter != null || onSpeedTest != null) ...[
+                const SizedBox(height: AppTokens.space8),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppTokens.space14,
+                  runSpacing: AppTokens.space4,
+                  children: [
+                    if (onSpeedTest != null)
+                      TextButton.icon(
+                        key: Key('node-detail-speedtest-${peer.nodeId}'),
+                        onPressed: () => onSpeedTest!(peer),
+                        icon: const Icon(Icons.speed_rounded, size: 17),
+                        label: Text(strings.speedTest),
+                      ),
+                    if (latest != null)
+                      Text(
+                        '${strings.homeLatestRtt}: ${formatLatency(latest)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    if (jitter != null)
+                      Text(
+                        '${strings.homeJitter}: ${formatLatency(jitter)}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         );
       },
     );
@@ -285,9 +323,17 @@ class _PeerDetailsContent extends StatelessWidget {
           current: current,
           inspector: inspector,
           onCopy: onCopy,
+          copied: copiedKey == '${peer.nodeId}:ip',
         ),
-        const SizedBox(height: AppTokens.space8),
-        _ConnectionSummary(peer: peer, strings: strings, current: current),
+        const SizedBox(height: AppTokens.space12),
+        _ConnectionSummary(
+          peer: peer,
+          strings: strings,
+          current: current,
+          onSpeedTest: current && !speedTestInHeader && _canRunSpeedTest(peer)
+              ? onSpeedTest
+              : null,
+        ),
         if (current && error != null && error.isNotEmpty) ...[
           const SizedBox(height: AppTokens.space12),
           _DetailIssueNote(peer: peer, message: error, strings: strings),
@@ -342,7 +388,9 @@ class _PeerDetailsContent extends StatelessWidget {
             _networkLine(strings.relay, peer.relayServer, 'relay'),
           ],
         ),
-        if (onEdit != null || onDelete != null || onSpeedTest != null) ...[
+        if (onEdit != null ||
+            onDelete != null ||
+            (current && onSpeedTest != null && !_canRunSpeedTest(peer))) ...[
           const SizedBox(height: AppTokens.space12),
           _DetailActions(
             peer: peer,
@@ -351,7 +399,6 @@ class _PeerDetailsContent extends StatelessWidget {
             onEdit: onEdit,
             onDelete: onDelete,
             onSpeedTest: current ? onSpeedTest : null,
-            speedTestInHeader: speedTestInHeader,
             inspector: inspector,
           ),
         ],
@@ -379,6 +426,7 @@ class _DetailHeader extends StatelessWidget {
     required this.peer,
     required this.strings,
     required this.current,
+    required this.copied,
     this.inspector = false,
     this.onCopy,
   });
@@ -386,6 +434,7 @@ class _DetailHeader extends StatelessWidget {
   final PeerSnapshot peer;
   final AppStrings strings;
   final bool current;
+  final bool copied;
   final bool inspector;
   final Future<void> Function(String value, String key)? onCopy;
 
@@ -450,7 +499,7 @@ class _DetailHeader extends StatelessWidget {
                 ),
                 if (copy != null && address.isNotEmpty)
                   Tooltip(
-                    message: strings.copyVirtualIp,
+                    message: copied ? strings.copied : strings.copyVirtualIp,
                     child: TextButton.icon(
                       key: Key('node-detail-copy-ip-${peer.nodeId}'),
                       style: TextButton.styleFrom(
@@ -468,7 +517,10 @@ class _DetailHeader extends StatelessWidget {
                             : MaterialTapTargetSize.padded,
                       ),
                       onPressed: () => copy(address, '${peer.nodeId}:ip'),
-                      icon: const Icon(Icons.copy_outlined, size: 16),
+                      icon: Icon(
+                        copied ? Icons.check_rounded : Icons.copy_outlined,
+                        size: 16,
+                      ),
                       label: ipText,
                       iconAlignment: IconAlignment.end,
                     ),
@@ -913,7 +965,6 @@ class _DetailActions extends StatelessWidget {
     this.onDelete,
     this.onSpeedTest,
     this.inspector = false,
-    this.speedTestInHeader = false,
   });
 
   final PeerSnapshot peer;
@@ -923,7 +974,6 @@ class _DetailActions extends StatelessWidget {
   final Future<bool> Function(PeerSnapshot peer)? onDelete;
   final Future<void> Function(PeerSnapshot peer)? onSpeedTest;
   final bool inspector;
-  final bool speedTestInHeader;
 
   @override
   Widget build(BuildContext context) {
@@ -950,15 +1000,6 @@ class _DetailActions extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final buttons = <Widget>[
-            if (!speedTestInHeader &&
-                _canRunSpeedTest(peer) &&
-                onSpeedTest != null)
-              FilledButton.icon(
-                key: Key('node-detail-speedtest-${peer.nodeId}'),
-                onPressed: () => onSpeedTest!(peer),
-                icon: const Icon(Icons.speed_rounded, size: 18),
-                label: Text(strings.speedTest),
-              ),
             if (onEdit != null)
               OutlinedButton.icon(
                 onPressed: busy ? null : () => onEdit!(peer),

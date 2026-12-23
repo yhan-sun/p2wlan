@@ -527,7 +527,7 @@ class RoomsPageState extends State<RoomsPage> {
     if (currentSnapshot == null) {
       return session?.phase == RoomConnectionPhase.starting
           ? _s("本机启动")
-          : (session == null ? _s("未连接") : _s("连接中"));
+          : (session == null ? _s("本机未连接") : _s("连接中"));
     }
 
     if (_snapshotStale(currentSnapshot)) return _s("状态待更新");
@@ -1242,7 +1242,7 @@ class RoomsPageState extends State<RoomsPage> {
             owner: ownerLabel,
             lockedLabel: room.locked ? _s("已锁定新成员加入") : null,
             members: _RoomRowMetric(
-              label: _s("在线 / 总人数"),
+              label: _s("在线成员 / 总数"),
               value: Text(
                 onlineMembers,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -1306,7 +1306,6 @@ class RoomsPageState extends State<RoomsPage> {
                           style: Theme.of(context).textTheme.titleMedium
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
-                        _connectionBadge(room, compact: true),
                         if (room.locked)
                           Tooltip(
                             message: _s("已锁定新成员加入"),
@@ -1334,6 +1333,11 @@ class RoomsPageState extends State<RoomsPage> {
                     ownerLabel,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  Text(
+                    _s("房间号 {0}", [room.code]),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontFeatures: AppTokens.tabularFontFeatures),
+                  ),
                 ],
               ),
               const SizedBox(height: 10),
@@ -1341,7 +1345,7 @@ class RoomsPageState extends State<RoomsPage> {
                 spacing: 24,
                 runSpacing: 8,
                 children: [
-                  _roomMetric(_s("在线 / 总人数"), onlineMembers),
+                  _roomMetric(_s("在线成员 / 总数"), onlineMembers),
                   if (!room.isOwner)
                     Tooltip(
                       message: _s("本机到房主在线设备的实测延迟；多台设备取最低值。"),
@@ -1379,23 +1383,22 @@ class RoomsPageState extends State<RoomsPage> {
               const SizedBox(height: 10),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final code = Text(
-                    _s("房间号 {0}", [room.code]),
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(fontFeatures: AppTokens.tabularFontFeatures),
+                  final status = Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: _connectionBadge(room),
                   );
-                  if (!_canConnect) return code;
+                  if (!_canConnect) return status;
                   final button = _connectionButton(room, card: true);
                   if (constraints.maxWidth < 280 ||
                       MediaQuery.textScalerOf(context).scale(14) > 20) {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [code, const SizedBox(height: 10), button],
+                      children: [status, const SizedBox(height: 10), button],
                     );
                   }
                   return Row(
                     children: [
-                      Expanded(child: code),
+                      Expanded(child: status),
                       const SizedBox(width: 12),
                       button,
                     ],
@@ -2514,9 +2517,27 @@ class RoomsPageState extends State<RoomsPage> {
   Widget _roomTrafficCard(FriendRoom room) {
     final scope = _roomTrafficScope(room);
     final snapshot = scope?.snapshot;
-    final counters = snapshot == null
-        ? const TrafficCounters()
-        : TrafficCounters.fromSnapshot(snapshot);
+    final history = TrafficHistoryScope.maybeOf(context);
+    if (snapshot == null) {
+      // There is no current session to measure. Keep this room's saved
+      // history (and any recovery action) independent of live counters.
+      if (history == null ||
+          history.store.error == null &&
+              history.store.summary(
+                    settings: history.settings,
+                    networkId: room.id,
+                  ) ==
+                  null) {
+        return const SizedBox.shrink();
+      }
+      return _roomSection(
+        Padding(
+          padding: const EdgeInsets.all(AppTokens.space12),
+          child: TrafficHistorySection(networkId: room.id),
+        ),
+      );
+    }
+    final counters = TrafficCounters.fromSnapshot(snapshot);
     final rate = _roomTransferRate(scope);
     return _roomSection(
       Padding(
@@ -2534,7 +2555,7 @@ class RoomsPageState extends State<RoomsPage> {
                   _s("本机在此房间的流量"),
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-                if (snapshot != null && scope?.isRunning != true)
+                if (scope?.isRunning != true)
                   StatusBadge(label: _s("上次数据"), tone: StatusTone.warn),
               ],
             ),
@@ -2553,7 +2574,7 @@ class RoomsPageState extends State<RoomsPage> {
                 _roomMetric(
                   _s("服务运行时长"),
                   formatElapsedTime(
-                    snapshot?.reportedUptimeMs,
+                    snapshot.reportedUptimeMs,
                     strings: AppStrings.fromCode(
                       widget.settingsStore.settings.languageCode,
                     ),
@@ -2583,12 +2604,10 @@ class RoomsPageState extends State<RoomsPage> {
             ),
             const SizedBox(height: 10),
             Text(
-              snapshot == null
-                  ? _s("本机未连接此房间或运行信息不可用；远程设备名册不提供设备间流量。")
-                  : _s("本机与当前设备记录的业务流量；服务重启或记录移除后重新累计。"),
+              _s("本机与当前设备记录的业务流量；服务重启或记录移除后重新累计。"),
               style: Theme.of(context).textTheme.bodySmall,
             ),
-            if (TrafficHistoryScope.maybeOf(context) != null) ...[
+            if (history != null) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 child: Divider(
@@ -2720,6 +2739,7 @@ class RoomsPageState extends State<RoomsPage> {
     final inviteEnabled = !_serverActionsBusy && !room.locked;
     final inviteIcon = const Icon(Icons.person_add_alt_1_outlined, size: 18);
     final actions = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
@@ -2729,6 +2749,10 @@ class RoomsPageState extends State<RoomsPage> {
             icon: inviteIcon,
             label: inviteLabel,
           ),
+        Semantics(
+          liveRegion: true,
+          child: _connectionBadge(room, compact: desktop),
+        ),
         if (_canConnect) _connectionButton(room),
         if (room.isOwner && !desktopReady)
           OutlinedButton.icon(
@@ -2747,9 +2771,10 @@ class RoomsPageState extends State<RoomsPage> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(room.name, style: Theme.of(context).textTheme.headlineSmall),
-            Semantics(
-              liveRegion: true,
-              child: _connectionBadge(room, compact: desktop),
+            Text(
+              _s("已加入房间"),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: palette.textSecondary),
             ),
           ],
         ),
@@ -2759,7 +2784,7 @@ class RoomsPageState extends State<RoomsPage> {
             _authenticationError == null) ...[
           const SizedBox(height: 6),
           Text(
-            _s("已加入，连接后即可访问房间内的设备。"),
+            _s("连接本机后即可访问房间设备。"),
             key: const Key('room-joined-awaiting-local-connection'),
             style: Theme.of(context).textTheme.bodySmall,
           ),
@@ -2848,6 +2873,7 @@ class RoomsPageState extends State<RoomsPage> {
               ],
               if (connection == null &&
                   !primaryConnected &&
+                  _canConnect &&
                   (!desktop || active)) ...[
                 const SizedBox(height: 10),
                 Text(
@@ -2855,7 +2881,7 @@ class RoomsPageState extends State<RoomsPage> {
                       ? (_parallel.supported
                             ? _s("重新连接以启用多房间互联。")
                             : _s("当前房间网络"))
-                      : _s("已加入，连接后即可访问房间内的设备。"),
+                      : _s("连接本机后即可访问房间设备。"),
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
@@ -3243,8 +3269,8 @@ class RoomsPageState extends State<RoomsPage> {
                 header: true,
                 child: Text(
                   _error != null
-                      ? _s("我的房间")
-                      : '${_s("我的房间")} · ${_rooms.length}',
+                      ? _s("已加入的房间")
+                      : '${_s("已加入的房间")} · ${_rooms.length}',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),

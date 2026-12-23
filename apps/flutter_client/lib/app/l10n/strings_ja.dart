@@ -944,6 +944,7 @@ const Map<String, String> appStringsJa = {
   'homePrimaryNetworkSession': 'メインネットワーク · 現在のセッション',
   'homeSelectDiagnosticDeviceTooltip': '診断するデバイスを選択',
   'homeCurrentPath': '現在のパス',
+  'homeLatestRtt': '直近の RTT サンプル',
   'homeJitter': 'ジッター',
   'homePacketLoss': 'パケット損失',
   'homeHolePunching': 'ホールパンチング',

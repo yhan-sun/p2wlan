@@ -177,28 +177,21 @@ class PeerSnapshot {
     return 'probing';
   }
 
-  int? get latencyMs {
-    // A latency is only meaningful for a VERIFIED usable path.  A candidate
-    // probe's RTT (e.g. the 8ms UDP punch) proves nothing about the data
-    // path: it must never be displayed or counted as the connection latency.
-    if (!online) return null;
-    if (path == 'direct') {
-      return isDirectVerified ? direct.displayLatencyMs : null;
-    }
-    if (path == 'relay') {
-      // `remoteRelayLatencyMs` is the remote daemon's RTT to its own relay,
-      // not this daemon's end-to-end RTT to the peer.  Only the locally timed
-      // and verified relay path sample is a displayable peer latency.
-      return isRelayVerified ? relay.displayLatencyMs : null;
-    }
-    return null;
-  }
+  // Candidate timing and remote-to-relay RTT are not connection latency.
+  PathHealthSnapshot? get _verifiedPathHealth => isDirectVerified
+      ? direct
+      : isRelayVerified
+      ? relay
+      : null;
+
+  int? get latencyMs => _verifiedPathHealth?.displayLatencyMs;
+
+  /// Last timed sample for the currently verified path, without smoothing.
+  /// Older daemons without a sample age cannot label this sample as recent.
+  int? get latestRttMs => _verifiedPathHealth?.latestRttMs;
 
   /// Smoothed RTT variation for the same fresh, verified path as [latencyMs].
-  int? get jitterMs {
-    if (latencyMs == null) return null;
-    return isDirectVerified ? direct.jitterMs : relay.jitterMs;
-  }
+  int? get jitterMs => latencyMs == null ? null : _verifiedPathHealth?.jitterMs;
 
   /// Candidate-probe RTT (UDP punch / STUN-style measurement).  This is NOT a
   /// connection latency: the peer's data path is not verified until
@@ -287,6 +280,13 @@ class PathHealthSnapshot {
       return null;
     }
     return rttEwmaMs ?? latencyMs;
+  }
+
+  int? get latestRttMs {
+    final age = lastSuccessAgeMs;
+    final sample = latencyMs;
+    if (age == null || age < 0 || age > _rttFreshnessWindowMs) return null;
+    return sample != null && sample >= 0 ? sample : null;
   }
 
   String? get visibleLastError {

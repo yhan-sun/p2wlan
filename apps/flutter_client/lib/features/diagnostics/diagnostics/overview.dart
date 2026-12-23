@@ -6,9 +6,15 @@ part of '../diagnostics_page.dart';
 /// The conclusion stays readable while refreshing. Recheck and support actions
 /// follow the actionable issues, keeping the result ahead of its tools.
 class _SystemStatusCard extends StatelessWidget {
-  const _SystemStatusCard({required this.model});
+  const _SystemStatusCard({
+    required this.model,
+    required this.primary,
+    required this.primaryAction,
+  });
 
   final DiagnosticsModel model;
+  final DiagnosticIssue? primary;
+  final Widget? primaryAction;
 
   @override
   Widget build(BuildContext context) {
@@ -49,7 +55,10 @@ class _SystemStatusCard extends StatelessWidget {
             spacing: AppTokens.space12,
             runSpacing: AppTokens.space4,
             children: [
-              Text(strings.systemStatus, style: caption),
+              Text(
+                primary == null ? strings.systemStatus : model.title,
+                style: caption,
+              ),
               Text(strings.diagnosticsScopeDefaultLocal, style: caption),
             ],
           ),
@@ -63,7 +72,7 @@ class _SystemStatusCard extends StatelessWidget {
                 child: Semantics(
                   header: true,
                   child: Text(
-                    model.title,
+                    primary?.title ?? model.title,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -74,11 +83,15 @@ class _SystemStatusCard extends StatelessWidget {
           ),
           const SizedBox(height: AppTokens.space4),
           Text(
-            model.detail,
+            primary?.detail ?? model.detail,
             style: theme.textTheme.bodyMedium?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          if (primaryAction != null) ...[
+            const SizedBox(height: AppTokens.space8),
+            primaryAction!,
+          ],
           if (links != null && links.online > 0 && links.confirmed > 0) ...[
             const SizedBox(height: AppTokens.space8),
             Wrap(
