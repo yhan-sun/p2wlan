@@ -298,3 +298,47 @@ async fn direct_validation_ack_holds_instance_until_authoritative_commit() {
 async fn direct_validation_ack_commit_wait_is_bounded_and_releases_instance() {
     assert_ack_transaction_fences_rekey(true).await;
 }
+
+#[tokio::test]
+async fn session_evidence_diagnostic_distinguishes_emit_guard_and_sessions_map() {
+    let (_, local_session) = establish_sessions();
+    let (transport, _outbound_rx) = WireGuardTransport::new();
+    transport.add_session("peer-a", local_session).await;
+    let emit_lock = transport.outbound_emit_lock("peer-a").await;
+    let emit = emit_lock.lock().await;
+    let (outcome, label) = transport
+        .acquire_current_session_evidence_guard_observed("peer-a", Some(1))
+        .await;
+    assert!(matches!(
+        outcome,
+        CurrentSessionEvidenceGuardOutcome::Contended
+    ));
+    assert_eq!(label, Some("peer_emit_guard"));
+    drop(emit);
+    let sessions = transport.sessions.lock().await;
+    let (outcome, label) = transport
+        .acquire_current_session_evidence_guard_observed("peer-a", Some(1))
+        .await;
+    assert!(matches!(
+        outcome,
+        CurrentSessionEvidenceGuardOutcome::Contended
+    ));
+    assert_eq!(label, Some("sessions_map"));
+    // Failed registry lookup still releases the original emit guard.
+    assert!(emit_lock.try_lock().is_ok());
+    drop(sessions);
+    let (outcome, label) = transport
+        .acquire_current_session_evidence_guard_observed("peer-a", Some(1))
+        .await;
+    assert!(matches!(
+        &outcome,
+        CurrentSessionEvidenceGuardOutcome::Current(_)
+    ));
+    assert_eq!(label, None);
+    drop(outcome);
+    let (outcome, label) = transport
+        .acquire_current_session_evidence_guard_observed("peer-a", Some(u64::MAX))
+        .await;
+    assert!(matches!(outcome, CurrentSessionEvidenceGuardOutcome::Stale));
+    assert_eq!(label, None);
+}

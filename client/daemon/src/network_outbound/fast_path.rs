@@ -273,6 +273,7 @@ pub(super) fn try_lan_direct_fast_path(
             return FastPathAttempt::Fallback(packet);
         };
         let epoch_gate_acquired = Instant::now();
+        epoch_guard.note_outbound_phase(crate::peer::OutboundEpochPhase::FastPathReadView);
         let Some(epoch_guard) =
             peers.bind_fast_path_original_identity_epoch(epoch_guard, prepared_read_view)
         else {
@@ -325,6 +326,7 @@ pub(super) fn try_lan_direct_fast_path(
             fast_paths.remove(peer_id);
             return FastPathAttempt::Fallback(packet);
         }
+        epoch_guard.note_outbound_phase(crate::peer::OutboundEpochPhase::DirectBudget);
         let prepared_budget =
             match udp.try_prepare_direct_business_send_sync(peer_id, entry.path.endpoint) {
                 Ok(crate::udp::DirectBusinessBudgetGate::Unmanaged) => None,
@@ -378,6 +380,7 @@ pub(super) fn try_lan_direct_fast_path(
             return FastPathAttempt::Fallback(packet);
         };
 
+        epoch_guard.note_outbound_phase(crate::peer::OutboundEpochPhase::Encryption);
         let (encrypted, plaintext, session_lock_wait_us, crypto_us) = match transport
             .try_encrypt_request_with_emit_guard_diagnostics(
                 packet,
@@ -485,6 +488,7 @@ pub(super) fn try_lan_direct_fast_path(
         &encrypted,
         crate::request_carriage::test_probe::HandoffArgumentPoint::FastUdpCall,
     );
+    epoch_guard.note_outbound_phase(crate::peer::OutboundEpochPhase::FastPathSend);
     let send_result = match prepared_budget.as_ref() {
         Some(prepared) => {
             if !peers.dplpmtud_path_is_current_sync(&prepared.token.path_identity) {
