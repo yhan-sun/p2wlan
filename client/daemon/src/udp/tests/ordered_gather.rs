@@ -32,7 +32,7 @@ async fn gather_reports(
     let reader = tokio::spawn(transport.clone().run_inbound(tx));
     let mut servers = Vec::new();
     let mut workers = Vec::new();
-    for i in 0..4 {
+    for (i, initial_port) in initial_ports.into_iter().enumerate() {
         let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         servers.push(server.local_addr().unwrap());
         workers.push(tokio::spawn(async move {
@@ -44,7 +44,7 @@ async fn gather_reports(
                 let (ip, port) = if src == primary {
                     primary_count += 1;
                     if primary_count == 1 {
-                        (PRIMARY_IP, initial_ports[i])
+                        (PRIMARY_IP, initial_port)
                     } else if let Some(port) = ordered_ports.get(i).copied().flatten() {
                         (PRIMARY_IP, port)
                     } else {

@@ -154,7 +154,8 @@ impl RelayTransport {
         }
 
         // Use the new A2 endpoint-based connection which supports tls:// and tcp://
-        let (client, relay_rx) = I::connect_client(relay_endpoint, node_id, config, candidate_deadline).await?;
+        let (client, relay_rx) =
+            I::connect_client(relay_endpoint, node_id, config, candidate_deadline).await?;
 
         let relay_connection_id =
             NEXT_RELAY_CONNECTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
