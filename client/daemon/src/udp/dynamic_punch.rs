@@ -709,6 +709,26 @@ impl UdpTransport {
         if cancellation.is_some_and(|c| c.is_cancelled()) {
             return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
         }
+        if self
+            .peers
+            .local_nat_fresh_mapping_is_explicitly_random()
+            .await
+        {
+            self.peers
+                .record_direct_event(
+                    peer_id,
+                    "fresh_mapping_rejected",
+                    None,
+                    None,
+                    None,
+                    "local NAT profile reports explicit random/high-entropy allocation; skipping invalid predictive fresh mapping while keeping hard-NAT birthday and peer-reflexive traversal"
+                        .to_string(),
+                )
+                .await;
+            return FreshMappingOutcome::Rejected(
+                FreshMappingRejection::UnpredictableLocalNatProfile,
+            );
+        }
         let allow_loopback = self.peers.fresh_mapping_harness_loopback_enabled().await;
         let stable_targets = stable_targets
             .iter()

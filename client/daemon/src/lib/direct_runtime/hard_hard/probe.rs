@@ -362,6 +362,7 @@ fn hard_hard_elapsed_ms(start_at_ms: Option<u64>, end_at_ms: Option<u64>) -> Opt
 fn hard_hard_measurement_failure_class(rejection: &FreshMappingRejection) -> &'static str {
     match rejection {
         FreshMappingRejection::UnpredictableSequence => "model_unpredictable",
+        FreshMappingRejection::UnpredictableLocalNatProfile => "model_unpredictable",
         FreshMappingRejection::CapacityRejected => "budget_rejected",
         FreshMappingRejection::Superseded => "cancelled_generation_changed",
         FreshMappingRejection::InsufficientSamples

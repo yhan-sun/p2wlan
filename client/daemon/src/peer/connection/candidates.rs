@@ -1,3 +1,10 @@
+fn is_stable_unique_scatter_base_source(source: CandidatePairSource) -> bool {
+    matches!(
+        source,
+        CandidatePairSource::Signaled | CandidatePairSource::StunObserved
+    )
+}
+
 impl PeerConnection {
     fn commit_birthday_probe_cursor(&mut self, start_rank: usize, end_rank: usize) -> bool {
         if self.birthday_probe_cursor != start_rank {
@@ -695,11 +702,51 @@ impl PeerConnection {
             self.should_use_asymmetric_stable_remote_role(local_nat_profile);
         let stable_side_unique_scatter =
             self.should_use_stable_side_unique_scatter(local_nat_profile);
+        let remote_allocation_random = self.remote_nat_allocation_is_random();
         let mut endpoints = if use_asymmetric_stable_role {
             self.asymmetric_stable_remote_endpoints(local_generation)
         } else {
             self.probe_candidate_endpoints()
         };
+        if stable_side_unique_scatter && remote_allocation_random {
+            // A structured `a=random` profile is stronger evidence than a
+            // peer-signaled prediction window. Drop every speculative
+            // Predicted endpoint (IPv4 and IPv6 both can exist; the fresh
+            // signal builder uses the public IP family and ordinary signals
+            // may carry either family). Preserve every real observed/Host/
+            // Signaled/STUN candidate, and retain at most one PUBLIC predicted
+            // seed per family only when that family has no actual usable
+            // stable-scatter base. A public IPv6 Host is not a birthday base,
+            // so it must never suppress the IPv4 fallback seed; private or
+            // unspecified predicted endpoints are never valid seeds.
+            let predicted_seed_v4 = endpoints.iter().copied().find(|endpoint| {
+                endpoint.is_ipv4()
+                    && is_public_probe_endpoint(*endpoint)
+                    && self.candidate_source_for_endpoint(*endpoint)
+                        == CandidatePairSource::Predicted
+            });
+            let predicted_seed_v6 = endpoints.iter().copied().find(|endpoint| {
+                endpoint.is_ipv6()
+                    && is_public_probe_endpoint(*endpoint)
+                    && self.candidate_source_for_endpoint(*endpoint)
+                        == CandidatePairSource::Predicted
+            });
+            endpoints.retain(|endpoint| {
+                self.candidate_source_for_endpoint(*endpoint) != CandidatePairSource::Predicted
+            });
+            for seed in [predicted_seed_v4, predicted_seed_v6].into_iter().flatten() {
+                let family_has_usable_scatter_target = endpoints.iter().any(|endpoint| {
+                    endpoint.is_ipv4() == seed.is_ipv4()
+                        && is_public_probe_endpoint(*endpoint)
+                        && is_stable_unique_scatter_base_source(
+                            self.candidate_source_for_endpoint(*endpoint),
+                        )
+                });
+                if !family_has_usable_scatter_target && !endpoints.contains(&seed) {
+                    endpoints.push(seed);
+                }
+            }
+        }
         // The asymmetric role NEVER birthday-sweeps: the easy peer's
         // multi-port set was already accepted as a stable socket pool (the
         // role gate bounds it), and scanning it as "port churn" would turn
@@ -1025,6 +1072,10 @@ impl PeerConnection {
         scatter_decision(&self.nat_type)
     }
 
+    pub(crate) fn remote_nat_allocation_is_random(&self) -> bool {
+        random_allocation_decision(&self.nat_type)
+    }
+
     fn explicit_predicted_window_failed(&self, local_generation: u64) -> bool {
         let mut found_predicted = false;
         for endpoint in self
@@ -1244,17 +1295,7 @@ impl PeerConnection {
             .copied()
             .filter(|endpoint| is_public_probe_endpoint(*endpoint))
             .filter(|endpoint| {
-                !matches!(
-                    self.candidate_source_for_endpoint(*endpoint),
-                    CandidatePairSource::Host
-                        | CandidatePairSource::Predicted
-                        | CandidatePairSource::Birthday
-                        | CandidatePairSource::Learned
-                        | CandidatePairSource::PeerReflexive
-                        | CandidatePairSource::Upnp
-                        | CandidatePairSource::Pcp
-                        | CandidatePairSource::NatPmp
-                )
+                is_stable_unique_scatter_base_source(self.candidate_source_for_endpoint(*endpoint))
             })
             .collect::<Vec<_>>();
 
