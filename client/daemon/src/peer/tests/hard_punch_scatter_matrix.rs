@@ -588,6 +588,157 @@ async fn stable_random_dual_stack_keeps_ipv4_seed_and_usable_ipv4_scatter() {
 }
 
 #[tokio::test]
+async fn stable_random_predicted_filter_bounds_ipv6_seed_and_requires_public_seed() {
+    let public_ipv4: IpAddr = "203.0.113.10".parse().unwrap();
+    let public_ipv6: SocketAddr = "[2606:4700:4700::1111]:42000".parse().unwrap();
+
+    // Multiple public IPv6 Predicted endpoints must not survive as a whole
+    // speculative window: keep only one public IPv6 seed (plus the retained
+    // real IPv6 Host), never the full predicted flood.
+    let peer_id = "peer-ipv6-predicted-window";
+    let mut config = test_config();
+    config.network.socket_pool_size = 3;
+    let manager = PeerManager::new(config);
+    let mut candidates = vec![public_ipv6.to_string()];
+    let mut sources = HashMap::from([(public_ipv6.to_string(), "host".to_string())]);
+    let ipv6_base: IpAddr = "2606:4700:4700::2222".parse().unwrap();
+    for port in 41_001..=41_064 {
+        let endpoint = SocketAddr::new(ipv6_base, port);
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "predicted".to_string());
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("IPv6 predicted window set");
+    assert!(set.candidates.contains(&public_ipv6));
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    let predicted_v6 = set
+        .candidates
+        .iter()
+        .filter(|endpoint| {
+            endpoint.is_ipv6()
+                && connection.candidate_source_for_endpoint(**endpoint)
+                    == CandidatePairSource::Predicted
+        })
+        .count();
+    assert_eq!(
+        predicted_v6, 1,
+        "multiple IPv6 Predicted endpoints must collapse to one public seed"
+    );
+    assert_eq!(set.candidates.len(), 2);
+
+    // Private and unspecified Predicted endpoints must never outrank a valid
+    // public seed candidate.
+    let peer_id = "peer-invalid-predicted-first";
+    let manager = PeerManager::new(test_config());
+    let private_predicted: SocketAddr = "192.168.1.10:41001".parse().unwrap();
+    let unspecified_predicted: SocketAddr = "0.0.0.0:41002".parse().unwrap();
+    let public_predicted: SocketAddr = "203.0.113.10:41003".parse().unwrap();
+    let candidates = vec![
+        private_predicted.to_string(),
+        unspecified_predicted.to_string(),
+        public_predicted.to_string(),
+        public_ipv6.to_string(),
+    ];
+    let sources = HashMap::from([
+        (public_ipv6.to_string(), "host".to_string()),
+        (private_predicted.to_string(), "predicted".to_string()),
+        (unspecified_predicted.to_string(), "predicted".to_string()),
+        (public_predicted.to_string(), "predicted".to_string()),
+    ]);
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("invalid predicted boundary set");
+    assert!(set.candidates.contains(&public_ipv6));
+    assert!(set.candidates.contains(&public_predicted));
+    assert!(!set.candidates.contains(&private_predicted));
+    assert!(!set.candidates.contains(&unspecified_predicted));
+    assert_eq!(set.candidates.len(), 2);
+
+    // Real IPv6 STUN/Signaled candidates remain intact and act as usable
+    // scatter bases; they are not discarded by the predicted filter.
+    let peer_id = "peer-ipv6-real-base";
+    let mut config = test_config();
+    config.network.socket_pool_size = 3;
+    let manager = PeerManager::new(config);
+    let public_ipv6_base: SocketAddr = "[2606:4700:4700::3333]:42001".parse().unwrap();
+    let public_ipv4_base: SocketAddr = "203.0.113.10:41000".parse().unwrap();
+    let mut candidates = vec![
+        public_ipv6.to_string(),
+        public_ipv6_base.to_string(),
+        public_ipv4_base.to_string(),
+    ];
+    let mut sources = HashMap::from([
+        (public_ipv6.to_string(), "host".to_string()),
+        (public_ipv6_base.to_string(), "stun_observed".to_string()),
+        (public_ipv4_base.to_string(), "signaled".to_string()),
+    ]);
+    for port in 41_001..=41_032 {
+        let endpoint = SocketAddr::new(public_ipv4, port);
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "predicted".to_string());
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("IPv6 real base set");
+    assert!(set.candidates.contains(&public_ipv6));
+    assert!(set.candidates.contains(&public_ipv6_base));
+    assert!(set.candidates.contains(&public_ipv4_base));
+    let plan = set
+        .birthday_plan
+        .as_ref()
+        .expect("real IPv6/IPv4 bases must keep stable scatter plan");
+    assert!(plan.stable_side_unique_scatter);
+    assert!(plan
+        .public_ips
+        .contains(&"2606:4700:4700::3333".parse().unwrap()));
+    assert!(plan.public_ips.contains(&public_ipv4));
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    assert!(set.candidates.iter().all(|endpoint| connection
+        .candidate_source_for_endpoint(*endpoint)
+        != CandidatePairSource::Predicted));
+}
+
+#[tokio::test]
 async fn pre_cap_full_window_without_stable_plan_downgrades_socket_scaled_budget() {
     let stages = [
         RecoveryStage::Initial,

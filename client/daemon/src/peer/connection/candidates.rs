@@ -710,24 +710,29 @@ impl PeerConnection {
         };
         if stable_side_unique_scatter && remote_allocation_random {
             // A structured `a=random` profile is stronger evidence than a
-            // peer-signaled prediction window. Keep every real observation,
-            // any necessary IPv6 candidate, and one public seed per family
-            // only when that family has no actual usable stable-scatter base.
-            // IPv6 endpoints (for example an unreachable global IPv6 host)
-            // must never suppress the IPv4 fallback seed.
+            // peer-signaled prediction window. Drop every speculative
+            // Predicted endpoint (IPv4 and IPv6 both can exist; the fresh
+            // signal builder uses the public IP family and ordinary signals
+            // may carry either family). Preserve every real observed/Host/
+            // Signaled/STUN candidate, and retain at most one PUBLIC predicted
+            // seed per family only when that family has no actual usable
+            // stable-scatter base. A public IPv6 Host is not a birthday base,
+            // so it must never suppress the IPv4 fallback seed; private or
+            // unspecified predicted endpoints are never valid seeds.
             let predicted_seed_v4 = endpoints.iter().copied().find(|endpoint| {
                 endpoint.is_ipv4()
+                    && is_public_probe_endpoint(*endpoint)
                     && self.candidate_source_for_endpoint(*endpoint)
                         == CandidatePairSource::Predicted
             });
             let predicted_seed_v6 = endpoints.iter().copied().find(|endpoint| {
                 endpoint.is_ipv6()
+                    && is_public_probe_endpoint(*endpoint)
                     && self.candidate_source_for_endpoint(*endpoint)
                         == CandidatePairSource::Predicted
             });
             endpoints.retain(|endpoint| {
                 self.candidate_source_for_endpoint(*endpoint) != CandidatePairSource::Predicted
-                    || endpoint.is_ipv6()
             });
             for seed in [predicted_seed_v4, predicted_seed_v6].into_iter().flatten() {
                 let family_has_usable_scatter_target = endpoints.iter().any(|endpoint| {
