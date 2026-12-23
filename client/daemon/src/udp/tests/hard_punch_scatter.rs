@@ -70,12 +70,23 @@ async fn fresh_mapping_explicit_random_local_profile_rejected_before_socket_allo
 async fn fresh_mapping_low_confidence_predictable_local_profile_keeps_predictor() {
     let (peers, transport, nat) = generation_env().await;
     let mut profile = hard_nat_candidate_report(p2pnet_nat::FilteringBehavior::Unknown).nat_profile;
-    profile.observations = nat_observations(&[40_000, 40_004, 40_008, 40_012]);
-    profile.port_delta = Some(4);
+    // Deltas +10,+15,+12 are same-direction with width <= 8: a real
+    // MonotonicWindow, then low confidence (45) keeps it below the planned
+    // attempt threshold without being an explicit random allocation.
+    profile.observations = nat_observations(&[40_000, 40_010, 40_025, 40_037]);
+    profile.port_delta = Some(12);
     profile.prediction_candidate = true;
-    profile.predicted_endpoints = vec!["203.0.113.10:40016".to_string()];
+    profile.predicted_endpoints = vec!["203.0.113.10:40049".to_string()];
     profile.confidence = 45;
     let capabilities = p2pnet_nat::NatCapabilities::from_profile(&profile);
+    assert_eq!(
+        capabilities
+            .allocation_model
+            .as_ref()
+            .map(|model| model.clone().label()),
+        Some("monotonic_window"),
+        "fixture must exercise a confidence-45 MonotonicWindow"
+    );
     assert!(
         !capabilities.hard_allocation_is_predictable(),
         "confidence 45 is below the planned-attempt threshold"
