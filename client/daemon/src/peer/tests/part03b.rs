@@ -1291,3 +1291,108 @@ async fn stale_birthday_pairs_are_pruned_when_signaled_window_moves() {
         .iter()
         .any(|pair| pair.remote_endpoint == stale_birthday.to_string()));
 }
+
+#[tokio::test]
+async fn asymmetric_public_ipv6_host_checks_are_independent_of_ipv4_bindings() {
+    let manager = PeerManager::new(test_config());
+    let v4: Vec<SocketAddr> = (41000..41003)
+        .map(|port| format!("203.0.113.10:{port}").parse().unwrap())
+        .collect();
+    let global: Vec<SocketAddr> = (1..=3)
+        .map(|i| format!("[2001:db8:2::{i}]:50000").parse().unwrap())
+        .collect();
+    let mut advertised = v4
+        .iter()
+        .map(|s| (s.to_string(), "stun_observed".to_owned()))
+        .collect::<Vec<_>>();
+    advertised.extend(global.iter().map(|s| (s.to_string(), "host".to_owned())));
+    for endpoint in [
+        "192.168.7.1:50000",
+        "[fd00::22]:50000",
+        "[fe80::22]:50000",
+        "[::ffff:192.168.7.1]:50000",
+    ] {
+        advertised.push((endpoint.into(), "host".into()));
+    }
+    let candidates = advertised
+        .iter()
+        .map(|(s, _)| s.clone())
+        .collect::<Vec<_>>();
+    let sources = advertised.into_iter().collect::<HashMap<_, _>>();
+    let mut peer = test_peer("peer1", v4[0]);
+    peer.nat_type =
+        "p2v2:m=endpoint_independent;a=stable;d=0;c=90;f=unknown;h=unknown;g=3;o=6;l=5".into();
+    // Control: the ordinary non-asymmetric planner already probes all three
+    // global hosts. Only the constrained IPv4 NAT role needs a two-host lane.
+    let unrestricted = PeerManager::new(test_config());
+    unrestricted.add_peer(&peer).await;
+    unrestricted
+        .add_candidates_with_metadata("peer1", &candidates, &sources, 1, None)
+        .await;
+    let soft = unrestricted.direct_probe_targets_for("peer1").await;
+    assert!(global.iter().all(|ep| soft.contains(ep)));
+    manager.update_nat_profile(birthday_nat_profile()).await;
+    manager.add_peer(&peer).await;
+    manager
+        .add_candidates_with_metadata("peer1", &candidates, &sources, 1, None)
+        .await;
+    let lan = p2pnet_nat::LocalNetwork::new("192.0.2.4".parse().unwrap(), 24);
+    manager.set_local_interface_networks(vec![lan]).await;
+    let v4_only = manager.direct_probe_targets_for("peer1").await;
+    assert_eq!(v4_only.len(), v4.len());
+    assert!(v4.iter().all(|ep| v4_only.contains(ep)));
+    manager
+        .set_local_interface_networks(vec![
+            lan,
+            p2pnet_nat::LocalNetwork::new("2001:db8:1::1".parse().unwrap(), 64),
+        ])
+        .await;
+    let set = manager.direct_probe_target_set_for("peer1").await.unwrap();
+    assert!(!set.remote_scatter_pool);
+    assert!(set.birthday_plan.is_none());
+    assert!(v4.iter().all(|ep| set.candidates[..v4.len()].contains(ep)));
+    let first = &set.candidates[v4.len()..];
+    assert_eq!(
+        first.len(),
+        2,
+        "v4-only NAT measurements must not permanently remove every advertised IPv6 host"
+    );
+    assert!(first.iter().all(|ip| global.contains(ip)));
+    let maintained = manager.direct_nat_maintainer_targets_for("peer1").await;
+    assert_eq!(maintained.len(), v4.len());
+    assert!(v4.iter().all(|ep| maintained.contains(ep)));
+    assert_eq!(
+        manager.stable_remote_punch_targets_for("peer1").await.len(),
+        1
+    );
+    let old = *first.first().unwrap();
+    let generation = manager.current_network_generation_sync();
+    for target in first {
+        manager
+            .connections
+            .write()
+            .await
+            .get_mut("peer1")
+            .unwrap()
+            .mark_candidate_pair_probing(*target, generation);
+    }
+    let next = manager.direct_probe_targets_for("peer1").await;
+    assert!(global
+        .iter()
+        .filter(|ip| !first.contains(ip))
+        .all(|ip| next.contains(ip)));
+    // A replacement candidate epoch must not keep the old v6 host as a target.
+    let new_candidates = v4.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let new_sources = new_candidates
+        .iter()
+        .cloned()
+        .map(|s| (s, "stun_observed".into()))
+        .collect();
+    manager
+        .add_candidates_with_metadata("peer1", &new_candidates, &new_sources, 2, None)
+        .await;
+    assert!(!manager
+        .direct_probe_targets_for("peer1")
+        .await
+        .contains(&old));
+}
