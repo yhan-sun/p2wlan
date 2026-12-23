@@ -1,3 +1,6 @@
+import contextlib
+import io
+import os
 import subprocess
 import sys
 import tempfile
@@ -72,7 +75,7 @@ class CodeHealthTests(unittest.TestCase):
             subprocess.run(["git", "config", "core.autocrlf", "false"], cwd=root, check=True)
             (root / "old.rs").write_bytes(b"a\r\nb\r\n")
             subprocess.run(["git", "add", "old.rs"], cwd=root, check=True)
-            subprocess.run(["git", "-c", "user.name=Quality Test", "-c", "user.email=test@example.com", "commit", "-qm", "baseline"], cwd=root, check=True)
+            subprocess.run(["git", "-c", "user.name=Quality Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "baseline"], cwd=root, check=True)
             with patch.object(health, "LEGACY_RUST_BYTE_CEILINGS", {"old.rs": 6}):
                 self.assertEqual(health.base_sizes(root, "HEAD"), {"old.rs": 4})
 
@@ -82,6 +85,152 @@ class CodeHealthTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             with self.assertRaises(subprocess.CalledProcessError):
                 health.base_sizes(root, "not-a-commit")
+
+
+class CodeHealthHardeningTests(unittest.TestCase):
+    def setUp(self):
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.root = Path(self._temporary.name) / "repo"
+        self.root.mkdir()
+        self._git("init", "-q")
+        self._git("config", "user.email", "test@example.com")
+        self._git("config", "user.name", "Quality Tests")
+        self._git("config", "core.autocrlf", "false")
+        self._git("config", "commit.gpgsign", "false")
+
+    def _git(self, *args, input_bytes=None):
+        return subprocess.run(
+            ["git", *args],
+            cwd=self.root,
+            input=input_bytes,
+            check=True,
+            capture_output=True,
+        ).stdout
+
+    def _write_bytes(self, relative, content):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def _symlink(self, source, target, target_is_directory=False):
+        try:
+            os.symlink(str(source), str(target), target_is_directory=target_is_directory)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"symbolic links are unavailable: {error}")
+
+    def test_rejects_tracked_symlink_to_inside_repo_file(self):
+        self._write_bytes("real.rs", b"fn main() {}\n")
+        self._symlink("real.rs", self.root / "alias.rs")
+        self._git("add", "--", "real.rs", "alias.rs")
+        with self.assertRaisesRegex(ValueError, r"alias\.rs.*symlink"):
+            health.tracked_sizes(self.root)
+
+    def test_rejects_tracked_symlink_to_outside_repo_file(self):
+        with tempfile.TemporaryDirectory() as outside_directory:
+            outside = Path(outside_directory) / "outside.rs"
+            outside.write_bytes(b"outside source must never be read")
+            self._symlink(outside, self.root / "escape.rs")
+            self._git("add", "--", "escape.rs")
+            with self.assertRaisesRegex(ValueError, r"escape\.rs.*symlink"):
+                health.tracked_sizes(self.root)
+
+    def test_rejects_broken_tracked_symlink(self):
+        self._symlink("missing-target", self.root / "broken.rs")
+        self._git("add", "--", "broken.rs")
+        with self.assertRaisesRegex(ValueError, r"broken\.rs.*symlink"):
+            health.tracked_sizes(self.root)
+
+    def test_rejects_parent_directory_symlink_escape(self):
+        self._write_bytes("linked/child.rs", b"inside")
+        self._git("add", "--", "linked/child.rs")
+        with tempfile.TemporaryDirectory() as outside_directory:
+            outside_child = Path(outside_directory) / "child.rs"
+            outside_child.write_bytes(b"outside")
+            (self.root / "linked" / "child.rs").unlink()
+            (self.root / "linked").rmdir()
+            self._symlink(
+                outside_directory,
+                self.root / "linked",
+                target_is_directory=True,
+            )
+            with self.assertRaisesRegex(ValueError, r"linked[/\\]child\.rs.*symlink"):
+                health.tracked_sizes(self.root)
+
+    def test_rejects_invalid_utf8_rust_source(self):
+        self._write_bytes("bad.rs", b"fn main() {}\n\xff")
+        self._git("add", "--", "bad.rs")
+        with self.assertRaisesRegex(ValueError, r"bad\.rs.*UTF-8"):
+            health.tracked_sizes(self.root)
+        with self.assertRaisesRegex(ValueError, r"UTF-8"):
+            health.source_size(b"\xff")
+
+    def test_main_fails_closed_with_clear_utf8_error(self):
+        self._write_bytes("bad.rs", b"\xff")
+        self._git("add", "--", "bad.rs")
+        stderr = io.StringIO()
+        with patch.object(health, "ROOT", self.root), contextlib.redirect_stderr(stderr):
+            result = health.main([])
+        self.assertEqual(result, 1)
+        self.assertIn("bad.rs", stderr.getvalue())
+        self.assertIn("UTF-8", stderr.getvalue())
+
+    def test_utf8_and_space_unicode_paths_are_counted(self):
+        relative = "src/连接 runtime.rs"
+        content = "网络\n".encode("utf-8")
+        self._write_bytes(relative, content)
+        self._git("add", "--", relative)
+        sizes = health.tracked_sizes(self.root)
+        normalized = {Path(path).as_posix(): size for path, size in sizes.items()}
+        self.assertEqual(normalized, {relative: len(content)})
+
+    def test_base_sizes_checks_git_tree_modes(self):
+        self._write_bytes("old.rs", b"a\r\nb\r\n")
+        self._write_bytes("exec.rs", b"fn main() {}\n")
+        self._git("add", "--", "old.rs", "exec.rs")
+        self._git("update-index", "--chmod=+x", "exec.rs")
+        blob = self._git(
+            "hash-object", "-w", "--stdin", input_bytes=b"../../outside.rs"
+        ).decode("ascii").strip()
+        self._git("update-index", "--add", "--cacheinfo", f"120000,{blob},link.rs")
+        self._git("commit", "-qm", "baseline")
+        with patch.object(
+            health,
+            "LEGACY_RUST_BYTE_CEILINGS",
+            {"old.rs": 100, "exec.rs": 100, "link.rs": 100},
+        ):
+            sizes = health.base_sizes(self.root, "HEAD")
+        self.assertEqual(
+            sizes,
+            {"old.rs": 4, "exec.rs": len(b"fn main() {}\n")},
+        )
+
+    def test_base_sizes_rejects_invalid_utf8_rust_source(self):
+        self._write_bytes("bad.rs", b"\xff\xfe")
+        self._git("add", "--", "bad.rs")
+        self._git("commit", "-qm", "baseline")
+        with patch.object(
+            health, "LEGACY_RUST_BYTE_CEILINGS", {"bad.rs": 100}
+        ), self.assertRaisesRegex(ValueError, r"bad\.rs.*UTF-8"):
+            health.base_sizes(self.root, "HEAD")
+
+    def test_untracked_and_deleted_rust_sources_semantics(self):
+        self._write_bytes("keep.rs", b"a\r\nb\r\n")
+        self._write_bytes("deleted.rs", b"fn deleted() {}\n")
+        self._git("add", "--", "keep.rs", "deleted.rs")
+        (self.root / "deleted.rs").unlink()
+        self._write_bytes("untracked.rs", b"fn untracked() {}\n")
+        self.assertEqual(health.tracked_sizes(self.root), {"keep.rs": 4})
+
+    def test_option_like_base_ref_is_rejected_without_option_execution(self):
+        self._write_bytes("base.rs", b"fn main() {}\n")
+        self._git("add", "--", "base.rs")
+        self._git("commit", "-qm", "baseline")
+        for ref in ["--help", "--all", "-C"]:
+            with self.subTest(ref=ref), self.assertRaises(
+                subprocess.CalledProcessError
+            ):
+                health.base_sizes(self.root, ref)
 
 
 if __name__ == "__main__":

@@ -20,12 +20,32 @@ LEGACY_RUST_BYTE_CEILINGS: dict[str, int] = {}
 
 
 def source_size(data: bytes) -> int:
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError(f"invalid UTF-8 in Rust source: {error}") from error
     return len(data.replace(b"\r\n", b"\n"))
 
 
 def is_rust_test(relative: str) -> bool:
     path = Path(relative)
     return "tests" in path.parts or path.name == "tests.rs" or path.name.startswith("test_")
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _checked_source_path(root: Path, relative: str) -> Path:
+    relative_path = Path(relative)
+    if relative_path.is_absolute() or ".." in relative_path.parts:
+        raise ValueError(f"{relative}: Rust source path escapes the repository")
+    current = root
+    for part in relative_path.parts:
+        current = current / part
+        if _is_link(current):
+            raise ValueError(f"{relative}: Rust source path traverses symlink component {part}")
+    return root / relative_path
 
 
 def tracked_sizes(root: Path) -> dict[str, int]:
@@ -37,9 +57,14 @@ def tracked_sizes(root: Path) -> dict[str, int]:
         if not raw:
             continue
         relative = os.fsdecode(raw)
-        path = root / relative
-        if path.suffix == ".rs" and path.is_file():
-            sizes[relative] = source_size(path.read_bytes())
+        if Path(relative).suffix != ".rs":
+            continue
+        path = _checked_source_path(root, relative)
+        if path.is_file():
+            try:
+                sizes[relative] = source_size(path.read_bytes())
+            except ValueError as error:
+                raise ValueError(f"{relative}: {error}") from error
     return sizes
 
 
@@ -59,13 +84,18 @@ def base_sizes(root: Path, ref: str) -> dict[str, int]:
         if not record:
             continue
         metadata, relative = record.split(b"\t", 1)
-        _, kind, blob, _ = metadata.split()
-        if kind == b"blob":
-            content = subprocess.run(
-                ["git", "cat-file", "blob", blob.decode("ascii")],
-                cwd=root, check=True, capture_output=True,
-            ).stdout
-            sizes[os.fsdecode(relative)] = source_size(content)
+        mode, kind, blob, _ = metadata.split()
+        if kind != b"blob" or mode not in (b"100644", b"100755"):
+            continue
+        path = os.fsdecode(relative)
+        content = subprocess.run(
+            ["git", "cat-file", "blob", blob.decode("ascii")],
+            cwd=root, check=True, capture_output=True,
+        ).stdout
+        try:
+            sizes[path] = source_size(content)
+        except ValueError as error:
+            raise ValueError(f"{path}: {error}") from error
     return sizes
 
 
