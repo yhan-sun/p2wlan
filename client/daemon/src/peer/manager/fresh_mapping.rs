@@ -234,6 +234,29 @@ impl PeerManager {
             })
     }
 
+    /// Whether the local NAT profile carries an explicit measured random /
+    /// high-entropy allocation signal.
+    ///
+    /// Do not negate `hard_allocation_is_predictable()` here: that predicate
+    /// also folds in the confidence threshold, so a low-confidence but real
+    /// monotonic window (for example the Mini/Air 45-confidence window) must
+    /// keep the bounded measurement path.  Only an explicitly measured
+    /// hard-NAT unpredictable allocation skips the invalid predictor; unknown
+    /// models keep the existing evidence-gathering behavior.
+    pub(crate) async fn local_nat_fresh_mapping_is_explicitly_random(&self) -> bool {
+        if !self.config.network.fresh_mapping_punch_enabled {
+            return false;
+        }
+        self.local_nat_profile
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|profile| {
+                let capabilities = NatCapabilities::from_profile(profile);
+                capabilities.hard_allocation_is_unpredictable()
+            })
+    }
+
     /// Allocate the next per-peer punch generation number.
     pub(crate) async fn next_punch_generation(&self, peer_id: &str) -> u64 {
         let mut generations = self.punch_generations.write().await;

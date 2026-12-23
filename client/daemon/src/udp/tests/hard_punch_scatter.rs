@@ -48,10 +48,16 @@ async fn fresh_mapping_explicit_random_local_profile_rejected_before_socket_allo
         )
         .await;
 
-    assert!(
-        matches!(outcome, FreshMappingOutcome::Rejected(_)),
-        "explicit random local allocation must not accept a predicted fresh mapping"
-    );
+    match outcome {
+        FreshMappingOutcome::Rejected(rejection) => {
+            assert_eq!(
+                rejection,
+                FreshMappingRejection::UnpredictableLocalNatProfile
+            );
+            assert_eq!(rejection.label(), "unpredictable_local_nat_profile");
+        }
+        _ => panic!("explicit random local allocation must not accept a predicted fresh mapping"),
+    }
     assert_eq!(
         transport.dynamic_socket_count().await,
         0,
@@ -156,6 +162,7 @@ async fn stable_random_initial_plan_sends_one_socket_full_window_and_advances_cu
         hex::encode(peer_identity.public_key()),
         Some(SocketAddr::new(remote_ip, 40_000)),
     );
+    peer.app_version = "1.0.5".to_string();
     peer.nat_type = "p2v2:m=address_or_port_dependent;a=random;d=?;c=90;f=address_or_port_dependent;h=unknown;g=2".to_string();
     peers.add_peer(&peer).await;
     peers

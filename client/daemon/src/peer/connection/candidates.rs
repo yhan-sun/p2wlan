@@ -695,11 +695,34 @@ impl PeerConnection {
             self.should_use_asymmetric_stable_remote_role(local_nat_profile);
         let stable_side_unique_scatter =
             self.should_use_stable_side_unique_scatter(local_nat_profile);
+        let remote_allocation_random = self.remote_nat_allocation_is_random();
         let mut endpoints = if use_asymmetric_stable_role {
             self.asymmetric_stable_remote_endpoints(local_generation)
         } else {
             self.probe_candidate_endpoints()
         };
+        if stable_side_unique_scatter && remote_allocation_random {
+            // A structured `a=random` profile is stronger evidence than a
+            // peer-signaled prediction window. Keep every real observation,
+            // any necessary IPv6 candidate, and one public seed if no other
+            // public endpoint exists; otherwise drop only the speculative
+            // predicted window so it cannot crowd out the Initial birthday
+            // scan.
+            let predicted_seed = endpoints.iter().copied().find(|endpoint| {
+                self.candidate_source_for_endpoint(*endpoint) == CandidatePairSource::Predicted
+            });
+            endpoints.retain(|endpoint| {
+                self.candidate_source_for_endpoint(*endpoint) != CandidatePairSource::Predicted
+                    || endpoint.is_ipv6()
+            });
+            if !endpoints.iter().any(|endpoint| is_public_probe_endpoint(*endpoint)) {
+                if let Some(seed) = predicted_seed {
+                    if !endpoints.contains(&seed) {
+                        endpoints.push(seed);
+                    }
+                }
+            }
+        }
         // The asymmetric role NEVER birthday-sweeps: the easy peer's
         // multi-port set was already accepted as a stable socket pool (the
         // role gate bounds it), and scanning it as "port churn" would turn
@@ -1023,6 +1046,10 @@ impl PeerConnection {
         // empty, corrupted) — so behavior is unchanged for old labels.  The
         // six call sites (candidates.rs + probe_targets.rs) all funnel here.
         scatter_decision(&self.nat_type)
+    }
+
+    pub(crate) fn remote_nat_allocation_is_random(&self) -> bool {
+        random_allocation_decision(&self.nat_type)
     }
 
     fn explicit_predicted_window_failed(&self, local_generation: u64) -> bool {

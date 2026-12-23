@@ -1265,6 +1265,9 @@ pub(crate) struct HardHardBirthdayResult {
 pub(crate) enum FreshMappingRejection {
     /// Local NAT profile is stable; no dynamic mapping to predict.
     StableLocalNat,
+    /// Local NAT profile explicitly measured random/high-entropy allocation;
+    /// predictive fresh mapping is invalid and the wider traversal path stays.
+    UnpredictableLocalNatProfile,
     /// No stable authoritative peer endpoint to punch toward.
     NoStablePeerEndpoint,
     /// Fewer than three successful STUN samples in send order.
@@ -1299,6 +1302,7 @@ impl FreshMappingRejection {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::StableLocalNat => "stable_local_nat",
+            Self::UnpredictableLocalNatProfile => "unpredictable_local_nat_profile",
             Self::NoStablePeerEndpoint => "no_stable_peer_endpoint",
             Self::InsufficientSamples => "insufficient_samples",
             Self::InconsistentBatch => "inconsistent_batch",

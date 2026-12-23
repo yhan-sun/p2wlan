@@ -56,6 +56,17 @@ pub fn scatter_decision(nat_type: &str) -> bool {
     base || hint.filtering == p2pnet_nat::FilteringBehavior::AddressOrPortDependent
 }
 
+/// Whether a structured peer NAT hint explicitly reports random allocation.
+///
+/// Unlike `scatter_decision`, this has no legacy substring fallback: only a
+/// successfully parsed structured `a=random` profile is authoritative enough
+/// to treat a peer-signaled prediction window as speculative.
+pub(crate) fn random_allocation_decision(nat_type: &str) -> bool {
+    let raw = nat_type.trim().to_ascii_lowercase();
+    let hint = p2pnet_nat::parse_nat_hint(&raw);
+    hint.parsed && hint.allocation == p2pnet_nat::NatAllocation::Random
+}
+
 #[cfg(test)]
 mod nat_hint_tests {
     use super::*;
@@ -177,6 +188,21 @@ mod nat_hint_tests {
 
     /// Corrupted / non-prefix inputs fall back to the legacy classifier on the
     /// raw string — never panic, never change behavior.
+    #[test]
+    fn only_structured_random_allocation_authorizes_random_lane() {
+        assert!(random_allocation_decision(
+            "p2v2:m=address_or_port_dependent;a=random;d=?;c=90;f=unknown;h=unknown"
+        ));
+        assert!(random_allocation_decision(
+            "p2:m=address_or_port_dependent;a=random;d=32;c=90"
+        ));
+        assert!(!random_allocation_decision(
+            "p2v2:m=address_or_port_dependent;a=linear;d=2;c=90;f=unknown;h=unknown"
+        ));
+        assert!(!random_allocation_decision("symmetric"));
+        assert!(!random_allocation_decision("not-a-profile a=random"));
+    }
+
     #[test]
     fn corrupted_inputs_fall_back_to_legacy() {
         for label in [
