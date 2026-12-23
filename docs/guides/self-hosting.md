@@ -282,9 +282,9 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 
 ## 配置
 
-交互安装器复用发布包内的 `p2wlan-config` 生成匹配的 Control/Relay 配置，无需手工拼接密钥和 JSON。需要单独生成时，在新目录运行 `p2wlan-config`，参数和环境变量见[配置参考](../reference/configuration.md)。native 模式可用 `--config-dir` 和 `--data-dir` 指定配置中的最终运行路径，便于先在 staging 目录生成再安装；生成器仍只写入 `--output` 的新目录，不创建这些外部运行目录。配置文件和数据库由专用 p2wlan 用户拥有，权限限制为服务需要的最小范围。
+交互安装器复用发布包内的 `p2wlan-config` 生成匹配的 Control/Relay 配置，无需手工拼接密钥和 JSON。需要单独生成时，在新目录运行 `p2wlan-config`，参数和环境变量见[配置参考](../reference/configuration.md)。native 模式可用 `--config-dir` 和 `--data-dir` 指定配置中的最终运行路径，便于先在 staging 目录生成再安装；生成器仍只写入 `--output` 的新目录，不创建这些外部运行目录。配置文件和数据库由专用 p2wlan 用户拥有，权限限制为服务需要的最小范围。启动前 `p2wlan-server` 会检查 Relay 所需的 keyring、audience/region、撤权凭据和 TLS 文件；缺失时拒绝启动并提示使用与签名配置匹配的 `p2wlan-config` 补齐，具体恢复步骤见[Relay 配置缺失时恢复](#relay-配置缺失时恢复)。
 
-`p2wlan-config` 与 `p2wlan-server init` 都会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。
+`p2wlan-config` 会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；`p2wlan-server init` 只初始化控制面凭据并创建仍需补齐的 Relay 模板，不会自动生成 Relay 签票密钥、keyring 或 TLS。升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。升级已有部署只重启升级前处于活动状态的服务，原本停止的服务保持停止；需要启动时显式运行 `sudo p2wlan-server start --service control|relay|all`。
 
 支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；关闭审批模式、清除管理台和审批令牌并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
 
@@ -295,6 +295,48 @@ Compose 镜像也包含 `p2wlan-db`。在部署目录中，可用运行中的 Co
     sudo docker compose exec -T control sh -c 'umask 077; mkdir -p /data/backups; exec p2wlan-db --source /data/p2pnet.db --output "/data/backups/database-$(date -u +%Y%m%dT%H%M%SZ).sqlite"'
 
 快照应另行复制到受保护的独立备份存储。恢复前先停止 Control 和 Relay，用同一固定镜像的 `p2wlan-db --verify` 验证快照，再按原 UID/GID 和私有权限恢复数据库；只有服务完全停止后才处理旧 WAL/SHM 文件。最后启动并检查健康、账号与业务数据。`p2wlan-server backup/restore` 只适用于原生归档的 systemd 管理路径，不管理 Docker 数据卷。
+
+### Relay 配置缺失时恢复
+
+`require-auth is enabled but no ticket keyring configured` 表示 Relay 没有可用的 `RELAY_TICKET_KEYRING_JSON`。保持 `RELAY_REQUIRE_AUTH=true`；补齐 keyring 后还需有匹配的 audience、region、撤权 feed 和 TLS。`setup` 只补齐缺失的管理台凭据，不会自动生成这些 Relay 配置。
+
+如果安装仅有 `init` 模板，尚无 Relay 签名密钥、keyring 和 TLS，先备份现有配置，再从已校验的发布包向新的私有目录生成一对配置：
+
+```sh
+sudo /opt/p2wlan-server/current/p2wlan-config --mode native \
+  --output /etc/p2wlan-relay-setup \
+  --relay-endpoint tls://relay.example.com:18081 \
+  --tls-cert /absolute/path/fullchain.pem \
+  --tls-key /absolute/path/privkey.pem
+sudo install -o p2wlan -g p2wlan -m 0600 /etc/p2wlan-relay-setup/tls.crt /etc/p2wlan/tls.crt
+sudo install -o p2wlan -g p2wlan -m 0600 /etc/p2wlan-relay-setup/tls.key /etc/p2wlan/tls.key
+sudoedit /etc/p2wlan-relay-setup/control.env /etc/p2wlan-relay-setup/relay.env \
+  /etc/p2wlan/control.env /etc/p2wlan/relay.env
+```
+
+通过受保护的编辑器，从新 `control.env` 仅合入 `RELAY_CATALOG_JSON`、`RELAY_TICKET_SIGNER_JSON`、`RELAY_TICKET_TTL` 和 `RELAY_REVOCATION_FEED_TOKEN`；保留原 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、`DB_PATH`、`LOG_UPLOAD_DIR` 与其他设置。从同一次生成的 `relay.env` 合入 Relay 设置，将其中 TLS 路径改为 `/etc/p2wlan/tls.crt` 和 `/etc/p2wlan/tls.key`。两份环境文件保持 `0600` 并归 `p2wlan` 所有。不要用新生成的整份 `control.env` 覆盖已有配置，也不要通过 shell `source` 加载包含 JSON 的环境文件。
+
+如果 Control 已有签名密钥，应恢复对应的公钥 keyring，不重新生成签名密钥。使用包含 `--print-relay-keyring` 的同版本生成器，可从现有 PKCS#8 PEM 配置导出公钥；替换下面的文件名与 key id 为现有值：
+
+```sh
+sudo env RELAY_TICKET_SIGNER_KEY_FILE=/etc/p2wlan/relay-signing.pem \
+  RELAY_TICKET_SIGNER_KID=existing-key-id \
+  /opt/p2wlan-server/current/p2wlan-config --print-relay-keyring
+```
+
+输出仅为公钥 JSON，将完整结果写入 Relay 的 `RELAY_TICKET_KEYRING_JSON`。轮换期间还须提供现有的 `RELAY_TICKET_SIGNER_PREV_KEY_FILE` 与 `RELAY_TICKET_SIGNER_PREV_KID`。使用 `RELAY_TICKET_SIGNER_JSON` 的生成器部署，应优先恢复同次生成的 `relay.env`；不要把私钥 JSON 粘贴到命令参数或公开日志中。旧发布包缺少导出选项时，先按固定版本升级工具。
+
+配置完成后重新加载两端，并验证 Relay 就绪：
+
+    sudo p2wlan-server restart --service all
+    sudo p2wlan-server check --service all
+    sudo p2wlan-server doctor --service all
+
+### Control 与 Relay 分机
+
+从同一对配置分发：Control 保存 Ed25519 签名私钥，Relay 只需要其 key id 对应的 32 字节公钥。两台机器共享的是独立的 `RELAY_REVOCATION_FEED_TOKEN`，不分发 Control 的 JWT、管理台令牌或签名私钥到 Relay。
+
+将 Relay 的 `RELAY_REVOCATION_FEED_URL` 改为 Control 的可信 HTTPS 地址加 `/api/v1/relay/revocations`，并保证 Relay 可访问它；生成器的 loopback feed 地址只适合同机。Control catalog 中的 `region`、`audience` 必须与该 Relay 一致，`endpoint` 必须是客户端可访问且与 TLS 证书匹配的地址。票据中的设备与网络范围由 Control 签发，不能通过填写 keyring 扩大。已配置的撤权 feed 尚未同步或已过期时，Relay 不会通过 readiness 检查或接受新的票据认证。
 
 ## 验证
 

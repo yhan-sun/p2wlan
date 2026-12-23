@@ -599,28 +599,64 @@ elif [ -d "${P2WLAN_SYSTEMD_DIR:-/run/systemd/system}" ]; then
     fi
   done
 fi
+upgrade_active_scope=
+if [ "$existing" -eq 1 ] && [ "$START" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
+  for component in control relay; do
+    case "$ROLE" in all|"$component") ;; *) continue ;; esac
+    if systemctl cat "p2wlan-$component.service" >/dev/null 2>&1 && systemctl is-active --quiet "p2wlan-$component.service"; then
+      if [ -z "$upgrade_active_scope" ]; then
+        upgrade_active_scope=$component
+      elif [ "$upgrade_active_scope" != "$component" ]; then
+        upgrade_active_scope=all
+      fi
+    fi
+  done
+fi
 update_args=(--archive "$ARCHIVE" --service "$ROLE")
 if [ "$existing" -ne 1 ] || [ "$START" -eq 0 ]; then update_args+=(--no-restart); fi
 env "${manager_env[@]}" "$stage/p2wlan-server" update "${update_args[@]}"
 env "${manager_env[@]}" "$stage/p2wlan-server" verify --service "$ROLE"
 if [ "$START" -eq 1 ]; then
-  echo '[3/4] Starting services'
-  env "${manager_env[@]}" "$stage/p2wlan-server" start --service "$ROLE"
-  echo '[4/4] Waiting for local health/readiness'
-  healthy=0
-  for ((attempt=1; attempt<=12; attempt++)); do
-    if env "${manager_env[@]}" "$stage/p2wlan-server" check --service "$ROLE" >"$tmp_dir/health" 2>&1; then
-      healthy=1; break
+  if [ "$existing" -eq 1 ]; then
+    if [ -z "$upgrade_active_scope" ]; then
+      echo '[3/4] No previously active services to restart'
+      echo 'P2WLAN server upgraded; previously stopped services remain stopped.'
+      healthy=1
+    else
+      echo "[3/4] Checking previously active services ($upgrade_active_scope)"
+      healthy=0
+      for ((attempt=1; attempt<=12; attempt++)); do
+        if env "${manager_env[@]}" "$stage/p2wlan-server" check --service "$upgrade_active_scope" >"$tmp_dir/health" 2>&1; then
+          healthy=1; break
+        fi
+        [ "$attempt" -eq 12 ] || sleep 2
+      done
     fi
-    [ "$attempt" -eq 12 ] || sleep 2
-  done
+  else
+    echo '[3/4] Starting services'
+    env "${manager_env[@]}" "$stage/p2wlan-server" start --service "$ROLE"
+    echo '[4/4] Waiting for local health/readiness'
+    healthy=0
+    for ((attempt=1; attempt<=12; attempt++)); do
+      if env "${manager_env[@]}" "$stage/p2wlan-server" check --service "$ROLE" >"$tmp_dir/health" 2>&1; then
+        healthy=1; break
+      fi
+      [ "$attempt" -eq 12 ] || sleep 2
+    done
+  fi
   if [ "$healthy" -ne 1 ]; then
     cat "$tmp_dir/health" >&2
     echo '本次部署未通过健康检查。以下为计划地址。' >&2
     check_input public-info "$CONFIG_DIR" "$ENDPOINT" "$START" >&2 || true
     die "service readiness failed; inspect sudo p2wlan-server status --service $ROLE and journalctl -u p2wlan-control -u p2wlan-relay"
   fi
-  echo "P2WLAN server installed and local health checks passed."
+  if [ "$existing" -eq 1 ]; then
+    if [ -n "$upgrade_active_scope" ]; then
+      echo "P2WLAN server upgraded and previously active services passed local health checks (service=$upgrade_active_scope)."
+    fi
+  else
+    echo "P2WLAN server installed and local health checks passed."
+  fi
 else
   echo "P2WLAN server installed; services were not started or restarted."
 fi

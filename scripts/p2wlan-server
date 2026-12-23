@@ -30,6 +30,8 @@ Usage:
 
 Updates preserve existing configuration and data. A missing log upload path
 is filled with the private managed data directory; custom paths are preserved.
+Updates restart active services only; initial installs remain stopped until
+their configuration is complete and an explicit start is requested.
 Set P2WLAN_SERVER_ROOT, P2WLAN_SERVER_CONFIG, or P2WLAN_SERVER_DATA to use
 an isolated staging installation.
 EOF
@@ -62,6 +64,66 @@ restart_services() {
       systemctl restart "$unit" || return 1
     fi
   done < <(service_list "$selected")
+}
+
+active_service_units() {
+  local selected=${1:-all}
+  if ! systemd_available; then return 0; fi
+  local unit
+  while IFS= read -r unit; do
+    if systemctl cat "$unit" >/dev/null 2>&1 && systemctl is-active --quiet "$unit"; then
+      printf '%s\n' "$unit"
+    fi
+  done < <(service_list "$selected")
+}
+
+unit_scope() {
+  local units=${1:-} unit scope=
+  [ -n "$units" ] || return 0
+  for unit in $units; do
+    case "$unit" in
+      p2wlan-control.service) scope="${scope:+$scope }control" ;;
+      p2wlan-relay.service) scope="${scope:+$scope }relay" ;;
+      *) die "unknown systemd unit: $unit" ;;
+    esac
+  done
+  case "$scope" in
+    "control relay"|"relay control") printf 'all\n' ;;
+    control|relay) printf '%s\n' "$scope" ;;
+    *) printf '\n' ;;
+  esac
+}
+
+restart_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  systemctl daemon-reload || return 1
+  for unit in $units; do
+    systemctl restart "$unit" || return 1
+  done
+}
+
+start_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  for unit in $units; do
+    systemctl start "$unit" || return 1
+  done
+}
+
+stop_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  for unit in $units; do
+    systemctl stop "$unit" || return 1
+  done
+}
+
+wait_service_units_health() {
+  local units=${1:-} scope
+  scope=$(unit_scope "$units")
+  [ -n "$scope" ] || return 0
+  wait_service_health "$scope"
 }
 
 service_units_exist() {
@@ -103,6 +165,105 @@ env_value() {
   local key=$2
   [ -f "$file" ] || return 0
   awk -F= -v key="$key" '$1 == key { value=$0; sub(/^[^=]*=/, "", value); print value; exit }' "$file"
+}
+
+env_last_value() {
+  local file=$1 key=$2
+  [ -f "$file" ] || return 0
+  # EnvironmentFile keeps the last assignment. This presence reader never
+  # evaluates shell syntax and never prints the configured value.
+  awk -F= -v key="$key" '
+    { name=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", name) }
+    name == key { value=$0; sub(/^[^=]*=/, "", value); found=1 }
+    END { if (found) print value }
+  ' "$file"
+}
+
+env_scalar() {
+  local file=$1 key=$2 value
+  value=$(env_last_value "$file" "$key")
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  if [ "${#value}" -ge 2 ]; then
+    if [ "${value:0:1}" = '"' ] && [ "${value: -1}" = '"' ]; then
+      value=${value:1:${#value}-2}
+    elif [ "${value:0:1}" = "'" ] && [ "${value: -1}" = "'" ]; then
+      value=${value:1:${#value}-2}
+    fi
+  fi
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  printf '%s' "$value"
+}
+
+relay_start_preflight() {
+  local selected=${1:-all}
+  case "$selected" in control) return 0 ;; relay|all) ;; *) die "service must be control, relay, or all" ;; esac
+  systemd_available || return 0
+  systemctl cat p2wlan-relay.service >/dev/null 2>&1 || return 0
+  local file="$CONFIG_DIR/relay.env" key value auth plaintext
+  local -a required=() missing=() unreadable=() invalid=()
+  auth=$(env_scalar "$file" RELAY_REQUIRE_AUTH)
+  plaintext=$(env_scalar "$file" RELAY_ALLOW_INSECURE_PLAINTEXT)
+  # Only recognize simple scalar booleans here. The Relay binary remains the
+  # authority for parsing, authentication, matching keys, and TLS validation.
+  case "$auth" in
+    0|f|F|false|False|FALSE) ;;
+    *) required+=(RELAY_TICKET_KEYRING_JSON RELAY_AUDIENCE RELAY_REGION) ;;
+  esac
+  case "$plaintext" in
+    1|t|T|true|True|TRUE) ;;
+    *) required+=(RELAY_TLS_CERT RELAY_TLS_KEY) ;;
+  esac
+  value=$(env_scalar "$file" RELAY_REVOCATION_FEED_URL)
+  if [ -n "$value" ]; then required+=(RELAY_REVOCATION_FEED_TOKEN); fi
+  if [ "${#required[@]}" -gt 0 ]; then
+    for key in "${required[@]}"; do
+      value=$(env_scalar "$file" "$key")
+      if [ -z "$value" ]; then
+        missing+=("$key")
+        continue
+      fi
+      case "$key" in
+        RELAY_TLS_CERT|RELAY_TLS_KEY)
+          if [ ! -f "$value" ] || [ ! -r "$value" ]; then unreadable+=("$key"); fi
+          ;;
+        RELAY_TICKET_KEYRING_JSON)
+          if command -v python3 >/dev/null 2>&1; then
+            if ! python3 - "$value" <<'PY_RELAY_KEYRING_PREFLIGHT' >/dev/null 2>&1
+import json
+import re
+import sys
+
+try:
+    keyring = json.loads(sys.argv[1])
+except (TypeError, ValueError):
+    sys.exit(1)
+if not isinstance(keyring, dict) or not keyring:
+    sys.exit(1)
+for kid, public_key in keyring.items():
+    if not isinstance(kid, str) or not kid or not isinstance(public_key, str):
+        sys.exit(1)
+    if not re.fullmatch(r'[0-9a-fA-F]{64}', public_key):
+        sys.exit(1)
+PY_RELAY_KEYRING_PREFLIGHT
+            then
+              invalid+=("$key")
+            fi
+          fi
+          ;;
+      esac
+    done
+  fi
+  if [ "${#missing[@]}" -gt 0 ]; then
+    die "Relay configuration is incomplete in $file (missing: ${missing[*]}). Configure matching Control/Relay ticket keys, audience/region and TLS using p2wlan-config; see docs/guides/self-hosting.md. Existing credentials were not changed."
+  fi
+  if [ "${#unreadable[@]}" -gt 0 ]; then
+    die "Relay configuration references unreadable files in $file (${unreadable[*]}); check paths and file permissions before starting. Existing credentials were not changed."
+  fi
+  if [ "${#invalid[@]}" -gt 0 ]; then
+    die "Relay configuration is invalid in $file (${invalid[*]} must map key ids to 64-hex Ed25519 public keys). Values were not printed; fix the keyring before starting."
+  fi
 }
 
 # Keep this narrow filesystem transaction embedded in the released manager:
@@ -736,6 +897,10 @@ activate_native_release() {
       systemctl cat "$unit" >/dev/null 2>&1 || die "required systemd unit is missing: $unit"
       if systemctl is-active --quiet "$unit"; then active="$active $unit"; fi
     done < <(service_list "$role")
+    active=${active# }
+    local active_scope
+    active_scope=$(unit_scope "$active")
+    [ -z "$active_scope" ] || relay_start_preflight "$active_scope"
     if [ "$role" != relay ] && [ -n "$previous" ] && [ "$previous" != "$target" ]; then
       db=$(resolve_db_path)
       if [ -f "$db" ]; then
@@ -760,16 +925,16 @@ activate_native_release() {
   fi
   if [ -n "$db" ]; then printf 'Snapshot: %s\n' "${snapshot:-no prior database}" > "$blocked"; fi
   ln -sfn "$target" "$CURRENT_LINK"
-  if restart_services "$role" && wait_service_health "$role" &&
+  if { [ -z "$active" ] || { restart_service_units "$active" && wait_service_units_health "$active"; }; } &&
       install -m 0755 "$target/p2wlan-server" /usr/local/bin/p2wlan-server; then
     clear_checkpoints "$role"
     if [ -n "$snapshot" ]; then rm -rf "$snapshot"; fi
     return 0
   fi
 
-  while IFS= read -r unit; do
-    systemctl stop "$unit" || die "could not stop $unit after failed activation; inspect $ROOT_DIR"
-  done < <(service_list "$role")
+  if [ -n "$active" ]; then
+    stop_service_units "$active" || die "could not stop active services after failed activation; inspect $ROOT_DIR"
+  fi
   if [ -n "$snapshot" ]; then echo "Pre-upgrade SQLite snapshot: $snapshot/database.sqlite" >&2; fi
   if [ -n "$db" ] && [ -e "$db" ]; then
     current_schema=$("${schema_tool:-$target/p2wlan-db}" --schema-id "$db") || current_schema=unreadable
@@ -1099,15 +1264,25 @@ rollback_server() {
     if ! systemctl cat p2wlan-relay.service >/dev/null 2>&1; then role=control
     elif ! systemctl cat p2wlan-control.service >/dev/null 2>&1; then role=relay; fi
   fi
+  local active= unit active_scope
+  while IFS= read -r unit; do
+    if systemctl cat "$unit" >/dev/null 2>&1 && systemctl is-active --quiet "$unit"; then active="$active $unit"; fi
+  done < <(service_list "$role")
+  active=${active# }
+  active_scope=$(unit_scope "$active")
+  [ -z "$active_scope" ] || relay_start_preflight "$active_scope"
   ln -sfn "$RELEASE_DIR/$version" "$CURRENT_LINK"
-  if ! restart_services "$role" || ! wait_service_health "$role"; then
-    ln -sfn "$old_target" "$CURRENT_LINK"
-    restart_services "$role" || die "rollback failed and the previous services could not be restarted"
-    die "rollback target failed health verification; restored current=$current_version"
+  if { [ -z "$active" ] || { restart_service_units "$active" && wait_service_units_health "$active"; }; }; then
+    install -m 0755 "$CURRENT_LINK/p2wlan-server" /usr/local/bin/p2wlan-server
+    clear_checkpoints "$role"
+    echo "rolled back to $version"
+    return 0
   fi
-  install -m 0755 "$CURRENT_LINK/p2wlan-server" /usr/local/bin/p2wlan-server
-  clear_checkpoints "$role"
-  echo "rolled back to $version"
+  ln -sfn "$old_target" "$CURRENT_LINK"
+  if [ -n "$active" ]; then
+    restart_service_units "$active" && wait_service_units_health "$active" || die "rollback failed and the previously active services could not be restarted"
+  fi
+  die "rollback target failed health verification; restored current=$current_version"
 }
 
 cmd=${1:-}
@@ -1127,6 +1302,7 @@ case "$cmd" in
       case "$1" in --service) selected=${2:?missing service}; shift 2 ;; *) die "unknown start option: $1" ;; esac
     done
     need_root
+    relay_start_preflight "$selected"
     start_services "$selected"
     echo "started service=$selected"
     ;;
@@ -1145,6 +1321,7 @@ case "$cmd" in
       case "$1" in --service) selected=${2:?missing service}; shift 2 ;; *) die "unknown restart option: $1" ;; esac
     done
     need_root
+    relay_start_preflight "$selected"
     restart_services "$selected"
     echo "restarted service=$selected"
     ;;
