@@ -1,3 +1,10 @@
+fn is_stable_unique_scatter_base_source(source: CandidatePairSource) -> bool {
+    matches!(
+        source,
+        CandidatePairSource::Signaled | CandidatePairSource::StunObserved
+    )
+}
+
 impl PeerConnection {
     fn commit_birthday_probe_cursor(&mut self, start_rank: usize, end_rank: usize) -> bool {
         if self.birthday_probe_cursor != start_rank {
@@ -704,22 +711,34 @@ impl PeerConnection {
         if stable_side_unique_scatter && remote_allocation_random {
             // A structured `a=random` profile is stronger evidence than a
             // peer-signaled prediction window. Keep every real observation,
-            // any necessary IPv6 candidate, and one public seed if no other
-            // public endpoint exists; otherwise drop only the speculative
-            // predicted window so it cannot crowd out the Initial birthday
-            // scan.
-            let predicted_seed = endpoints.iter().copied().find(|endpoint| {
-                self.candidate_source_for_endpoint(*endpoint) == CandidatePairSource::Predicted
+            // any necessary IPv6 candidate, and one public seed per family
+            // only when that family has no actual usable stable-scatter base.
+            // IPv6 endpoints (for example an unreachable global IPv6 host)
+            // must never suppress the IPv4 fallback seed.
+            let predicted_seed_v4 = endpoints.iter().copied().find(|endpoint| {
+                endpoint.is_ipv4()
+                    && self.candidate_source_for_endpoint(*endpoint)
+                        == CandidatePairSource::Predicted
+            });
+            let predicted_seed_v6 = endpoints.iter().copied().find(|endpoint| {
+                endpoint.is_ipv6()
+                    && self.candidate_source_for_endpoint(*endpoint)
+                        == CandidatePairSource::Predicted
             });
             endpoints.retain(|endpoint| {
                 self.candidate_source_for_endpoint(*endpoint) != CandidatePairSource::Predicted
                     || endpoint.is_ipv6()
             });
-            if !endpoints.iter().any(|endpoint| is_public_probe_endpoint(*endpoint)) {
-                if let Some(seed) = predicted_seed {
-                    if !endpoints.contains(&seed) {
-                        endpoints.push(seed);
-                    }
+            for seed in [predicted_seed_v4, predicted_seed_v6].into_iter().flatten() {
+                let family_has_usable_scatter_target = endpoints.iter().any(|endpoint| {
+                    endpoint.is_ipv4() == seed.is_ipv4()
+                        && is_public_probe_endpoint(*endpoint)
+                        && is_stable_unique_scatter_base_source(
+                            self.candidate_source_for_endpoint(*endpoint),
+                        )
+                });
+                if !family_has_usable_scatter_target && !endpoints.contains(&seed) {
+                    endpoints.push(seed);
                 }
             }
         }
@@ -1271,17 +1290,7 @@ impl PeerConnection {
             .copied()
             .filter(|endpoint| is_public_probe_endpoint(*endpoint))
             .filter(|endpoint| {
-                !matches!(
-                    self.candidate_source_for_endpoint(*endpoint),
-                    CandidatePairSource::Host
-                        | CandidatePairSource::Predicted
-                        | CandidatePairSource::Birthday
-                        | CandidatePairSource::Learned
-                        | CandidatePairSource::PeerReflexive
-                        | CandidatePairSource::Upnp
-                        | CandidatePairSource::Pcp
-                        | CandidatePairSource::NatPmp
-                )
+                is_stable_unique_scatter_base_source(self.candidate_source_for_endpoint(*endpoint))
             })
             .collect::<Vec<_>>();
 

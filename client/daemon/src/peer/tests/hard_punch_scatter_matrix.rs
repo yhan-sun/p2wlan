@@ -98,13 +98,8 @@ async fn stable_random_remote_full_windows_for_one_and_three_sockets_across_stag
             let mut config = test_config();
             config.network.socket_pool_size = pool_size;
             let manager = PeerManager::new(config);
-            let (candidates, sources, observed, _ipv6) = predicted_signal(
-                "203.0.113.10".parse().unwrap(),
-                41_000,
-                96,
-                true,
-                false,
-            );
+            let (candidates, sources, observed, _ipv6) =
+                predicted_signal("203.0.113.10".parse().unwrap(), 41_000, 96, true, false);
             add_remote(
                 &manager,
                 &peer_id,
@@ -130,7 +125,10 @@ async fn stable_random_remote_full_windows_for_one_and_three_sockets_across_stag
                 "pool={pool_size} stage={stage:?}: stable-side single-socket scatter must fill the stage window"
             );
             assert!(set.remote_scatter_pool, "pool={pool_size} stage={stage:?}");
-            assert!(set.stable_remote_scatter, "pool={pool_size} stage={stage:?}");
+            assert!(
+                set.stable_remote_scatter,
+                "pool={pool_size} stage={stage:?}"
+            );
             let plan = set
                 .birthday_plan
                 .as_ref()
@@ -169,13 +167,8 @@ async fn stable_random_remote_full_windows_for_one_and_three_sockets_across_stag
 async fn stable_random_initial_keeps_ipv6_and_seed_without_public_base() {
     let peer_id = "peer-stable-random-ipv6";
     let manager = PeerManager::new(test_config());
-    let (candidates, sources, observed, public_ipv6) = predicted_signal(
-        "203.0.113.10".parse().unwrap(),
-        41_000,
-        24,
-        true,
-        true,
-    );
+    let (candidates, sources, observed, public_ipv6) =
+        predicted_signal("203.0.113.10".parse().unwrap(), 41_000, 24, true, true);
     add_remote(
         &manager,
         peer_id,
@@ -267,13 +260,8 @@ async fn dual_symmetric_and_unstructured_models_keep_socket_scaled_budget() {
             let mut config = test_config();
             config.network.socket_pool_size = pool_size;
             let manager = PeerManager::new(config);
-            let (candidates, sources, _observed, _ipv6) = predicted_signal(
-                "203.0.113.10".parse().unwrap(),
-                41_000,
-                96,
-                true,
-                false,
-            );
+            let (candidates, sources, _observed, _ipv6) =
+                predicted_signal("203.0.113.10".parse().unwrap(), 41_000, 96, true, false);
             add_remote(
                 &manager,
                 &peer_id,
@@ -293,11 +281,10 @@ async fn dual_symmetric_and_unstructured_models_keep_socket_scaled_budget() {
                 !set.stable_remote_scatter,
                 "dual symmetric cannot use the stable single-socket scan"
             );
-            assert!(
-                set.birthday_plan
-                    .as_ref()
-                    .is_none_or(|plan| !plan.stable_side_unique_scatter)
-            );
+            assert!(set
+                .birthday_plan
+                .as_ref()
+                .is_none_or(|plan| !plan.stable_side_unique_scatter));
             assert!(
                 set.candidates.len() * pool_size <= stage_budget(stage),
                 "pool={pool_size} stage={stage:?}: {} candidates * {pool_size} sockets exceeds physical budget {}",
@@ -325,13 +312,8 @@ async fn dual_symmetric_and_unstructured_models_keep_socket_scaled_budget() {
                 let mut config = test_config();
                 config.network.socket_pool_size = pool_size;
                 let manager = PeerManager::new(config);
-                let (candidates, sources, _observed, _ipv6) = predicted_signal(
-                    "203.0.113.10".parse().unwrap(),
-                    41_000,
-                    24,
-                    true,
-                    false,
-                );
+                let (candidates, sources, _observed, _ipv6) =
+                    predicted_signal("203.0.113.10".parse().unwrap(), 41_000, 24, true, false);
                 add_remote(&manager, &peer_id, nat_type, &candidates, &sources).await;
                 manager
                     .update_nat_profile(stable_side_scatter_profile())
@@ -356,7 +338,10 @@ async fn dual_symmetric_and_unstructured_models_keep_socket_scaled_budget() {
                     stage_budget(stage)
                 );
                 if stage == RecoveryStage::Initial {
-                    assert!(set.birthday_plan.is_none(), "{label} Initial gained birthday");
+                    assert!(
+                        set.birthday_plan.is_none(),
+                        "{label} Initial gained birthday"
+                    );
                 }
             }
         }
@@ -367,13 +352,8 @@ async fn dual_symmetric_and_unstructured_models_keep_socket_scaled_budget() {
 async fn stable_scatter_cursor_commit_is_generation_fenced() {
     let peer_id = "peer-stable-random-fence";
     let manager = PeerManager::new(test_config());
-    let (candidates, sources, _observed, _ipv6) = predicted_signal(
-        "203.0.113.10".parse().unwrap(),
-        41_000,
-        96,
-        true,
-        false,
-    );
+    let (candidates, sources, _observed, _ipv6) =
+        predicted_signal("203.0.113.10".parse().unwrap(), 41_000, 96, true, false);
     add_remote(
         &manager,
         peer_id,
@@ -403,4 +383,283 @@ async fn stable_scatter_cursor_commit_is_generation_fenced() {
             .await,
         "a superseded network generation must not advance the birthday cursor"
     );
+}
+
+#[tokio::test]
+async fn stable_random_dual_stack_keeps_ipv4_seed_and_usable_ipv4_scatter() {
+    let public_ipv6: SocketAddr = "[2606:4700:4700::1111]:42000".parse().unwrap();
+    let public_ipv4: IpAddr = "203.0.113.10".parse().unwrap();
+
+    // Only IPv4 Predicted + a global IPv6 Host: the IPv6 endpoint is not a
+    // usable stable birthday base, so it must not suppress the IPv4 seed.
+    let peer_id = "peer-dual-stack-ipv4-predicted";
+    let manager = PeerManager::new(test_config());
+    let mut candidates = vec![public_ipv6.to_string()];
+    let mut sources = HashMap::from([(public_ipv6.to_string(), "host".to_string())]);
+    for port in 41_001..=41_016 {
+        let endpoint = SocketAddr::new(public_ipv4, port);
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "predicted".to_string());
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("dual-stack IPv4 seed set");
+    assert!(set.candidates.contains(&public_ipv6));
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    let ipv4_seeds = set
+        .candidates
+        .iter()
+        .filter(|endpoint| {
+            endpoint.is_ipv4()
+                && connection.candidate_source_for_endpoint(**endpoint)
+                    == CandidatePairSource::Predicted
+        })
+        .count();
+    assert_eq!(
+        ipv4_seeds, 1,
+        "IPv6 Host must not suppress the IPv4 fallback seed"
+    );
+    assert_eq!(set.candidates.len(), 2);
+    assert!(set.birthday_plan.is_none());
+    assert!(!set.stable_remote_scatter);
+
+    // Multiple public IPv4 Predicted addresses mixed with IPv6: still keep an
+    // IPv4 seed instead of losing all IPv4 candidates because IPv6 exists.
+    let peer_id = "peer-dual-stack-multi-ipv4";
+    let manager = PeerManager::new(test_config());
+    let mut candidates = vec![public_ipv6.to_string()];
+    let mut sources = HashMap::from([(public_ipv6.to_string(), "host".to_string())]);
+    for ip in ["203.0.113.10", "198.51.100.20"] {
+        for port in 41_001..=41_016 {
+            let endpoint: SocketAddr = format!("{ip}:{port}").parse().unwrap();
+            candidates.push(endpoint.to_string());
+            sources.insert(endpoint.to_string(), "predicted".to_string());
+        }
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("multi-IPv4 dual-stack seed set");
+    assert!(set.candidates.contains(&public_ipv6));
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    let ipv4_seeds = set
+        .candidates
+        .iter()
+        .filter(|endpoint| {
+            endpoint.is_ipv4()
+                && connection.candidate_source_for_endpoint(**endpoint)
+                    == CandidatePairSource::Predicted
+        })
+        .count();
+    assert_eq!(ipv4_seeds, 1);
+    assert_eq!(set.candidates.len(), 2);
+
+    // Multiple public IPv4 observed bases plus IPv6 mixed: IPv4 scatter plans
+    // both IPv4 bases, predicted speculation is removed, IPv6 stays retained.
+    let peer_id = "peer-dual-stack-multi-observed";
+    let manager = PeerManager::new(test_config());
+    let observed_v4_a: SocketAddr = "203.0.113.10:41000".parse().unwrap();
+    let observed_v4_b: SocketAddr = "198.51.100.20:43000".parse().unwrap();
+    let mut candidates = vec![
+        observed_v4_a.to_string(),
+        observed_v4_b.to_string(),
+        public_ipv6.to_string(),
+    ];
+    let mut sources = HashMap::from([
+        (observed_v4_a.to_string(), "stun_observed".to_string()),
+        (observed_v4_b.to_string(), "stun_observed".to_string()),
+        (public_ipv6.to_string(), "host".to_string()),
+    ]);
+    for port in 41_001..=41_016 {
+        let endpoint = SocketAddr::new(public_ipv4, port);
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "predicted".to_string());
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("multi-observed dual-stack scatter set");
+    assert!(set.candidates.contains(&observed_v4_a));
+    assert!(set.candidates.contains(&observed_v4_b));
+    assert!(set.candidates.contains(&public_ipv6));
+    assert!(set.stable_remote_scatter);
+    let plan = set
+        .birthday_plan
+        .as_ref()
+        .expect("dual-stack usable IPv4 bases must keep a stable scatter plan");
+    assert!(plan.stable_side_unique_scatter);
+    assert_eq!(
+        plan.public_ips,
+        vec![
+            "198.51.100.20".parse::<IpAddr>().unwrap(),
+            "203.0.113.10".parse::<IpAddr>().unwrap()
+        ]
+    );
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    assert!(set.candidates.iter().all(|endpoint| connection
+        .candidate_source_for_endpoint(*endpoint)
+        != CandidatePairSource::Predicted));
+
+    // IPv6 present-but-unreachable: IPv4 observed base still produces the
+    // full IPv4 birthday scatter window; IPv6 Host is retained as a candidate
+    // but is not treated as a scatter base.
+    let peer_id = "peer-dual-stack-ipv6-unreachable";
+    let mut config = test_config();
+    config.network.socket_pool_size = 3;
+    let manager = PeerManager::new(config);
+    let observed: SocketAddr = "203.0.113.10:41000".parse().unwrap();
+    let mut candidates = vec![observed.to_string(), public_ipv6.to_string()];
+    let mut sources = HashMap::from([
+        (observed.to_string(), "stun_observed".to_string()),
+        (public_ipv6.to_string(), "host".to_string()),
+    ]);
+    for port in 41_001..=41_096 {
+        let endpoint = SocketAddr::new(public_ipv4, port);
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "predicted".to_string());
+    }
+    add_remote(
+        &manager,
+        peer_id,
+        random_allocation_hint(),
+        &candidates,
+        &sources,
+    )
+    .await;
+    manager
+        .update_nat_profile(stable_side_scatter_profile())
+        .await;
+    admit_initial(&manager, peer_id).await;
+    let set = manager
+        .direct_probe_target_set_for(peer_id)
+        .await
+        .expect("unreachable IPv6 dual-stack scatter set");
+    assert!(set.candidates.contains(&observed));
+    assert!(set.candidates.contains(&public_ipv6));
+    assert!(set.stable_remote_scatter);
+    let plan = set
+        .birthday_plan
+        .as_ref()
+        .expect("IPv4 base must keep birthday scatter despite IPv6 Host");
+    assert!(plan.stable_side_unique_scatter);
+    assert_eq!(plan.public_ips, vec![public_ipv4]);
+    assert_eq!(set.candidates.len(), 96);
+    let connection = manager.get_connection(peer_id).await.unwrap();
+    assert!(set.candidates.iter().all(|endpoint| connection
+        .candidate_source_for_endpoint(*endpoint)
+        != CandidatePairSource::Predicted));
+}
+
+#[tokio::test]
+async fn pre_cap_full_window_without_stable_plan_downgrades_socket_scaled_budget() {
+    let stages = [
+        RecoveryStage::Initial,
+        RecoveryStage::Predicted,
+        RecoveryStage::ScatterSmall,
+        RecoveryStage::ScatterExtended,
+    ];
+    for pool_size in [1usize, 3] {
+        for stage in stages {
+            let peer_id = format!("peer-downgrade-{pool_size}-{stage:?}");
+            let mut config = test_config();
+            config.network.socket_pool_size = pool_size;
+            let manager = PeerManager::new(config);
+            let public_ip: IpAddr = "203.0.113.10".parse().unwrap();
+            let mut candidates = Vec::new();
+            let mut sources = HashMap::new();
+            for port in 40_000..=40_191 {
+                let endpoint = SocketAddr::new(public_ip, port);
+                candidates.push(endpoint.to_string());
+                sources.insert(endpoint.to_string(), "host".to_string());
+            }
+            add_remote(
+                &manager,
+                &peer_id,
+                random_allocation_hint(),
+                &candidates,
+                &sources,
+            )
+            .await;
+            manager
+                .update_nat_profile(stable_side_scatter_profile())
+                .await;
+            admit_initial(&manager, &peer_id).await;
+            advance_to_stage(&manager, &peer_id, stage).await;
+
+            let shape = RecoveryProbeShape {
+                socket_count: pool_size,
+                remote_port_dependent: true,
+                stable_side_unique_scatter: true,
+                remote_allocation_random: true,
+            };
+            assert_eq!(
+                recovery_target_cap_for_shape(Some(stage), false, shape),
+                Some(stage_budget(stage)),
+                "pre-cap must allow the full stage window when a stable sweep is possible"
+            );
+            let set = manager
+                .direct_probe_target_set_for(&peer_id)
+                .await
+                .expect("host-only downgrade set");
+            assert!(
+                set.birthday_plan.is_none(),
+                "Host-only targets have no usable birthday base and must not fabricate a stable plan"
+            );
+            assert!(!set.stable_remote_scatter);
+            assert_eq!(
+                set.candidates.len(),
+                stage_budget(stage) / pool_size,
+                "post-cap must fall back to the real socket-scaled suite despite pre-cap full window"
+            );
+            assert!(set.candidates.len() * pool_size <= stage_budget(stage));
+            assert_eq!(set.remote_scatter_pool, stage != RecoveryStage::Initial);
+            let next = manager
+                .direct_probe_target_set_for(&peer_id)
+                .await
+                .expect("repeat downgraded set");
+            assert!(
+                next.birthday_plan.is_none(),
+                "no birthday plan means there is no cursor window to advance"
+            );
+            assert_eq!(next.candidates.len(), set.candidates.len());
+            assert!(!next.stable_remote_scatter);
+        }
+    }
 }

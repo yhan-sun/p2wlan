@@ -1101,34 +1101,6 @@ fn recovery_target_cap_for_shape(
     Some(max_candidates)
 }
 
-fn recovery_target_cap(
-    stage: Option<RecoveryStage>,
-    relay_safety_net: bool,
-    socket_count: usize,
-    remote_port_dependent: bool,
-) -> Option<usize> {
-    let stage = stage?;
-    let effective_stage = if remote_port_dependent
-        && stage >= RecoveryStage::Predicted
-        && stage < RecoveryStage::ScatterExtended
-    {
-        RecoveryStage::ScatterExtended
-    } else {
-        stage
-    };
-    recovery_target_cap_for_shape(
-        Some(stage),
-        relay_safety_net,
-        RecoveryProbeShape {
-            socket_count,
-            remote_port_dependent,
-            stable_side_unique_scatter: remote_port_dependent
-                && effective_stage >= RecoveryStage::ScatterExtended,
-            remote_allocation_random: false,
-        },
-    )
-}
-
 /// Bound a target set by the recovery stage machine.
 ///
 /// - Wide scatter (birthday plans / remote scatter pool) is only built at
