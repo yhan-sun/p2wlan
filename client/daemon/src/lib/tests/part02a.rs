@@ -918,3 +918,113 @@ fn fresh_window_mixes_with_lan_hosts_and_multiple_public_ips() {
         .iter()
         .all(|c| !c.starts_with("198.51.100.10:") && !c.starts_with("198.51.100.20:")));
 }
+
+#[test]
+fn signal_cap_preserves_two_gathered_ipv6_hosts_against_ordinary_ipv4_predictions() {
+    let mut candidates = Vec::new();
+    let mut sources = HashMap::new();
+    let mut add = |endpoint: String, label: &str| {
+        sources.insert(endpoint.clone(), label.to_owned());
+        candidates.push(endpoint);
+    };
+    let observed = "93.184.216.34:40000";
+    let lan = "192.168.1.9:51820";
+    add(observed.to_owned(), "stun_observed");
+    add(lan.to_owned(), "host");
+    for port in 40001..40121 {
+        add(format!("93.184.216.34:{port}"), "predicted");
+    }
+    let ipv6 = ["[2001:db8:1::10]:51820", "[2001:db8:1::20]:51820"];
+    for endpoint in ipv6 {
+        add(endpoint.to_owned(), "host");
+    }
+    let identity = prepare_signal_candidates_and_network_identity(
+        &[],
+        &HashMap::new(),
+        &mut candidates,
+        &mut sources,
+    );
+    assert!(identity
+        .iter()
+        .any(|entry| entry.starts_with("physical-host-ip:2001:db8:")));
+    let (wire, wire_sources, _) =
+        crate::candidate_refresh::normalize_signal_candidates(&candidates, &sources);
+    assert_eq!(wire.len(), MAX_SIGNAL_CANDIDATES);
+    assert_eq!(wire_sources.len(), wire.len());
+    assert_eq!(wire[0], observed);
+    assert!(wire.contains(&lan.to_owned()));
+    assert_eq!(wire_sources.values().filter(|s| *s == "host").count(), 3);
+    for endpoint in ipv6 {
+        assert_eq!(wire_sources.get(endpoint).map(String::as_str), Some("host"));
+    }
+}
+
+#[test]
+fn ipv6_host_alternatives_never_evict_stun_or_consume_fresh_or_lan_slots() {
+    let fresh = fresh_prediction_source_label(FreshPredictionId {
+        boot_epoch: 1_742_987_654_321,
+        generation: 1,
+    });
+    for label in ["stun_observed", fresh.as_str()] {
+        let mut candidates = (41000..41096)
+            .map(|port| format!("93.184.216.34:{port}"))
+            .collect::<Vec<_>>();
+        let mut sources = candidates
+            .iter()
+            .map(|s| (s.clone(), label.to_owned()))
+            .collect::<HashMap<_, _>>();
+        for addr in ["[2001:db8:1::10]:51820", "192.168.1.9:51820"] {
+            candidates.push(addr.into());
+            sources.insert(addr.into(), "host".into());
+        }
+        truncate_signal_candidates(&mut candidates, &mut sources);
+        assert_eq!(candidates.len(), MAX_SIGNAL_CANDIDATES);
+        assert_eq!(
+            sources.values().filter(|s| s.as_str() == label).count(),
+            MAX_SIGNAL_CANDIDATES - 1
+        );
+        assert!(sources.contains_key("192.168.1.9:51820"));
+        assert!(!sources.contains_key("[2001:db8:1::10]:51820"));
+    }
+}
+
+#[test]
+fn ipv6_host_alternatives_keep_distinct_addresses_not_extra_ports() {
+    let hosts = [
+        "[2001:db8::3]:110",
+        "[2001:db8::2]:80",
+        "[2001:db8::1]:234",
+        "[2001:db8::1]:123",
+        "[2001:db8::5]:0",
+        "[::ffff:192.0.2.1]:26",
+    ];
+    for reverse in [false, true] {
+        let mut candidates = (41000..41098)
+            .map(|port| format!("93.184.216.34:{port}"))
+            .collect::<Vec<_>>();
+        let mut sources = candidates
+            .iter()
+            .map(|s| (s.clone(), "predicted".to_owned()))
+            .collect::<HashMap<_, _>>();
+        let mut host_order = hosts;
+        if reverse {
+            host_order.reverse();
+        }
+        for host in host_order {
+            candidates.push(host.to_owned());
+            sources.insert(host.to_owned(), "host".to_owned());
+        }
+        truncate_signal_candidates(&mut candidates, &mut sources);
+        let mut kept = sources
+            .iter()
+            .filter_map(|(k, v)| (v == "host").then_some(k.as_str()))
+            .collect::<Vec<_>>();
+        kept.sort_unstable();
+        assert_eq!(kept, ["[2001:db8::1]:123", "[2001:db8::2]:80"]);
+        assert_eq!(candidates.len(), MAX_SIGNAL_CANDIDATES);
+        assert!(!crate::candidate_refresh::has_real_public_candidate(
+            &candidates,
+            &sources
+        ));
+    }
+}
