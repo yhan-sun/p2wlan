@@ -351,6 +351,25 @@ printf fixture-key > "$output/tls.key"
         self.assertEqual(self.archive.read_bytes(), b'replaced')
         self.assertIn('snapshot-verified', self.calls.read_text())
 
+    def test_upgrade_restarts_only_previously_active_services(self):
+        first = self.run_installer('--dev-localhost', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        (self.root / 'release').mkdir(parents=True, exist_ok=True)
+        (self.root / 'current').symlink_to(self.root / 'release', target_is_directory=True)
+        self.calls.write_text('')
+        # Fake systemctl reports all units active; upgrade must not call start.
+        second = self.run_installer('--start')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        calls = self.calls.read_text().splitlines()
+        updates = [call for call in calls if call.startswith('manager update ')]
+        self.assertEqual(len(updates), 1)
+        self.assertNotIn('--no-restart', updates[0])
+        self.assertFalse(any(call.startswith('manager start ') for call in calls), calls)
+        checks = [call for call in calls if call.startswith('manager check ')]
+        self.assertTrue(checks and all('--service all' in call for call in checks), checks)
+        self.assertEqual(sum(call.startswith('generate ') for call in calls), 0)
+        self.assertIn('upgraded and previously active services passed local health checks', second.stdout)
+
     def test_reinstall_preserves_existing_configuration_and_does_not_regenerate_secrets(self):
         first = self.run_installer('--dev-localhost', '--no-start')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
