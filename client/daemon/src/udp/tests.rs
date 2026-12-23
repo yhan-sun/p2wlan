@@ -9,6 +9,7 @@ include!("tests/part06.rs");
 include!("tests/part07.rs");
 include!("tests/part08.rs");
 include!("tests/part09.rs");
+include!("tests/hard_punch_scatter.rs");
 include!("tests/socket_handoff.rs");
 include!("tests/keepalive_shadow.rs");
 

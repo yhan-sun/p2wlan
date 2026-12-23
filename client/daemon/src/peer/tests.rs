@@ -24,6 +24,7 @@ include!("tests/part17.rs");
 include!("tests/part18.rs");
 include!("tests/part19.rs");
 include!("tests/room_connectivity.rs");
+include!("tests/hard_punch_scatter_matrix.rs");
 
 #[path = "tests/history_contention.rs"]
 mod history_contention;
