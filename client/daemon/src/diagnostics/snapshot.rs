@@ -8,6 +8,10 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
         Some(udp) => udp.socket_pool_diagnostics().await,
         None => Vec::new(),
     };
+    let udp_ipv6_socket = match udp.as_ref() {
+        Some(udp) => udp.ipv6_socket_diagnostics().await,
+        None => None,
+    };
     let relay_mode = context.relay_transport.read().await.as_ref().map(|relay| {
         if relay.is_udp() {
             "udp"
@@ -129,6 +133,7 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
         udp_socket_count,
         udp_socket_pool_active,
         udp_socket_pool,
+        udp_ipv6_socket,
         local_candidates,
         candidate_snapshot_version,
         candidate_snapshot_hash,

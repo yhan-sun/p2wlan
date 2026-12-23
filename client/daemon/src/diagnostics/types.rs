@@ -241,6 +241,10 @@ pub struct DiagnosticsSnapshot {
     pub udp_socket_pool_active: bool,
     /// Per-socket counters for the bounded UDP traversal experiment.
     pub udp_socket_pool: Vec<UdpSocketPoolMemberDiagnostics>,
+    /// Counters for the IPv6 underlay socket, separate from the traversal pool.
+    /// Best-effort activity, not per-peer delivery receipts or loss accounting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub udp_ipv6_socket: Option<UdpSocketPoolMemberDiagnostics>,
     pub local_candidates: Vec<String>,
     /// Version and canonical hash of the atomic candidate snapshot backing
     /// `local_candidates`. `None` means initial UDP gathering has not yet
