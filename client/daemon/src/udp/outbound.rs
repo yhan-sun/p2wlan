@@ -622,6 +622,19 @@ impl UdpTransport {
                     let mut order = Vec::with_capacity(round.endpoints.len() * socket_count);
                     for &candidate in &round.endpoints {
                         for socket_index in 0..socket_count {
+                            // Ordinary IPv6 probes all resolve to the one
+                            // native IPv6 socket, never an IPv4 pool member.
+                            // Fan-out would spend quota repeating the same pair.
+                            if candidate.is_ipv6()
+                                && socket_index != 0
+                                && matches!(
+                                    socket_policy,
+                                    PunchSocketPolicy::ActivePool
+                                        | PunchSocketPolicy::FastPrefixPool
+                                )
+                            {
+                                continue;
+                            }
                             order.push((socket_index, candidate));
                         }
                     }

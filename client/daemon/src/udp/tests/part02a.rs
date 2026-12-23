@@ -291,3 +291,90 @@ async fn legacy_probe_ack_confirms_authenticated_probe_for_old_peer() {
 
     worker.abort();
 }
+
+#[tokio::test]
+async fn ordinary_ipv6_host_sweep_emits_one_real_probe_per_family_not_per_v4_socket() {
+    let receiver = UdpSocket::bind("[::1]:0").await.unwrap();
+    let remote = receiver.local_addr().unwrap();
+    let local_identity = NodeIdentity::generate();
+    let peer_identity = NodeIdentity::generate();
+    let peers = Arc::new(PeerManager::new(config_for_identity(
+        &local_identity,
+        "local-dual",
+    )));
+    peers
+        .add_peer(&peer_with_public_key(
+            "remote-dual",
+            "10.20.0.2",
+            hex::encode(peer_identity.public_key()),
+            Some(remote),
+        ))
+        .await;
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap()
+        .with_socket_pool(3)
+        .await
+        .unwrap()
+        .with_local_node_id("local-dual");
+    let local_v6 = transport
+        .ipv6_local_addr()
+        .expect("test requires IPv6 loopback");
+    transport.set_socket_pool_active(true);
+    let report = transport
+        .punch_candidates_until_not_direct_report("remote-dual", vec![remote], Duration::ZERO, 1)
+        .await
+        .unwrap();
+    let (mut buf, deadline) = ([0_u8; 512], Duration::from_secs(1));
+    let mut authenticated_packets = 0;
+    let physical_sends = report
+        .per_socket_sent
+        .iter()
+        .find(|(index, _)| *index == IPV6_SOCKET_INDEX)
+        .unwrap()
+        .1;
+    for _ in 0..physical_sends {
+        let (n, origin) = timeout(deadline, receiver.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(origin, local_v6);
+        if let Some(packet) = peek_authenticated_punch_identity(&buf[..n]) {
+            assert_eq!(packet.source_node_id, "local-dual");
+            assert_eq!(packet.target_node_id, "remote-dual");
+            authenticated_packets += 1;
+        } else {
+            // Compatibility copies, when enabled, are not extra logical probes.
+            assert_eq!(
+                decode_punch_packet(&buf[..n]).unwrap().kind,
+                PunchPacketKind::Punch
+            );
+        }
+    }
+    assert!(!peers.is_direct_sync("remote-dual"));
+    assert_eq!(report.packets_sent, authenticated_packets);
+    assert_eq!(
+        authenticated_packets, 1,
+        "one actual IPv6 socket cannot form three different NAT bindings"
+    );
+    assert!(
+        matches!(receiver.try_recv_from(&mut buf),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+    );
+    let disabled = UdpTransport::bind_with_interfaces(
+        "127.0.0.1:0".parse().unwrap(),
+        peers,
+        None,
+        crate::netenv::Ipv6SocketBindPlan::Disabled,
+    )
+    .await
+    .unwrap()
+    .with_local_node_id("local-dual");
+    let report = disabled
+        .punch_candidates_until_not_direct_report("remote-dual", vec![remote], Duration::ZERO, 1)
+        .await
+        .unwrap();
+    assert_eq!(report.packets_sent, 0);
+    assert!(
+        matches!(receiver.try_recv_from(&mut buf),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+    );
+}
