@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -32,8 +33,29 @@ def is_rust_test(relative: str) -> bool:
     return "tests" in path.parts or path.name == "tests.rs" or path.name.startswith("test_")
 
 
+_JUNCTION_REPARSE_TAGS = (0xA0000003, 0xA000000C)
+
+
 def _is_link(path: Path) -> bool:
-    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if is_junction is not None:
+        try:
+            return bool(is_junction())
+        except OSError:
+            return False
+    if os.name != "nt":
+        return False
+    try:
+        metadata = os.lstat(path)
+    except OSError:
+        return False
+    tag = getattr(metadata, "st_reparse_tag", None)
+    if tag is not None:
+        return tag in _JUNCTION_REPARSE_TAGS
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    return bool(attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0))
 
 
 def _checked_source_path(root: Path, relative: str) -> Path:
@@ -49,15 +71,29 @@ def _checked_source_path(root: Path, relative: str) -> Path:
 
 
 def tracked_sizes(root: Path) -> dict[str, int]:
+    # --stage reports the index mode explicitly. On Windows checkouts with
+    # core.symlinks=false, a mode 120000 entry is materialized as a regular
+    # file containing the link target, so the working tree alone cannot
+    # distinguish it from a real source file.
     result = subprocess.run(
-        ["git", "ls-files", "-z"], cwd=root, check=True, capture_output=True
+        ["git", "ls-files", "--stage", "-z"], cwd=root, check=True, capture_output=True
     )
     sizes = {}
-    for raw in result.stdout.split(b"\0"):
-        if not raw:
+    for record in result.stdout.split(b"\0"):
+        if not record:
             continue
-        relative = os.fsdecode(raw)
+        metadata, raw_path = record.split(b"\t", 1)
+        mode, _, stage = metadata.split()
+        relative = os.fsdecode(raw_path)
         if Path(relative).suffix != ".rs":
+            continue
+        if stage != b"0":
+            continue
+        if mode == b"120000":
+            raise ValueError(
+                f"{relative}: Rust source path is a symlink in the Git index"
+            )
+        if mode not in (b"100644", b"100755"):
             continue
         path = _checked_source_path(root, relative)
         if path.is_file():

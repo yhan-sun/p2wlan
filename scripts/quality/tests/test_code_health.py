@@ -214,6 +214,37 @@ class CodeHealthHardeningTests(unittest.TestCase):
         ), self.assertRaisesRegex(ValueError, r"bad\.rs.*UTF-8"):
             health.base_sizes(self.root, "HEAD")
 
+    def test_rejects_git_index_symlink_even_with_regular_worktree_file(self):
+        blob = self._git(
+            "hash-object", "-w", "--stdin", input_bytes=b"real.rs"
+        ).decode("ascii").strip()
+        self._git("update-index", "--add", "--cacheinfo", f"120000,{blob},link.rs")
+        # A checkout with core.symlinks=false materializes the link as a
+        # regular file, which must not be counted as Rust source.
+        self._write_bytes("link.rs", b"real.rs")
+        with self.assertRaisesRegex(ValueError, r"link\.rs.*symlink"):
+            health.tracked_sizes(self.root)
+
+    def test_windows_junction_component_is_rejected(self):
+        if os.name != "nt":
+            self.skipTest("Windows junctions are only available on Windows")
+        self._write_bytes("real/child.rs", b"fn main() {}\n")
+        self._git("add", "--", "real/child.rs")
+        self._git("update-index", "--force-remove", "real/child.rs")
+        with tempfile.TemporaryDirectory() as outside_directory:
+            outside_child = Path(outside_directory) / "child.rs"
+            outside_child.write_bytes(b"outside")
+            junction = self.root / "linked"
+            imports = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junction), str(outside_directory)],
+                capture_output=True,
+            )
+            if imports.returncode != 0:
+                self.skipTest("cannot create a Windows junction")
+            self._git("add", "--", "linked/child.rs")
+            with self.assertRaisesRegex(ValueError, r"linked[/\\]child\.rs.*symlink"):
+                health.tracked_sizes(self.root)
+
     def test_untracked_and_deleted_rust_sources_semantics(self):
         self._write_bytes("keep.rs", b"a\r\nb\r\n")
         self._write_bytes("deleted.rs", b"fn deleted() {}\n")
