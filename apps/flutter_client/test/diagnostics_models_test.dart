@@ -198,6 +198,7 @@ void main() {
     });
 
     expect(peer.latencyMs, 31);
+    expect(peer.latestRttMs, 48);
     expect(peer.appVersion, '0.1.68');
     expect(relaySelection.latencyMs, 25);
   });
@@ -236,6 +237,8 @@ void main() {
 
     expect(fresh.latencyMs, 31);
     expect(stale.latencyMs, isNull);
+    expect(fresh.latestRttMs, 48);
+    expect(stale.latestRttMs, isNull);
   });
 
   test('remote relay RTT is not presented as local peer RTT', () {
@@ -487,6 +490,7 @@ void main() {
     });
     expect(verified.isRelayVerified, isTrue);
     expect(verified.latencyMs, 33);
+    expect(verified.latestRttMs, isNull);
   });
 
   test('direct verified requires the daemon direct state', () {
@@ -505,6 +509,7 @@ void main() {
     expect(peer.path, 'direct');
     expect(peer.isDirectVerified, isTrue);
     expect(peer.latencyMs, 12);
+    expect(peer.latestRttMs, isNull);
   });
 
   test('direct proof pending relay-first promotion is still probing', () {

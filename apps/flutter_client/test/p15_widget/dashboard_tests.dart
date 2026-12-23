@@ -1475,12 +1475,13 @@ void _registerDashboardTests() {
       find.descendant(of: stopButton, matching: find.text('Stop P2WLAN')),
       findsOneWidget,
     );
-    // Stopping belongs to the connection header; copying the address keeps
-    // its own target. Both controls retain a full touch target on phones.
+    // Keep the address ahead of the less frequent disconnect action. The
+    // quieter button retains a full touch target on phones.
     expect(
-      tester.getBottomRight(stopButton).dy,
-      lessThan(tester.getTopLeft(find.text('Virtual IP address')).dy),
+      tester.getTopLeft(stopButton).dy,
+      greaterThan(tester.getBottomLeft(find.text('Virtual IP address')).dy),
     );
+    expect(tester.widget(stopButton), isA<TextButton>());
     expect(tester.getSize(stopButton).height, greaterThanOrEqualTo(44));
     // Healthy: status polling is automatic; the hero does not add a refresh.
     expect(find.byKey(const Key('dashboard-refresh-button')), findsNothing);

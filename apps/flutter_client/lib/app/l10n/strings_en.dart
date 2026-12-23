@@ -952,6 +952,7 @@ const Map<String, String> appStringsEn = {
   'homePrimaryNetworkSession': 'Primary network · Current session',
   'homeSelectDiagnosticDeviceTooltip': 'Select device for diagnostics',
   'homeCurrentPath': 'Current path',
+  'homeLatestRtt': 'Latest RTT sample',
   'homeJitter': 'Jitter',
   'homePacketLoss': 'Packet loss',
   'homeHolePunching': 'Hole punching',

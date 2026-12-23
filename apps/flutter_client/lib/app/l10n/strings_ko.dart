@@ -924,6 +924,7 @@ const Map<String, String> appStringsKo = {
   'homePrimaryNetworkSession': '기본 네트워크 · 현재 세션',
   'homeSelectDiagnosticDeviceTooltip': '진단할 기기 선택',
   'homeCurrentPath': '현재 경로',
+  'homeLatestRtt': '최근 RTT 측정값',
   'homeJitter': '지터',
   'homePacketLoss': '패킷 손실',
   'homeHolePunching': '홀 펀칭',

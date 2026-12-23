@@ -88,8 +88,14 @@ class _DesktopHomeState extends State<_DesktopHome> {
         );
         final showDevicePreview =
             running.isNotEmpty || overview.hasRooms || hasLastKnownDevices;
+        // Keep server order within each group; a probing peer may be online
+        // without yet having a verified path for a user's next action.
+        final preview = [
+          ...peers.where((item) => item.available),
+          ...peers.where((item) => !item.available),
+        ];
         final devicePreview = _DesktopOnlineDevices(
-          peers: peers.take(5).toList(growable: false),
+          peers: preview.take(5).toList(growable: false),
           onOpenDevices: page.onOpenDevices,
           onOpenPeer: _peerAction,
           onDiagnostics: _openDiagnostics,
@@ -144,26 +150,49 @@ class _DesktopHomeState extends State<_DesktopHome> {
             if (showDevicePreview) ...[
               const SizedBox(height: AppTokens.space12),
               devicePreview,
-            ],
-            if (!restingOffline) ...[
+              const SizedBox(height: AppTokens.space12),
+              _DesktopHomeDiagnostics(
+                key: _diagnosticsAnchor,
+                controller: _diagnostics,
+                diagnosticPeer: _diagnosticPeer,
+                scopes: scopes,
+                peers: peers,
+                representative: representative,
+                onOpenTroubleshooting: page.onOpenTroubleshooting,
+                onOpenRoom: page.onOpenRoom,
+                onOpenDevices: page.onOpenDevices,
+                liveMetrics: running.isNotEmpty
+                    ? _DesktopLiveMetrics(
+                        counts: counts,
+                        peers: peers,
+                        complete: trafficScopes.every(
+                          (scope) => scope.isRunning,
+                        ),
+                        rate: rate,
+                      )
+                    : null,
+              ),
+            ] else if (!restingOffline) ...[
+              // Reachable daemon without a current snapshot is not stopped:
+              // expose the unavailable readings, never zero or last-known data.
               const SizedBox(height: AppTokens.space16),
               _DesktopLiveMetrics(
                 counts: counts,
                 peers: peers,
-                complete:
-                    running.isNotEmpty &&
-                    trafficScopes.every((scope) => scope.isRunning),
-                rate: rate,
+                complete: false,
+                rate: null,
               ),
             ],
             if (running.isNotEmpty &&
                 trafficScopes.length == 1 &&
-                trafficScopes.single.isPrimary)
+                trafficScopes.single.isPrimary) ...[
+              const SizedBox(height: AppTokens.space12),
               _NetworkActivity(
                 scope: trafficScopes.single,
                 store: store,
                 rate: rate,
               ),
+            ],
             if (trafficScopes.any((scope) => scope.snapshot != null)) ...[
               const SizedBox(height: AppTokens.space16),
               _DesktopTrafficSummary(
@@ -210,18 +239,6 @@ class _DesktopHomeState extends State<_DesktopHome> {
                       label: Text(strings.openTroubleshooting),
                     ),
                 ],
-              )
-            else
-              _DesktopHomeDiagnostics(
-                key: _diagnosticsAnchor,
-                controller: _diagnostics,
-                diagnosticPeer: _diagnosticPeer,
-                scopes: scopes,
-                peers: peers,
-                representative: representative,
-                onOpenTroubleshooting: page.onOpenTroubleshooting,
-                onOpenRoom: page.onOpenRoom,
-                onOpenDevices: page.onOpenDevices,
               ),
           ],
         );

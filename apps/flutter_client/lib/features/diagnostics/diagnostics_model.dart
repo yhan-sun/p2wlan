@@ -158,6 +158,16 @@ class DiagnosticsModel {
   final List<DiagnosticCheck> checks;
   final DiagnosticLinks? links;
   final List<DiagnosticIssue> issues;
+
+  /// A stale snapshot can coexist with a known blocking condition. Lead with
+  /// the most severe issue; keep the other evidence available underneath.
+  DiagnosticIssue? get primaryIssue {
+    if (overall != DiagnosticOverall.attention) return null;
+    return issues
+            .where((issue) => issue.severity == DiagnosticSeverity.bad)
+            .firstOrNull ??
+        issues.firstOrNull;
+  }
 }
 
 /// Builds the complete user-facing diagnostics model from store facts.
@@ -302,13 +312,10 @@ List<DiagnosticCheck> _buildChecks({
               : DiagnosticSeverity.warning,
         );
 
-  final controlCheck = snapshot == null
-      ? DiagnosticCheck(
-          title: strings.controlService,
-          value: '—',
-          severity: DiagnosticSeverity.neutral,
-        )
-      : health!.reauthRequired
+  // Do not fabricate a control/device report when only /health responded.
+  if (snapshot == null) return [serviceCheck];
+
+  final controlCheck = health!.reauthRequired
       ? DiagnosticCheck(
           title: strings.controlService,
           value: strings.issueReauthTitle,
@@ -326,10 +333,10 @@ List<DiagnosticCheck> _buildChecks({
           severity: DiagnosticSeverity.warning,
         );
 
-  final peers = snapshot?.peers ?? const <PeerSnapshot>[];
+  final peers = snapshot.peers;
   final online = links?.online ?? peers.where((peer) => peer.online).length;
   final pathWarnings = peers.where((peer) => peer.lastError != null).length;
-  final devicesCheck = snapshot == null || snapshot.raw['peers'] is! List
+  final devicesCheck = snapshot.raw['peers'] is! List
       ? DiagnosticCheck(
           title: strings.deviceConnections,
           value: '—',

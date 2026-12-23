@@ -880,6 +880,7 @@ const Map<String, String> appStringsZhHant = {
   'homePrimaryNetworkSession': '主網路 · 目前工作階段',
   'homeSelectDiagnosticDeviceTooltip': '選擇診斷裝置',
   'homeCurrentPath': '目前通訊路徑',
+  'homeLatestRtt': '最近一次 RTT',
   'homeJitter': '抖動',
   'homePacketLoss': '封包遺失',
   'homeHolePunching': '打洞狀態',

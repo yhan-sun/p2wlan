@@ -70,7 +70,14 @@ class _IssueRow extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final colors = _tonePanelColors(context, _severityTone(issue.severity));
-    final action = _issueAction(strings);
+    final action = _issueAction(
+      issue,
+      strings,
+      onOpenDevices: onOpenDevices,
+      onOpenSettings: onOpenSettings,
+      onReauthenticate: onReauthenticate,
+      onOpenTechnicalDetails: onOpenTechnicalDetails,
+    );
     return Container(
       decoration: BoxDecoration(
         color: colors.bg,
@@ -129,58 +136,65 @@ class _IssueRow extends StatelessWidget {
       ),
     );
   }
+}
 
-  /// A safe, real action for this issue kind — or null when no real operation
-  /// exists (relay, critical task, control plane, service health).
-  Widget? _issueAction(AppStrings strings) {
-    switch (issue.kind) {
-      case DiagnosticIssueKind.stale:
-      case DiagnosticIssueKind.serviceUnavailable:
-      case DiagnosticIssueKind.statusUnavailable:
-        // The primary status card owns the one recheck action.
-        return null;
-      case DiagnosticIssueKind.peerPath:
-        if (onOpenDevices == null) return null;
+/// The first recovery and secondary rows use the same real navigation actions.
+Widget? _issueAction(
+  DiagnosticIssue issue,
+  AppStrings strings, {
+  VoidCallback? onOpenDevices,
+  VoidCallback? onOpenSettings,
+  VoidCallback? onReauthenticate,
+  VoidCallback? onOpenTechnicalDetails,
+}) {
+  switch (issue.kind) {
+    case DiagnosticIssueKind.stale:
+    case DiagnosticIssueKind.serviceUnavailable:
+    case DiagnosticIssueKind.statusUnavailable:
+      // The primary status card owns the one recheck action.
+      return null;
+    case DiagnosticIssueKind.peerPath:
+      if (onOpenDevices == null) return null;
+      return OutlinedButton.icon(
+        onPressed: onOpenDevices,
+        icon: const Icon(Icons.hub_outlined, size: 16),
+        label: Text(strings.openDevices),
+      );
+    case DiagnosticIssueKind.reauthRequired:
+      final action = onReauthenticate ?? onOpenSettings;
+      if (action == null) return null;
+      return OutlinedButton.icon(
+        key: const Key('diagnostics-reauthenticate'),
+        onPressed: action,
+        icon: const Icon(Icons.login_rounded, size: 16),
+        label: Text(
+          onReauthenticate != null ? strings.signInAgain : strings.openSettings,
+        ),
+      );
+    case DiagnosticIssueKind.controlDisconnected:
+      if (onOpenSettings != null) {
         return OutlinedButton.icon(
-          onPressed: onOpenDevices,
-          icon: const Icon(Icons.hub_outlined, size: 16),
-          label: Text(strings.openDevices),
+          onPressed: onOpenSettings,
+          icon: const Icon(Icons.settings_outlined, size: 16),
+          label: Text(strings.connectionSettings),
         );
-      case DiagnosticIssueKind.reauthRequired:
-        final action = onReauthenticate ?? onOpenSettings;
-        if (action == null) return null;
-        return OutlinedButton.icon(
-          key: const Key('diagnostics-reauthenticate'),
-          onPressed: action,
-          icon: const Icon(Icons.login_rounded, size: 16),
-          label: Text(
-            onReauthenticate != null
-                ? strings.signInAgain
-                : strings.openSettings,
-          ),
-        );
-      case DiagnosticIssueKind.controlDisconnected:
-        if (onOpenSettings != null) {
-          return OutlinedButton.icon(
-            onPressed: onOpenSettings,
-            icon: const Icon(Icons.settings_outlined, size: 16),
-            label: Text(strings.connectionSettings),
-          );
-        }
-        return _technicalAction(strings);
-      case DiagnosticIssueKind.serviceHealth:
-      case DiagnosticIssueKind.criticalTask:
-      case DiagnosticIssueKind.relay:
-        return _technicalAction(strings);
-    }
+      }
+      return _technicalAction(strings, onOpenTechnicalDetails);
+    case DiagnosticIssueKind.serviceHealth:
+    case DiagnosticIssueKind.criticalTask:
+    case DiagnosticIssueKind.relay:
+      return _technicalAction(strings, onOpenTechnicalDetails);
   }
+}
 
-  Widget? _technicalAction(AppStrings strings) {
-    if (onOpenTechnicalDetails == null) return null;
-    return OutlinedButton.icon(
-      onPressed: onOpenTechnicalDetails,
-      icon: const Icon(Icons.manage_search_rounded, size: 16),
-      label: Text(strings.diagnosticsViewDetails),
-    );
-  }
+Widget? _technicalAction(
+  AppStrings strings,
+  VoidCallback? onOpenTechnicalDetails,
+) {
+  if (onOpenTechnicalDetails == null) return null;
+  return OutlinedButton.icon(
+    onPressed: onOpenTechnicalDetails,
+    icon: const Icon(Icons.manage_search_rounded, size: 16),
+    label: Text(strings.diagnosticsViewDetails),
+  );
 }

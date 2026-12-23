@@ -162,7 +162,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         final refreshing = statusStore.refreshActivityVisible;
         // The overview already explains these conditions. Keep distinct
         // recovery issues without repeating the same warning and retry.
+        final primary = model.primaryIssue;
         final visibleIssues = model.issues.where((issue) {
+          if (identical(issue, primary)) return false;
           return !(model.overall == DiagnosticOverall.unavailable &&
                   issue.kind == DiagnosticIssueKind.serviceUnavailable) &&
               !(model.overall == DiagnosticOverall.stale &&
@@ -174,7 +176,20 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           showHeader: widget.showHeader,
           maxWidth: diagnosticsPageMaxWidth,
           children: [
-            _SystemStatusCard(model: model),
+            _SystemStatusCard(
+              model: model,
+              primary: primary,
+              primaryAction: primary == null
+                  ? null
+                  : _issueAction(
+                      primary,
+                      strings,
+                      onOpenDevices: widget.onOpenDevices,
+                      onOpenSettings: widget.onOpenSettings,
+                      onReauthenticate: widget.onReauthenticate,
+                      onOpenTechnicalDetails: _openAdvanced,
+                    ),
+            ),
             // Issues only appear when there is something to do; a healthy page
             // never shows a redundant "no issues" card (the status card above
             // already says everything is fine).

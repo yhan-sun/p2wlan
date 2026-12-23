@@ -8,6 +8,7 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
     required this.scopes,
     required this.peers,
     required this.representative,
+    this.liveMetrics,
     this.onOpenTroubleshooting,
     this.onOpenRoom,
     this.onOpenDevices,
@@ -18,6 +19,7 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
   final ExpansibleController controller;
   final ValueNotifier<String?> diagnosticPeer;
   final NetworkScopeSnapshot? representative;
+  final Widget? liveMetrics;
   final VoidCallback? onOpenTroubleshooting;
   final ValueChanged<String>? onOpenRoom;
   final VoidCallback? onOpenDevices;
@@ -118,9 +120,15 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
             builder: (context, selectedId, _) => _DesktopPathDiagnostics(
               peers: peers,
               scopes: scopes,
-              representative: snapshot,
               selectedId: selectedId,
               onSelected: (id) => diagnosticPeer.value = id,
+            ),
+          )
+        else if (snapshot?.natProfile case final nat?)
+          _DesktopDiagnosticField(
+            label: strings.natType,
+            value: strings.natTraversalTypeCompactLabel(
+              nat.displayTraversalType,
             ),
           ),
         if (onOpenTroubleshooting != null)
@@ -136,6 +144,10 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
               label: Text(strings.openTroubleshooting),
             ),
           ),
+        if (liveMetrics case final metrics?) ...[
+          const SizedBox(height: AppTokens.space12),
+          metrics,
+        ],
       ],
     );
   }
@@ -180,14 +192,12 @@ class _DesktopPathDiagnostics extends StatelessWidget {
   const _DesktopPathDiagnostics({
     required this.peers,
     required this.scopes,
-    required this.representative,
     required this.selectedId,
     required this.onSelected,
   });
 
   final List<NetworkPeerSnapshot> peers;
   final List<NetworkScopeSnapshot> scopes;
-  final DiagnosticsSnapshot? representative;
   final String? selectedId;
   final ValueChanged<String?> onSelected;
 
@@ -204,14 +214,11 @@ class _DesktopPathDiagnostics extends StatelessWidget {
     final relayReason = _relayFallbackReason(peer);
     final events =
         path?.transitions.reversed.take(4) ?? const <PathTransitionSnapshot>[];
-    final nat =
-        (item == null
-                ? representative
-                : scopes
-                      .where((scope) => scope.id == item.scopeId)
-                      .firstOrNull
-                      ?.snapshot)
-            ?.natProfile;
+    final nat = scopes
+        .where((scope) => scope.id == item?.scopeId)
+        .firstOrNull
+        ?.snapshot
+        ?.natProfile;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -261,6 +268,12 @@ class _DesktopPathDiagnostics extends StatelessWidget {
           value: peer?.latencyMs == null
               ? strings.unavailable
               : formatLatency(peer!.latencyMs),
+        ),
+        _DesktopDiagnosticField(
+          label: strings.homeLatestRtt,
+          value: peer?.latestRttMs == null
+              ? strings.unavailable
+              : formatLatency(peer!.latestRttMs),
         ),
         _DesktopDiagnosticField(
           label: strings.homeJitter,
