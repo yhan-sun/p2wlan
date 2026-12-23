@@ -278,7 +278,7 @@ async fn completed_flush_merge_obeys_packet_limit() {
     let merged = &pending["peer-a"];
     assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
     assert_eq!(merged.bytes, MAX_PENDING_PACKETS_PER_PEER);
-    assert!(merged.queue.iter().all(|packet| packet.raw_packet() == [2]));
+    assert!(merged.queue.iter().all(|packet| packet.raw_packet() == [1]));
     let losses = peers.outbound_loss_stats().await;
     let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
     assert_eq!(overflow.packets, MAX_PENDING_PACKETS_PER_PEER as u64);
@@ -309,8 +309,8 @@ async fn completed_flush_merge_obeys_byte_limit_without_extending_deadlines() {
     let merged = &pending["peer-a"];
     assert_eq!(merged.bytes, MAX_PENDING_BYTES_PER_PEER);
     assert_eq!(merged.queue.len(), 2);
-    assert_eq!(merged.queue.front().unwrap().raw_packet()[0], 2);
-    assert_eq!(merged.queue.iter().nth(1).unwrap().raw_packet()[0], 3);
+    assert_eq!(merged.queue.front().unwrap().raw_packet()[0], 1);
+    assert_eq!(merged.queue.iter().nth(1).unwrap().raw_packet()[0], 2);
     assert_eq!(merged.delivery_deadline, Some(deadline));
     assert_eq!(merged.wait_deadline, Some(deadline));
     let losses = peers.outbound_loss_stats().await;
@@ -440,7 +440,7 @@ async fn repeated_completed_flushes_stay_bounded_and_count_each_eviction_once() 
         assert!(completed
             .queue
             .iter()
-            .all(|packet| packet.raw_packet() == [sequence]));
+            .all(|packet| packet.raw_packet() == [0]));
     }
     let losses = peers.outbound_loss_stats().await;
     let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
@@ -498,4 +498,442 @@ async fn both_stale_queues_are_discarded_and_counted_once() {
     let stale = &losses.drops[REASON_OUTBOUND_GENERATION_CHANGED];
     assert_eq!((stale.packets, stale.bytes), (2, 18));
     assert!(!losses.drops.contains_key(REASON_OUTBOUND_QUEUE_FULL));
+}
+
+fn merge_tagged_packet(marker: u8, index: u16) -> PendingPacket {
+    let mut packet = vec![marker; 4];
+    packet[1..3].copy_from_slice(&index.to_be_bytes());
+    PendingPacket::plain(OutboundPacket {
+        room_authorization: None,
+        peer_id: "peer-a".to_string(),
+        dst_ip: "10.20.0.2".to_string(),
+        packet,
+        trace: None,
+    })
+}
+
+fn retained_tags(queue: &PeerPendingQueue) -> Vec<(u8, u16)> {
+    queue
+        .queue
+        .iter()
+        .map(|entry| {
+            let raw = entry.raw_packet();
+            (raw[0], u16::from_be_bytes([raw[1], raw[2]]))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn merge_overflow_preserves_older_completed_fifo_and_drops_new_tail() {
+    const OLDER: u16 = 400;
+    const NEWER: u16 = 400;
+    const DROPPED: usize = OLDER as usize + NEWER as usize - MAX_PENDING_PACKETS_PER_PEER;
+    let (peers, timeline) = merge_context();
+    let mut completed = PeerPendingQueue::new();
+    for index in 0..OLDER {
+        assert!(completed
+            .enqueue(merge_tagged_packet(1, index))
+            .0
+            .is_empty());
+    }
+    let mut newer = PeerPendingQueue::new();
+    for index in 0..NEWER {
+        assert!(newer.enqueue(merge_tagged_packet(2, index)).0.is_empty());
+    }
+    let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed,
+        &peers,
+        &timeline,
+    )
+    .await;
+    let merged = &pending["peer-a"];
+    let retained = retained_tags(merged);
+    assert_eq!(retained.len(), MAX_PENDING_PACKETS_PER_PEER);
+    let expected: Vec<(u8, u16)> = (0..OLDER)
+        .map(|index| (1, index))
+        .chain((0..(MAX_PENDING_PACKETS_PER_PEER as u16 - OLDER)).map(|index| (2, index)))
+        .collect();
+    assert_eq!(
+        retained, expected,
+        "older completed FIFO must stay ahead; overflow must drop newer tail"
+    );
+    let losses = peers.outbound_loss_stats().await;
+    let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+    assert_eq!(overflow.packets, DROPPED as u64);
+    assert_eq!(overflow.bytes, (DROPPED * 4) as u64);
+}
+
+fn merge_class_packet(class: usize, marker: u16, bytes: usize) -> PendingPacket {
+    let size = bytes.max(64);
+    let mut ip = vec![0; size];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&(size as u16).to_be_bytes());
+    ip[8] = 64;
+    ip[9] = if class == 0 { 1 } else { 17 };
+    ip[12..20].copy_from_slice(&[10, 80, 0, 1, 10, 80, 0, 2]);
+    ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+    if class != 0 {
+        ip[24..26].copy_from_slice(&((size - 20) as u16).to_be_bytes());
+    }
+    ip[30] = (marker >> 8) as u8;
+    ip[31] = (marker & 0xff) as u8;
+    PendingPacket::plain(
+        crate::request_carriage::RawRequestDelivery::from(OutboundPacket {
+            room_authorization: None,
+            peer_id: "peer-a".to_string(),
+            dst_ip: "10.20.0.2".to_string(),
+            packet: ip,
+            trace: None,
+        })
+        .mark_tun_read(),
+    )
+}
+
+fn merge_class_packet_at(class: usize, marker: u16, bytes: usize, at: Instant) -> PendingPacket {
+    let size = bytes.max(64);
+    let mut ip = vec![0; size];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&(size as u16).to_be_bytes());
+    ip[8] = 64;
+    ip[9] = if class == 0 { 1 } else { 17 };
+    ip[12..20].copy_from_slice(&[10, 80, 0, 1, 10, 80, 0, 2]);
+    ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+    if class != 0 {
+        ip[24..26].copy_from_slice(&((size - 20) as u16).to_be_bytes());
+    }
+    ip[30] = (marker >> 8) as u8;
+    ip[31] = (marker & 0xff) as u8;
+    PendingPacket::plain(
+        crate::request_carriage::RawRequestDelivery::from(OutboundPacket {
+            room_authorization: None,
+            peer_id: "peer-a".to_string(),
+            dst_ip: "10.20.0.2".to_string(),
+            packet: ip,
+            trace: Some(crate::dataplane::DataplaneTxTrace {
+                sampled: false,
+                tun_read_started: at,
+                tun_read_completed: at,
+                route_ready: Some(at),
+                dataplane_queue_send_started: None,
+                transport_queue_dequeued: None,
+                transport_queue_send_started: None,
+                network_queue_dequeued: None,
+            }),
+        })
+        .mark_tun_read(),
+    )
+}
+
+fn merge_marker(record: &PendingPacket) -> u16 {
+    let raw = record.raw_packet();
+    u16::from_be_bytes([raw[30], raw[31]])
+}
+
+fn merge_parity_records() -> Vec<PendingPacket> {
+    use crate::{
+        config::{FecMode, TransportConfig},
+        transport_tuning::{self, IngressKey, Message, SessionKey, Tuning},
+    };
+    let tuning = Tuning::default();
+    let key = SessionKey {
+        generation: 1,
+        instance: 1,
+    };
+    let config = TransportConfig {
+        fec_mode: FecMode::Strong,
+        ..TransportConfig::default()
+    };
+    tuning.input(
+        "peer-a",
+        key,
+        IngressKey {
+            relay: None,
+            socket_owner: None,
+            socket_index: None,
+            address: None,
+        },
+        Some(Message::Hello {
+            acknowledgement: true,
+            fixed_fec: true,
+            accept_fec: true,
+        }),
+        0,
+        None,
+        &config,
+    );
+    (0..6)
+        .flat_map(|counter| {
+            tuning.sent(
+                "peer-a", key, None, None, counter, &[0; 1432], &config, false,
+            )
+        })
+        .map(|mut record| {
+            assert!(matches!(
+                transport_tuning::decode(&record),
+                Some(Message::Parity(_))
+            ));
+            transport_tuning::stamp(&mut record, key);
+            PendingPacket::plain(crate::request_carriage::RawRequestDelivery::tuning_record(
+                OutboundPacket {
+                    room_authorization: None,
+                    peer_id: "peer-a".into(),
+                    dst_ip: "10.20.0.2".into(),
+                    packet: record,
+                    trace: None,
+                },
+                tokio::time::Instant::now() + Duration::from_millis(40),
+            ))
+        })
+        .collect()
+}
+
+fn merge_is_parity(record: &PendingPacket) -> bool {
+    matches!(
+        crate::transport_tuning::decode(record.raw_packet()),
+        Some(crate::transport_tuning::Message::Parity(_))
+    )
+}
+
+#[tokio::test]
+async fn merge_protects_completed_same_class_and_only_displaces_lower_priority() {
+    for enabled in [false, true] {
+        let (peers, timeline) = merge_context();
+        let generation = peers.current_network_generation_sync();
+        let mut completed = PeerPendingQueue::new();
+        completed.wait_generation = Some(generation);
+        completed.queue.enabled = enabled;
+        for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+            assert!(completed
+                .enqueue(merge_class_packet(2, index as u16, 1400))
+                .0
+                .is_empty());
+        }
+        let mut newer = PeerPendingQueue::new();
+        newer.wait_generation = Some(generation);
+        newer.queue.enabled = enabled;
+        assert!(newer
+            .enqueue(merge_class_packet(2, 0xfff0, 1400))
+            .0
+            .is_empty());
+        assert!(newer
+            .enqueue(merge_class_packet(1, 0xfff1, 128))
+            .0
+            .is_empty());
+        let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+        merge_completed_flush(
+            &mut pending,
+            "peer-a".to_string(),
+            completed,
+            &peers,
+            &timeline,
+        )
+        .await;
+        let merged = &pending["peer-a"];
+        let markers: Vec<u16> = merged.queue.iter().map(merge_marker).collect();
+        assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+        assert!(!markers.contains(&0xfff0));
+        if enabled {
+            assert!(
+                markers.contains(&0xfff1),
+                "interactive may displace older bulk during merge"
+            );
+            assert!(
+                !markers.contains(&0),
+                "oldest bulk was evicted for interactive"
+            );
+            assert_eq!(
+                markers.iter().filter(|marker| **marker < 512).count(),
+                MAX_PENDING_PACKETS_PER_PEER - 1
+            );
+        } else {
+            assert!(
+                !markers.contains(&0xfff1),
+                "QoS off puts interactive and bulk in the same protected lane"
+            );
+            assert!(markers
+                .iter()
+                .copied()
+                .eq(0..MAX_PENDING_PACKETS_PER_PEER as u16));
+        }
+        let losses = peers.outbound_loss_stats().await;
+        let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+        // Enabled: one rejected same-class tail plus the bulk displaced by
+        // interactive. Disabled: both newer packets stay in the same lane.
+        assert_eq!(overflow.packets, 2);
+    }
+}
+
+#[tokio::test]
+async fn merge_byte_limit_rejects_newer_without_evicting_insufficient_parity() {
+    let (peers, timeline) = merge_context();
+    let generation = peers.current_network_generation_sync();
+    let mut completed = PeerPendingQueue::new();
+    completed.wait_generation = Some(generation);
+    completed.queue.enabled = true;
+    let parity = merge_parity_records().remove(0);
+    let parity_len = parity.stored_bytes();
+    let arrival = merge_class_packet(2, 0xfff0, 4096);
+    let arrival_len = arrival.stored_bytes();
+    assert!(arrival_len > parity_len + 1);
+    let mut remaining = MAX_PENDING_BYTES_PER_PEER - 1 - parity_len;
+    let mut marker = 0u16;
+    while remaining > 0 {
+        let size = remaining.min(65_000);
+        assert!(completed
+            .enqueue(merge_class_packet(2, marker, size))
+            .0
+            .is_empty());
+        marker += 1;
+        remaining -= size;
+    }
+    assert!(completed.enqueue(parity).0.is_empty());
+    assert_eq!(completed.bytes, MAX_PENDING_BYTES_PER_PEER - 1);
+    let len_before = completed.queue.len();
+
+    let mut newer = PeerPendingQueue::new();
+    newer.wait_generation = Some(generation);
+    newer.queue.enabled = true;
+    for marker in [0xfff0u16, 0xfff1, 0xfff2] {
+        assert!(newer
+            .enqueue(merge_class_packet(2, marker, 4096))
+            .0
+            .is_empty());
+    }
+    let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed,
+        &peers,
+        &timeline,
+    )
+    .await;
+    let merged = &pending["peer-a"];
+    assert_eq!(merged.bytes, MAX_PENDING_BYTES_PER_PEER - 1);
+    assert_eq!(merged.queue.len(), len_before);
+    assert!(merged.queue.iter().any(merge_is_parity));
+    assert!(merged
+        .queue
+        .iter()
+        .all(|record| merge_marker(record) != 0xfff0
+            && merge_marker(record) != 0xfff1
+            && merge_marker(record) != 0xfff2));
+    let losses = peers.outbound_loss_stats().await;
+    let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+    assert_eq!(
+        (overflow.packets, overflow.bytes),
+        (3, (3 * arrival_len) as u64)
+    );
+}
+
+#[tokio::test]
+async fn merge_control_displaces_parity_and_bulk_but_not_completed_control() {
+    let (peers, timeline) = merge_context();
+    let generation = peers.current_network_generation_sync();
+    let mut completed = PeerPendingQueue::new();
+    completed.wait_generation = Some(generation);
+    completed.queue.enabled = true;
+    for index in 0..(MAX_PENDING_PACKETS_PER_PEER - 3) {
+        assert!(completed
+            .enqueue(merge_class_packet(2, index as u16, 1400))
+            .0
+            .is_empty());
+    }
+    assert!(completed
+        .enqueue(merge_class_packet(1, 2000, 128))
+        .0
+        .is_empty());
+    assert!(completed
+        .enqueue(merge_class_packet(0, 2001, 64))
+        .0
+        .is_empty());
+    assert!(completed
+        .enqueue(merge_parity_records().remove(0))
+        .0
+        .is_empty());
+    let mut newer = PeerPendingQueue::new();
+    newer.wait_generation = Some(generation);
+    newer.queue.enabled = true;
+    for marker in [0xfff0u16, 0xfff1] {
+        assert!(newer
+            .enqueue(merge_class_packet(0, marker, 64))
+            .0
+            .is_empty());
+    }
+    let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed,
+        &peers,
+        &timeline,
+    )
+    .await;
+    let merged = &pending["peer-a"];
+    assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    let markers: Vec<u16> = merged.queue.iter().map(merge_marker).collect();
+    assert!(
+        markers.contains(&2000),
+        "control displaces bulk before interactive after parity"
+    );
+    assert!(markers.contains(&2001), "already-admitted control stays");
+    assert!(markers.contains(&0xfff0) && markers.contains(&0xfff1));
+    assert!(!merged.queue.iter().any(merge_is_parity));
+    assert_eq!(
+        markers.iter().filter(|marker| **marker < 512).count(),
+        MAX_PENDING_PACKETS_PER_PEER - 4
+    );
+    assert!(
+        !markers.contains(&0),
+        "oldest bulk was displaced by the second control"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn merge_keeps_completed_shorter_lifetime_and_drops_fresher_tail() {
+    let (peers, timeline) = merge_context();
+    let generation = peers.current_network_generation_sync();
+    let start = tokio::time::Instant::now();
+    let old_at = start.into_std();
+    let deadline = old_at + OUTBOUND_DELIVERY_DEADLINE;
+    let mut completed = PeerPendingQueue::new();
+    completed.wait_generation = Some(generation);
+    completed.queue.enabled = true;
+    completed.delivery_deadline = Some(deadline);
+    for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+        assert!(completed
+            .enqueue(merge_class_packet_at(2, index as u16, 128, old_at))
+            .0
+            .is_empty());
+    }
+    tokio::time::advance(Duration::from_millis(221)).await;
+    let fresh_at = tokio::time::Instant::now().into_std();
+    let mut newer = PeerPendingQueue::new();
+    newer.wait_generation = Some(generation);
+    newer.queue.enabled = true;
+    assert!(newer
+        .enqueue(merge_class_packet_at(2, 0xfff0, 128, fresh_at))
+        .0
+        .is_empty());
+    let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed,
+        &peers,
+        &timeline,
+    )
+    .await;
+    let merged = &pending["peer-a"];
+    assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    assert!(merged.queue.iter().all(|record| merge_marker(record) < 512));
+    assert!(merged
+        .queue
+        .is_expired(merged.queue.front().unwrap(), Some(deadline)));
+    let losses = peers.outbound_loss_stats().await;
+    let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+    assert_eq!(overflow.packets, 1);
 }
