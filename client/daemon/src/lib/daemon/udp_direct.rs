@@ -1121,15 +1121,16 @@ impl RouteChangeConfirmation {
             self.pending_change = None;
             return None;
         }
-        if self.baseline.is_empty() {
-            self.baseline = current;
-            return None;
-        }
         if current == self.baseline {
             self.pending_change = None;
             return None;
         }
         if self.pending_change.as_ref() == Some(&current) {
+            // A confirmed change is one-shot: the next instance adopts this
+            // route as its bind baseline, so repeated samples of the same
+            // route must not request another network-generation switch.
+            self.baseline = current.clone();
+            self.pending_change = None;
             return Some(current);
         }
         self.pending_change = Some(current);
@@ -1762,6 +1763,7 @@ mod udp_direct_tests {
     use super::*;
 
     include!("udp_direct_handover_tests.rs");
+    include!("udp_direct_route_tests.rs");
 
     #[test]
     fn nat_harness_loopback_does_not_pin_to_physical_interface() {
@@ -1832,19 +1834,6 @@ mod udp_direct_tests {
                 .unwrap(),
             crate::netenv::Ipv6SocketBindPlan::Disabled
         );
-    }
-
-    #[test]
-    fn route_change_requires_two_matching_nonempty_observations() {
-        let baseline = vec!["default:en0:192.168.1.1".to_string()];
-        let changed = vec!["default:en5:192.168.0.1".to_string()];
-        let mut confirmation = RouteChangeConfirmation::new(baseline.clone());
-
-        assert_eq!(confirmation.observe(Vec::new()), None);
-        assert_eq!(confirmation.observe(changed.clone()), None);
-        assert_eq!(confirmation.observe(baseline), None);
-        assert_eq!(confirmation.observe(changed.clone()), None);
-        assert_eq!(confirmation.observe(changed.clone()), Some(changed));
     }
 
     fn test_context(daemon: &Daemon, shutdown_rx: watch::Receiver<bool>) -> UdpDirectTaskContext {
