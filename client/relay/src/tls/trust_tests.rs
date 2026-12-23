@@ -205,3 +205,5 @@ async fn android_bundled_roots_keep_tls_and_quic_validation_strict() {
     .is_err());
     assert!(!quic_handshake(client_config(roots), expired, "relay.example.invalid").await);
 }
+
+mod fallback_budget;

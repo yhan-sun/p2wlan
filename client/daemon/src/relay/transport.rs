@@ -104,6 +104,7 @@ impl RelayTransport {
             relay_ticket,
             allow_insecure_plaintext,
             ca_cert_path,
+            None,
         )
         .await
     }
@@ -117,6 +118,7 @@ impl RelayTransport {
         relay_ticket: Option<String>,
         allow_insecure_plaintext: bool,
         ca_cert_path: Option<String>,
+        candidate_deadline: Option<tokio::time::Instant>,
     ) -> std::result::Result<(Self, mpsc::Receiver<I>), p2pnet_relay::RelayError> {
         let started = Instant::now();
         let mut config = RelayClientConfig {
@@ -152,7 +154,7 @@ impl RelayTransport {
         }
 
         // Use the new A2 endpoint-based connection which supports tls:// and tcp://
-        let (client, relay_rx) = I::connect_client(relay_endpoint, node_id, config).await?;
+        let (client, relay_rx) = I::connect_client(relay_endpoint, node_id, config, candidate_deadline).await?;
 
         let relay_connection_id =
             NEXT_RELAY_CONNECTION_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -206,6 +208,7 @@ impl RelayTransport {
             relay_ticket,
             allow_insecure_plaintext,
             ca_cert_path,
+            None,
         )
         .await
         .map_err(|e| {

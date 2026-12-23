@@ -316,6 +316,7 @@ impl RelayTransport {
                     {
                         return;
                     }
+                    let deadline = tokio::time::Instant::now().checked_add(plan.connect_timeout);
                     let connected = timeout(plan.connect_timeout, async {
                         let ticket = relay_ticket_for_candidate(
                             &candidate,
@@ -335,6 +336,7 @@ impl RelayTransport {
                             ticket.map(|(ticket, _)| ticket),
                             plan.allow_insecure_plaintext,
                             plan.ca_cert_path.clone(),
+                            deadline,
                         )
                         .await
                         .map_err(RelayAttemptError::Relay)?;

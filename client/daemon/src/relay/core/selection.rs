@@ -163,6 +163,7 @@ pub(crate) async fn select_relay_with_cooldowns_for_read<I: RelayReadItem>(
         let ca_path = ca_cert_path.clone();
         tasks.spawn(async move {
             let started = Instant::now();
+            let deadline = tokio::time::Instant::now().checked_add(selection_timeout);
             let result = timeout(selection_timeout, async {
                 let ticket: Option<(String, i64)> =
                     relay_ticket_for_candidate(&candidate, ticket_cache, static_ticket).await?;
@@ -174,6 +175,7 @@ pub(crate) async fn select_relay_with_cooldowns_for_read<I: RelayReadItem>(
                     ticket.as_ref().map(|(ticket, _)| ticket.clone()),
                     allow_insecure_plaintext,
                     ca_path,
+                    deadline,
                 )
                 .await
                 .map_err(RelayAttemptError::Relay)?;
