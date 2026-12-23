@@ -130,11 +130,45 @@ impl PacketQueues {
         self.lanes[SCHEDULE[next]].pop_front()
     }
 
-    pub(super) fn evict_for(&mut self, arriving: &PendingPacket) -> Option<PendingPacket> {
+    /// Remove the oldest packet an arriving packet may displace.
+    ///
+    /// Live ingress keeps the original freshness policy: lower-priority
+    /// classes are displaced first (parity, bulk, interactive), and a full
+    /// same-class lane drops its oldest packet so the freshest arrival fits.
+    /// The completed-flush merge path sets `protect_same_lane` so already
+    /// admitted FIFO packets keep their order and newer tail arrivals drop.
+    pub(super) fn evict_for(
+        &mut self,
+        arriving: &PendingPacket,
+        protect_same_lane: bool,
+    ) -> Option<PendingPacket> {
         let lane = self.lane(arriving);
-        (lane..self.lanes.len())
+        let start = if protect_same_lane { lane + 1 } else { lane };
+        (start..self.lanes.len())
             .rev()
             .find_map(|candidate| self.lanes[candidate].pop_front())
+    }
+
+    /// Total packets/bytes available in lanes this arrival may evict. Called
+    /// before any eviction so a byte-full arrival that still cannot fit after
+    /// displacing all allowed lower-priority packets does not cause an extra
+    /// lower-priority drop before the arrival itself is rejected.
+    pub(super) fn evictable_totals(
+        &self,
+        arriving: &PendingPacket,
+        protect_same_lane: bool,
+    ) -> (usize, usize) {
+        let lane = self.lane(arriving);
+        let start = if protect_same_lane { lane + 1 } else { lane };
+        let mut packets = 0usize;
+        let mut bytes = 0usize;
+        for lane in self.lanes.iter().skip(start) {
+            for packet in lane {
+                packets = packets.saturating_add(1);
+                bytes = bytes.saturating_add(packet.stored_bytes());
+            }
+        }
+        (packets, bytes)
     }
 
     pub(super) fn is_expired(&self, packet: &PendingPacket, delivery: Option<Instant>) -> bool {
@@ -896,5 +930,230 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             1
         );
+    }
+
+    fn tagged_packet(class: usize, at: Instant, marker: u16) -> PendingPacket {
+        let mut record = packet(class, at);
+        let PendingPacket::Plain { packet, .. } = &mut record;
+        packet.packet[30] = (marker >> 8) as u8;
+        packet.packet[31] = (marker & 0xff) as u8;
+        record
+    }
+
+    fn packet_marker(record: &PendingPacket) -> u16 {
+        let raw = record.raw_packet();
+        u16::from_be_bytes([raw[30], raw[31]])
+    }
+
+    fn packet_with_size(class: usize, at: Instant, size: usize) -> PendingPacket {
+        let mut record = packet(class, at);
+        let PendingPacket::Plain { packet, .. } = &mut record;
+        packet.packet.resize(size, 0);
+        let ip_len = u16::try_from(size).expect("IP packet fits u16");
+        packet.packet[2..4].copy_from_slice(&ip_len.to_be_bytes());
+        if class != 0 {
+            let udp_len = u16::try_from(size.saturating_sub(20)).unwrap_or(u16::MAX);
+            packet.packet[24..26].copy_from_slice(&udp_len.to_be_bytes());
+        }
+        record
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_ingress_same_class_overflow_keeps_fresh_tail_and_fifo_order() {
+        let now = tokio::time::Instant::now().into_std();
+        for (enabled, class) in [(true, 0usize), (true, 1), (true, 2), (false, 2)] {
+            let mut queue = PeerPendingQueue::new();
+            queue.queue.enabled = enabled;
+            for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+                assert!(queue
+                    .enqueue(tagged_packet(class, now, index as u16))
+                    .0
+                    .is_empty());
+            }
+            let (dropped, _) = queue.enqueue(tagged_packet(class, now, 0xffff));
+            assert_eq!(dropped.len(), 1);
+            assert_eq!(
+                packet_marker(&dropped[0]),
+                0,
+                "live ingress drops the oldest same-class packet"
+            );
+            assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+            let markers: Vec<u16> = queue.queue.iter().map(packet_marker).collect();
+            assert_eq!(markers[0], 1);
+            assert_eq!(*markers.last().unwrap(), 0xffff);
+            assert!(markers.windows(2).all(|pair| pair[0] < pair[1]));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_ingress_drops_near_expiry_old_packet_before_fresh_lifetime() {
+        let start = tokio::time::Instant::now();
+        let old_at = start.into_std();
+        let deadline = old_at + OUTBOUND_DELIVERY_DEADLINE;
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        queue.delivery_deadline = Some(deadline);
+        for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+            assert!(queue
+                .enqueue(tagged_packet(2, old_at, index as u16))
+                .0
+                .is_empty());
+        }
+        tokio::time::advance(QUEUE_AGE + Duration::from_millis(1)).await;
+        let fresh_at = tokio::time::Instant::now().into_std();
+        let fresh = tagged_packet(2, fresh_at, 9000);
+        assert!(queue
+            .queue
+            .is_expired(queue.queue.front().unwrap(), Some(deadline)));
+        assert!(!queue.queue.is_expired(&fresh, Some(deadline)));
+        let (dropped, _) = queue.enqueue(fresh);
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(packet_marker(&dropped[0]), 0);
+        assert!(queue.queue.is_expired(&dropped[0], Some(deadline)));
+        assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+        assert!(queue
+            .queue
+            .iter()
+            .any(|record| packet_marker(record) == 9000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_ingress_displaces_parity_then_lower_class_before_same_class() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        for index in 0..(MAX_PENDING_PACKETS_PER_PEER - 3) {
+            assert!(queue
+                .enqueue(tagged_packet(2, now, index as u16))
+                .0
+                .is_empty());
+        }
+        assert!(queue.enqueue(tagged_packet(1, now, 2000)).0.is_empty());
+        assert!(queue.enqueue(tagged_packet(0, now, 2001)).0.is_empty());
+        assert!(queue.enqueue(parity_records(now).remove(0)).0.is_empty());
+        assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+
+        let (dropped, _) = queue.enqueue(tagged_packet(2, now, 3000));
+        assert_eq!(dropped.len(), 1);
+        assert!(is_parity(&dropped[0]));
+        assert!(queue
+            .queue
+            .iter()
+            .any(|record| packet_marker(record) == 2000));
+        assert!(queue
+            .queue
+            .iter()
+            .any(|record| packet_marker(record) == 2001));
+        assert!(queue
+            .queue
+            .iter()
+            .any(|record| packet_marker(record) == 3000));
+
+        let bulk_before = queue
+            .queue
+            .iter()
+            .filter(|record| queue.queue.lane(record) == 2)
+            .count();
+        let (dropped, _) = queue.enqueue(tagged_packet(0, now, 3001));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(queue.queue.lane(&dropped[0]), 2);
+        let bulk_after = queue
+            .queue
+            .iter()
+            .filter(|record| queue.queue.lane(record) == 2)
+            .count();
+        assert_eq!(bulk_after + 1, bulk_before);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn byte_capacity_failure_rejects_arrival_without_evicting_parity() {
+        let now = tokio::time::Instant::now().into_std();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = true;
+        let parity = parity_records(now).remove(0);
+        let parity_len = parity.stored_bytes();
+        let arrival = packet_with_size(2, now, 4096);
+        let arrival_len = arrival.stored_bytes();
+        assert!(arrival_len > parity_len + 1);
+        let mut remaining = MAX_PENDING_BYTES_PER_PEER - 1 - parity_len;
+        while remaining > 0 {
+            let size = remaining.min(65_000);
+            assert!(queue.enqueue(packet_with_size(0, now, size)).0.is_empty());
+            remaining -= size;
+        }
+        assert!(queue.enqueue(parity).0.is_empty());
+        assert_eq!(queue.bytes, MAX_PENDING_BYTES_PER_PEER - 1);
+        let len_before = queue.queue.len();
+        let (dropped, dropped_bytes) = queue.enqueue(arrival);
+        assert_eq!(dropped.len(), 1, "only the arriving packet is discarded");
+        assert_eq!(dropped_bytes, arrival_len);
+        assert_eq!(queue.bytes, MAX_PENDING_BYTES_PER_PEER - 1);
+        assert_eq!(queue.queue.len(), len_before);
+        assert!(
+            queue.queue.iter().any(is_parity),
+            "parity must not be sacrificed for an arrival that still cannot fit"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn qos_off_burst_reports_throughput_latency_and_loss() {
+        const LINK_BYTES_PER_MS: u64 = 500;
+        let start = tokio::time::Instant::now();
+        let mut queue = PeerPendingQueue::new();
+        queue.queue.enabled = false;
+        queue.delivery_deadline = Some(start.into_std() + OUTBOUND_DELIVERY_DEADLINE);
+        let mut next_ready = start;
+        let mut offered = 0usize;
+        let mut sent_bytes = 0usize;
+        let mut capacity_drops = 0usize;
+        let mut expired = 0usize;
+        let mut ages = Vec::new();
+        let mut peak_frames = 0usize;
+        let mut peak_bytes = 0usize;
+        for tick in 0..10_000u64 {
+            let now = tokio::time::Instant::now();
+            if tick < 1_000 {
+                for _ in 0..3 {
+                    let record = packet(2, now.into_std());
+                    offered += record.stored_bytes();
+                    for dropped in queue.enqueue(record).0 {
+                        capacity_drops += 1;
+                        drop(dropped);
+                    }
+                }
+            }
+            if now >= next_ready {
+                while let Some(record) = queue.pop_front() {
+                    if queue.queue.is_expired(&record, queue.delivery_deadline) {
+                        expired += 1;
+                        continue;
+                    }
+                    let bytes = record.stored_bytes();
+                    let PendingPacket::Plain { packet, .. } = &record;
+                    ages.push(
+                        now.duration_since(packet.trace.as_ref().unwrap().tun_read_completed.into())
+                            .as_micros() as u64,
+                    );
+                    sent_bytes += bytes;
+                    next_ready = now
+                        + Duration::from_micros((bytes as u64 * 1000).div_ceil(LINK_BYTES_PER_MS));
+                    break;
+                }
+            }
+            peak_frames = peak_frames.max(queue.queue.len());
+            peak_bytes = peak_bytes.max(queue.bytes);
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        ages.sort_unstable();
+        let p95 = ages[ages.len() * 95 / 100];
+        let p99 = ages[ages.len() * 99 / 100];
+        eprintln!(
+            "QoS off 4 Mbit/s burst: offered={offered} sent={sent_bytes} capacity_drops={capacity_drops} expired={expired} p95_us={p95} p99_us={p99} peak_frames={peak_frames} peak_bytes={peak_bytes}"
+        );
+        assert!(peak_frames <= MAX_PENDING_PACKETS_PER_PEER);
+        assert!(peak_bytes <= MAX_PENDING_BYTES_PER_PEER);
+        assert!(capacity_drops > 0);
+        assert!(ages.len() > 300);
+        assert!(sent_bytes > 1_000_000);
     }
 }
