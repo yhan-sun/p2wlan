@@ -69,7 +69,8 @@ pub(super) fn append_ingress(
     let (dropped, bytes) = entry.enqueue(PendingPacket::plain(packet));
     let count = dropped.len();
     for mut dropped in dropped {
-        finish_discard(&mut dropped, &peer_id, ctx);
+        dropped.count_local_queue_drop(ctx.peers.tuning(), LocalQueueDropReason::Capacity);
+        finish_discard(&mut dropped, &peer_id, QueueLossReason::QueueFull, ctx);
     }
     defer_loss(
         entry,
@@ -160,6 +161,7 @@ pub(super) fn merge_peer_work(
         completed.wait_deadline = None;
         completed.delivery_deadline = None;
         completed.retry_after = None;
+        completed.fec_capacity_pressure_at = None;
     }
     let mut newer = pending
         .remove(&peer_id)
@@ -176,6 +178,7 @@ pub(super) fn merge_peer_work(
         newer.wait_deadline = None;
         newer.delivery_deadline = None;
         newer.retry_after = None;
+        newer.fec_capacity_pressure_at = None;
     }
     if completed.wait_generation.is_none() {
         completed.wait_generation = newer.wait_generation;
@@ -188,6 +191,11 @@ pub(super) fn merge_peer_work(
     completed.wait_deadline = earliest(completed.wait_deadline, newer.wait_deadline);
     completed.delivery_deadline = earliest(completed.delivery_deadline, newer.delivery_deadline);
     completed.budget_pending_reported |= newer.budget_pending_reported;
+    // The two owners may independently observe capacity pressure while the
+    // prior batch drains. Merge only the newest same-generation evidence.
+    completed.fec_capacity_pressure_at = completed
+        .fec_capacity_pressure_at
+        .max(newer.fec_capacity_pressure_at);
     completed.loss_report_deadline =
         match (completed.loss_report_deadline, newer.loss_report_deadline) {
             (Some(old), Some(new)) => Some(old.min(new)),
@@ -199,7 +207,8 @@ pub(super) fn merge_peer_work(
         count = count.saturating_add(dropped.len());
         bytes = bytes.saturating_add(dropped_bytes);
         for mut packet in dropped {
-            finish_discard(&mut packet, &peer_id, ctx);
+            packet.count_local_queue_drop(ctx.peers.tuning(), LocalQueueDropReason::Capacity);
+            finish_discard(&mut packet, &peer_id, QueueLossReason::QueueFull, ctx);
         }
     }
     for loss in newer.deferred_losses {
@@ -230,12 +239,20 @@ fn earliest(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
     }
 }
 
-pub(super) fn finish_discard(packet: &mut PendingPacket, peer_id: &str, ctx: &PeerWorkContext) {
-    let _ = ctx.peers.emit_local_mtu_feedback(
-        peer_id,
-        packet.raw_packet(),
-        crate::business_mtu::LocalMtuFeedbackKind::Unreachable,
-    );
+pub(super) fn finish_discard(
+    packet: &mut PendingPacket,
+    peer_id: &str,
+    reason: QueueLossReason,
+    ctx: &PeerWorkContext,
+) {
+    // Internal tuning traffic has no local application socket to notify.
+    if reason.emits_unreachable() && !crate::transport_tuning::is_internal(packet.raw_packet()) {
+        let _ = ctx.peers.emit_local_mtu_feedback(
+            peer_id,
+            packet.raw_packet(),
+            crate::business_mtu::LocalMtuFeedbackKind::Unreachable,
+        );
+    }
     record_pending_residence(
         packet.take_pending_residence(),
         "tx_pending_residence_dropped_us",
@@ -266,7 +283,7 @@ pub(super) fn discard_packets(
         );
     }
     while let Some(mut packet) = queue.pop_front() {
-        finish_discard(&mut packet, peer_id, ctx);
+        finish_discard(&mut packet, peer_id, reason, ctx);
     }
     defer_loss(queue, peer_id, generation, reason, count, bytes, ctx);
 }
@@ -492,6 +509,16 @@ pub(super) async fn process_peer_queue(
 ) -> (String, PeerPendingQueue) {
     #[cfg(test)]
     ctx.transport.pause_resource_queue_for_test().await;
+    // Eligibility consumed the old retry deadline. A subsequent failed
+    // attempt must earn a fresh retry delay; an expired delay must never
+    // suppress a real repark or cause a busy loop.
+    if queue
+        .retry_after
+        .is_some_and(|deadline| deadline <= Instant::now())
+    {
+        queue.retry_after = None;
+    }
+    let mut ran_flush = false;
     if ctx.stopping.load(Ordering::Acquire) {
         discard_packets(&mut queue, &peer_id, QueueLossReason::WorkerStopped, &ctx);
     } else if !queue.queue.is_empty() {
@@ -533,6 +560,7 @@ pub(super) async fn process_peer_queue(
                             .delivery_deadline
                             .get_or_insert_with(|| Instant::now() + OUTBOUND_DELIVERY_DEADLINE);
                         if budget_ready {
+                            ran_flush = true;
                             let (_, remaining) = flush_one_peer_until_stopped(
                                 peer_id.clone(),
                                 queue,
@@ -572,7 +600,11 @@ pub(super) async fn process_peer_queue(
         discard_packets(&mut queue, &peer_id, QueueLossReason::WorkerStopped, &ctx);
     }
     report_deferred_losses(&mut queue, &peer_id, &ctx).await;
-    if queue.has_work() {
+    // A flush owns its own repark decision. If it exhausted its fair
+    // packet quota while making progress, the actor can immediately
+    // schedule a fresh independent task after merging live ingress.
+    // Admission not attempted/ready still uses the bounded fallback.
+    if !ran_flush && queue.has_work() {
         queue
             .retry_after
             .get_or_insert_with(|| Instant::now() + OUTBOUND_RETRY_DELAY);
@@ -583,6 +615,10 @@ pub(super) async fn process_peer_queue(
 #[cfg(test)]
 #[path = "../tests/admission_owner.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../tests/discard_feedback.rs"]
+mod discard_feedback_tests;
 
 #[cfg(test)]
 #[path = "../tests/resource_capture_queue.rs"]

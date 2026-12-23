@@ -82,24 +82,7 @@ async fn dial_addr(
     client: quinn::ClientConfig,
     max_payload: usize,
 ) -> Result<QuicIo> {
-    let local = SocketAddr::new(
-        if remote.is_ipv4() {
-            std::net::Ipv4Addr::UNSPECIFIED.into()
-        } else {
-            std::net::Ipv6Addr::UNSPECIFIED.into()
-        },
-        0,
-    );
-    let interface = interface.filter(|_| !remote.ip().is_loopback());
-    let socket = p2pnet_netbind::bind_udp(local, interface)
-        .await?
-        .into_std()?;
-    let mut endpoint = Endpoint::new(
-        quinn::EndpointConfig::default(),
-        None,
-        socket,
-        Arc::new(quinn::TokioRuntime),
-    )?;
+    let mut endpoint = bound_endpoint(remote, interface)?;
     endpoint.set_default_client_config(client);
     let connection = endpoint
         .connect(remote, name)
@@ -132,6 +115,27 @@ async fn dial_addr(
         stream_remaining: 0,
         sequence: 0,
     })
+}
+
+fn bound_endpoint(remote: SocketAddr, interface: Option<&str>) -> Result<Endpoint> {
+    let local = SocketAddr::new(
+        if remote.is_ipv4() {
+            std::net::Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            std::net::Ipv6Addr::UNSPECIFIED.into()
+        },
+        0,
+    );
+    let interface = interface.filter(|_| !remote.ip().is_loopback());
+    let socket = p2pnet_netbind::bind_quic_udp(local, interface)
+        .map_err(|e| RelayError::ConnectFailed(format!("QUIC UDP socket bind failed: {e}")))?;
+    Endpoint::new(
+        quinn::EndpointConfig::default(),
+        None,
+        socket,
+        Arc::new(quinn::TokioRuntime),
+    )
+    .map_err(|e| RelayError::ConnectFailed(format!("QUIC endpoint initialization failed: {e}")))
 }
 
 struct Assembly {
@@ -345,5 +349,19 @@ async fn send_fragments(connection: Connection, id: u64, frame: Bytes) -> io::Re
 impl Drop for QuicIo {
     fn drop(&mut self) {
         self.connection.close(0u32.into(), b"");
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quinn_accepts_the_actual_ipv4_relay_socket_before_any_dial_or_tls() {
+        let endpoint = bound_endpoint("127.0.0.1:1".parse().unwrap(), None)
+            .expect("bind physical socket and initialize Quinn, before DNS, trust lookup or dial");
+        let addr = endpoint.local_addr().unwrap();
+        assert!(addr.is_ipv4());
+        assert_ne!(addr.port(), 0);
     }
 }

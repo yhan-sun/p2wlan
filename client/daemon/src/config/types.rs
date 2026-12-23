@@ -22,6 +22,11 @@ pub struct Config {
     /// Data-plane settings. Older configuration files use these defaults.
     #[serde(default)]
     pub transport: TransportConfig,
+    /// Only the profile values hidden by runtime-only launch overrides. This
+    /// snapshot is used for persistence; it never participates in data-plane
+    /// decisions and is never serialized.
+    #[serde(skip)]
+    runtime_transport_original: (Option<FecMode>, Option<CompressionMode>, Option<bool>),
     /// Local diagnostics endpoint configuration.
     #[serde(default)]
     pub diagnostics: DiagnosticsConfig,

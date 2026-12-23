@@ -15,6 +15,7 @@ pub(crate) trait RelayReadItem: From<RelayMessage> + Send + 'static {
         endpoint: &'a str,
         node_id: &'a str,
         config: RelayClientConfig,
+        candidate_deadline: Option<tokio::time::Instant>,
     ) -> impl std::future::Future<
         Output = std::result::Result<(RelayClient, mpsc::Receiver<Self>), p2pnet_relay::RelayError>,
     > + Send
@@ -32,11 +33,17 @@ impl RelayReadItem for RelayMessage {
         endpoint: &'a str,
         node_id: &'a str,
         config: RelayClientConfig,
+        candidate_deadline: Option<tokio::time::Instant>,
     ) -> impl std::future::Future<
         Output = std::result::Result<(RelayClient, mpsc::Receiver<Self>), p2pnet_relay::RelayError>,
     > + Send
            + 'a {
-        RelayClient::connect_with_endpoint(endpoint, node_id, config)
+        RelayClient::connect_with_endpoint_in_selection(
+            endpoint,
+            node_id,
+            config,
+            candidate_deadline,
+        )
     }
 }
 
@@ -58,10 +65,16 @@ impl RelayReadItem for OriginalRelayDelivery {
         endpoint: &'a str,
         node_id: &'a str,
         config: RelayClientConfig,
+        candidate_deadline: Option<tokio::time::Instant>,
     ) -> impl std::future::Future<
         Output = std::result::Result<(RelayClient, mpsc::Receiver<Self>), p2pnet_relay::RelayError>,
     > + Send
            + 'a {
-        RelayClient::connect_with_endpoint_and_read_origin(endpoint, node_id, config)
+        RelayClient::connect_with_endpoint_and_read_origin_in_selection(
+            endpoint,
+            node_id,
+            config,
+            candidate_deadline,
+        )
     }
 }

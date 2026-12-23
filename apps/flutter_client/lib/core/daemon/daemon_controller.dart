@@ -643,6 +643,7 @@ class DaemonController {
         settings.socketPool.trim(),
       ],
       if (relayServers.isNotEmpty) ...['--relay', relayServers],
+      ...desktopTransportArguments(settings.desktopTransportOverrides),
       if (allowRemoteWake != null) ...[
         '--wake-allow-remote',
         allowRemoteWake.toString(),

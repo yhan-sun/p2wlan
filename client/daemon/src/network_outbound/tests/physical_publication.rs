@@ -15,6 +15,8 @@ mod encryption_diagnostics;
 mod local_endpoint_preparation;
 #[path = "preparation_diagnostics.rs"]
 mod preparation_diagnostics;
+#[path = "preparation_storage.rs"]
+mod preparation_storage;
 
 async fn direct_fixture(
     lan: bool,

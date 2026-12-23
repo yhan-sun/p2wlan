@@ -62,6 +62,40 @@ fn tcp_header_len(tcp: &[u8]) -> Option<usize> {
     (len >= 20 && len <= tcp.len()).then_some(len)
 }
 
+/// Bounded, payload-free grouping for local queue-drop accounting.
+/// Fragments, protected headers and malformed/unrecognized transports are
+/// intentionally not attributed to TCP or UDP even if a base header hints it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DropTransportProtocol {
+    Tcp,
+    Udp,
+    OtherOrUnparsed,
+}
+
+pub fn drop_transport_protocol(packet: &[u8]) -> DropTransportProtocol {
+    let Some(Segment {
+        protocol,
+        start,
+        end,
+    }) = segment(packet)
+    else {
+        return DropTransportProtocol::OtherOrUnparsed;
+    };
+    let transport = &packet[start..end];
+    match protocol {
+        6 if tcp_header_len(transport).is_some() => DropTransportProtocol::Tcp,
+        17 if transport.len() >= 8 => {
+            let len = usize::from(u16::from_be_bytes([transport[4], transport[5]]));
+            if len >= 8 && len <= transport.len() {
+                DropTransportProtocol::Udp
+            } else {
+                DropTransportProtocol::OtherOrUnparsed
+            }
+        }
+        _ => DropTransportProtocol::OtherOrUnparsed,
+    }
+}
+
 pub fn is_tcp_syn(packet: &[u8]) -> bool {
     segment(packet).is_some_and(
         |Segment {

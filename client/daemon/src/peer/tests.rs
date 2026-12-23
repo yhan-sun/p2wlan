@@ -88,3 +88,6 @@ mod relay_first_log_release;
 
 #[path = "tests/peer_trust.rs"]
 mod peer_trust;
+
+#[path = "tests/fec_downstream_delay.rs"]
+mod fec_downstream_delay;

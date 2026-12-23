@@ -1,6 +1,8 @@
 //! Optional negotiated extensions to the encrypted business data plane.
 
 mod compression;
+mod downstream_delay;
+pub(crate) use downstream_delay::DelayEvidence;
 mod erasure;
 mod field;
 mod loss;
@@ -11,5 +13,5 @@ mod wire;
 mod impairment_tests;
 
 pub(crate) use compression::Compression;
-pub(crate) use state::{IngressKey, SessionKey, Tuning};
+pub(crate) use state::{IngressKey, LocalQueueDropReason, SessionKey, Tuning};
 pub(crate) use wire::{decode, is_internal, queued_key, stamp, Message};

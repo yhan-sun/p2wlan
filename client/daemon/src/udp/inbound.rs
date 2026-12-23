@@ -354,6 +354,50 @@ impl UdpTransport {
         Self::recv_from_with_reader_ready(socket, bytes, ready).await
     }
 
+    async fn wait_for_reader_stop(rx: &mut watch::Receiver<bool>) {
+        loop {
+            if rx.changed().await.is_err() || *rx.borrow_and_update() {
+                return;
+            }
+        }
+    }
+
+    async fn until_reader_stop<T>(
+        stop: Option<&mut watch::Receiver<bool>>,
+        work: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        match stop {
+            Some(stop) => tokio::select! {
+                biased;
+                _ = Self::wait_for_reader_stop(stop) => None,
+                value = work => Some(value),
+            },
+            None => Some(work.await),
+        }
+    }
+
+    async fn receive_with_pending_handoff(
+        pending: Option<std::pin::Pin<&mut impl std::future::Future<Output = Result<()>>>>,
+        receive: impl std::future::Future<Output = std::io::Result<(usize, SocketAddr)>>,
+    ) -> Result<Option<std::io::Result<(usize, SocketAddr)>>> {
+        let Some(mut previous) = pending else {
+            return Ok(Some(receive.await));
+        };
+        tokio::select! {
+            biased;
+            result = previous.as_mut() => result.map(|()| None),
+            packet = receive => {
+                // The terminal error belongs to a later read. Preserve the
+                // original FIFO admission before failing the socket's reader.
+                // The caller races this entire wait against the owner's stop.
+                if packet.as_ref().is_err_and(|error| !is_ignorable_udp_receive_error(error)) {
+                    previous.await?;
+                }
+                Ok(Some(packet))
+            }
+        }
+    }
+
     async fn run_inbound_socket_inner(
         &self,
         socket_index: usize,
@@ -370,6 +414,10 @@ impl UdpTransport {
         let pool = (inbound_tx.supports_pool() && self.peers.configured_tun_mtu() <= 4064)
             .then(p2pnet_crypto::packet_buf::BufPool::default);
         let mut batch = 0;
+        // Keep only one blocked handoff in place. Its original permit future is
+        // never restarted. A following control datagram can still use the normal
+        // socket handler; a following business datagram cannot overtake it.
+        let mut pending_admission = std::pin::pin!(None);
 
         loop {
             if batch == BATCH_SIZE {
@@ -383,44 +431,20 @@ impl UdpTransport {
                 None => &mut *buf,
             };
             let receive = Self::recv_udp_batch(&socket, read, &mut reader_ready_tx, &mut batch);
-            // The shutdown signal is selected TOGETHER with the receive: a
-            // reader parked in `recv_from` must never stay blocked forever
-            // when the owning generation is cancelled before its socket was
-            // ever inserted (the shutdown sender then drops, closing the
-            // channel, and this arm fires).  Without the select, the reader
-            // would block in `recv_from` for as long as the socket Arc it
-            // itself holds keeps the file descriptor alive — a socket/reader
-            // leak.
-            //
-            // The exit decision reads the VALUE itself (`borrow_and_update`)
-            // and never relies on `has_changed()` after `changed()`: `changed`
-            // consumes the notification, so `has_changed()` afterwards can
-            // report false even though the stop value is already visible —
-            // the reader would spin forever instead of exiting.
-            let packet = match shutdown_rx.as_deref_mut() {
-                Some(shutdown_rx) => {
-                    tokio::select! {
-                        biased;
-                        change = shutdown_rx.changed() => {
-                            match change {
-                                // The sender was dropped (pre-insert
-                                // cancellation) or the stop signal was sent
-                                // (detach after the drain finished): either
-                                // way the reader must exit.
-                                Err(_) => return Ok(()),
-                                Ok(()) if *shutdown_rx.borrow_and_update() => {
-                                    return Ok(());
-                                }
-                                // A notification without the stop value (only
-                                // possible if a future change type is added):
-                                // keep receiving.
-                                Ok(()) => continue,
-                            }
-                        }
-                        packet = receive => packet,
-                    }
-                }
-                None => receive.await,
+            let receive_or_admit = Self::receive_with_pending_handoff(
+                pending_admission.as_mut().as_pin_mut(),
+                receive,
+            );
+            // Cancellation wins even while no socket datagram or business
+            // channel slot is available. A false watch notification is not a stop.
+            let Some(next) =
+                Self::until_reader_stop(shutdown_rx.as_deref_mut(), receive_or_admit).await
+            else {
+                return Ok(());
+            };
+            let Some(packet) = next? else {
+                pending_admission.set(None);
+                continue;
             };
             let (n, source) = match packet {
                 Ok(packet) => packet,
@@ -1721,41 +1745,60 @@ impl UdpTransport {
                 transport_queue_send_started: Some(transport_queue_send_started),
                 wire_bytes,
             };
-            let enqueued = if let Some(slab) = slab {
-                inbound_tx
-                    .send_owned(
-                        crate::dataplane_resources::RxOwned::from(packet).with_pool(Some(slab)),
-                    )
-                    .await
+            let owned = if let Some(slab) = slab {
+                crate::dataplane_resources::RxOwned::from(packet).with_pool(Some(slab))
             } else {
-                inbound_tx
-                    .send_with_capture(packet, self.resource_capture())
-                    .await
+                inbound_tx.observe_wire_for_admission(packet, self.resource_capture())
             };
-            enqueued.map_err(|_| {
-                DaemonError::Network("received encrypted packet channel closed".to_string())
-            })?;
+            // Original socket, owner, receive timestamps and allocation lease
+            // were captured above. Do not start this admission before its FIFO
+            // predecessor completes, even if capacity has just become available.
+            if let Some(previous) = pending_admission.as_mut().as_pin_mut() {
+                let Some(result) =
+                    Self::until_reader_stop(shutdown_rx.as_deref_mut(), previous).await
+                else {
+                    return Ok(());
+                };
+                result?;
+            }
+            let sink = &inbound_tx;
+            let handoff = async move {
+                sink.send_owned(owned).await.map_err(|_| {
+                    DaemonError::Network("received encrypted packet channel closed".to_string())
+                })?;
+                // Sampled tail metrics below are recorded after enqueue into the
+                // bounded transport queue. Their contended metrics lock does not
+                // delay this packet's enqueue.
+                profiler.record(
+                    profile_sampled,
+                    "rx_udp_prequeue_us",
+                    transport_queue_send_started.duration_since(udp_received),
+                );
+                profiler.record_value(
+                    profile_sampled,
+                    "rx_transport_inbound_queue_depth_before_send",
+                    queue_depth_before_send,
+                );
+                self.update_socket_diagnostics_try(socket_index, |metrics| {
+                    metrics.datagrams_received = metrics.datagrams_received.saturating_add(1);
+                    metrics.encrypted_packets_received =
+                        metrics.encrypted_packets_received.saturating_add(1);
+                });
 
-            // Sampled tail metrics below are recorded after enqueue into the
-            // bounded transport queue. Their contended metrics lock does not
-            // delay this packet's enqueue.
-            profiler.record(
-                profile_sampled,
-                "rx_udp_prequeue_us",
-                transport_queue_send_started.duration_since(udp_received),
-            );
-            profiler.record_value(
-                profile_sampled,
-                "rx_transport_inbound_queue_depth_before_send",
-                queue_depth_before_send,
-            );
-            self.update_socket_diagnostics_try(socket_index, |metrics| {
-                metrics.datagrams_received = metrics.datagrams_received.saturating_add(1);
-                metrics.encrypted_packets_received =
-                    metrics.encrypted_packets_received.saturating_add(1);
-            });
-
-            debug!("Received {n} encrypted UDP bytes from {source}");
+                debug!("Received {n} encrypted UDP bytes from {source}");
+                Ok::<(), DaemonError>(())
+            };
+            pending_admission.set(Some(handoff));
+            // No task, extra queue, heap future or additional copy on the
+            // normal path. If blocked, the next loop polls this same reservation.
+            if let Some(result) = pending_admission
+                .as_mut()
+                .as_pin_mut()
+                .and_then(futures_util::FutureExt::now_or_never)
+            {
+                result?;
+                pending_admission.set(None);
+            }
         }
     }
 }

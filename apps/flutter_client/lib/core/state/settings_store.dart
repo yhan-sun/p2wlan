@@ -224,6 +224,7 @@ class SettingsStore extends ChangeNotifier {
     required String udpAdvertise,
     required String socketPool,
     required String relayServers,
+    DesktopTransportOverrides? desktopTransportOverrides,
     required String closeBehavior,
   }) async {
     final normalizedDiagnosticsUrl = normalizeDiagnosticsUrl(diagnosticsUrl);
@@ -268,6 +269,7 @@ class SettingsStore extends ChangeNotifier {
         udpAdvertise: udpAdvertise.trim(),
         socketPool: normalizedSocketPool,
         relayServers: relayServers.trim(),
+        desktopTransportOverrides: desktopTransportOverrides,
         closeBehavior: normalizeCloseBehavior(closeBehavior),
       );
     }, accountScoped: true);

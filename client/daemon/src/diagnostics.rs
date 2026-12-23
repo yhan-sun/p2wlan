@@ -40,3 +40,7 @@ include!("diagnostics/tests.rs");
 #[cfg(test)]
 #[path = "diagnostics/resource_tests.rs"]
 mod resource_tests;
+
+#[cfg(test)]
+#[path = "diagnostics/ipv6_socket_tests.rs"]
+mod ipv6_socket_tests;

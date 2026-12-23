@@ -7,6 +7,44 @@ mod tests {
     use crate::peer::REASON_DIRECT_PROBE_FAILED;
 
     #[test]
+    fn local_original_queue_drop_breakdown_is_additive_and_defaults_for_old_status() {
+        let old: TransportDiagnostics =
+            serde_json::from_str(r#"{"local_original_queue_drops":7}"#).unwrap();
+        assert_eq!(old.local_original_queue_drops, 7);
+        assert_eq!(old.local_original_queue_drop_breakdown.capacity.tcp.bulk, 0);
+        assert_eq!(
+            old.local_original_queue_drop_breakdown
+                .expiry
+                .other_or_unparsed
+                .interactive,
+            0
+        );
+        let values = [
+            [[1u64, 2, 3], [4, 5, 6], [7, 8, 9]],
+            [[10, 11, 12], [13, 14, 15], [16, 17, 18]],
+        ];
+        let diagnostics = TransportDiagnostics {
+            local_original_queue_drops: 171,
+            local_original_queue_drop_breakdown: values.into(),
+            ..TransportDiagnostics::default()
+        };
+        let serialized = serde_json::to_value(&diagnostics).unwrap();
+        let breakdown = &serialized["local_original_queue_drop_breakdown"];
+        assert_eq!(breakdown["capacity"]["tcp"]["control"].as_u64(), Some(1));
+        assert_eq!(breakdown["capacity"]["udp"]["bulk"].as_u64(), Some(6));
+        assert_eq!(
+            breakdown["expiry"]["other_or_unparsed"]["bulk"].as_u64(),
+            Some(18)
+        );
+        assert_eq!(serialized["local_original_queue_drops"].as_u64(), Some(171));
+        let restored: TransportDiagnostics = serde_json::from_value(serialized).unwrap();
+        assert_eq!(
+            restored.local_original_queue_drop_breakdown.expiry.tcp.bulk,
+            12
+        );
+    }
+
+    #[test]
     fn no_browser_cors_is_never_emitted_for_any_origin() {
         // The React/Vite web console is deleted; no browser origin is trusted.
         assert_eq!(
@@ -328,6 +366,10 @@ mod tests {
             "relay_mode",
             "fec_recovered",
             "fec_parity_queued",
+            "fec_auto_suppressed_originals",
+            "local_original_queue_drops",
+            "local_original_queue_drop_breakdown",
+            "local_parity_queue_drops",
             "compression_saved_bytes",
             "compressed_ratio",
             "replay_rejected",

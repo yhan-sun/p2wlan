@@ -257,7 +257,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
     {
         return;
     }
-    let admission = peers.recovery_epoch_admit(&peer_id).await;
+    let (admission, zero_send_scope) = peers.admit_recovery_sweep(&peer_id).await;
     if peers.current_network_generation_sync() != network_generation
         || !peers.peer_session_is_current_sync(&peer_id, peer_session_generation)
     {
@@ -499,7 +499,6 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                 return;
                             }
                             let recovery_identity = reservation.identity();
-                            reservation.commit();
                             let targets = peers.stable_remote_punch_targets_for(&peer_id).await;
                             let mut generation = udp
                                 .run_fresh_mapping_generation_observed(
@@ -510,7 +509,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                     probe_interval,
                                     attempts.min(2),
                                     Some(&cancellation),
-                                    &child_cost,
+                                    (&child_cost, reservation),
                                 )
                                 .await;
                             debug!(
@@ -637,19 +636,22 @@ async fn spawn_hole_punch_task_with_lifecycle(
                                     }
                                 }
                                 FreshMappingOutcome::Rejected(reason) => {
-                                    peers
-                                        .record_direct_event(
-                                            &peer_id,
-                                            "fresh_mapping_skipped",
-                                            None,
-                                            None,
-                                            None,
-                                            format!(
-                                                "fresh-mapping generation skipped: {}",
-                                                reason.label()
-                                            ),
-                                        )
-                                        .await;
+                                    let event = peers.record_direct_event(
+                                        &peer_id,
+                                        "fresh_mapping_skipped",
+                                        None,
+                                        None,
+                                        None,
+                                        format!(
+                                            "fresh-mapping generation skipped: {}",
+                                            reason.label()
+                                        ),
+                                    );
+                                    #[cfg(test)]
+                                    let event = udp.record_ordinary_rejection_for_test(
+                                        &peer_id, reason, event,
+                                    );
+                                    event.await;
                                 }
                             }
                             generation
@@ -749,6 +751,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                         Some(ordinary)
                     }
                     None if !frozen.is_empty() => Some(DirectProbeTargetSet {
+                        zero_send_scope: None,
                         peer_id: peer_id.clone(),
                         preferred_fast_candidates,
                         candidates: frozen,
@@ -1337,15 +1340,16 @@ async fn spawn_hole_punch_task_with_lifecycle(
                     .await;
             }
 
-            for endpoint in peers.direct_nat_maintainer_targets_for(&peer_id).await {
+            for (epoch, endpoint) in peers.scoped_nat_maintainer_targets_for(&peer_id).await {
                 if session.is_cancelled()
                     || !peers.peer_session_is_current_sync(&peer_id, peer_session_generation)
                 {
                     return;
                 }
-                udp.spawn_nat_binding_maintainer(
+                udp.spawn_nat_binding_maintainer_in_epoch(
                     &peer_id,
                     endpoint,
+                    epoch,
                     HARD_NAT_MAINTAINER_CONNECTING_INTERVAL,
                     HARD_NAT_MAINTAINER_CONNECTING_DURATION,
                 )
@@ -1515,8 +1519,9 @@ async fn spawn_hole_punch_task_with_lifecycle(
                         )
                     };
                     peers
-                        .record_zero_send_recovery_session(
+                        .record_zero_send_for_scope(
                             &peer_id,
+                            zero_send_scope,
                             candidates.len() as u64,
                             visited,
                             skipped,

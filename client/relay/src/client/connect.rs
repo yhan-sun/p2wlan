@@ -106,11 +106,22 @@ impl RelayClient {
         node_id: &str,
         config: RelayClientConfig,
     ) -> Result<(Self, mpsc::Receiver<RelayMessage>)> {
+        Self::connect_with_endpoint_in_selection(endpoint, node_id, config, None).await
+    }
+
+    /// As above, but let the UDP preference reserve TLS time under a caller-owned deadline.
+    pub async fn connect_with_endpoint_in_selection(
+        endpoint: &str,
+        node_id: &str,
+        config: RelayClientConfig,
+        candidate_deadline: Option<tokio::time::Instant>,
+    ) -> Result<(Self, mpsc::Receiver<RelayMessage>)> {
         let (client, rx) = Self::connect_endpoint_with_read_options(
             endpoint,
             node_id,
             config,
             ReadOptions::legacy(),
+            candidate_deadline,
         )
         .await?;
         Ok((client, rx.into_legacy()?))
@@ -122,11 +133,23 @@ impl RelayClient {
         node_id: &str,
         config: RelayClientConfig,
     ) -> Result<(Self, mpsc::Receiver<OriginalRelayDelivery>)> {
+        Self::connect_with_endpoint_and_read_origin_in_selection(endpoint, node_id, config, None)
+            .await
+    }
+
+    /// As above, but let the UDP preference reserve TLS time under a caller-owned deadline.
+    pub async fn connect_with_endpoint_and_read_origin_in_selection(
+        endpoint: &str,
+        node_id: &str,
+        config: RelayClientConfig,
+        candidate_deadline: Option<tokio::time::Instant>,
+    ) -> Result<(Self, mpsc::Receiver<OriginalRelayDelivery>)> {
         let (client, rx) = Self::connect_endpoint_with_read_options(
             endpoint,
             node_id,
             config,
             ReadOptions::original(endpoint),
+            candidate_deadline,
         )
         .await?;
         Ok((client, rx.into_original()?))
@@ -145,6 +168,7 @@ impl RelayClient {
             node_id,
             config,
             ReadOptions::with_witness(endpoint, witness),
+            None,
         )
         .await?;
         Ok((client, rx.into_original()?))
@@ -155,6 +179,7 @@ impl RelayClient {
         node_id: &str,
         config: RelayClientConfig,
         options: ReadOptions,
+        candidate_deadline: Option<tokio::time::Instant>,
     ) -> Result<(Self, ReadInput)> {
         config.validate()?;
 
@@ -167,40 +192,18 @@ impl RelayClient {
                     .clone()
                     .unwrap_or_else(|| parsed.connect_host().to_string());
 
-                if config.prefer_datagrams && config.relay_ticket.is_some() {
-                    let dial = super::quic::dial(
-                        parsed.connect_host(),
-                        parsed.port,
-                        &server_name,
-                        &config,
-                    );
-                    if let Ok(Ok(stream)) = tokio::time::timeout(
-                        config.connect_timeout.min(super::quic::CONNECT_BUDGET),
-                        dial,
-                    )
-                    .await
-                    {
-                        let mut udp_config = config.clone();
-                        udp_config.register_timeout =
-                            config.register_timeout.min(Duration::from_secs(2));
-                        match Self::finish_connect_with_read_options(
-                            stream,
-                            node_id,
-                            udp_config,
-                            options.clone(),
-                        )
-                        .await
-                        {
-                            Ok((mut client, rx)) => {
-                                client.udp = true;
-                                return Ok((client, rx));
-                            }
-                            Err(
-                                RelayError::Timeout(_) | RelayError::Io(_) | RelayError::Closed(_),
-                            ) => {}
-                            Err(error) => return Err(error),
-                        }
-                    }
+                if let Some(connected) = super::preferred::connect(
+                    parsed.connect_host(),
+                    parsed.port,
+                    &server_name,
+                    node_id,
+                    &config,
+                    &options,
+                    candidate_deadline,
+                )
+                .await?
+                {
+                    return Ok(connected);
                 }
                 let connector = crate::tls::build_tls_connector(config.tls_ca_cert_path.as_ref())?;
                 let tcp_stream = tokio::time::timeout(

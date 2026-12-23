@@ -9,7 +9,10 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use crate::error::{Error, Result};
 
 mod transport;
-pub use transport::{clamp_tcp_mss, is_tcp_syn, traffic_class, TrafficClass};
+pub use transport::{
+    clamp_tcp_mss, drop_transport_protocol, is_tcp_syn, traffic_class, DropTransportProtocol,
+    TrafficClass,
+};
 
 include!("packet/protocol.rs");
 include!("packet/ip.rs");

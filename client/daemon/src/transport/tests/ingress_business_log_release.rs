@@ -82,60 +82,83 @@ async fn actual_ingress(relay_ingress: bool) {
         gate: original_gate.clone(),
         observations: observations.clone(),
     });
+    let payload = [0x42; 1300];
     let packet = Ipv4Packet::build_icmp_echo_request(
         Ipv4Addr::new(10, 20, 0, 1),
         Ipv4Addr::new(10, 20, 0, 2),
         7,
         1,
-        b"business-log-real-emit-boundary",
+        &payload,
     );
-    let wire_bytes = remote.encrypt_to_bytes(&packet).unwrap();
+    let detail_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let first_wire = remote.encrypt_to_bytes(&packet).unwrap();
+    let first_counter = wire_counter(&first_wire).unwrap();
+    let first_fp = wire_fingerprint(&packet);
     let (encrypted_tx, encrypted_rx) = mpsc::channel(1);
     let (inbound_tx, mut inbound_rx) = mpsc::channel(1);
     let worker = tokio::spawn({
         let transport = transport.clone();
         let peers = peers.clone();
-        async move {
-            transport
-                .run_inbound_with_peers_live_udp_and_relay(
-                    encrypted_rx,
-                    inbound_tx,
-                    Some(peers),
-                    udp_updates,
-                    Some(evidence),
-                )
-                .await
-        }
-        .with_subscriber(subscriber)
+        crate::transport::inbound::FIRST_BUSINESS_DETAIL_CALLS
+            .scope(detail_calls.clone(), async move {
+                transport
+                    .run_inbound_with_peers_live_udp_and_relay(
+                        encrypted_rx,
+                        inbound_tx,
+                        Some(peers),
+                        udp_updates,
+                        Some(evidence),
+                    )
+                    .await
+            })
+            .with_subscriber(subscriber)
     });
-    encrypted_tx
-        .send(ReceivedEncryptedPacket {
-            physical_ingress: None,
-            original_relay_read: None,
-            original_udp_read: None,
-            source: (!relay_ingress).then(|| "198.51.100.10:51820".parse().unwrap()),
-            local_endpoint: (!relay_ingress).then_some(local_endpoint),
-            relay_endpoint: relay_ingress.then(|| relay_endpoint.to_string()),
-            relay_connection_id: relay_ingress.then_some(relay_id),
-            relay_peer_id: relay_ingress.then(|| "peer-a".into()),
-            socket_index: (!relay_ingress).then_some(0),
-            direct_socket: None,
-            udp_transport_owner: (!relay_ingress).then_some(1),
-            network_generation: Some(0),
-            profile_sampled: false,
-            udp_received: None,
-            transport_queue_send_started: None,
-            wire_bytes,
-        })
-        .await
-        .unwrap();
-    let inbound = timeout(Duration::from_secs(2), inbound_rx.recv())
-        .await
-        .unwrap()
-        .unwrap();
+    let mut first_wire = Some(first_wire);
+    for sequence in 0..8 {
+        let expected = Ipv4Packet::build_icmp_echo_request(
+            Ipv4Addr::new(10, 20, 0, 1),
+            Ipv4Addr::new(10, 20, 0, 2),
+            7,
+            1 + sequence,
+            &payload,
+        );
+        let wire_bytes = first_wire
+            .take()
+            .unwrap_or_else(|| remote.encrypt_to_bytes(&expected).unwrap());
+        encrypted_tx
+            .send(ReceivedEncryptedPacket {
+                physical_ingress: None,
+                original_relay_read: None,
+                original_udp_read: None,
+                source: (!relay_ingress).then(|| "198.51.100.10:51820".parse().unwrap()),
+                local_endpoint: (!relay_ingress).then_some(local_endpoint),
+                relay_endpoint: relay_ingress.then(|| relay_endpoint.to_string()),
+                relay_connection_id: relay_ingress.then_some(relay_id),
+                relay_peer_id: relay_ingress.then(|| "peer-a".into()),
+                socket_index: (!relay_ingress).then_some(0),
+                direct_socket: None,
+                udp_transport_owner: (!relay_ingress).then_some(1),
+                network_generation: Some(0),
+                profile_sampled: false,
+                udp_received: None,
+                transport_queue_send_started: None,
+                wire_bytes,
+            })
+            .await
+            .unwrap();
+        let inbound = timeout(Duration::from_secs(2), inbound_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(inbound.packet, expected);
+    }
     drop(encrypted_tx);
     worker.await.unwrap().unwrap(); // Join the real worker before any expected preimage failure.
-    assert_eq!(inbound.packet, packet);
+    assert_eq!(
+        detail_calls.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "repeated real business packets must not rescan payloads for already-published milestones"
+    );
     let connection = peers.get_connection("peer-a").await.unwrap();
     let path = if relay_ingress { "relay" } else { "direct" };
     if relay_ingress {
@@ -156,6 +179,36 @@ async fn actual_ingress(relay_ingress: bool) {
             } else {
                 "first_usable_not_recorded"
             })));
+    let details: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.event.as_str(),
+                "business_ingress_observed" | "first_real_business_ingress"
+            )
+        })
+        .collect();
+    assert_eq!(details.len(), 2);
+    let path_id = if relay_ingress {
+        format!("relay:{relay_endpoint}")
+    } else {
+        "direct".to_owned()
+    };
+    let link_id = if relay_ingress {
+        relay_id.to_string()
+    } else {
+        "none".to_owned()
+    };
+    let label = if relay_ingress {
+        relay_endpoint
+    } else {
+        "none"
+    };
+    let proto = Ipv4Packet::new(&packet).unwrap().protocol();
+    let original = format!("peer=peer-a generation=0 path_id={path_id} relay_id={label} relay_connection_id={link_id} counter={first_counter} bytes={} protocol={proto} src=10.20.0.1 dst=10.20.0.2 overlay_fp={first_fp:016x} usable_recorded={relay_ingress}", packet.len());
+    for event in details {
+        assert_eq!(event.detail.as_deref(), Some(original.as_str()));
+    }
     let rows = observations.lock().unwrap();
     assert_eq!(
         rows.len(),

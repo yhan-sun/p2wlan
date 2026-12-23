@@ -574,7 +574,7 @@ async fn remote_incarnation_replay_republishes_unchanged_local_candidates() {
             device_name: String::new(),
             app_version: String::new(),
             public_key: hex::encode(peer_identity.public_key()),
-            endpoint: "203.0.113.90:49000".to_string(),
+            endpoint: String::new(),
             nat_type: "Unknown".to_string(),
             virtual_ip: "10.20.0.90".to_string(),
             online: true,
@@ -622,7 +622,7 @@ async fn remote_incarnation_replay_republishes_unchanged_local_candidates() {
             .peers
             .add_candidates_with_metadata(
                 peer_id,
-                &["203.0.113.90:49000".to_string()],
+                &["127.0.0.1:49000".to_string()],
                 &HashMap::new(),
                 old_generation,
                 Some(u64::MAX),
@@ -644,7 +644,14 @@ async fn remote_incarnation_replay_republishes_unchanged_local_candidates() {
     // local snapshot/hash is unchanged, so this publication must come from
     // the explicit replay rather than a candidate-refresh hash transition.
     daemon
-        .publish_current_candidates_to_peer(peer_id, "test remote incarnation replay")
+        .publish_current_candidates_to_peer(
+            peer_id,
+            "test remote incarnation replay",
+            (
+                daemon.peers.current_network_generation_sync(),
+                daemon.peers.peer_session_generation_sync(peer_id).unwrap(),
+            ),
+        )
         .await;
 
     let signal = signals
@@ -656,6 +663,139 @@ async fn remote_incarnation_replay_republishes_unchanged_local_candidates() {
     assert!(signal.handshake_init.is_empty());
     assert_eq!(signal.candidates, local_candidates);
     assert_eq!(daemon.current_local_candidate_set().await, before_replay);
+}
+
+async fn registration_republication_fixture() -> (
+    Daemon,
+    control::PeerInfo,
+    mpsc::UnboundedReceiver<crate::control::TestControlSignal>,
+    Vec<String>,
+) {
+    let a = NodeIdentity::from_private_key([1; 32]);
+    let b = NodeIdentity::from_private_key([2; 32]);
+    let (local, remote) = if a.public_key() > b.public_key() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+    config.node.private_key = hex::encode(local.private_key());
+    config.node.public_key = hex::encode(local.public_key());
+    config.node.node_id = local.node_id().to_string();
+    let mut daemon = Daemon::new(config);
+    let peer = control::PeerInfo {
+        capabilities: Default::default(),
+        registration_seq: 1,
+        node_id: "peer-registration-replay".to_string(),
+        device_name: String::new(),
+        app_version: String::new(),
+        endpoint: String::new(),
+        nat_type: "Unknown".to_string(),
+        virtual_ip: "10.20.0.90".to_string(),
+        public_key: hex::encode(remote.public_key()),
+        online: true,
+        last_seen: 0,
+        relay_rtt_ms: None,
+    };
+    assert!(!daemon.should_start_initiator_handshake(&peer));
+    daemon.peers.add_peer(&peer).await;
+    let candidates = vec!["192.0.2.91:49001".to_string()];
+    let sources = HashMap::from([(candidates[0].clone(), "stun_observed".to_string())]);
+    daemon
+        .publish_candidate_snapshot(candidates.clone(), sources, Vec::new())
+        .await;
+    // No remote endpoint or remote candidate: the replay cannot send UDP.
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), daemon.peers.clone())
+        .await
+        .unwrap();
+    *daemon.udp_transport.write().await = Some(udp);
+    let (tx, rx) = mpsc::unbounded_channel();
+    daemon.control.set_test_signal_forwarder(
+        daemon.config.node.node_id.clone(),
+        hex::encode(local.public_key()),
+        Arc::new(move |signal| {
+            let _ = tx.send(signal);
+        }),
+    );
+    (daemon, peer, rx, candidates)
+}
+
+#[tokio::test]
+async fn registration_republication_same_endpoint_responder_event() {
+    let (mut daemon, mut peer, mut signals, candidates) =
+        registration_republication_fixture().await;
+    let peers = daemon.peers.clone();
+    let previous = peers.peer_session_generation_sync(&peer.node_id).unwrap();
+    let control = daemon.control.clone();
+    let shutdown = daemon.shutdown_sender();
+    let (network_tx, _network_rx) = mpsc::channel(8);
+    let task = tokio::spawn(async move {
+        daemon.run_control_event_loop(&mut false, network_tx).await;
+    });
+    peer.registration_seq = 2;
+    control
+        .event_sender()
+        .send(ControlEvent::PeerUpdated(peer.clone()))
+        .unwrap();
+    let signal = timeout(Duration::from_secs(2), signals.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(signal.to_node_id, peer.node_id);
+    assert!(signal.handshake_init.is_empty());
+    assert_eq!(signal.candidates, candidates);
+    let new = peers.peer_session_generation_sync(&peer.node_id).unwrap();
+    assert_ne!(new, previous);
+    // Accepted, unchanged metadata and stale registrations are not new lives.
+    let same = peers.add_peer(&peer).await;
+    assert!(!peer_update_requires_candidate_republication(&same));
+    peer.registration_seq = 1;
+    let stale = peers.add_peer(&peer).await;
+    assert!(!peer_update_requires_candidate_republication(&stale));
+    assert_eq!(peers.peer_session_generation_sync(&peer.node_id), Some(new));
+    shutdown.send(true).unwrap();
+    timeout(Duration::from_secs(2), task)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn registration_republication_discards_queued_old_owner() {
+    use futures_util::stream::{FuturesUnordered, StreamExt};
+    let (daemon, mut peer, mut signals, candidates) = registration_republication_fixture().await;
+    let mut work = FuturesUnordered::<ControlEventWork<'_>>::new();
+    let initial = daemon
+        .peers
+        .peer_session_generation_sync(&peer.node_id)
+        .unwrap();
+    schedule_candidate_republication(&daemon, &mut work, peer.node_id.clone(), "old registration");
+    // The receiver commits a new registration before the queued worker runs.
+    peer.registration_seq = 2;
+    let update = daemon.peers.add_peer(&peer).await;
+    assert!(update.registration_changed);
+    assert!(
+        !update.was_offline
+            && !update.public_key_changed
+            && !update.virtual_ip_changed
+            && !update.endpoint_changed
+    );
+    assert!(peer_update_requires_candidate_republication(&update));
+    assert_ne!(
+        daemon.peers.peer_session_generation_sync(&peer.node_id),
+        Some(initial)
+    );
+    assert!(work.next().await.is_some());
+    assert!(matches!(
+        signals.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+    schedule_candidate_republication(&daemon, &mut work, peer.node_id.clone(), "new registration");
+    assert!(work.next().await.is_some());
+    let signal = signals.try_recv().unwrap();
+    assert_eq!(signal.to_node_id, peer.node_id);
+    assert!(signal.handshake_init.is_empty());
+    assert_eq!(signal.candidates, candidates);
 }
 
 #[tokio::test]

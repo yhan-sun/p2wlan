@@ -720,6 +720,30 @@ impl PeerConnection {
                 max_targets,
             )
         };
+        // An asymmetric IPv4 NAT determines how many IPv4 mappings we maintain;
+        // it says nothing about independently advertised IPv6 unicast paths.
+        // Retain all eligible pairs so their per-peer probe history survives
+        // the prune, but visit at most two due alternatives per ordinary plan.
+        let alternate_v6 = if use_asymmetric_stable_role
+            && self
+                .local_interface_networks
+                .iter()
+                .any(|network| is_global_unicast_v6_host(network.address))
+        {
+            self.probe_candidate_endpoints()
+                .into_iter()
+                .filter(|ep| {
+                    ep.port() != 0
+                        && is_global_unicast_v6_host(ep.ip())
+                        && self.candidate_sources.get(&ep.to_string())
+                            == Some(&CandidatePairSource::Host)
+                        && !endpoints.contains(ep)
+                })
+                .collect::<HashSet<_>>()
+        } else {
+            HashSet::new()
+        };
+        endpoints.extend(alternate_v6.iter().copied());
         self.prune_candidate_pairs_outside_targets(local_generation, &endpoints);
         let source_stats =
             candidate_pair_source_stats(&self.candidate_pairs, local_generation, None);
@@ -804,7 +828,7 @@ impl PeerConnection {
                 })
                 .then_with(|| a.remote_endpoint.cmp(&b.remote_endpoint))
         });
-        let endpoints = apply_adaptive_probe_budgets(
+        let mut ranked = apply_adaptive_probe_budgets(
             pairs,
             &source_stats,
             history,
@@ -813,10 +837,27 @@ impl PeerConnection {
                 .as_ref()
                 .filter(|plan| plan.stable_side_unique_scatter)
                 .map(|plan| plan.generated_candidates),
-        )
-        .into_iter()
-        .map(|pair| pair.remote_endpoint)
-        .collect::<Vec<_>>();
+        );
+        if !alternate_v6.is_empty() {
+            let mut alternatives = Vec::new();
+            ranked.retain(|pair| {
+                if alternate_v6.contains(&pair.remote_endpoint) {
+                    alternatives.push(*pair);
+                    false
+                } else {
+                    true
+                }
+            });
+            // Leave the existing authoritative prefix untouched. Prefer
+            // untried/least recently visited IPv6 hosts, not the first two
+            // addresses forever. Existing mode/cooldown and stage caps apply.
+            alternatives.sort_by_key(|pair| (pair.last_probe_at, pair.remote_endpoint));
+            ranked.extend(alternatives.into_iter().take(2));
+        }
+        let endpoints = ranked
+            .into_iter()
+            .map(|pair| pair.remote_endpoint)
+            .collect::<Vec<_>>();
         // The recovery stage cap is applied to the FINAL list as well: when
         // `max_targets` is set, the plan must not carry candidates beyond the
         // stage's real scan window, or `planned != selected` would stall the
@@ -1307,6 +1348,12 @@ impl PeerConnection {
 
         removed.len()
     }
+}
+
+// Host alternatives must be native global unicast (2000::/3), not ULA,
+// link-local, mapped IPv4, multicast or a synthesized port.
+fn is_global_unicast_v6_host(addr: IpAddr) -> bool {
+    matches!(addr, IpAddr::V6(ip) if (ip.segments()[0] & 0xe000) == 0x2000)
 }
 
 fn is_authoritative_stable_public_source(source: CandidatePairSource) -> bool {

@@ -489,7 +489,7 @@ pub(super) fn truncate_signal_candidates(
                 &predicted_order,
             )
         });
-        others.truncate(public_budget);
+        cap_ordinary_candidate_prefix(&mut others, public_budget, candidate_sources);
         let mut retained = fresh_window;
         retained.extend(others);
         retained.extend(retained_lan_hosts);
@@ -514,6 +514,61 @@ pub(super) fn truncate_signal_candidates(
     }
     let retained = candidates.iter().cloned().collect::<HashSet<_>>();
     candidate_sources.retain(|endpoint, _| retained.contains(endpoint));
+}
+
+/// Preserve up to two distinct interface IPv6 addresses when ordinary IPv4
+/// predictions alone would crowd them out. A Host is still not independently
+/// observed reachability: never displace a verified mapping, the separate
+/// fresh window, or the LAN reservation, and never change its source label.
+fn cap_ordinary_candidate_prefix(
+    ranked: &mut Vec<String>,
+    budget: usize,
+    sources: &HashMap<String, String>,
+) {
+    if ranked.len() <= budget {
+        return;
+    }
+    const MAX_V6_HOST_ALTERNATIVES: usize = 2;
+    let v6_host = |endpoint: &String| {
+        if sources.get(endpoint).map(String::as_str) != Some("host") {
+            return None;
+        }
+        match endpoint.parse::<SocketAddr>().ok()? {
+            SocketAddr::V6(addr)
+                if addr.port() != 0 && addr.ip().segments()[0] & 0xe000 == 0x2000 =>
+            {
+                Some(addr)
+            }
+            _ => None,
+        }
+    };
+    let (prefix, tail) = ranked.split_at_mut(budget);
+    let mut represented: HashSet<_> = prefix.iter().filter_map(v6_host).map(|a| *a.ip()).collect();
+    for slot in prefix.iter_mut().rev() {
+        if represented.len() >= MAX_V6_HOST_ALTERNATIVES {
+            break;
+        }
+        if sources.get(slot).map(String::as_str) != Some("predicted")
+            || !slot.parse::<SocketAddr>().is_ok_and(|a| a.is_ipv4())
+        {
+            continue;
+        }
+        // Do not depend on interface discovery order, and do not spend both
+        // alternatives on different socket ports of the same interface address.
+        let Some((addr, endpoint)) = tail
+            .iter()
+            .filter_map(|endpoint| {
+                let addr = v6_host(endpoint)?;
+                (!represented.contains(addr.ip())).then_some((addr, endpoint))
+            })
+            .min()
+        else {
+            break;
+        };
+        represented.insert(*addr.ip());
+        slot.clone_from(endpoint);
+    }
+    ranked.truncate(budget);
 }
 
 /// Whether a source label is a well-formed fresh-mapping prediction label
@@ -835,10 +890,16 @@ pub(super) fn add_peer_reflexive_candidate_to_set(
 ) -> std::result::Result<bool, std::net::AddrParseError> {
     let endpoint = observed_endpoint.parse::<SocketAddr>()?.to_string();
     if candidates.contains(&endpoint) {
-        // The endpoint is already advertised. Keep its existing global source
-        // evidence (especially STUN or gateway mapping) instead of repeatedly
-        // relabeling it as peer-specific evidence on every observation.
-        return Ok(false);
+        // An ordinary prediction was only a guess. An authorized
+        // peer-reflexive observation of the same endpoint is new evidence even though the
+        // address set did not change; rank it as observed and re-advertise
+        // once. This does not confirm a Direct path.
+        // Keep independently observed mappings (STUN/gateway), existing
+        // peer-reflexive evidence and immutable fresh prediction labels.
+        if candidate_sources.get(&endpoint).map(String::as_str) != Some("predicted") {
+            return Ok(false);
+        }
+        candidates.retain(|candidate| candidate != &endpoint);
     }
     candidates.insert(0, endpoint.clone());
     candidate_sources.insert(endpoint, "peer_reflexive".to_string());

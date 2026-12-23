@@ -32,6 +32,9 @@ include!("dataplane/normalization.rs");
 include!("dataplane/logging.rs");
 include!("dataplane/profiling.rs");
 
+#[path = "dataplane/fast_profile.rs"]
+mod fast_profile;
+pub(crate) use fast_profile::{DeferredFastProfile, FastProfileStage};
 #[path = "dataplane/crypto_profile.rs"]
 mod crypto_profile;
 pub(crate) use crypto_profile::{record_crypto_profile, CryptoProfileStage, DeferredCryptoProfile};
@@ -63,3 +66,7 @@ mod resource_residency_tests;
 #[cfg(test)]
 #[path = "dataplane/rx_ownership_tests.rs"]
 mod rx_ownership_tests;
+
+#[cfg(test)]
+#[path = "dataplane/fast_profile_test_gate.rs"]
+pub(crate) mod fast_profile_test_gate;

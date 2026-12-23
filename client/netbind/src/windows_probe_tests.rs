@@ -6,6 +6,26 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 #[tokio::test]
+async fn dedicated_quic_socket_accepts_the_winsock_df_selector() {
+    for (address, level, discover, dontfrag) in [
+        ("127.0.0.1:0", IPPROTO_IP, IP_MTU_DISCOVER, IP_DONTFRAGMENT),
+        ("[::1]:0", IPPROTO_IPV6, IPV6_MTU_DISCOVER, IPV6_DONTFRAG),
+    ] {
+        let address: SocketAddr = address.parse().unwrap();
+        let default = UdpSocket::bind(address).await.unwrap();
+        let socket = UdpSocket::from_std(bind_quic_udp(address, None).unwrap()).unwrap();
+        assert_eq!(
+            read_windows_option(&socket, level, discover),
+            read_windows_option(&default, level, discover)
+        );
+        assert!(
+            set_and_verify_windows_option(&socket, level, dontfrag, 1),
+            "Quinn must be able to apply its own DF selector on {address}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn windows_probe_profile_rejects_cached_path_mtu_modes_without_repairing_socket() {
     for (address, level, discover, dontfrag) in [
         ("127.0.0.1:0", IPPROTO_IP, IP_MTU_DISCOVER, IP_DONTFRAGMENT),

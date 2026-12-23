@@ -52,6 +52,7 @@ async fn run_direct_probe_loop(
         }
 
         for target in peers.direct_probe_targets_due(retry_after).await {
+            let zero_send_scope = target.zero_send_scope;
             let peer_id = target.peer_id;
             let candidates = target.candidates;
             let preferred_fast_candidates = target.preferred_fast_candidates;
@@ -543,7 +544,6 @@ async fn run_direct_probe_loop(
                                 return;
                             }
                             let recovery_identity = reservation.identity();
-                            reservation.commit();
                             let mut generation = udp
                                 .run_fresh_mapping_generation_observed(
                                     &peer_id,
@@ -553,7 +553,7 @@ async fn run_direct_probe_loop(
                                     probe_interval,
                                     attempts.min(2),
                                     Some(&cancellation),
-                                    &child_cost,
+                                    (&child_cost, reservation),
                                 )
                                 .await;
                             if cancellation.is_cancelled()
@@ -708,16 +708,17 @@ async fn run_direct_probe_loop(
                         })
                     });
 
-                    for endpoint in peers.direct_nat_maintainer_targets_for(&peer_id).await {
+                    for (epoch, endpoint) in peers.scoped_nat_maintainer_targets_for(&peer_id).await {
                         if session.is_cancelled()
                             || !peers
                                 .peer_session_is_current_sync(&peer_id, peer_session_generation)
                         {
                             return;
                         }
-                        udp.spawn_nat_binding_maintainer(
+                        udp.spawn_nat_binding_maintainer_in_epoch(
                             &peer_id,
                             endpoint,
+                            epoch,
                             HARD_NAT_MAINTAINER_CONNECTING_INTERVAL,
                             HARD_NAT_MAINTAINER_CONNECTING_DURATION,
                         )
@@ -816,8 +817,9 @@ async fn run_direct_probe_loop(
                                 )
                             };
                             peers
-                                .record_zero_send_recovery_session(
+                                .record_zero_send_for_scope(
                                     &peer_id,
+                                    zero_send_scope,
                                     candidates.len() as u64,
                                     visited,
                                     skipped,

@@ -429,8 +429,6 @@ enum EncryptSendOutcome {
     },
 }
 
-use send::encrypt_then_send_with_deadline;
-
 use direct::direct_business_budget_ready_for_active_path;
 
 use direct::relay_make_before_break_fallback;

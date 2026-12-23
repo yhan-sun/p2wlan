@@ -177,6 +177,20 @@ pub fn clear_android_socket_protector() {
 
 /// Bind a nonblocking Tokio UDP socket, optionally pinned to `interface`.
 pub async fn bind_udp(addr: SocketAddr, interface: Option<&str>) -> io::Result<UdpSocket> {
+    let socket = bind_physical_udp_socket(addr, interface)?;
+    configure_udp_no_fragment_socket(&socket, addr.is_ipv4());
+    UdpSocket::from_std(socket.into())
+}
+
+/// Bind the physical UDP socket that Quinn will configure and register itself.
+/// Keep interface pinning, VPN protection and buffer policy identical to Direct.
+pub fn bind_quic_udp(addr: SocketAddr, interface: Option<&str>) -> io::Result<std::net::UdpSocket> {
+    // Quinn configures its own DF profile. On Windows, setting IP_MTU_DISCOVER
+    // here first can make Quinn's later IP_DONTFRAGMENT write fail.
+    Ok(bind_physical_udp_socket(addr, interface)?.into())
+}
+
+fn bind_physical_udp_socket(addr: SocketAddr, interface: Option<&str>) -> io::Result<Socket> {
     let socket = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
     protect_android_socket(&socket)?;
     if addr.is_ipv6() {
@@ -188,12 +202,7 @@ pub async fn bind_udp(addr: SocketAddr, interface: Option<&str>) -> io::Result<U
     socket.bind(&addr.into())?;
     socket.set_nonblocking(true)?;
     configure_udp_socket_buffers(&socket);
-    // Configure the profile once, while the socket constructor still owns
-    // the socket.  The returned Tokio socket is never temporarily toggled
-    // between business sends and probes.
-    configure_udp_no_fragment_socket(&socket, addr.is_ipv4());
-    let socket: std::net::UdpSocket = socket.into();
-    UdpSocket::from_std(socket)
+    Ok(socket)
 }
 
 const UDP_SOCKET_TARGET_BUFFER_BYTES: usize = 2 * 1024 * 1024;
@@ -802,6 +811,38 @@ pub fn is_local_destination(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn quic_socket_leaves_path_mtu_to_quinn_without_changing_direct() {
+        let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let pristine = UdpSocket::bind(addr).await.unwrap();
+        let delegated = UdpSocket::from_std(bind_quic_udp(addr, None).unwrap()).unwrap();
+        let direct = bind_udp(addr, None).await.unwrap();
+        assert_eq!(
+            udp_no_fragment_capabilities(&delegated),
+            udp_no_fragment_capabilities(&pristine),
+            "dedicated QUIC socket must keep platform-default PMTU until Quinn takes over"
+        );
+        #[cfg(any(
+            windows,
+            target_os = "macos",
+            all(target_os = "linux", not(target_env = "ohos"))
+        ))]
+        assert!(
+            udp_no_fragment_supported(&direct, addr.ip()),
+            "Direct must keep its probe profile"
+        );
+        direct
+            .send_to(b"wire", delegated.local_addr().unwrap())
+            .await
+            .unwrap();
+        let mut bytes = [0; 4];
+        let (n, source) = delegated.recv_from(&mut bytes).await.unwrap();
+        assert_eq!(
+            (n, source, bytes),
+            (4, direct.local_addr().unwrap(), *b"wire")
+        );
+    }
 
     #[tokio::test]
     async fn loopback_tcp_ignores_an_invalid_public_interface() {

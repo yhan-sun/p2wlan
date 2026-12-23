@@ -20,6 +20,9 @@
 //!   TCP connect, writer completion, nor metrics is business evidence;
 //! - `direct_promoted` still requires the existing encrypted validation chain.
 
+#[path = "connection_timeline/first_detail.rs"]
+mod first_detail;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -680,23 +683,15 @@ impl ConnectionTimeline {
         detail: Option<String>,
         business_attribution_identity: Option<HardHardBusinessAttributionIdentity>,
     ) -> bool {
-        let mut firsts = self
-            .first_events
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let identity = format!("{event}:{key}");
-        if !firsts.insert((scope.to_string(), identity)) {
-            return false;
-        }
-        drop(firsts);
-        self.emit_with_business_attribution_identity(
+        self.emit_first_scoped_with_lazy_detail(
+            scope,
+            key,
             event,
             path,
             reason_code,
-            detail,
+            || detail,
             business_attribution_identity,
-        );
-        true
+        )
     }
 
     /// Emit an event at most once per process.  Returns `true` when it emitted

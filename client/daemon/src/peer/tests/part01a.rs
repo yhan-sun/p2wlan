@@ -802,3 +802,58 @@ async fn nat_profile_publication_tracks_real_observations_separately_from_capabi
     assert!(!no_observation.observation_advanced);
     assert_eq!(manager.current_local_profile_observation_sync(), None);
 }
+
+#[tokio::test]
+async fn first_probe_after_expiry_needs_exact_responder_staging_again() {
+    let manager = PeerManager::new(test_config());
+    let identity = NodeIdentity::generate();
+    let mut peer = test_peer("peer-late-first", "192.0.2.10:30000".parse().unwrap());
+    peer.public_key = hex::encode(identity.public_key());
+    manager.add_peer(&peer).await;
+    let base = manager.probe_key_for_peer(&peer.node_id).await.unwrap();
+    let token = "exact-late-first";
+    let stage = || {
+        manager.stage_probe_session_binding(
+            &peer.node_id,
+            token.into(),
+            Some("probes".into()),
+            Some([3; 32]),
+            true,
+        )
+    };
+    assert_eq!(stage().await, ProbeBindingStage::Staged);
+    let initial = manager.probe_key_candidates_for_peer(&peer.node_id).await;
+    let pending = initial
+        .iter()
+        .find(|entry| matches!(&entry.role, ProbeKeyRole::Pending { token: t } if t == token))
+        .unwrap()
+        .key;
+    assert!(pending != base);
+    {
+        let mut connections = manager.connections.write().await;
+        let connection = connections.get_mut(&peer.node_id).unwrap();
+        connection
+            .pending_probe_bindings
+            .get_mut(token)
+            .unwrap()
+            .expires_at = Instant::now();
+    }
+    assert!(!manager
+        .probe_key_candidates_for_peer(&peer.node_id)
+        .await
+        .iter()
+        .any(|entry| entry.key == pending));
+    assert_eq!(
+        manager.try_confirm_pending_probe_session_binding(&peer.node_id, token),
+        PendingProbeBindingCommitOutcome::Missing
+    );
+    assert!(manager.probe_key_for_peer(&peer.node_id).await == Some(base));
+    assert_eq!(stage().await, ProbeBindingStage::Staged);
+    assert!(manager
+        .probe_key_candidates_for_peer(&peer.node_id)
+        .await
+        .iter()
+        .any(|entry| entry.key == pending
+            && matches!(&entry.role, ProbeKeyRole::Pending{token: t} if t == token)));
+    assert!(manager.probe_key_for_peer(&peer.node_id).await == Some(base));
+}

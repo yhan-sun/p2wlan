@@ -468,6 +468,9 @@ impl PeerManager {
             if !outcome.applies_side_effects() {
                 return true;
             }
+            if let Some(sample) = validation_latency {
+                conn.observe_fec_direct_rtt(selected_endpoint_value, local_endpoint, sample, true);
+            }
             pair_success
         };
         // Direct validation is a background upgrade, not permission to tear
@@ -714,6 +717,7 @@ impl PeerManager {
                     // selected endpoint.
                     if !slow_probe_retained && !alternate_direct_candidate {
                         conn.direct_health.record_success_with_latency(latency);
+                        conn.observe_fec_direct_rtt(endpoint, local_endpoint, latency, false);
                     }
                     if let Some((source, true)) = pair_success {
                         // Matched-ACK feedback: the recovery stage machine

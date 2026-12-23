@@ -28,5 +28,5 @@
 
 ## 运维边界
 
-- 生产环境使用 HTTPS/WSS 接入 Control，并使用 TLS 接入 Relay；若使用私有或自签 CA，客户端需显式配置对应 CA 证书。
+- 生产环境使用 HTTPS/WSS 接入 Control，并使用 TLS 接入 Relay。Android 的 TCP/TLS 与 QUIC Relay 使用内置公有根证书（与 Control WSS 同源），并保留系统和显式配置的 CA；其他平台保留原有系统与显式 CA 信任策略。这两种加密 Relay 传输均校验证书链、主机名和有效期，私有或自签 CA 仍需客户端信任对应 CA。
 - 本地日志在打包上传前会执行关键字与敏感字段脱敏，仅用于授权支持排查。

@@ -258,6 +258,117 @@ pub(crate) struct RecoveryEpochIdentity {
     hard_hard: bool,
 }
 
+/// Deferred background work must not admit or refund against a replacement
+/// allocation that merely reused the same numeric epoch.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+struct RecoveryWorkOwner {
+    epoch: u64,
+    generation: u64,
+    session: PeerSessionGeneration,
+    allocation: u64,
+}
+impl RecoveryWorkOwner {
+    fn matches(self, state: &RecoveryEpochState) -> bool {
+        state.allocation_id == self.allocation
+            && state.epoch == self.epoch
+            && state.network_generation == self.generation
+            && state.peer_session_generation == Some(self.session)
+    }
+}
+
+/// Only negative feedback from the actual outstanding window may freeze it.
+/// A candidate handover reuses the same recovery epoch and peer membership.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ZeroSendRecoveryScope {
+    owner: RecoveryWorkOwner,
+    remote_candidate_epoch: u64,
+    evidence_reopens: u32,
+    last_matched_ack_at: Option<Instant>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+enum BackgroundSlotDenial {
+    Stale,
+    Plan,
+    Session,
+}
+
+struct BackgroundWorkReservation {
+    epochs: Arc<RwLock<HashMap<String, RecoveryEpochState>>>,
+    peer: String,
+    owner: RecoveryWorkOwner,
+    plan_started: bool,
+    published: bool,
+    evidence_reopens: u32,
+    last_matched_ack_at: Option<Instant>,
+}
+impl BackgroundWorkReservation {
+    fn feedback_scope(&self, remote_candidate_epoch: u64) -> ZeroSendRecoveryScope {
+        ZeroSendRecoveryScope {
+            owner: self.owner,
+            remote_candidate_epoch,
+            evidence_reopens: self.evidence_reopens,
+            last_matched_ack_at: self.last_matched_ack_at,
+        }
+    }
+
+    fn publish(mut self) {
+        self.published = true;
+    }
+
+    fn refund(
+        epochs: &mut HashMap<String, RecoveryEpochState>,
+        peer: &str,
+        owner: RecoveryWorkOwner,
+        evidence_reopens: u32,
+        plan_started: bool,
+    ) {
+        if let Some(state) = epochs
+            .get_mut(peer)
+            .filter(|s| owner.matches(s) && s.evidence_reopens == evidence_reopens)
+        {
+            if !plan_started {
+                state.epoch_plan_builds_remaining =
+                    (state.epoch_plan_builds_remaining + 1).min(RECOVERY_EPOCH_PLAN_BUILDS);
+            }
+            state.epoch_sessions_remaining =
+                (state.epoch_sessions_remaining + 1).min(RECOVERY_EPOCH_SESSIONS);
+        }
+    }
+}
+impl Drop for BackgroundWorkReservation {
+    fn drop(&mut self) {
+        if self.published {
+            return;
+        }
+        if let Ok(mut epochs) = self.epochs.try_write() {
+            Self::refund(
+                &mut epochs,
+                &self.peer,
+                self.owner,
+                self.evidence_reopens,
+                self.plan_started,
+            );
+            return;
+        }
+        // At most two retained grants per tick plus the one being prepared.
+        // A cancelled future must not wait on the ledger or credit a new owner.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (epochs, peer, owner, evidence_reopens, plan_started) = (
+                self.epochs.clone(),
+                self.peer.clone(),
+                self.owner,
+                self.evidence_reopens,
+                self.plan_started,
+            );
+            drop(runtime.spawn(async move {
+                let mut epochs = epochs.write().await;
+                Self::refund(&mut epochs, &peer, owner, evidence_reopens, plan_started);
+            }));
+        }
+    }
+}
+
 /// One reserved fresh-mapping generation from an exact recovery epoch.
 ///
 /// This token is deliberately neither `Copy` nor `Clone`: the only two valid
@@ -501,12 +612,22 @@ impl PeerManager {
     /// plan or start a session, so the 1-second retry tick can never
     /// resurrect a 778/3072-candidate plan.
     pub(crate) async fn recovery_epoch_admit(&self, peer_id: &str) -> RecoveryAdmission {
+        match self.recovery_owner_admit(peer_id).await {
+            Ok(owner) => RecoveryAdmission::Accepted { epoch: owner.epoch },
+            Err(verdict) => verdict,
+        }
+    }
+
+    async fn recovery_owner_admit(
+        &self,
+        peer_id: &str,
+    ) -> std::result::Result<RecoveryWorkOwner, RecoveryAdmission> {
         let now = Instant::now();
 
         if self.is_direct(peer_id).await || self.get_connection(peer_id).await.is_none() {
             self.recovery_epoch_end(peer_id, "peer_direct_or_gone")
                 .await;
-            return RecoveryAdmission::Superseded;
+            return Err(RecoveryAdmission::Superseded);
         }
 
         // DEADLOCK-SAFE SEAM: consume any fresh Blocked liveness verdict
@@ -520,7 +641,7 @@ impl PeerManager {
         let mut epochs = self.recovery_epochs.write().await;
         let generation = self.current_network_generation_sync();
         let Some(peer_session) = self.peer_session_generation_sync(peer_id) else {
-            return RecoveryAdmission::Superseded;
+            return Err(RecoveryAdmission::Superseded);
         };
         let peer_session_generation = Some(peer_session);
         if !epochs.contains_key(peer_id) {
@@ -531,7 +652,7 @@ impl PeerManager {
                     "recovery_epoch_allocation_exhausted peer_id={}",
                     peer_id,
                 );
-                return RecoveryAdmission::BudgetExhausted { epoch: u64::MAX };
+                return Err(RecoveryAdmission::BudgetExhausted { epoch: u64::MAX });
             };
             epochs.insert(
                 peer_id.to_string(),
@@ -564,7 +685,7 @@ impl PeerManager {
                     peer_id,
                     entry.epoch,
                 );
-                return RecoveryAdmission::BudgetExhausted { epoch: entry.epoch };
+                return Err(RecoveryAdmission::BudgetExhausted { epoch: entry.epoch });
             };
             info!(
                 event = "recovery_epoch_rotated",
@@ -591,14 +712,14 @@ impl PeerManager {
         // The freeze survives pending targets and offers: only the backoff
         // expiry or an epoch rotation re-opens recovery.
         if entry.budget_exhausted && entry.budget_backoff_until.is_some_and(|until| now < until) {
-            return RecoveryAdmission::BudgetExhausted { epoch: entry.epoch };
+            return Err(RecoveryAdmission::BudgetExhausted { epoch: entry.epoch });
         }
         if entry.budget_exhausted {
             // When an epoch has exhausted its probe credits (0 remaining), unfreezing
             // without new evidence would only trigger immediate zero-send re-exhaustion loops.
             // Retain dormant sleep until new evidence or max age rotation.
             if entry.epoch_probe_credit_remaining == 0 {
-                return RecoveryAdmission::BudgetExhausted { epoch: entry.epoch };
+                return Err(RecoveryAdmission::BudgetExhausted { epoch: entry.epoch });
             }
             // The controlled backoff elapsed: unfreeze and record that the
             // re-open was backoff-driven (observable, budgeted, not churn).
@@ -615,9 +736,81 @@ impl PeerManager {
             );
         }
         if entry.epoch_probe_credit_remaining == 0 {
-            return RecoveryAdmission::BudgetExhausted { epoch: entry.epoch };
+            return Err(RecoveryAdmission::BudgetExhausted { epoch: entry.epoch });
         }
-        RecoveryAdmission::Accepted { epoch: entry.epoch }
+        Ok(RecoveryWorkOwner {
+            epoch: entry.epoch,
+            generation,
+            session: peer_session,
+            allocation: entry.allocation_id,
+        })
+    }
+
+    /// The synchronized worker captures its negative-feedback owner before it
+    /// fetches candidates or awaits the rest of the rendezvous plan.
+    pub(crate) async fn admit_recovery_sweep(
+        &self,
+        peer: &str,
+    ) -> (RecoveryAdmission, Option<ZeroSendRecoveryScope>) {
+        match self.recovery_owner_admit(peer).await {
+            Ok(owner) => {
+                let scope = self
+                    .with_live_feedback_scope(peer, |_, current| {
+                        (current.owner == owner).then_some(current)
+                    })
+                    .await
+                    .flatten();
+                (RecoveryAdmission::Accepted { epoch: owner.epoch }, scope)
+            }
+            Err(verdict) => (verdict, None),
+        }
+    }
+
+    /// Serialize the original path identity with the ledger mutation. Never
+    /// queue for the ledger while holding the network gate or peer reader.
+    async fn with_live_feedback_scope<T>(
+        &self,
+        peer: &str,
+        action: impl FnOnce(&mut RecoveryEpochState, ZeroSendRecoveryScope) -> T,
+    ) -> Option<T> {
+        loop {
+            let (gate, conns) = self.lock_epoch_and_connections_read().await;
+            let conn = conns.get(peer)?;
+            if !conn.online
+                || matches!(
+                    conn.state,
+                    ConnectionState::Direct | ConnectionState::Closed
+                )
+            {
+                return None;
+            }
+            let generation = self.current_network_generation_sync();
+            let session = self.peer_session_generation_sync(peer)?;
+            let Ok(mut epochs) = self.recovery_epochs.try_write() else {
+                drop(conns);
+                drop(gate);
+                drop(self.recovery_epochs.write().await);
+                continue;
+            };
+            let state = epochs.get_mut(peer)?;
+            if state.network_generation != generation
+                || state.peer_session_generation != Some(session)
+            {
+                return None;
+            }
+            let scope = ZeroSendRecoveryScope {
+                owner: RecoveryWorkOwner {
+                    epoch: state.epoch,
+                    generation,
+                    session,
+                    allocation: state.allocation_id,
+                },
+                remote_candidate_epoch: conn.remote_candidate_epoch(),
+                evidence_reopens: state.evidence_reopens,
+                last_matched_ack_at: state.last_matched_ack_at,
+            };
+            return Some(action(state, scope));
+        }
     }
 
     /// End (and drop) the recovery epoch for a peer: Direct confirmation,
@@ -1055,9 +1248,45 @@ impl PeerManager {
         true
     }
 
+    async fn reserve_background_work(
+        &self,
+        peer_id: &str,
+        owner: RecoveryWorkOwner,
+    ) -> std::result::Result<BackgroundWorkReservation, BackgroundSlotDenial> {
+        let mut epochs = self.recovery_epochs.write().await;
+        let Some(state) = epochs.get_mut(peer_id).filter(|s| owner.matches(s)) else {
+            return Err(BackgroundSlotDenial::Stale);
+        };
+        if state.budget_exhausted
+            || state.epoch_probe_credit_remaining == 0
+            || self.current_network_generation_sync() != owner.generation
+            || !self.peer_session_is_current_sync(peer_id, owner.session)
+        {
+            return Err(BackgroundSlotDenial::Stale);
+        }
+        if state.epoch_plan_builds_remaining == 0 {
+            return Err(BackgroundSlotDenial::Plan);
+        }
+        if state.epoch_sessions_remaining == 0 {
+            return Err(BackgroundSlotDenial::Session);
+        }
+        state.epoch_plan_builds_remaining -= 1;
+        state.epoch_sessions_remaining -= 1;
+        Ok(BackgroundWorkReservation {
+            epochs: self.recovery_epochs.clone(),
+            peer: peer_id.to_owned(),
+            owner,
+            evidence_reopens: state.evidence_reopens,
+            last_matched_ack_at: state.last_matched_ack_at,
+            plan_started: false,
+            published: false,
+        })
+    }
+
     /// Consume one plan-build slot.  Returns `false` when the epoch's hard
     /// plan-build budget is exhausted (a rejected plan must not be rebuilt
     /// on the next tick).
+    #[cfg(test)]
     pub(crate) async fn try_consume_recovery_plan_build(&self, peer_id: &str) -> bool {
         let mut epochs = self.recovery_epochs.write().await;
         let Some(state) = epochs.get_mut(peer_id) else {
@@ -1072,6 +1301,7 @@ impl PeerManager {
 
     /// Consume one session slot.  Returns `false` when the epoch's hard
     /// session budget is exhausted.
+    #[cfg(test)]
     pub(crate) async fn try_consume_recovery_session(&self, peer_id: &str) -> bool {
         let mut epochs = self.recovery_epochs.write().await;
         let Some(state) = epochs.get_mut(peer_id) else {
@@ -1115,6 +1345,7 @@ impl PeerManager {
     /// `recovery_epoch_admit` returns `BudgetExhausted`, so the next 1-second
     /// tick cannot rebuild the plan.  The backoff expiry or an epoch
     /// rotation is the only re-open path.
+    #[cfg(test)]
     pub(crate) async fn mark_recovery_budget_exhausted(
         &self,
         peer_id: &str,
@@ -1128,6 +1359,26 @@ impl PeerManager {
         let Some(state) = epochs.get_mut(peer_id) else {
             return;
         };
+        Self::freeze_recovery_budget(
+            state,
+            peer_id,
+            candidate_count,
+            visited,
+            sent,
+            skipped,
+            reason,
+        );
+    }
+
+    fn freeze_recovery_budget(
+        state: &mut RecoveryEpochState,
+        peer_id: &str,
+        candidate_count: u64,
+        visited: u64,
+        sent: u64,
+        skipped: u64,
+        reason: &str,
+    ) {
         state.budget_exhausted = true;
         state.last_budget_exhausted_at = Some(Instant::now());
         state.zero_send_streak = state.zero_send_streak.saturating_add(1);
@@ -1325,6 +1576,7 @@ impl PeerManager {
     /// is NOT a silent success: it records the `zero_send_session` event and
     /// freezes the epoch with the budget-exhausted backoff, so the next
     /// 1-second tick cannot rebuild the same wide plan.
+    #[cfg(test)]
     pub(crate) async fn record_zero_send_recovery_session(
         &self,
         peer_id: &str,
@@ -1333,7 +1585,46 @@ impl PeerManager {
         skipped: u64,
         reason: &str,
     ) {
-        self.record_direct_event(
+        let scope = self
+            .with_live_feedback_scope(peer_id, |_, current| current)
+            .await;
+        self.record_zero_send_for_scope(peer_id, scope, candidate_count, visited, skipped, reason)
+            .await;
+    }
+
+    pub(crate) async fn record_zero_send_for_scope(
+        &self,
+        peer_id: &str,
+        expected: Option<ZeroSendRecoveryScope>,
+        candidate_count: u64,
+        visited: u64,
+        skipped: u64,
+        reason: &str,
+    ) -> bool {
+        let Some(expected) = expected else {
+            return false;
+        };
+        let applied = self
+            .with_live_feedback_scope(peer_id, |state, current| {
+                if current != expected {
+                    return false;
+                }
+                Self::freeze_recovery_budget(
+                    state,
+                    peer_id,
+                    candidate_count,
+                    visited,
+                    0,
+                    skipped,
+                    reason,
+                );
+                true
+            })
+            .await;
+        if applied != Some(true) {
+            return false;
+        }
+        self.record_direct_event_non_queuing(
             peer_id,
             "zero_send_session",
             None,
@@ -1342,10 +1633,8 @@ impl PeerManager {
             format!(
                 "zero-send recovery session: all {candidate_count} candidates were rejected by the admission budget (skipped={skipped}); freezing the recovery epoch with a controlled backoff: {reason}"
             ),
-        )
-        .await;
-        self.mark_recovery_budget_exhausted(peer_id, candidate_count, visited, 0, skipped, reason)
-            .await;
+        );
+        true
     }
 
     /// Report the remaining epoch budgets (epoch, probe credit, plan

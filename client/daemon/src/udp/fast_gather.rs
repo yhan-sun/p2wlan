@@ -159,8 +159,13 @@ impl UdpTransport {
                             self.outbound_interface_for_addr(local_addr),
                             ordered,
                         );
-                    // Keep the full gathered candidate set, including additional
-                    // observers. Only the primary classification uses the ordered sample.
+                    // The completed ordered sample supersedes this primary socket's
+                    // coarse guesses, not its actual observations (including observers
+                    // outside the ordered subset). Merge IPv6/other sockets below;
+                    // their independent evidence must not be invalidated here.
+                    report.candidates.retain(|candidate| {
+                        candidate.source != p2pnet_nat::CandidateSource::Predicted
+                    });
                     for candidate in measured.candidates {
                         if !report
                             .candidates

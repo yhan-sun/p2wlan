@@ -415,6 +415,21 @@ const Map<String, String> appStringsKo = {
   'udpAdvertise': 'UDP 알림 주소',
   'udpAdvertiseHelper': '고정 클라우드 엔드포인트(예: 203.0.113.10:60207).',
   'socketPool': '소켓 풀',
+  'transportOverridesTitle': '전송 설정 재정의',
+  'transportOverridesDescription': '다음 데스크톱 네트워크 시작 시 적용됩니다. 설정 파일 사용을 선택하면 CLI 설정이 유지됩니다. 실행 중인 네트워크는 다시 연결하세요.',
+  'transportInherit': '설정 파일 사용',
+  'transportAuto': '자동',
+  'transportOn': '켜기',
+  'transportOff': '끄기',
+  'transportFec': '순방향 오류 정정(FEC)',
+  'transportFecHelper': '중복 패킷으로 손실을 복구합니다. 강한 정정은 더 많은 대역폭이 필요합니다.',
+  'transportFecLight': '약함',
+  'transportFecStrong': '강함',
+  'transportCompression': '압축(LZ4)',
+  'transportCompressionHelper':
+      '자동 모드는 효과가 있을 때만 압축합니다. 이미 압축된 영상에는 효과가 제한적입니다.',
+  'transportQos': '트래픽 우선순위(QoS)',
+  'transportQosHelper': '제어 및 대화형 트래픽을 우선합니다. 끄면 혼잡 시 응답 지연이 늘어날 수 있습니다.',
   'socketPoolHelper': '까다로운 NAT를 위해 제한된 UDP 매핑을 추가합니다(권장: 3).',
   'socketPoolOff': '끄기',
   'socketPool2': '소켓 2개',
@@ -728,6 +743,11 @@ const Map<String, String> appStringsKo = {
   'permActionTunDeviceMissing':
       '권한은 충족되었지만 /dev/net/tun이 없어 Linux TUN을 생성할 수 없습니다.',
   'permActionReady': '권한이 충족되어 데몬이 TUN을 생성하고 경로를 유지할 수 있습니다.',
+  'permActionWindowsRuntimeVerified': '현재 데몬은 시작할 때 관리자 권한, TUN 생성 및 경로 설정을 검증했습니다. 현재 경로 상태는 네트워크 및 경로를 확인하세요.',
+  'permActionWindowsRuntimeWaiting':
+      '로컬 서비스가 시작할 때 권한을 검증합니다. Windows 권한 요청이 표시되면 승인하세요.',
+  'permActionWindowsRuntimeUnverified':
+      '현재 데몬의 권한 검증 결과가 없습니다. 권한 오류를 의미하지 않습니다. 서비스가 준비되면 새로 고침하세요.',
   'permActionWintunMissing':
       'wintun.dll을 클라이언트/데몬과 같은 디렉터리에 두거나 P2WLAN_WINTUN_DLL을 설정하세요.',
   'permActionPlatformUnsupported':
@@ -1072,6 +1092,7 @@ const Map<String, String> appStringsKo = {
   'diagnosticsPermChecking': '확인 중',
   'diagnosticsPermActionNeeded': '조치 필요',
   'diagnosticsPermReview': '확인 필요',
+  'diagnosticsPermUnverified': '미검증',
   'diagnosticsPlatformLabel': '플랫폼',
   'diagnosticsCreateTun': 'TUN 생성',
   'diagnosticsModifyRoutes': '경로 수정',

@@ -8,6 +8,10 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
         Some(udp) => udp.socket_pool_diagnostics().await,
         None => Vec::new(),
     };
+    let udp_ipv6_socket = match udp.as_ref() {
+        Some(udp) => udp.ipv6_socket_diagnostics().await,
+        None => None,
+    };
     let relay_mode = context.relay_transport.read().await.as_ref().map(|relay| {
         if relay.is_udp() {
             "udp"
@@ -87,6 +91,11 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
     let transport = transport_diagnostics(&context, network_generation, relay_mode, &peers);
 
     DiagnosticsSnapshot {
+        windows_network_permissions_verified: windows_permission_evidence(
+            context.windows_startup_permissions_verified,
+            *context.shutdown_tx.borrow(),
+            &health_snap,
+        ),
         room_dataplane: context
             .room_authorization
             .as_ref()
@@ -124,6 +133,7 @@ async fn build_snapshot(context: DiagnosticsContext, request_id: u64) -> Diagnos
         udp_socket_count,
         udp_socket_pool_active,
         udp_socket_pool,
+        udp_ipv6_socket,
         local_candidates,
         candidate_snapshot_version,
         candidate_snapshot_hash,
@@ -199,6 +209,10 @@ fn transport_diagnostics(
         relay_mode: relay_mode.map(str::to_owned),
         fec_recovered: tuning.fec_recovered.load(Relaxed),
         fec_parity_queued: tuning.fec_parity_queued.load(Relaxed),
+        fec_auto_suppressed_originals: tuning.fec_auto_suppressed_originals.load(Relaxed),
+        local_original_queue_drops: tuning.local_original_queue_drops.load(Relaxed),
+        local_original_queue_drop_breakdown: tuning.local_original_queue_drop_breakdown().into(),
+        local_parity_queue_drops: tuning.local_parity_queue_drops.load(Relaxed),
         compression_saved_bytes: saved,
         compressed_ratio: (original > 0)
             .then(|| original.saturating_sub(saved) as f64 / original as f64),

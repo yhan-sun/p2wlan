@@ -92,6 +92,12 @@ jobs:
             python3 scripts/parallel-rooms/test_linux_tun_cleanup_gate.py -v
             python3 scripts/dual-end/test_probe_completion_barrier.py -v
           fi
+      - name: Ensure Windows Flutter ZIP extraction
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: .
+        run: bash scripts/release/prepare_windows_flutter_unzip.sh --install
+
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
         with:
           channel: stable

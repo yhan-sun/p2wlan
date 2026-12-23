@@ -141,3 +141,68 @@ async fn probe_send_fence_only_allows_unidentified_v1_for_initial_unknown_peer()
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn nat_maintainer_checks_original_scope_at_write_even_with_fresh_auth() {
+    let (manager, _, peer) = fixture().await;
+    let ep = "127.0.0.1:24567".parse().unwrap();
+    let scope = manager
+        .with_nat_maintainer_target("peer", ep, |epoch| epoch.unwrap())
+        .await;
+    let bytes = p2pnet_nat::build_punch_packet();
+    let mut fence = manager
+        .snapshot_probe_send_fence("peer", true)
+        .await
+        .unwrap();
+    fence.maintainer = Some((scope, ep));
+    assert_eq!(manager.with_probe_send_fence(&fence, &bytes, || ()), Ok(()));
+    let held = manager.network_epoch_gate.try_lock().unwrap();
+    assert_eq!(
+        manager.with_probe_send_fence(&fence, &bytes, || panic!("busy")),
+        Err(ProbeSendFenceError::Busy)
+    );
+    drop(held);
+
+    for stale in [
+        PathEpoch {
+            network_generation: scope.network_generation.wrapping_add(1),
+            ..scope
+        },
+        PathEpoch {
+            remote_candidate_epoch: scope.remote_candidate_epoch.wrapping_add(1),
+            ..scope
+        },
+    ] {
+        fence.maintainer = Some((stale, ep));
+        assert_eq!(
+            manager.with_probe_send_fence(&fence, &bytes, || panic!("superseded")),
+            Err(ProbeSendFenceError::Revoked)
+        );
+    }
+
+    // Even a new ordinary fence and an identical endpoint do not transfer
+    // an old mapping task to a rejoined peer.
+    manager.remove_peer("peer").await;
+    manager.add_peer(&peer).await;
+    let mut rejoined = manager
+        .snapshot_probe_send_fence("peer", true)
+        .await
+        .unwrap();
+    let current = manager
+        .with_nat_maintainer_target("peer", ep, |epoch| epoch.unwrap())
+        .await;
+    assert_ne!(
+        scope.peer_session_generation,
+        current.peer_session_generation
+    );
+    rejoined.maintainer = Some((scope, ep));
+    assert_eq!(
+        manager.with_probe_send_fence(&rejoined, &bytes, || panic!("old owner")),
+        Err(ProbeSendFenceError::Revoked)
+    );
+    rejoined.maintainer = Some((current, ep));
+    assert_eq!(
+        manager.with_probe_send_fence(&rejoined, &bytes, || ()),
+        Ok(())
+    );
+}

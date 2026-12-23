@@ -30,6 +30,7 @@ class DiagnosticsSnapshot {
     this.networkGeneration = 0,
     this.uptimeMs = 0,
     this.readyPhase = 'unknown',
+    this.windowsNetworkPermissionsVerified,
     this.subnetRouting,
     this.roomDataPlane,
   });
@@ -82,12 +83,20 @@ class DiagnosticsSnapshot {
   final List<PeerSnapshot> peers;
   final PeerManagerStatsSnapshot stats;
   final HealthSnapshot health;
+
+  /// Additive Windows daemon-side startup capability proof. Missing or
+  /// malformed legacy values are unknown (not lack of permission).
+  final bool? windowsNetworkPermissionsVerified;
   final SubnetRoutingSnapshot? subnetRouting;
   final RoomDataPlaneSnapshot? roomDataPlane;
 
   factory DiagnosticsSnapshot.fromJson(JsonMap json) {
     return DiagnosticsSnapshot(
       raw: json,
+      windowsNetworkPermissionsVerified:
+          json['windows_network_permissions_verified'] is bool
+          ? json['windows_network_permissions_verified'] as bool
+          : null,
       subnetRouting: json['network_id'] == defaultNetworkId
           ? SubnetRoutingSnapshot.parse(json['subnet_routing'])
           : null,

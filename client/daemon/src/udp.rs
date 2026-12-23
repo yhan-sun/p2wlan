@@ -328,6 +328,8 @@ pub struct UdpTransport {
     /// Absent from production; it never supplies send authority or summaries.
     #[cfg(test)]
     fresh_mapping_generation_gate: Arc<StdMutex<Option<Arc<FreshMappingGenerationGate>>>>,
+    #[cfg(test)]
+    ordinary_rejection_witness: Arc<StdMutex<Option<dynamic_punch::OrdinaryRejectionWitness>>>,
     /// One-shot lifecycle linearization seam used only by the remote-restart
     /// race regression.
     #[cfg(test)]
@@ -382,8 +384,8 @@ pub struct UdpTransport {
 use p2pnet_nat::adaptive::{DirectionPattern, ReverseDetector, StepLearner};
 
 use p2pnet_nat::mapping::{
-    build_model_for_batch, infer_allocation_model, predict_ports_with_learning, MappingBatch,
-    MappingObservation, ModelRejection, PortModel, PortModelKind,
+    build_model_for_batch, infer_allocation_model, MappingBatch, MappingObservation,
+    ModelRejection, PortModel, PortModelKind,
 };
 
 use learning::LearningCache;

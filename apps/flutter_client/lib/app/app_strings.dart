@@ -510,6 +510,21 @@ class AppStrings {
   String get udpAdvertise => _t('udpAdvertise');
   String get udpAdvertiseHelper => _t('udpAdvertiseHelper');
   String get socketPool => _t('socketPool');
+  String get transportOverridesTitle => _t('transportOverridesTitle');
+  String get transportOverridesDescription =>
+      _t('transportOverridesDescription');
+  String get transportInherit => _t('transportInherit');
+  String get transportAuto => _t('transportAuto');
+  String get transportOn => _t('transportOn');
+  String get transportOff => _t('transportOff');
+  String get transportFec => _t('transportFec');
+  String get transportFecHelper => _t('transportFecHelper');
+  String get transportFecLight => _t('transportFecLight');
+  String get transportFecStrong => _t('transportFecStrong');
+  String get transportCompression => _t('transportCompression');
+  String get transportCompressionHelper => _t('transportCompressionHelper');
+  String get transportQos => _t('transportQos');
+  String get transportQosHelper => _t('transportQosHelper');
   String get socketPoolHelper => _t('socketPoolHelper');
   String get socketPoolOff => _t('socketPoolOff');
   String get socketPool2 => _t('socketPool2');
@@ -1057,6 +1072,7 @@ class AppStrings {
   String get diagnosticsPermChecking => _t('diagnosticsPermChecking');
   String get diagnosticsPermActionNeeded => _t('diagnosticsPermActionNeeded');
   String get diagnosticsPermReview => _t('diagnosticsPermReview');
+  String get diagnosticsPermUnverified => _t('diagnosticsPermUnverified');
   String get diagnosticsPlatformLabel => _t('diagnosticsPlatformLabel');
   String get diagnosticsCreateTun => _t('diagnosticsCreateTun');
   String get diagnosticsModifyRoutes => _t('diagnosticsModifyRoutes');
@@ -1175,6 +1191,12 @@ class AppStrings {
       _t('permActionTunRuntimeVerification');
   String permActionTunDeviceMissing() => _t('permActionTunDeviceMissing');
   String permActionReady() => _t('permActionReady');
+  String permActionWindowsRuntimeVerified() =>
+      _t('permActionWindowsRuntimeVerified');
+  String permActionWindowsRuntimeWaiting() =>
+      _t('permActionWindowsRuntimeWaiting');
+  String permActionWindowsRuntimeUnverified() =>
+      _t('permActionWindowsRuntimeUnverified');
   String permActionWintunMissing() => _t('permActionWintunMissing');
   String permActionPlatformUnsupported() => _t('permActionPlatformUnsupported');
   String permActionGeneric(String platform) =>

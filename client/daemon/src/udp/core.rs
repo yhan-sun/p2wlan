@@ -179,6 +179,8 @@ impl UdpTransport {
             #[cfg(test)]
             fresh_mapping_generation_gate: Arc::new(StdMutex::new(None)),
             #[cfg(test)]
+            ordinary_rejection_witness: Default::default(),
+            #[cfg(test)]
             remote_incarnation_cleanup_gate: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(test)]
             direct_business_send_gate: Arc::new(std::sync::Mutex::new(None)),

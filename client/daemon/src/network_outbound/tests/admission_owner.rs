@@ -35,6 +35,229 @@ fn packet(sequence: u8) -> OutboundPacket {
     }
 }
 
+fn stream_packet(sequence: u16) -> RawRequestDelivery {
+    // A near-MTU IPv4 UDP original, like the observed video-burst drops.
+    let size = 1415u16;
+    let mut ip = vec![0; usize::from(size)];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&size.to_be_bytes());
+    ip[4..6].copy_from_slice(&sequence.to_be_bytes());
+    ip[8] = 64;
+    ip[9] = 17;
+    ip[12..20].copy_from_slice(&[10, 20, 0, 1, 10, 20, 0, 2]);
+    ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+    ip[24..26].copy_from_slice(&(size - 20).to_be_bytes());
+    RawRequestDelivery::from(OutboundPacket {
+        peer_id: "peer-a".into(),
+        room_authorization: None,
+        dst_ip: "10.20.0.2".into(),
+        packet: ip,
+        trace: None,
+    })
+    .mark_tun_read()
+}
+
+#[tokio::test]
+async fn full_healthy_stream_batch_reschedules_immediately_at_the_actor_boundary() {
+    use super::super::super::test_support::establish_sessions;
+    use crate::config::{CompressionMode, FecMode};
+    let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+    config.transport.fec_mode = FecMode::Off;
+    config.transport.compression = CompressionMode::Off;
+    config.network.mtu = 1500;
+    let peers = Arc::new(PeerManager::new(config));
+    let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = receiver.local_addr().unwrap();
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    let local = udp.local_addr().unwrap();
+    peers.add_peer(&test_peer("peer-a", endpoint)).await;
+    peers
+        .set_local_interface_networks(vec![p2pnet_nat::LocalNetwork::new(
+            "127.0.0.1".parse().unwrap(),
+            8,
+        )])
+        .await;
+    peers
+        .add_candidates_with_sources(
+            "peer-a",
+            &[endpoint.to_string()],
+            &HashMap::from([(endpoint.to_string(), "host".to_string())]),
+        )
+        .await;
+    peers
+        .record_direct_probe_success_with_latency_and_local_endpoint(
+            "peer-a",
+            endpoint,
+            Some(Duration::from_millis(1)),
+            Some(local),
+        )
+        .await;
+    peers
+        .record_direct_success_with_local_endpoint("peer-a", Some(endpoint), Some(local))
+        .await;
+    assert!(!udp.peer_requires_direct_business_budget("peer-a"));
+    let (session, mut remote) = establish_sessions();
+    let (transport, _outbound_rx) = WireGuardTransport::new();
+    transport.add_session("peer-a", session).await;
+    let ctx = PeerWorkContext {
+        transport,
+        peers,
+        prefer_direct: true,
+        udp_transport: Arc::new(RwLock::new(Some(udp))),
+        relay_transport: Arc::new(RwLock::new(None)),
+        startup_wait: RelayStartupWait {
+            relay_expected: false,
+            timeout: None,
+        },
+        timeline: ConnectionTimeline::new("stream-fairness", 0),
+        stopping: Arc::new(AtomicBool::new(false)),
+    };
+    let generation = ctx.peers.current_network_generation_sync();
+    let mut queue = PeerPendingQueue::new();
+    queue.queue.enabled = true;
+    queue.wait_generation = Some(generation);
+    let deadline = Instant::now() + OUTBOUND_DELIVERY_DEADLINE;
+    queue.delivery_deadline = Some(deadline);
+    let initial = MAX_PENDING_PACKETS_PER_PEER;
+    let batch = MAX_FLUSH_PER_PEER_PER_TICK;
+    for sequence in 0..initial {
+        assert!(queue
+            .enqueue(PendingPacket::plain(stream_packet(sequence as u16)))
+            .0
+            .is_empty());
+    }
+    let mut pending = HashMap::from([("peer-a".to_string(), queue)]);
+    let mut tasks = JoinSet::new();
+    let mut active = HashMap::new();
+    // Start the real worker, then fill its actor-owned timing shell before
+    // the joined result can be merged. Current-thread runtime fixes ordering.
+    schedule_peer_work(&mut pending, &mut tasks, &mut active, &ctx);
+    assert_eq!(active.len(), 1);
+    let (probe_tx, _) = watch::channel(0);
+    for sequence in initial..initial + batch {
+        append_ingress(
+            stream_packet(sequence as u16),
+            &mut pending,
+            &ctx,
+            &mut 0,
+            &probe_tx,
+        );
+    }
+    let (peer_id, remaining) = timeout(Duration::from_secs(2), tasks.join_next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(remaining.queue.len(), initial - batch);
+    assert_eq!(remaining.delivery_deadline, Some(deadline));
+    // This exact assertion fails in the old actor: a successful fair batch
+    // received OUTBOUND_RETRY_DELAY although no send was blocked.
+    assert!(
+        remaining.retry_after.is_none(),
+        "successful quota exhaustion is not backpressure"
+    );
+    active.remove(&peer_id);
+    merge_peer_work(&mut pending, peer_id, remaining, &ctx);
+    assert_eq!(pending["peer-a"].queue.len(), initial);
+    assert_eq!(pending["peer-a"].delivery_deadline, Some(deadline));
+    let mut wire = [0u8; 2048];
+    for sequence in 0..batch {
+        let (size, _) = timeout(Duration::from_secs(2), receiver.recv_from(&mut wire))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            remote.decrypt_from_bytes(&wire[..size]).unwrap(),
+            stream_packet(sequence as u16).payload()
+        );
+    }
+
+    // No maintenance timer, new ingress, or path wake is necessary to
+    // schedule another independent bounded batch after the first join.
+    schedule_peer_work(&mut pending, &mut tasks, &mut active, &ctx);
+    assert_eq!(active.len(), 1);
+    let (peer_id, remaining) = timeout(Duration::from_secs(2), tasks.join_next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(remaining.queue.len(), initial - batch);
+    assert_eq!(remaining.delivery_deadline, Some(deadline));
+    assert!(remaining.retry_after.is_none());
+    for sequence in batch..batch * 2 {
+        let (size, _) = timeout(Duration::from_secs(2), receiver.recv_from(&mut wire))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            remote.decrypt_from_bytes(&wire[..size]).unwrap(),
+            stream_packet(sequence as u16).payload()
+        );
+    }
+    active.remove(&peer_id);
+    let drops = ctx.peers.outbound_loss_stats().await.drops;
+    assert!(!drops.contains_key(REASON_OUTBOUND_QUEUE_FULL));
+    assert!(active.is_empty());
+    assert!(tasks.is_empty());
+}
+
+#[tokio::test]
+async fn unusable_peer_renews_consumed_retry_backoff() {
+    let ctx = context().await;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let old_retry = Instant::now() - Duration::from_millis(10);
+    let mut queue = PeerPendingQueue::new();
+    queue.wait_generation = Some(ctx.peers.current_network_generation_sync());
+    queue.wait_deadline = Some(deadline);
+    queue.retry_after = Some(old_retry);
+    assert!(queue
+        .enqueue(PendingPacket::plain(stream_packet(1)))
+        .0
+        .is_empty());
+    let (_, remaining) = process_peer_queue("peer-a".into(), queue, ctx).await;
+    assert_eq!(remaining.queue.len(), 1);
+    assert_eq!(remaining.wait_deadline, Some(deadline));
+    assert!(remaining.retry_after.is_some_and(|at| at > Instant::now()));
+}
+
+#[tokio::test]
+async fn original_capacity_drop_records_only_the_evicted_udp_bulk_cell() {
+    let ctx = context().await;
+    let mut pending = HashMap::new();
+    let (probe_tx, _) = watch::channel(0);
+    // Real actor ingress hits its existing 512 plaintext-record capacity.
+    for sequence in 0..=MAX_PENDING_PACKETS_PER_PEER {
+        append_ingress(
+            stream_packet(sequence as u16),
+            &mut pending,
+            &ctx,
+            &mut 0,
+            &probe_tx,
+        );
+    }
+    let queue = &pending["peer-a"];
+    assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    let counts = ctx.peers.tuning().local_original_queue_drop_breakdown();
+    assert_eq!(counts[0][1][2], 1);
+    assert_eq!(counts.iter().flatten().flatten().sum::<u64>(), 1);
+    assert_eq!(
+        ctx.peers
+            .tuning()
+            .local_original_queue_drops
+            .load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(
+        ctx.peers
+            .tuning()
+            .local_parity_queue_drops
+            .load(Ordering::Relaxed),
+        0
+    );
+}
+
 #[tokio::test]
 async fn canonical_connection_writers_complete_after_contention_release() {
     let ctx = context().await;

@@ -467,6 +467,164 @@ async fn offline_peer_not_found_bypasses_registration_grace() {
 }
 
 #[tokio::test]
+async fn background_slot_is_atomic_and_can_only_refund_its_original_allowance() {
+    let manager = PeerManager::new(test_config());
+    let id = "background";
+    manager
+        .add_peer(&flood_peer_113(
+            id,
+            "10.20.0.2",
+            "192.0.2.2:5001".parse().unwrap(),
+        ))
+        .await;
+    let owner = manager.recovery_owner_admit(id).await.unwrap();
+    for _ in 1..RECOVERY_EPOCH_SESSIONS {
+        assert!(manager.try_consume_recovery_session(id).await);
+    }
+    let (one, two) = tokio::join!(
+        manager.reserve_background_work(id, owner),
+        manager.reserve_background_work(id, owner)
+    );
+    let held = match (one, two) {
+        (Ok(grant), Err(BackgroundSlotDenial::Session))
+        | (Err(BackgroundSlotDenial::Session), Ok(grant)) => grant,
+        _ => panic!("only the final paired quota may be reserved"),
+    };
+    let report = manager.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert_eq!(report.plan_builds_remaining, RECOVERY_EPOCH_PLAN_BUILDS - 1);
+    assert_eq!(report.sessions_remaining, 0);
+    // Dropping during ledger contention still refunds a cancelled task.
+    let lock = manager.recovery_epochs.write().await;
+    drop(held);
+    drop(lock);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while manager
+            .recovery_epoch_work_budget_report(id)
+            .await
+            .unwrap()
+            .sessions_remaining
+            != 1
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let report = manager.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert_eq!(report.plan_builds_remaining, RECOVERY_EPOCH_PLAN_BUILDS);
+    let held = manager.reserve_background_work(id, owner).await.unwrap();
+    manager
+        .recovery_reopen_on_evidence(id, "test_new_evidence")
+        .await;
+    let reopen = manager.recovery_epoch_work_budget_report(id).await.unwrap();
+    drop(held);
+    assert_eq!(
+        manager
+            .recovery_epoch_work_budget_report(id)
+            .await
+            .unwrap()
+            .sessions_remaining,
+        reopen.sessions_remaining
+    );
+    let mut built = manager.reserve_background_work(id, owner).await.unwrap();
+    built.plan_started = true;
+    drop(built);
+    let after_empty = manager.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert_eq!(after_empty.sessions_remaining, reopen.sessions_remaining);
+    assert_eq!(
+        after_empty.plan_builds_remaining + 1,
+        reopen.plan_builds_remaining
+    );
+    let old = manager.reserve_background_work(id, owner).await.unwrap();
+    manager.recovery_epoch_end(id, "test_replacement").await;
+    let fresh = manager.recovery_owner_admit(id).await.unwrap();
+    assert_eq!(owner.epoch, fresh.epoch);
+    assert_ne!(owner.allocation, fresh.allocation);
+    let _current = manager.reserve_background_work(id, fresh).await.unwrap();
+    drop(old);
+    assert!(matches!(
+        manager.reserve_background_work(id, owner).await,
+        Err(BackgroundSlotDenial::Stale)
+    ));
+    let after = manager.recovery_epoch_work_budget_report(id).await.unwrap();
+    assert_eq!(after.plan_builds_remaining, RECOVERY_EPOCH_PLAN_BUILDS - 1);
+    assert_eq!(after.sessions_remaining, RECOVERY_EPOCH_SESSIONS - 1);
+}
+
+// The first two sorting positions cannot occupy the two real work slots
+// with plans the scheduler already knows it cannot run.
+#[tokio::test]
+async fn spent_background_recovery_peers_do_not_block_ready_peers_or_spend_partial_quota() {
+    let manager = PeerManager::new(test_config());
+    for (index, name) in ["a-plan", "b-session", "c-ready", "d-ready", "e-deferred"]
+        .into_iter()
+        .enumerate()
+    {
+        let host = index + 2;
+        manager
+            .add_peer(&flood_peer_113(
+                name,
+                &format!("10.20.0.{host}"),
+                format!("192.0.2.{host}:5001").parse().unwrap(),
+            ))
+            .await;
+        assert!(matches!(
+            manager.recovery_epoch_admit(name).await,
+            RecoveryAdmission::Accepted { .. }
+        ));
+    }
+    for _ in 0..RECOVERY_EPOCH_PLAN_BUILDS {
+        assert!(manager.try_consume_recovery_plan_build("a-plan").await);
+    }
+    for _ in 0..RECOVERY_EPOCH_SESSIONS {
+        assert!(manager.try_consume_recovery_session("b-session").await);
+    }
+    let before = manager
+        .recovery_epoch_work_budget_report("b-session")
+        .await
+        .unwrap();
+    let work = manager.direct_probe_targets_due(Duration::ZERO).await;
+    let served: Vec<_> = work.iter().map(|set| set.peer_id.as_str()).collect();
+    assert_eq!(
+        served,
+        ["c-ready", "d-ready"],
+        "only peers receiving actual plans should occupy the two slots"
+    );
+    let after = manager
+        .recovery_epoch_work_budget_report("b-session")
+        .await
+        .unwrap();
+    assert_eq!(
+        after.plan_builds_remaining, before.plan_builds_remaining,
+        "a rejected session did not build a plan"
+    );
+    assert_eq!(after.sessions_remaining, 0);
+    let plan_spent = manager
+        .recovery_epoch_work_budget_report("a-plan")
+        .await
+        .unwrap();
+    assert_eq!(plan_spent.plan_builds_remaining, 0);
+    assert_eq!(plan_spent.sessions_remaining, RECOVERY_EPOCH_SESSIONS);
+    for ready in ["c-ready", "d-ready"] {
+        let actual = manager
+            .recovery_epoch_work_budget_report(ready)
+            .await
+            .unwrap();
+        assert_eq!(actual.plan_builds_remaining, RECOVERY_EPOCH_PLAN_BUILDS - 1);
+        assert_eq!(actual.sessions_remaining, RECOVERY_EPOCH_SESSIONS - 1);
+        assert!(work
+            .iter()
+            .any(|set| set.peer_id == ready && !set.candidates.is_empty()));
+    }
+    let deferred = manager
+        .recovery_epoch_work_budget_report("e-deferred")
+        .await
+        .unwrap();
+    assert_eq!(deferred.plan_builds_remaining, RECOVERY_EPOCH_PLAN_BUILDS);
+    assert_eq!(deferred.sessions_remaining, RECOVERY_EPOCH_SESSIONS);
+}
+
+#[tokio::test]
 async fn recovery_scheduler_is_fair_across_shared_nat_peers() {
     let manager = PeerManager::new(test_config());
     // One recently-Direct reclaim peer (highest priority).

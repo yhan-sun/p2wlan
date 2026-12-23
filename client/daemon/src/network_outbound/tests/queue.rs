@@ -322,7 +322,8 @@ async fn completed_flush_merge_obeys_byte_limit_without_extending_deadlines() {
 async fn stale_completed_flush_cannot_poison_current_generation_queue() {
     let (peers, timeline) = merge_context();
     let current = peers.current_network_generation_sync();
-    let completed = merge_queue(current + 1, 1, 7);
+    let mut completed = merge_queue(current + 1, 1, 7);
+    completed.fec_capacity_pressure_at = Some(Instant::now());
     let newer = merge_queue(current, 2, 11);
     let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
     merge_completed_flush(
@@ -338,6 +339,7 @@ async fn stale_completed_flush_cannot_poison_current_generation_queue() {
     assert_eq!(merged.queue.len(), 1);
     assert_eq!(merged.bytes, 11);
     assert_eq!(merged.queue.front().unwrap().raw_packet(), [2; 11]);
+    assert_eq!(merged.fec_capacity_pressure_at, None);
     let losses = peers.outbound_loss_stats().await;
     let stale = &losses.drops[REASON_OUTBOUND_GENERATION_CHANGED];
     assert_eq!((stale.packets, stale.bytes), (1, 7));
@@ -349,7 +351,8 @@ async fn stale_pending_queue_cannot_contaminate_current_completed_flush() {
     let (peers, timeline) = merge_context();
     let current = peers.current_network_generation_sync();
     let completed = merge_queue(current, 1, 7);
-    let newer = merge_queue(current + 1, 2, 11);
+    let mut newer = merge_queue(current + 1, 2, 11);
+    newer.fec_capacity_pressure_at = Some(Instant::now());
     let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
     merge_completed_flush(
         &mut pending,
@@ -364,6 +367,7 @@ async fn stale_pending_queue_cannot_contaminate_current_completed_flush() {
     assert_eq!(merged.bytes, 7);
     assert_eq!(merged.queue.len(), 1);
     assert_eq!(merged.queue.front().unwrap().raw_packet(), [1; 7]);
+    assert_eq!(merged.fec_capacity_pressure_at, None);
     let losses = peers.outbound_loss_stats().await;
     let stale = &losses.drops[REASON_OUTBOUND_GENERATION_CHANGED];
     assert_eq!((stale.packets, stale.bytes), (1, 11));

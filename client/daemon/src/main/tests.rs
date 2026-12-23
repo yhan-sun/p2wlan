@@ -18,6 +18,9 @@ fn test_cli(control: Option<&str>, network: Option<&str>) -> Cli {
         managed: false,
         netmask: None,
         mtu: None,
+        fec_mode: None,
+        compression: None,
+        qos: None,
         heartbeat_interval: None,
         udp_bind: None,
         udp_advertise: None,
@@ -207,6 +210,9 @@ fn network_arguments_override_generated_config() {
         managed: false,
         netmask: Some("255.255.255.255".to_string()),
         mtu: None,
+        fec_mode: None,
+        compression: None,
+        qos: None,
         heartbeat_interval: None,
         udp_bind: None,
         udp_advertise: None,
@@ -284,6 +290,9 @@ fn test_validate_cli_invalid_cases() {
         managed: false,
         netmask: None,
         mtu: None,
+        fec_mode: None,
+        compression: None,
+        qos: None,
         heartbeat_interval: None,
         udp_bind: None,
         udp_advertise: None,
@@ -428,6 +437,9 @@ fn managed_argument_overrides_existing_manual_config() {
         managed: true,
         netmask: None,
         mtu: None,
+        fec_mode: None,
+        compression: None,
+        qos: None,
         heartbeat_interval: None,
         udp_bind: None,
         udp_advertise: None,
@@ -767,4 +779,69 @@ fn explicit_remote_wake_opt_out_updates_the_loaded_profile() {
         &Cli::try_parse_from(["p2wlan-daemon", "--wake-allow-remote", "false"]).unwrap(),
     );
     assert!(!config.wake.allow_remote);
+}
+
+#[test]
+fn optional_transport_overrides_preserve_native_profile_and_validate_values() {
+    let mut profile = Config::generate_default("https://control.invalid", "default").unwrap();
+    profile.transport.fec_mode = FecMode::Strong;
+    profile.transport.compression = CompressionMode::Off;
+    profile.transport.enable_qos = false;
+    let absent = Cli::try_parse_from(["p2wlan-daemon"]).unwrap();
+    apply_runtime_transport_overrides(&mut profile, &absent);
+    assert_eq!(profile.transport.fec_mode, FecMode::Strong);
+    assert_eq!(profile.transport.compression, CompressionMode::Off);
+    assert!(!profile.transport.enable_qos);
+
+    let args = Cli::try_parse_from([
+        "p2wlan-daemon",
+        "--fec-mode",
+        "auto",
+        "--compression",
+        "auto",
+        "--qos",
+        "true",
+    ])
+    .unwrap();
+    // Fresh profile persisted by the runtime uses apply_cli_overrides only,
+    // before the distinct runtime-only application.
+    apply_cli_overrides(&mut profile, &args);
+    assert_eq!(profile.transport.fec_mode, FecMode::Strong);
+    assert_eq!(profile.transport.compression, CompressionMode::Off);
+    assert!(!profile.transport.enable_qos);
+    let mut runtime = profile.clone();
+    apply_runtime_transport_overrides(&mut runtime, &args);
+    assert_eq!(runtime.transport.fec_mode, FecMode::Auto);
+    assert_eq!(runtime.transport.compression, CompressionMode::Auto);
+    assert!(runtime.transport.enable_qos);
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("profile.json");
+    profile.save_to_file(&file).unwrap();
+    // Exercise the same clone-and-save path that persists Control-assigned
+    // network settings during registration; only its transport preferences
+    // return to profile values.
+    let mut registered = runtime.clone();
+    registered.network.virtual_ip = "10.20.0.17".into();
+    registered.save_to_file(&file).unwrap();
+    let saved = Config::load_from_file(&file).unwrap();
+    assert_eq!(saved.network.virtual_ip, "10.20.0.17");
+    assert_eq!(saved.transport.fec_mode, FecMode::Strong);
+    assert_eq!(saved.transport.compression, CompressionMode::Off);
+    assert!(!saved.transport.enable_qos);
+    assert_eq!(registered.transport.fec_mode, FecMode::Auto);
+    assert!(registered.transport.enable_qos);
+
+    let subset = Cli::try_parse_from(["p2wlan-daemon", "--fec-mode", "light"]).unwrap();
+    apply_runtime_transport_overrides(&mut profile, &subset);
+    assert_eq!(profile.transport.fec_mode, FecMode::Light);
+    assert_eq!(profile.transport.compression, CompressionMode::Off);
+    assert!(!profile.transport.enable_qos);
+    for invalid in [
+        ["--fec-mode", "invalid"],
+        ["--compression", "strong"],
+        ["--qos", "unknown"],
+    ] {
+        assert!(Cli::try_parse_from(["p2wlan-daemon", invalid[0], invalid[1]]).is_err());
+    }
+    assert!(Cli::try_parse_from(["p2wlan-daemon", "--init", "--qos", "false"]).is_err());
 }

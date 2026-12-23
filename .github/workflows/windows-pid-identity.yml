@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/windows-pid-identity.yml"
+      - "scripts/release/prepare_windows_flutter_unzip.sh"
       - "apps/flutter_client/lib/core/daemon/**"
       - "apps/flutter_client/test/windows_pid_identity_test.dart"
       - "apps/flutter_client/test/daemon_controller_log_test.dart"
@@ -13,6 +14,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/windows-pid-identity.yml"
+      - "scripts/release/prepare_windows_flutter_unzip.sh"
       - "apps/flutter_client/lib/core/daemon/**"
       - "apps/flutter_client/test/windows_pid_identity_test.dart"
       - "apps/flutter_client/test/daemon_controller_log_test.dart"
@@ -51,6 +53,11 @@ jobs:
           actual_head_sha="$(git rev-parse HEAD)"
           test "$actual_head_sha" = "$P2WLAN_EXACT_HEAD"
           echo "source_head_sha=$actual_head_sha"
+
+      - name: Ensure Windows Flutter ZIP extraction
+        shell: bash
+        working-directory: .
+        run: bash scripts/release/prepare_windows_flutter_unzip.sh --install
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2

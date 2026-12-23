@@ -11,6 +11,7 @@ pub(crate) struct DirectProbeTargetSet {
     pub birthday_plan: Option<BirthdayProbePlan>,
     /// Recovery epoch this target set was planned for.
     pub recovery_epoch: u64,
+    pub(crate) zero_send_scope: Option<ZeroSendRecoveryScope>,
 }
 
 /// Trusted relay-backoff heartbeat targets, separated before the UDP sender
@@ -284,6 +285,7 @@ impl PeerManager {
                 preferred_fast_candidates,
                 birthday_plan,
                 recovery_epoch,
+                zero_send_scope: None,
             })
         }
     }
@@ -298,16 +300,27 @@ impl PeerManager {
     /// the live mapping's binding dead.  The set is already bounded by the
     /// stable-pool role gate (≤ `ASYMMETRIC_STABLE_MAX_PUBLIC_ENDPOINTS`).
     pub async fn direct_nat_maintainer_targets_for(&self, node_id: &str) -> Vec<SocketAddr> {
-        let generation = self.current_network_generation().await;
+        self.scoped_nat_maintainer_targets_for(node_id)
+            .await
+            .into_iter()
+            .map(|(_, ep)| ep)
+            .collect()
+    }
+
+    pub(crate) async fn scoped_nat_maintainer_targets_for(
+        &self,
+        node_id: &str,
+    ) -> Vec<(PathEpoch, SocketAddr)> {
         let local_nat_profile = self.local_nat_profile_for_probe_budget().await;
 
-        let conns = self.connections.read().await;
+        let (_gate, conns) = self.lock_epoch_and_connections_read().await;
+        let generation = self.current_network_generation_sync();
         let Some(conn) = conns.get(node_id) else {
             return Vec::new();
         };
-        if !conn.online || conn.state == ConnectionState::Direct {
+        let Some(epoch) = self.nat_maintainer_epoch(conn) else {
             return Vec::new();
-        }
+        };
         if !conn.should_maintain_nat_binding_toward_stable_remote(local_nat_profile.as_ref()) {
             return Vec::new();
         }
@@ -319,6 +332,36 @@ impl PeerManager {
             .collect::<Vec<_>>();
         endpoints.dedup();
         endpoints
+            .into_iter()
+            .map(|endpoint| (epoch, endpoint))
+            .collect()
+    }
+
+    /// Caller pins the epoch gate and connection reader across the immediate action.
+    pub(crate) async fn with_nat_maintainer_target<T>(
+        &self,
+        peer: &str,
+        endpoint: SocketAddr,
+        action: impl FnOnce(Option<PathEpoch>) -> T,
+    ) -> T {
+        let (_gate, conns) = self.lock_epoch_and_connections_read().await;
+        action(
+            conns
+                .get(peer)
+                .filter(|c| c.is_current_remote_endpoint(endpoint))
+                .and_then(|c| self.nat_maintainer_epoch(c)),
+        )
+    }
+
+    fn nat_maintainer_epoch(&self, conn: &PeerConnection) -> Option<PathEpoch> {
+        if !conn.online || conn.state == ConnectionState::Direct {
+            return None;
+        }
+        Some(PathEpoch::new(
+            self.current_network_generation_sync(),
+            self.peer_session_generation_sync(&conn.node_id)?,
+            conn.remote_candidate_epoch(),
+        ))
     }
 
     /// Return candidate endpoints that should continue receiving direct-path probes.
@@ -583,10 +626,10 @@ impl PeerManager {
         }
         ordered.sort_by_key(|(priority, peer_id)| (*priority, peer_id.clone()));
 
-        let mut granted = 0usize;
+        let mut emitted_grants = Vec::new();
         let mut sets = Vec::new();
         for (_, peer_id) in ordered {
-            if granted >= RECOVERY_WORK_SLOTS_PER_TICK {
+            if sets.len() >= RECOVERY_WORK_SLOTS_PER_TICK {
                 // The per-tick work budget is spent: remaining peers are
                 // deferred to the next tick.  One exhausted peer must not
                 // consume the whole shared scheduler.
@@ -597,15 +640,14 @@ impl PeerManager {
                     None,
                     None,
                     format!(
-                        "deferred recovery work to the next tick: {granted} peer(s) already hold this tick's {} work slot(s)",
-                        RECOVERY_WORK_SLOTS_PER_TICK
+                        "deferred recovery work to the next tick: {} peer(s) already hold this tick's {} work slot(s)",
+                        sets.len(), RECOVERY_WORK_SLOTS_PER_TICK
                     ),
                 )
                 .await;
                 continue;
             }
-            let RecoveryAdmission::Accepted { epoch } = self.recovery_epoch_admit(&peer_id).await
-            else {
+            let Ok(owner) = self.recovery_owner_admit(&peer_id).await else {
                 continue;
             };
             // Eligibility (retry due, reclaim window, viable NAT window) is
@@ -669,50 +711,51 @@ impl PeerManager {
                 }
                 reclaim_active
             };
-            granted += 1;
-            if !self.try_consume_recovery_plan_build(&peer_id).await {
-                if self
-                    .recovery_quota_event_report_due(&peer_id, "plan_build")
-                    .await
-                {
-                    self.record_direct_event(
-                        &peer_id,
-                        "recovery_plan_build_quota_exhausted",
-                        None,
-                        None,
-                        None,
-                        format!("recovery epoch {epoch} used its plan-build quota; no new plan until the epoch rotates"),
-                    )
-                    .await;
+            let epoch = owner.epoch;
+            let generation = owner.generation;
+            let mut grant = match self.reserve_background_work(&peer_id, owner).await {
+                Ok(grant) => grant,
+                Err(BackgroundSlotDenial::Stale) => continue,
+                Err(reason) => {
+                    let (quota, event) = match reason {
+                        BackgroundSlotDenial::Plan => {
+                            ("plan_build", "recovery_plan_build_quota_exhausted")
+                        }
+                        BackgroundSlotDenial::Session => {
+                            ("session", "recovery_session_quota_exhausted")
+                        }
+                        BackgroundSlotDenial::Stale => continue,
+                    };
+                    if self.recovery_quota_event_report_due(&peer_id, quota).await {
+                        self.record_direct_event(
+                            &peer_id,
+                            event,
+                            None,
+                            None,
+                            None,
+                            format!(
+                                "recovery epoch {epoch} used its {quota} quota; no work scheduled"
+                            ),
+                        )
+                        .await;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if !self.try_consume_recovery_session(&peer_id).await {
-                if self
-                    .recovery_quota_event_report_due(&peer_id, "session")
-                    .await
-                {
-                    self.record_direct_event(
-                        &peer_id,
-                        "recovery_session_quota_exhausted",
-                        None,
-                        None,
-                        None,
-                        format!("recovery epoch {epoch} used its session quota; no new session until the epoch rotates"),
-                    )
-                    .await;
-                }
-                continue;
-            }
+            };
             let stage = self.recovery_stage_for(&peer_id).await;
             let relay_safety_net = self.has_relay_safety_net(&peer_id).await;
             let mut conns = self.connections.write().await;
             let Some(conn) = conns.get_mut(&peer_id) else {
                 continue;
             };
-            if !conn.online || conn.state == ConnectionState::Direct {
+            if !conn.online
+                || conn.state == ConnectionState::Direct
+                || self.current_network_generation_sync() != owner.generation
+                || !self.peer_session_is_current_sync(&peer_id, owner.session)
+            {
                 continue;
             }
+            grant.plan_started = true;
             let (endpoints, birthday_plan) = conn.candidate_probe_endpoints(
                 generation,
                 &history,
@@ -763,7 +806,12 @@ impl PeerManager {
                 relay_safety_net,
                 self.config.network.socket_pool_size,
             );
+            if endpoints.is_empty() {
+                continue;
+            }
             let preferred_fast_candidates = conn.preferred_fast_candidates(&endpoints);
+            let zero_send_scope = Some(grant.feedback_scope(conn.remote_candidate_epoch()));
+            emitted_grants.push(grant);
             sets.push(DirectProbeTargetSet {
                 peer_id: conn.node_id.clone(),
                 stable_remote_scatter: remote_scatter_pool
@@ -775,7 +823,12 @@ impl PeerManager {
                 preferred_fast_candidates,
                 birthday_plan,
                 recovery_epoch: epoch,
+                zero_send_scope,
             });
+        }
+        // No suspension between publication and returning the whole batch.
+        for grant in emitted_grants {
+            grant.publish();
         }
         sets
     }

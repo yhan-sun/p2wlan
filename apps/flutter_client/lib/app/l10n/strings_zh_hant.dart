@@ -409,6 +409,21 @@ const Map<String, String> appStringsZhHant = {
   'udpAdvertise': '公網 UDP 位址',
   'udpAdvertiseHelper': '雲端主機固定入口，例如 203.0.113.10:60207。',
   'socketPool': '增強打洞 Socket 集區',
+  'transportOverridesTitle': '傳輸策略覆蓋',
+  'transportOverridesDescription':
+      '僅對下一次啟動的桌面網路生效。選擇使用設定檔可保留命令列設定；已啟動的網路需重新連線。',
+  'transportInherit': '使用設定檔',
+  'transportAuto': '自動',
+  'transportOn': '開啟',
+  'transportOff': '關閉',
+  'transportFec': '前向糾錯（FEC）',
+  'transportFecHelper': '冗餘封包可恢復遺失，強糾錯會占用更多頻寬。',
+  'transportFecLight': '輕度',
+  'transportFecStrong': '強力',
+  'transportCompression': '壓縮（LZ4）',
+  'transportCompressionHelper': '自動模式僅在收益足夠時壓縮，已壓縮的影片通常收益有限。',
+  'transportQos': '流量優先順序（QoS）',
+  'transportQosHelper': '優先處理控制與互動流量；關閉後壅塞時互動延遲可能增加。',
   'socketPoolHelper': '困難 NAT 下增加受控 UDP 映射，推薦 3。',
   'socketPoolOff': '關閉',
   'socketPool2': '2 個 Socket',
@@ -703,6 +718,11 @@ const Map<String, String> appStringsZhHant = {
   'permActionTunRuntimeVerification': '已取得管理員權限；macOS utun 建立需要 daemon 執行時驗證。',
   'permActionTunDeviceMissing': '目前權限已滿足，但缺少 /dev/net/tun，無法建立 Linux TUN。',
   'permActionReady': '權限已滿足，daemon 可以建立 TUN 並維護路由。',
+  'permActionWindowsRuntimeVerified':
+      '目前 daemon 啟動時已驗證管理員權限、TUN 建立及路由設定。即時路由狀態請查看網路與路由。',
+  'permActionWindowsRuntimeWaiting': '本機服務啟動時會驗證權限；如出現 Windows 授權視窗，請確認。',
+  'permActionWindowsRuntimeUnverified':
+      '目前尚無 daemon 的權限驗證證據，不代表權限不足；服務就緒後可重新整理。',
   'permActionWintunMissing':
       '請將 wintun.dll 放到用戶端/daemon 同層目錄，或設定 P2WLAN_WINTUN_DLL。',
   'permActionPlatformUnsupported':
@@ -1024,6 +1044,7 @@ const Map<String, String> appStringsZhHant = {
   'diagnosticsPermChecking': '檢查中',
   'diagnosticsPermActionNeeded': '需處理',
   'diagnosticsPermReview': '需確認',
+  'diagnosticsPermUnverified': '未驗證',
   'diagnosticsPlatformLabel': '平台',
   'diagnosticsCreateTun': '建立 TUN',
   'diagnosticsModifyRoutes': '修改路由',

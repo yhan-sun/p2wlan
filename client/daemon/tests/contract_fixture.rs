@@ -35,6 +35,22 @@ fn status_fixture_deserializes_into_daemon_snapshot() {
         "status serializer must match the shared fixture"
     );
 
+    assert_eq!(snapshot.windows_network_permissions_verified, None);
+    let mut windows: serde_json::Value = expected.clone();
+    windows["windows_network_permissions_verified"] = serde_json::Value::Bool(true);
+    let windows_snapshot: StatusResponse = serde_json::from_value(windows.clone()).unwrap();
+    assert_eq!(
+        windows_snapshot
+            .snapshot
+            .windows_network_permissions_verified,
+        Some(true)
+    );
+    assert_eq!(
+        serde_json::to_value(windows_snapshot).unwrap(),
+        windows,
+        "additive Windows runtime proof must round-trip while legacy payloads stay unchanged"
+    );
+
     assert_eq!(snapshot.version, env!("CARGO_PKG_VERSION"));
     assert_eq!(snapshot.node_id, "node-a");
     assert_eq!(snapshot.network_id, "net1");

@@ -12,6 +12,25 @@ impl UdpTransport {
         interval: Duration,
         duration: Duration,
     ) -> bool {
+        let Some(epoch) = self
+            .peers
+            .with_nat_maintainer_target(peer_id, endpoint, |scope| scope)
+            .await
+        else {
+            return false;
+        };
+        self.spawn_nat_binding_maintainer_in_epoch(peer_id, endpoint, epoch, interval, duration)
+            .await
+    }
+
+    pub(crate) async fn spawn_nat_binding_maintainer_in_epoch(
+        &self,
+        peer_id: &str,
+        endpoint: SocketAddr,
+        epoch: crate::peer::PathEpoch,
+        interval: Duration,
+        duration: Duration,
+    ) -> bool {
         if interval.is_zero() || duration.is_zero() {
             return false;
         }
@@ -25,21 +44,40 @@ impl UdpTransport {
 
         let mut started_socket_leases = Vec::with_capacity(socket_count);
         let mut suppressed_socket_indices = Vec::new();
-        {
-            let mut maintainers = self.nat_maintainers.lock().await;
-            maintainers.retain(|_, lease| lease.expires_at > now);
+        loop {
+            let registered = self
+                .peers
+                .with_nat_maintainer_target(peer_id, endpoint, |scope| {
+                    if scope != Some(epoch) || Instant::now() >= expires_at {
+                        return Some(false);
+                    }
+                    // Never await with the epoch/peer guards held; a late old start
+                    // cannot displace a fresh lease for a reused address.
+                    let mut maintainers = self.nat_maintainers.try_lock().ok()?;
+                    maintainers.retain(|_, lease| lease.expires_at > now);
 
-            for socket_index in 0..socket_count {
-                let key = (peer_id.to_string(), endpoint, socket_index);
-                if let Some(existing_lease) = maintainers.get_mut(&key) {
-                    existing_lease.renew_until(expires_at);
-                    suppressed_socket_indices.push(socket_index);
-                    continue;
-                }
-                let lease = NatMaintainerLease::new(expires_at);
-                let worker_token = lease.worker_token.clone();
-                maintainers.insert(key, lease);
-                started_socket_leases.push((socket_index, worker_token));
+                    for socket_index in 0..socket_count {
+                        let key = (peer_id.to_string(), endpoint, socket_index);
+                        if let Some(existing_lease) = maintainers
+                            .get_mut(&key)
+                            .filter(|lease| lease.epoch == epoch)
+                        {
+                            existing_lease.renew_until(expires_at);
+                            suppressed_socket_indices.push(socket_index);
+                            continue;
+                        }
+                        let lease = NatMaintainerLease::new(expires_at, epoch);
+                        let worker_token = lease.worker_token.clone();
+                        maintainers.insert(key, lease);
+                        started_socket_leases.push((socket_index, worker_token));
+                    }
+                    Some(true)
+                })
+                .await;
+            match registered {
+                Some(true) => break,
+                Some(false) => return false,
+                None => drop(self.nat_maintainers.lock().await),
             }
         }
 
@@ -149,12 +187,27 @@ impl UdpTransport {
                     // the shared outbound probe budgets: binding maintenance
                     // is not traversal work, and burning the epoch credit
                     // here would starve the real punches within minutes.
+                    if !peers
+                        .with_nat_maintainer_target(&peer_id, endpoint, |scope| {
+                            scope == Some(epoch)
+                        })
+                        .await
+                    {
+                        stop_reason = "target_superseded";
+                        break;
+                    }
                     if transport
                         .admit_nat_maintainer_probe(&peer_id, socket_index)
                         .await
                     {
                         match transport
-                            .send_probe_from_socket(socket_index, Some(&peer_id), endpoint)
+                            .send_probe_from_socket_with_nomination(
+                                socket_index,
+                                Some(&peer_id),
+                                endpoint,
+                                false,
+                                PendingProbePurpose::NatMaintainer(epoch),
+                            )
                             .await
                         {
                             Ok(_) => {
@@ -569,6 +622,19 @@ impl UdpTransport {
                     let mut order = Vec::with_capacity(round.endpoints.len() * socket_count);
                     for &candidate in &round.endpoints {
                         for socket_index in 0..socket_count {
+                            // Ordinary IPv6 probes all resolve to the one
+                            // native IPv6 socket, never an IPv4 pool member.
+                            // Fan-out would spend quota repeating the same pair.
+                            if candidate.is_ipv6()
+                                && socket_index != 0
+                                && matches!(
+                                    socket_policy,
+                                    PunchSocketPolicy::ActivePool
+                                        | PunchSocketPolicy::FastPrefixPool
+                                )
+                            {
+                                continue;
+                            }
                             order.push((socket_index, candidate));
                         }
                     }

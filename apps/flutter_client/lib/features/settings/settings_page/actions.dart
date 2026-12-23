@@ -83,7 +83,11 @@ extension _SettingsPageActions on _SettingsPageState {
                 settings.udpAdvertise.trim() ||
             normalizeSocketPool(_socketPool) !=
                 normalizeSocketPool(settings.socketPool) ||
-            _relayServersController.text.trim() != settings.relayServers.trim();
+            _relayServersController.text.trim() !=
+                settings.relayServers.trim() ||
+            (_capabilities.canConfigureTransportOverrides &&
+                _desktopTransportOverrides !=
+                    settings.desktopTransportOverrides);
       case SettingsCategory.developer:
         final draft = _normalizedUrl(_diagnosticsUrlController.text);
         final saved = _normalizedUrl(settings.diagnosticsUrl);
@@ -202,6 +206,11 @@ extension _SettingsPageActions on _SettingsPageState {
         udpAdvertise: udpAdvertise,
         socketPool: socketPool,
         relayServers: relayServers,
+        desktopTransportOverrides:
+            category == SettingsCategory.advancedNetwork &&
+                _capabilities.canConfigureTransportOverrides
+            ? _desktopTransportOverrides
+            : null,
         closeBehavior: closeBehavior,
       );
       await widget.statusStore.refresh();
@@ -550,6 +559,7 @@ extension _SettingsPageActions on _SettingsPageState {
         _virtualIpController.text = saved.virtualIp;
       case SettingsCategory.advancedNetwork:
         _socketPool = saved.socketPool;
+        _desktopTransportOverrides = saved.desktopTransportOverrides;
         _tunInterfaceController.text = saved.effectiveTunInterface;
         _mtuController.text = saved.mtu.toString();
         _overlayCidrController.text = saved.overlayCidr;

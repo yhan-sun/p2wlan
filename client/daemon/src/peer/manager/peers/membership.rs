@@ -1,3 +1,21 @@
+/// Address and registration from one authoritative catalog read. Packet routing
+/// does not need to copy a peer's traversal rings, candidates, or control state.
+pub(crate) struct PacketPeerAddress {
+    pub(crate) virtual_ip: String,
+    pub(crate) registration_seq: u64,
+}
+
+impl PeerManager {
+    pub(crate) async fn packet_peer_address(&self, node_id: &str) -> Option<PacketPeerAddress> {
+        let peers = self.connections.read().await;
+        let peer = peers.get(node_id)?;
+        Some(PacketPeerAddress {
+            virtual_ip: peer.virtual_ip.clone(),
+            registration_seq: peer.registration_seq,
+        })
+    }
+}
+
 impl PeerManager {
     /// Update a peer's connection state.
     pub async fn update_state(&self, node_id: &str, state: ConnectionState) {

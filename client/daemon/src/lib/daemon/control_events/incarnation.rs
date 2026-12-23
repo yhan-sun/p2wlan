@@ -8,11 +8,26 @@ fn schedule_candidate_republication<'a>(
     peer_id: String,
     reason: &'static str,
 ) {
+    let Some(session) = daemon.peers.peer_session_generation_sync(&peer_id) else {
+        return;
+    };
+    let owner = (daemon.peers.current_network_generation_sync(), session);
     work.push(Box::pin(async move {
         daemon
-            .publish_current_candidates_to_peer(&peer_id, reason)
+            .publish_current_candidates_to_peer(&peer_id, reason, owner)
             .await;
     }));
+}
+
+/// Any accepted peer lifecycle change invalidates the remote copy of our
+/// candidates, even when its endpoint and static public key stay unchanged.
+fn peer_update_requires_candidate_republication(update: &crate::peer::PeerUpdate) -> bool {
+    !update.last_seen_only
+        && (update.was_offline
+            || update.public_key_changed
+            || update.virtual_ip_changed
+            || update.endpoint_changed
+            || update.registration_changed)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

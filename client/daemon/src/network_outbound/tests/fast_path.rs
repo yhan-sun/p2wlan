@@ -1734,3 +1734,132 @@ async fn lan_direct_fast_path_publishes_and_retires_kernel_read_view_for_dplpmtu
     active.store(false, Ordering::Release);
     let _ = (setup.udp, setup.remote_endpoint);
 }
+
+#[path = "fast_profile_blocked.rs"]
+mod fast_profile_blocked;
+
+/// No elapsed-time threshold: inspect the real bounded actor batch, its next
+/// wakeup, the terminal accounting, local ICMP, and the remote UDP wire.
+#[tokio::test]
+async fn preflight_oversize_does_not_repark_other_packets_or_exceed_work_quota() {
+    let fixture = LanWorkerFixture::new().await;
+    let _loss = install_loss_sink(&fixture);
+    let peer_id = "peer-batch-size";
+    let mut setup = setup_confirmed_dplpmtud_lan_peer(&fixture, peer_id).await;
+    let gen = fixture.peers.current_network_generation_sync();
+    let mut ptb = fixture.peers.subscribe_local_mtu_feedback();
+    let inner = |size: usize, tag: u8| {
+        // Valid IPv4 UDP with DF, no optional UDP checksum.
+        let mut ip = vec![tag; size];
+        ip[..28].fill(0);
+        ip[0] = 0x45;
+        ip[2..4].copy_from_slice(&(size as u16).to_be_bytes());
+        ip[6] = 0x40;
+        ip[8] = 64;
+        ip[9] = 17;
+        ip[12..20].copy_from_slice(&[192, 0, 2, 1, 192, 0, 2, 2]);
+        ip[20..24].copy_from_slice(&[128, 1, 128, 2]);
+        ip[24..26].copy_from_slice(&((size - 20) as u16).to_be_bytes());
+        let checksum = crate::business_mtu::internet_checksum(&ip[..20]);
+        ip[10..12].copy_from_slice(&checksum.to_be_bytes());
+        ip
+    };
+    let packet = |ip| {
+        let mut p = isolated_packet(peer_id, 0);
+        p.dst_ip = "192.0.2.2".into();
+        p.packet = ip;
+        p
+    };
+    let oversize = inner(setup.confirmed_budget + 1, 3);
+    let ok1 = inner(960, 7);
+    let ok2 = inner(920, 8);
+    let mut queue = admission_hooks::confirmed_direct_queue(gen, packet(oversize.clone()))
+        .remove(peer_id)
+        .unwrap();
+    for _ in 1..MAX_FLUSH_PER_PEER_PER_TICK {
+        admission_hooks::append_test_packet(&mut queue, packet(oversize.clone()));
+    }
+    admission_hooks::append_test_packet(&mut queue, packet(ok1.clone()));
+    // A second mixed pair proves a preflight rejection can be followed by a
+    // valid packet in the very same flush without the old fixed sleep.
+    admission_hooks::append_test_packet(&mut queue, packet(oversize.clone()));
+    admission_hooks::append_test_packet(&mut queue, packet(ok2.clone()));
+    let timeline = ConnectionTimeline::new("oversize-queue", 0);
+    let flush = |queue| {
+        super::super::queue::flush_one_peer(
+            peer_id.into(),
+            queue,
+            fixture.transport.clone(),
+            fixture.peers.clone(),
+            true,
+            fixture.udp_transport.clone(),
+            fixture.relay_transport.clone(),
+            false,
+            timeline.clone(),
+        )
+    };
+    let (_, rest) = flush(queue).await;
+    let drops = fixture.peers.outbound_loss_stats().await;
+    assert_eq!(
+        drops.drops[REASON_DIRECT_BUDGET_OVERSIZE].packets,
+        MAX_FLUSH_PER_PEER_PER_TICK as u64
+    );
+    assert_eq!(
+        admission_hooks::queue_view(&rest).1,
+        vec![ok1.clone(), oversize, ok2.clone()]
+    );
+    assert!(!admission_hooks::has_retry_deadline(&rest));
+    assert_eq!(
+        timeline
+            .snapshot()
+            .hot_path_observations
+            .outbound_flush_batches,
+        0
+    );
+    assert!(setup.receiver.try_recv(&mut [0; 2048]).is_err());
+    let icmp = ptb
+        .try_recv()
+        .expect("local Packet Too Big still generated");
+    assert_eq!(&icmp[20..22], &[3, 4]);
+    assert_eq!(
+        u16::from_be_bytes([icmp[26], icmp[27]]) as usize,
+        setup.confirmed_budget
+    );
+    let (_, rest) = flush(rest).await;
+    assert!(admission_hooks::queue_view(&rest).1.is_empty());
+    assert_eq!(
+        timeline
+            .snapshot()
+            .hot_path_observations
+            .outbound_flush_batches,
+        1
+    );
+    for expected in [ok1, ok2] {
+        let wire = receive_wire(&setup.receiver).await.unwrap();
+        assert_eq!(
+            setup.remote_session.decrypt_from_bytes(&wire).unwrap(),
+            expected
+        );
+    }
+    assert!(setup.receiver.try_recv(&mut [0; 2048]).is_err());
+    let drops = fixture.peers.outbound_loss_stats().await;
+    assert_eq!(
+        drops.drops[REASON_DIRECT_BUDGET_OVERSIZE].packets,
+        MAX_FLUSH_PER_PEER_PER_TICK as u64 + 1
+    );
+    // A distinct terminal reason still stops the original batch and parks
+    // its suffix. Do not loosen uncertain handoff/retry policy to obtain speed.
+    let mut malformed = inner(64, 1);
+    malformed[2..4].copy_from_slice(&400u16.to_be_bytes());
+    let next = inner(960, 9);
+    let mut queue = admission_hooks::confirmed_direct_queue(gen, packet(malformed))
+        .remove(peer_id)
+        .unwrap();
+    admission_hooks::append_test_packet(&mut queue, packet(next.clone()));
+    let (_, parked) = flush(queue).await;
+    assert!(admission_hooks::has_retry_deadline(&parked));
+    assert_eq!(admission_hooks::queue_view(&parked).1, vec![next]);
+    let drops = fixture.peers.outbound_loss_stats().await;
+    assert_eq!(drops.drops[REASON_DIRECT_BUSINESS_MALFORMED].packets, 1);
+    assert!(setup.receiver.try_recv(&mut [0; 2048]).is_err());
+}

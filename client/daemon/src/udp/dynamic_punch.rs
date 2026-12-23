@@ -8,6 +8,51 @@ use measurement_batch::{
 const MAPPING_OBSERVATION_TARGET: &str = module_path!();
 
 #[cfg(test)]
+pub(super) type OrdinaryRejectionWitness = (String, oneshot::Sender<FreshMappingRejection>);
+
+#[cfg(test)]
+impl UdpTransport {
+    pub(crate) fn witness_ordinary_rejection_for_test(
+        &self,
+        peer_id: &str,
+    ) -> oneshot::Receiver<FreshMappingRejection> {
+        let (tx, rx) = oneshot::channel();
+        let mut slot = self.ordinary_rejection_witness.lock().unwrap();
+        assert!(slot.is_none(), "one ordinary witness per test transport");
+        *slot = Some((peer_id.to_owned(), tx));
+        rx
+    }
+
+    /// The real ring uses try_write and may legitimately omit its auxiliary
+    /// event. Force exactly that condition for this peer/transport's witness,
+    /// returning the actual worker rejection, not an inferred state or reason.
+    pub(crate) async fn record_ordinary_rejection_for_test(
+        &self,
+        peer_id: &str,
+        reason: &FreshMappingRejection,
+        record_non_queuing: impl std::future::Future<Output = ()>,
+    ) {
+        let tx = {
+            let mut slot = self.ordinary_rejection_witness.lock().unwrap();
+            if slot.as_ref().is_some_and(|(peer, _)| peer == peer_id) {
+                slot.take().map(|(_, tx)| tx)
+            } else {
+                None
+            }
+        };
+        if let Some(tx) = tx {
+            let reader = self.peers.hold_connections_reader_for_test().await;
+            // record_direct_event is a non-queuing try_write, with no awaited I/O.
+            record_non_queuing.await;
+            drop(reader);
+            let _ = tx.send(reason.clone());
+        } else {
+            record_non_queuing.await;
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "tests/dynamic_mapping.rs"]
 mod measurement_tests;
 
@@ -558,7 +603,7 @@ impl UdpTransport {
         probe_interval: Duration,
         attempts: u32,
         cancellation: Option<&Arc<crate::PunchSessionCancellation>>,
-        ordinary_cost: &OrdinaryProbeCost,
+        ordinary: (&OrdinaryProbeCost, crate::peer::FreshGenerationReservation),
     ) -> FreshMappingOutcome {
         self.run_fresh_mapping_generation_internal_observed(
             peer_id,
@@ -570,7 +615,7 @@ impl UdpTransport {
             cancellation,
             false,
             None,
-            Some(ordinary_cost),
+            Some(ordinary),
             None,
         )
         .await
@@ -655,7 +700,7 @@ impl UdpTransport {
         cancellation: Option<&Arc<crate::PunchSessionCancellation>>,
         measure_only: bool,
         scheduled_send: Option<(u64, u64)>,
-        ordinary_cost: Option<&OrdinaryProbeCost>,
+        ordinary: Option<(&OrdinaryProbeCost, crate::peer::FreshGenerationReservation)>,
         measurement_out: Option<&mut Option<HardHardMeasurementStats>>,
     ) -> FreshMappingOutcome {
         if !self.peers.local_nat_requires_fresh_mapping_punch().await {
@@ -680,13 +725,29 @@ impl UdpTransport {
             return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
         }
 
-        // The previous generation's dedicated socket stays attached until the
-        // new one is measured, modeled and punched: if this generation fails
-        // (insufficient STUN samples, rejected model, superseded by an older
-        // session), the old peer-facing mapping must keep working instead of
-        // being destroyed preemptively.
+        // Ordinary measurements need three distinct IPv4 observers. A partial
+        // roster cannot yield a model: return before allocating any generation,
+        // binding a socket or consuming the only same-epoch measurement.
+        // The separately budgeted scheduled lane keeps its existing selection.
+        let mut seen = HashSet::new();
+        let observers = observers
+            .iter()
+            .copied()
+            .filter(SocketAddr::is_ipv4)
+            .filter(|addr| measure_only || seen.insert(*addr))
+            .take(FRESH_MAPPING_OBSERVERS_PER_BATCH)
+            .collect::<Vec<_>>();
+        if !measure_only && observers.len() < 3 {
+            return FreshMappingOutcome::Rejected(FreshMappingRejection::InsufficientSamples);
+        }
 
+        // Preflight did no work. Charge only when starting a real generation;
+        // the previous socket stays usable until its replacement commits.
         let network_generation = self.peers.current_network_generation().await;
+        let ordinary_cost = ordinary.map(|(cost, reservation)| {
+            reservation.commit();
+            cost
+        });
         let punch_generation = self.peers.next_punch_generation(peer_id).await;
         if let Some(cost) = ordinary_cost {
             cost.observe_generation(network_generation, punch_generation);
@@ -736,13 +797,7 @@ impl UdpTransport {
         // Without a session cancellation handle the watcher still covers a
         // dropped future via the guard's own stop signal.
 
-        let observers = observers
-            .iter()
-            .copied()
-            .filter(|observer| observer.is_ipv4())
-            .take(FRESH_MAPPING_OBSERVERS_PER_BATCH)
-            .collect::<Vec<_>>();
-        if observers.len() < 3 {
+        if measure_only && observers.len() < 3 {
             self.detach_dynamic_socket_by_index(socket_index, "insufficient_observers")
                 .await;
             return FreshMappingOutcome::Rejected(FreshMappingRejection::InsufficientSamples);
@@ -998,7 +1053,7 @@ impl UdpTransport {
             .await
             .map(|snapshot| snapshot.direction);
         let direction = peer_direction.unwrap_or(learning.direction);
-        let predicted = if let Some((send_at_ms, max_send_delay_ms)) = scheduled_send {
+        let predicted_ports = if let Some((send_at_ms, max_send_delay_ms)) = scheduled_send {
             // The measure-only lane has not pinned a peer-facing mapping yet.
             // Shared allocators keep moving until the scheduled first send.
             let timing = p2pnet_nat::mapping::rendezvous::RendezvousPredictionTiming {
@@ -1016,7 +1071,7 @@ impl UdpTransport {
                 effective_step,
                 direction == DirectionPattern::Reverse,
             ) {
-                Ok(predicted) => predicted,
+                Ok(predicted) => predicted.into_iter().map(|c| c.port).collect::<Vec<_>>(),
                 Err(_) => {
                     self.detach_dynamic_socket_by_index(socket_index, "forecast_stale")
                         .await;
@@ -1024,7 +1079,7 @@ impl UdpTransport {
                 }
             }
         } else {
-            predict_ports_with_learning(
+            p2pnet_nat::mapping::immediate::predict_peer_ports(
                 &model,
                 last,
                 measurement_span_ms,
@@ -1033,10 +1088,6 @@ impl UdpTransport {
                 direction == DirectionPattern::Reverse,
             )
         };
-        let predicted_ports = predicted
-            .iter()
-            .map(|candidate| candidate.port)
-            .collect::<Vec<_>>();
 
         let sequence_label = format!("{:?}", ports);
         let deltas_label = format!("{:?}", model.deltas);

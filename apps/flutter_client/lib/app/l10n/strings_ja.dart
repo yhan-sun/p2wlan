@@ -417,6 +417,20 @@ const Map<String, String> appStringsJa = {
   'udpAdvertise': 'UDP 公開アドレス',
   'udpAdvertiseHelper': '固定のクラウドエンドポイント（例: 203.0.113.10:60207）。',
   'socketPool': 'ソケットプール',
+  'transportOverridesTitle': '転送設定の上書き',
+  'transportOverridesDescription': 'デスクトップで次回ネットワークを開始するときに適用します。設定ファイルを選ぶと CLI 設定を保持します。実行中のネットワークは再接続してください。',
+  'transportInherit': '設定ファイルを使用',
+  'transportAuto': '自動',
+  'transportOn': 'オン',
+  'transportOff': 'オフ',
+  'transportFec': '前方誤り訂正（FEC）',
+  'transportFecHelper': '冗長パケットで損失を回復します。強い訂正にはより多くの帯域幅が必要です。',
+  'transportFecLight': '軽度',
+  'transportFecStrong': '強力',
+  'transportCompression': '圧縮（LZ4）',
+  'transportCompressionHelper': '自動は効果がある場合のみ圧縮します。圧縮済みの動画には効果が限定的です。',
+  'transportQos': 'トラフィック優先制御（QoS）',
+  'transportQosHelper': '制御と対話トラフィックを優先します。オフにすると混雑時に対話の遅延が増える場合があります。',
   'socketPoolHelper': '困難な NAT 環境向けに制御された UDP マッピングを追加します（推奨: 3）。',
   'socketPoolOff': 'オフ',
   'socketPool2': '2 ソケット',
@@ -727,6 +741,12 @@ const Map<String, String> appStringsJa = {
   'permActionTunDeviceMissing':
       '権限は満たしていますが、/dev/net/tun が存在しないため Linux TUN を作成できません。',
   'permActionReady': '権限は満たしており、デーモンは TUN の作成と経路の維持が可能です。',
+  'permActionWindowsRuntimeVerified':
+      '現在のデーモンは起動時に管理者権限、TUN 作成、経路設定を検証済みです。現在の経路状態はネットワークと経路を参照してください。',
+  'permActionWindowsRuntimeWaiting':
+      'ローカルサービスの起動時に権限を検証します。Windows の許可画面が表示された場合は承認してください。',
+  'permActionWindowsRuntimeUnverified':
+      '現在のデーモンの権限検証結果がありません。権限エラーではありません。サービスの準備後に更新してください。',
   'permActionWintunMissing':
       'wintun.dll をクライアント/デーモンと同じディレクトリに配置するか、P2WLAN_WINTUN_DLL を設定してください。',
   'permActionPlatformUnsupported':
@@ -1069,6 +1089,7 @@ const Map<String, String> appStringsJa = {
   'diagnosticsPermChecking': '確認中',
   'diagnosticsPermActionNeeded': '対応が必要',
   'diagnosticsPermReview': '要確認',
+  'diagnosticsPermUnverified': '未検証',
   'diagnosticsPlatformLabel': 'プラットフォーム',
   'diagnosticsCreateTun': 'TUN 作成',
   'diagnosticsModifyRoutes': '経路変更',

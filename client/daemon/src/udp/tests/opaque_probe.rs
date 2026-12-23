@@ -235,3 +235,175 @@ async fn opaque_probe_requires_local_acceptance_and_preserves_known_legacy_peers
         2
     );
 }
+
+#[tokio::test]
+async fn cold_responder_probe_bootstrap_after_initiator_answer_uses_both_real_udp_readers() {
+    let a = NodeIdentity::generate();
+    let b = NodeIdentity::generate();
+    let responder = Arc::new(PeerManager::new(config_for_identity(&a, "agent-air")));
+    let initiator = Arc::new(PeerManager::new(config_for_identity(&b, "agent-mini")));
+    let (responder_wg, _wg_rx) = WireGuardTransport::new();
+    let air = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), responder.clone())
+        .await
+        .unwrap()
+        .with_local_node_id("agent-air")
+        .with_wireguard_transport(responder_wg.clone());
+    let mini = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), initiator.clone())
+        .await
+        .unwrap()
+        .with_local_node_id("agent-mini");
+    for (manager, peer_id, peer, endpoint) in [
+        (&responder, "agent-mini", &b, mini.local_addr().unwrap()),
+        (&initiator, "agent-air", &a, air.local_addr().unwrap()),
+    ] {
+        let control = crate::control::ControlClient::disabled_for_test();
+        control
+            .set_local_registration_for_test(Some(1), crate::control::PeerCapabilities::current());
+        assert!(manager.bind_opaque_probe_registration(control));
+        let mut info = peer_with_public_key(
+            peer_id,
+            "10.20.0.3",
+            hex::encode(peer.public_key()),
+            Some(endpoint),
+        );
+        info.capabilities = crate::control::PeerCapabilities::current();
+        info.registration_seq = 1;
+        manager.add_peer(&info).await;
+    }
+    let (_, responder_session) = establish_sessions();
+    let token = "isolated-first-offer";
+    assert_eq!(
+        responder_wg
+            .stage_responder_session("agent-mini", token.into(), responder_session)
+            .await,
+        crate::transport::ResponderSessionStage::Staged { had_active: false }
+    );
+    assert_eq!(
+        responder_wg
+            .commit_responder_session("agent-mini", token)
+            .await,
+        crate::transport::ResponderSessionCommit::ActivatedInitial
+    );
+    assert_eq!(
+        responder
+            .stage_probe_session_binding(
+                "agent-mini",
+                token.into(),
+                Some("new-session".into()),
+                Some([3; 32]),
+                true
+            )
+            .await,
+        ProbeBindingStage::Staged
+    );
+    assert!(
+        initiator
+            .install_probe_session_binding(
+                "agent-air",
+                token.into(),
+                Some("new-session".into()),
+                Some([3; 32])
+            )
+            .await
+    );
+    assert_eq!(
+        responder.probe_session_id_for_peer("agent-mini").await,
+        None
+    );
+    assert_eq!(
+        responder
+            .opaque_probe_send_mode_for_peer("agent-mini")
+            .await,
+        None
+    );
+    assert_eq!(
+        initiator.opaque_probe_send_mode_for_peer("agent-air").await,
+        Some(true)
+    );
+    let key = initiator.probe_key_for_peer("agent-air").await.unwrap();
+    assert!(
+        responder
+            .probe_key_candidates_for_peer("agent-mini")
+            .await
+            .iter()
+            .any(|c| c.key == key
+                && matches!(&c.role, ProbeKeyRole::Pending { token: pending } if pending == token)),
+        "the initiator's active key must equal the responder's exact pending key"
+    );
+    assert!(
+        responder
+            .resolve_opaque_probe_peer(&p2pnet_nat::opaque_probe_identity(&key, "agent-mini"))
+            .is_some(),
+        "the responder must have a receive-only route for the first probe"
+    );
+    assert!(
+        initiator
+            .resolve_opaque_probe_peer(&p2pnet_nat::opaque_probe_identity(&key, "agent-air"))
+            .is_some(),
+        "the initiator must have its receive route for the ACK"
+    );
+    let (a_tx, _a_rx) = mpsc::channel(4);
+    let (b_tx, _b_rx) = mpsc::channel(4);
+    let a_read = tokio::spawn(air.clone().run_inbound(a_tx));
+    let b_read = tokio::spawn(mini.clone().run_inbound(b_tx));
+    let result = timeout(Duration::from_secs(3), async {
+        for (from, to, sender, id) in [
+            (&mini, &air, "agent-mini", "agent-air"),
+            (&air, &mini, "agent-air", "agent-mini"),
+        ] {
+            let before = from.socket_pool_diagnostics().await[0].probe_acks_received;
+            let generation = from.peers.current_network_generation().await;
+            let started = Instant::now();
+            let nonce = from
+                .send_probe_on_socket(
+                    0,
+                    from.socket.clone(),
+                    Some(id),
+                    to.local_addr().unwrap(),
+                    false,
+                    PendingProbePurpose::ConnectivityCheck,
+                )
+                .await
+                .unwrap();
+            let request = (
+                sender.to_string(),
+                generation,
+                nonce,
+                punch_kind_code(PunchPacketKind::Punch),
+            );
+            // First delivery can also trigger reciprocal connectivity checks and
+            // duplicate ACKs; observe the exact request instead of a global total.
+            loop {
+                let stats = from.socket_pool_diagnostics().await;
+                if stats[0].probe_acks_received > before
+                    && to
+                        .authenticated_punch_replay
+                        .lock()
+                        .await
+                        .contains_key(&request)
+                    && !from.pending_probes.lock().await.contains_key(&nonce)
+                    && responder
+                        .opaque_probe_send_mode_for_peer("agent-mini")
+                        .await
+                        == Some(true)
+                {
+                    assert!(started.elapsed() < DIRECT_KEEPALIVE_ACK_TIMEOUT);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    })
+    .await;
+    for endpoint in [&mini, &air] {
+        let diagnostics = endpoint.socket_pool_diagnostics().await;
+        assert_eq!(diagnostics[0].authenticated_probe_no_key, 0);
+        assert_eq!(diagnostics[0].authenticated_probe_invalid_mac, 0);
+    }
+    assert!(responder.probe_key_for_peer("agent-mini").await == Some(key));
+    a_read.abort();
+    b_read.abort();
+    result.expect(
+        "both independent daemons must acknowledge the peer after legitimate first-packet adoption",
+    );
+}

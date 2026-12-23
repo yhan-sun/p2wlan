@@ -72,6 +72,8 @@ mod transport_tuning;
 pub mod traversal_history;
 pub mod udp;
 #[cfg(windows)]
+pub mod windows_elevation;
+#[cfg(windows)]
 mod windows_identity;
 #[cfg(windows)]
 pub mod windows_service_paths;

@@ -161,7 +161,7 @@ impl Exchange {
         let wire = self.sender.encrypt_to_bytes(&ip).unwrap();
         let records = self
             .tx
-            .sent(PEER, KEY, None, None, counter, &wire, &self.config);
+            .sent(PEER, KEY, None, None, counter, &wire, &self.config, false);
         self.link.send(wire, true);
         for record in records {
             self.parity += usize::from(matches!(decode(&record), Some(Message::Parity(_))));
@@ -464,4 +464,9 @@ async fn inbound_actor_authenticates_recovered_fragments_and_counts_replays() {
     assert_eq!(packets, expected);
     assert_eq!(peers.tuning().fec_recovered.load(Ordering::Relaxed), 2);
     assert_eq!(peers.tuning().replay_rejected.load(Ordering::Relaxed), 1);
+}
+
+mod return_socket {
+    use super::*;
+    include!("return_socket_tests.rs");
 }

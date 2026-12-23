@@ -5,7 +5,7 @@
 //! The main client daemon that runs the P2P virtual network.
 
 use clap::Parser;
-use p2pnet_daemon::config::{ControlProxyMode, DaemonInstanceLock};
+use p2pnet_daemon::config::{CompressionMode, ControlProxyMode, DaemonInstanceLock, FecMode};
 use p2pnet_daemon::{Config, Daemon, DaemonError, PathPolicy};
 #[cfg(all(test, unix))]
 use std::fs::OpenOptions;
@@ -27,7 +27,8 @@ include!("main/windows_service_profile.rs");
 include!("main/runtime_directory_prepare.rs");
 include!("main/runtime.rs");
 include!("main/overrides.rs");
-include!("main/windows_elevation.rs");
+#[cfg(windows)]
+use p2pnet_daemon::windows_elevation::windows_elevated_token;
 
 #[cfg(test)]
 mod tests {

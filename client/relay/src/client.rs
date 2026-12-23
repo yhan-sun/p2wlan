@@ -293,6 +293,7 @@ mod commands;
 mod connect;
 mod data_completion;
 mod legacy_tcp;
+mod preferred;
 mod quic;
 mod write_batch;
 

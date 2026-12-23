@@ -12,6 +12,7 @@ import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/capabilities/permission_preflight.dart';
 import '../../core/capabilities/platform_capabilities.dart';
+import '../../core/capabilities/windows_permission_diagnostics.dart';
 import '../../core/daemon/diagnostics_auth.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/presentation/network_overview.dart';
@@ -313,7 +314,16 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     // 3. Platform permissions (local only).
     if (canLocal) {
       children.add(const SizedBox(height: AppTokens.space14));
-      children.add(_PlatformPanel(permissionCheck: widget.permissionCheck));
+      children.add(
+        _PlatformPanel(
+          key: ValueKey((statusStore, statusStore.sessionRevision)),
+          permissionCheck: widget.permissionCheck,
+          current: current,
+          statusStore: statusStore,
+          daemonReachable: statusStore.daemonReachable,
+          daemonBusy: statusStore.daemonBusy,
+        ),
+      );
     }
 
     // 4. Protocol / MTU + critical tasks (require a snapshot).
