@@ -95,6 +95,11 @@ pub(super) fn encrypt_then_send_with_fec_pressure<'a>(
     ))
 }
 
+fn take_retry_original(slot: &mut Option<RawRequestDelivery>) -> RawRequestDelivery {
+    slot.take()
+        .expect("a send outcome claims the original only once")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn encrypt_then_send_bounded(
     packet: impl Into<RawRequestDelivery> + Send,
@@ -188,9 +193,26 @@ async fn encrypt_then_send_bounded(
     // gate is released. Managed Direct later takes a fresh epoch guard only
     // across its exact nonblocking UDP syscall, which is the revocation/path
     // replacement linearization point.
-    let mut preparation_retry = retry_packet.clone();
-    preparation_retry
-        .relocate_resources(crate::dataplane_resources::ResidencyStage::PreparationPlaintext);
+    // Ordinary personal-network TUN traffic needs one preserved original for
+    // every retry, not a second private copy just to inspect it in prepare.
+    // Captured, internal, sealed and room-authorized sends keep the established
+    // independent preparation owner and its metadata.
+    let private_preparation_required = transport.resource_capture().is_some()
+        || !retry_packet.tunes_transport()
+        || retry_packet.room_authorization.is_some();
+    let mut private_preparation = private_preparation_required.then(|| {
+        let mut own = retry_packet.clone();
+        own.relocate_resources(crate::dataplane_resources::ResidencyStage::PreparationPlaintext);
+        own
+    });
+    let preparation_retry = private_preparation.as_ref().unwrap_or(&retry_packet);
+    #[cfg(test)]
+    let _ = PREPARATION_SHARES_RETRY.try_with(|seen| {
+        seen.set(Some(std::ptr::eq(
+            retry_packet.payload(),
+            preparation_retry.payload(),
+        )));
+    });
     let preparation_buffer_lease = crate::dataplane_resources::OwnedBufferLease::observe(
         transport.resource_capture(),
         crate::dataplane_resources::BufferStage::PreparationPlaintext,
@@ -233,7 +255,18 @@ async fn encrypt_then_send_bounded(
     // This future contains no UDP syscall or Relay writer admission. A
     // cancellation may abandon an allocated counter, but its ciphertext has
     // never been handed off, so only the original plaintext can be retried.
+    let mut timeout_retry = Some(retry_packet);
+    let preparation_owner = if private_preparation_required {
+        &mut private_preparation
+    } else {
+        &mut timeout_retry
+    };
     let prepare = async {
+        // A typed preparation error takes its original once. If the future is
+        // cancelled at an await, it has not taken it: the outer timeout owns it.
+        let preparation_retry = preparation_owner
+            .as_ref()
+            .expect("pending preparation owner");
         // These move-only leases are owned by the same preparation future as
         // the corresponding buffers, including cancellation before encryption.
         let original_buffer_lease = original_buffer_lease;
@@ -302,7 +335,7 @@ async fn encrypt_then_send_bounded(
             && (tune_key.is_none() || transport_tuning::queued_key(&packet.packet) != tune_key)
         {
             return Err(EncryptSendOutcome::Terminal {
-                packet: preparation_retry,
+                packet: take_retry_original(preparation_owner),
                 reason_code: REASON_OUTBOUND_SESSION_NOT_READY,
                 reason: "transport record expired with its WireGuard session".into(),
             });
@@ -331,7 +364,7 @@ async fn encrypt_then_send_bounded(
             Ok(prepared) => prepared,
             Err(error) => {
                 return Err(EncryptSendOutcome::Terminal {
-                    packet: preparation_retry,
+                    packet: take_retry_original(preparation_owner),
                     reason_code: REASON_OUTBOUND_ENCRYPT_FAILED,
                     reason: error.to_string(),
                 })
@@ -357,7 +390,7 @@ async fn encrypt_then_send_bounded(
                 drop(preparation_grant);
                 preparation_log.generation_rejected(current_generation);
                 return Err(EncryptSendOutcome::Retryable {
-                packet: preparation_retry,
+                packet: take_retry_original(preparation_owner),
                 reason_code: REASON_OUTBOUND_GENERATION_CHANGED,
                 reason: format!(
                     "network generation advanced before counter allocation: expected={expected_generation} current={current_generation}"
@@ -417,7 +450,7 @@ async fn encrypt_then_send_bounded(
                                 .await
                                 {
                                     return Err(EncryptSendOutcome::BudgetPending {
-                                        packet: preparation_retry,
+                                        packet: take_retry_original(preparation_owner),
                                         reason: format!(
                                         "Direct DPLPMTUD budget pending before encryption: {reason}"
                                     ),
@@ -431,7 +464,7 @@ async fn encrypt_then_send_bounded(
                                     complete_inner_ip_packet_len(&preparation_retry.packet)
                                 else {
                                     return Err(EncryptSendOutcome::Terminal {
-                                        packet: preparation_retry,
+                                        packet: take_retry_original(preparation_owner),
                                         reason_code: REASON_DIRECT_BUSINESS_MALFORMED,
                                         reason:
                                             "managed Direct packet is not one complete IP packet"
@@ -445,7 +478,7 @@ async fn encrypt_then_send_bounded(
                                         < crate::business_mtu::IPV6_MINIMUM_MTU as usize
                                 {
                                     return Err(EncryptSendOutcome::Terminal {
-                                    packet: preparation_retry,
+                                    packet: take_retry_original(preparation_owner),
                                     reason_code: REASON_IPV6_BUDGET_BELOW_MINIMUM_MTU,
                                     reason: format!(
                                         "inner IPv6 business traffic requires an advertised MTU of at least {}; confirmed inner budget is {overlay_budget}; no UDP handoff or invalid Packet Too Big was produced",
@@ -462,7 +495,7 @@ async fn encrypt_then_send_bounded(
                                         },
                                     );
                                     return Err(EncryptSendOutcome::Terminal {
-                                    packet: preparation_retry,
+                                    packet: take_retry_original(preparation_owner),
                                     reason_code: REASON_DIRECT_BUDGET_OVERSIZE,
                                     reason: format!(
                                         "inner IP packet {inner_len} exceeds confirmed overlay budget {overlay_budget}; feedback={feedback:?}"
@@ -488,7 +521,7 @@ async fn encrypt_then_send_bounded(
                         .await
                         {
                             return Err(EncryptSendOutcome::BudgetPending {
-                                packet: preparation_retry,
+                                packet: take_retry_original(preparation_owner),
                                 reason: "Direct selected without a published UDP endpoint/socket"
                                     .to_string(),
                             });
@@ -523,7 +556,7 @@ async fn encrypt_then_send_bounded(
                 }) || !echo.exact_route_for_owner(peers, &packet, Instant::now())
                 {
                     return Err(EncryptSendOutcome::Terminal {
-                        packet: preparation_retry,
+                        packet: take_retry_original(preparation_owner),
                         reason_code: "original_echo_input_changed",
                         reason: "sealed original echo bytes or route changed before encryption"
                             .into(),
@@ -538,7 +571,7 @@ async fn encrypt_then_send_bounded(
                         // deadline remain authoritative. The next attempt
                         // must qualify the original source again.
                         return Err(EncryptSendOutcome::Retryable {
-                            packet: preparation_retry,
+                            packet: take_retry_original(preparation_owner),
                             reason_code: REASON_ORIGINAL_ECHO_SOURCE_CONTENDED,
                             reason: format!(
                                 "original REQUEST source contended before encryption: {site:?}"
@@ -546,7 +579,7 @@ async fn encrypt_then_send_bounded(
                         });
                     }
                     return Err(EncryptSendOutcome::Terminal {
-                        packet: preparation_retry,
+                        packet: take_retry_original(preparation_owner),
                         reason_code: "original_echo_source_rejected",
                         reason: format!(
                             "original REQUEST source rejected before encryption: {reason:?}"
@@ -569,7 +602,7 @@ async fn encrypt_then_send_bounded(
                 Ok(None) => {
                     preparation_log.missing_session(preparation_retry.packet.len());
                     return Err(EncryptSendOutcome::Retryable {
-                        packet: preparation_retry,
+                        packet: take_retry_original(preparation_owner),
                         reason_code: REASON_OUTBOUND_SESSION_NOT_READY,
                         reason: "WireGuard session is not ready".to_string(),
                     });
@@ -579,7 +612,7 @@ async fn encrypt_then_send_bounded(
                     // Keep the existing bounded FIFO retry; it revalidates the
                     // original source, room grant, and network generation.
                     return Err(EncryptSendOutcome::Retryable {
-                        packet: preparation_retry,
+                        packet: take_retry_original(preparation_owner),
                         reason_code: REASON_ORIGINAL_ECHO_ENCRYPTION_CONTENDED,
                         reason: "original Relay echo session registry busy before encryption"
                             .into(),
@@ -590,7 +623,7 @@ async fn encrypt_then_send_bounded(
                     preparation_log
                         .encryption_failed(preparation_retry.packet.len(), reason.clone());
                     return Err(EncryptSendOutcome::Terminal {
-                        packet: preparation_retry,
+                        packet: take_retry_original(preparation_owner),
                         reason_code: REASON_OUTBOUND_ENCRYPT_FAILED,
                         reason,
                     });
@@ -657,11 +690,15 @@ async fn encrypt_then_send_bounded(
             Ok(Ok(prepared)) => prepared,
             Ok(Err(outcome)) => return outcome,
             Err(_) => return EncryptSendOutcome::Retryable {
-                packet: retry_packet,
+                packet: take_retry_original(&mut timeout_retry),
                 reason_code: REASON_OUTBOUND_ADMISSION_TIMEOUT,
                 reason: "bounded pre-handoff emit/epoch/slot/session admission timed out; no transport owned ciphertext".into(),
             },
         };
+    // Successful preparation did not claim any original. Keep the outer
+    // retry owner only; original capture buffers retain the old lifetimes.
+    drop(private_preparation);
+    let retry_packet = take_retry_original(&mut timeout_retry);
     let mut physical_attempt = PhysicalAttempt::new(emit_guard, physical_preparation);
     let encrypt_completed = Instant::now();
     if let Some(plan) = direct_business_plan.as_ref() {
@@ -1842,6 +1879,12 @@ mod prepared_crypto_tests;
 #[cfg(test)]
 #[path = "tests/request_carriage_send.rs"]
 mod request_carriage_tests;
+
+// Observe the real preparation site without changing resource-capture mode.
+#[cfg(test)]
+tokio::task_local! {
+    static PREPARATION_SHARES_RETRY: std::cell::Cell<Option<bool>>;
+}
 
 #[cfg(test)]
 #[path = "tests/physical_publication.rs"]
