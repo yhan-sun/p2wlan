@@ -55,6 +55,39 @@ void main() {
     },
   );
 
+  testWidgets('reduced motion login resizes without losing draft or focus', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    await tester.binding.setSurfaceSize(const Size(820, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await _pumpLogin(tester, stores, disableAnimations: true);
+    final identifier = find.byKey(const ValueKey('login-identifier'));
+    await tester.enterText(identifier, 'my-account');
+    await tester.pumpAndSettle();
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final field = tester.widget<TextField>(identifier);
+    expect(field.controller!.text, 'my-account');
+    expect(field.focusNode!.hasFocus, isTrue);
+    await tester.binding.setSurfaceSize(const Size(820, 600));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    await _pumpLogin(tester, stores, disableAnimations: false);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(identifier).controller!.text, 'my-account');
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    await _pumpLogin(tester, stores, disableAnimations: true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(identifier).controller!.text, 'my-account');
+    expect(tester.widget<TextField>(identifier).focusNode!.hasFocus, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Login page uses dark surfaces in dark theme', (tester) async {
     final stores = (await tester.runAsync(_makeStores))!;
     addTearDown(stores.dispose);
@@ -111,6 +144,33 @@ void main() {
     expect(find.text('Advanced options'), findsNothing);
     expect(find.text('Server address (required)'), findsOneWidget);
     expect(find.text('Continue in manual / offline mode'), findsNothing);
+  });
+
+  testWidgets('login mode changes never retain contradictory button labels', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    await _pumpLogin(tester, stores);
+    final create = find.text("Don't have an account? Create one");
+    await tester.ensureVisible(create);
+    await tester.pumpAndSettle();
+    await tester.tap(create);
+    await tester.pump();
+    final strings = AppStrings.fromCode('en');
+    expect(find.text(strings.createAccount), findsOneWidget);
+    expect(find.text(strings.signIn), findsNothing);
+    expect(find.text(strings.noAccountYet), findsNothing);
+    final back = find.text(strings.alreadyHaveAccount);
+    expect(back, findsOneWidget);
+    await tester.ensureVisible(back);
+    await tester.tap(back);
+    await tester.pump();
+    expect(find.text(strings.signIn), findsOneWidget);
+    expect(find.text(strings.createAccount), findsNothing);
+    expect(find.text(strings.alreadyHaveAccount), findsNothing);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('sign in requires an explicitly configured control server', (
@@ -217,60 +277,71 @@ void main() {
     );
   });
 
-  testWidgets('pending registration shows the receipt without signing in', (
-    tester,
-  ) async {
-    final stores = (await tester.runAsync(_makeStores))!;
-    addTearDown(stores.dispose);
-    const receipt = RegistrationPending(
-      'req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-      'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-    );
-    final api = _FakeControlApi(error: receipt);
-    addTearDown(api.close);
-    var authenticated = false;
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(390, 640);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await _pumpLogin(
-      tester,
-      stores,
-      controlApi: api,
-      controlServer: 'https://control.example.test',
-      onAuthenticated: () => authenticated = true,
-      textScale: 1.5,
-    );
-    final switchMode = find.text("Don't have an account? Create one");
-    await tester.ensureVisible(switchMode);
-    await tester.pumpAndSettle();
-    await tester.tap(switchMode);
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('login-identifier')),
-      'new@example.test',
-    );
-    final password = find.byKey(const ValueKey('login-password'));
-    await tester.enterText(password, 'fixture-password');
-    final create = find.text('Create account');
-    await tester.ensureVisible(create);
-    await tester.pumpAndSettle();
-    await tester.tap(create);
-    await tester.pumpAndSettle();
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'pending registration shows the receipt without signing in (reduced: $reduced)',
+      (tester) async {
+        final stores = (await tester.runAsync(_makeStores))!;
+        addTearDown(stores.dispose);
+        const receipt = RegistrationPending(
+          'req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        );
+        final api = _FakeControlApi(error: receipt);
+        addTearDown(api.close);
+        var authenticated = false;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 640);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await _pumpLogin(
+          tester,
+          stores,
+          controlApi: api,
+          controlServer: 'https://control.example.test',
+          onAuthenticated: () => authenticated = true,
+          textScale: 1.5,
+          disableAnimations: reduced,
+        );
+        final switchMode = find.text("Don't have an account? Create one");
+        await tester.ensureVisible(switchMode);
+        await tester.pumpAndSettle();
+        await tester.tap(switchMode);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('login-identifier')),
+          'new@example.test',
+        );
+        final password = find.byKey(const ValueKey('login-password'));
+        await tester.enterText(password, 'fixture-password');
+        final create = find.text('Create account');
+        await tester.ensureVisible(create);
+        await tester.pumpAndSettle();
+        await tester.tap(create);
+        await tester.pumpAndSettle();
 
-    expect(api.lastMode, AuthMode.register);
-    expect(find.text('Application submitted'), findsOneWidget);
-    expect(find.text(receipt.applicationId), findsOneWidget);
-    expect(find.text(receipt.approvalCode), findsOneWidget);
-    expect(stores.settingsStore.settings.authToken, isEmpty);
-    expect(authenticated, isFalse);
-    expect(tester.takeException(), isNull);
-    await tester.tap(find.text('Done'));
-    await tester.pumpAndSettle();
-    expect(find.text('Sign in'), findsOneWidget);
-    expect(tester.widget<TextField>(password).controller!.text, isEmpty);
-    expect(tester.takeException(), isNull);
-  });
+        expect(api.lastMode, AuthMode.register);
+        expect(find.text('Application submitted'), findsOneWidget);
+        final route = ModalRoute.of(tester.element(find.byType(AlertDialog)))!;
+        final expectedDuration = reduced
+            ? Duration.zero
+            : AppTokens.durationNavigation;
+        expect(route.transitionDuration, expectedDuration);
+        // Flutter DialogRoute uses the same duration in both directions.
+        expect(route.reverseTransitionDuration, expectedDuration);
+        expect(find.text(receipt.applicationId), findsOneWidget);
+        expect(find.text(receipt.approvalCode), findsOneWidget);
+        expect(stores.settingsStore.settings.authToken, isEmpty);
+        expect(authenticated, isFalse);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(find.text('Sign in'), findsOneWidget);
+        expect(tester.widget<TextField>(password).controller!.text, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('password visibility toggles with tooltip', (tester) async {
     final stores = (await tester.runAsync(_makeStores))!;
@@ -1289,6 +1360,7 @@ Future<void> _pumpLogin(
   VoidCallback? onCancel,
   bool isReauthentication = false,
   double textScale = 1,
+  bool disableAnimations = false,
   TargetPlatform? platform,
 }) async {
   if (controlServer != null) {
@@ -1301,8 +1373,10 @@ Future<void> _pumpLogin(
   await tester.pumpWidget(
     MaterialApp(
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(textScale)),
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+          disableAnimations: disableAnimations,
+        ),
         child: child!,
       ),
       theme: AppTheme.lightTheme.copyWith(platform: platform),

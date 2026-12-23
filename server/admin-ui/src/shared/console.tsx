@@ -114,13 +114,15 @@ export function PathNotice({ data, fallback }: { data?: AdminTopology; fallback:
 
 export { MetricCard, Panel } from '../components/ui/console'
 
-export function DataTable<T>({ columns, data, onRowClick, empty = '暂无数据' }: {
+export function DataTable<T extends { id: string }>({ columns, data, onRowClick, empty = '暂无数据' }: {
   columns: ColumnDef<T, unknown>[]
   data: T[]
   onRowClick?: (row: T) => void
   empty?: string
 }) {
-  const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() })
+  // Snapshot polling can insert or remove rows before the focused record.
+  // Use the resource identity, not its current list position.
+  const table = useReactTable({ data, columns, getRowId: (row) => row.id, getCoreRowModel: getCoreRowModel() })
   const rows = table.getRowModel().rows
   return <div className="data-table-container">
     <div className="data-table-wrap"><table className="data-table">
@@ -129,7 +131,7 @@ export function DataTable<T>({ columns, data, onRowClick, empty = '暂无数据'
         return <th key={header.id} scope="col">{header.isPlaceholder ? null : typeof heading === 'string' ? tr(heading) : flexRender(heading, header.getContext())}</th>
       })}</tr>)}</thead>
       <tbody>
-        {rows.map((row) => <tr key={row.id} className={onRowClick ? 'clickable' : ''} tabIndex={onRowClick ? 0 : undefined} onClick={() => onRowClick?.(row.original)} onKeyDown={(event) => {
+        {rows.map((row) => <tr key={row.id} data-row-id={row.id} className={onRowClick ? 'clickable' : ''} tabIndex={onRowClick ? 0 : undefined} onClick={() => onRowClick?.(row.original)} onKeyDown={(event) => {
           if (onRowClick && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault()
             onRowClick(row.original)
@@ -155,8 +157,8 @@ export function DataTable<T>({ columns, data, onRowClick, empty = '暂无数据'
           </div>
         </>
         return onRowClick
-          ? <button type="button" className="data-mobile-card clickable" key={row.id} onClick={() => onRowClick(row.original)}>{content}</button>
-          : <article className="data-mobile-card" key={row.id}>{content}</article>
+          ? <button type="button" className="data-mobile-card clickable" key={row.id} data-row-id={row.id} onClick={() => onRowClick(row.original)}>{content}</button>
+          : <article className="data-mobile-card" key={row.id} data-row-id={row.id}>{content}</article>
       })}
       {rows.length === 0 && <div className="data-mobile-empty">{tr(empty)}</div>}
     </div>

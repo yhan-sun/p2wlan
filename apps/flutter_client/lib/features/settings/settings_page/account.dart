@@ -18,6 +18,7 @@ class _AccountSection extends StatelessWidget {
     final revision = owner.sessionRevision;
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (dialog) => AlertDialog(
         title: Text(strings.signOut),
         content: Text(strings.signOutImpact),

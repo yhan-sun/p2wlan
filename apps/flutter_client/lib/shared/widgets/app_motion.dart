@@ -67,6 +67,20 @@ abstract final class AppMotion {
           reverseCurve: collapseCurve,
         );
 
+  /// Outgoing icons are visual decoration only, including old loading
+  /// indicators. Their semantics and hit testing must stop immediately.
+  static Widget iconLayout(
+    Widget? currentChild,
+    List<Widget> previousChildren,
+  ) => Stack(
+    alignment: Alignment.center,
+    children: [
+      for (final previous in previousChildren)
+        IgnorePointer(child: ExcludeSemantics(child: previous)),
+      ?currentChild,
+    ],
+  );
+
   // Keep the parent hit box and icon slot stable; only the glyph moves.
   static Widget iconTransition(Widget child, Animation<double> animation) =>
       FadeTransition(
@@ -81,10 +95,16 @@ abstract final class AppMotion {
 /// Animate the current child without retaining an outgoing interactive tree.
 /// The caller owns child keys and any lifecycle or session identity boundary.
 class AppEntrance extends StatefulWidget {
-  const AppEntrance({super.key, required this.identity, required this.child});
+  const AppEntrance({
+    super.key,
+    required this.identity,
+    required this.child,
+    this.travel = 4,
+  });
 
   final Object identity;
   final Widget child;
+  final double travel;
 
   @override
   State<AppEntrance> createState() => _AppEntranceState();
@@ -131,7 +151,7 @@ class _AppEntranceState extends State<AppEntrance>
           // The first frame remains readable without keeping the old child.
           opacity: 0.85 + 0.15 * progress,
           child: Transform.translate(
-            offset: Offset(0, 4 * (1 - progress)),
+            offset: Offset(0, widget.travel * (1 - progress)),
             child: child,
           ),
         );

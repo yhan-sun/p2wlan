@@ -18,3 +18,8 @@
 .copy-value-button.compact-copy:hover { background: var(--accent-soft); }
 .copy-fallback-value { display: block; flex-basis: 100%; max-width: 360px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; color: var(--text); background: var(--surface-subtle); overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 @media (pointer: coarse) { .copy-value-button.compact-copy { min-width: 44px; min-height: 44px; } }
+
+/* Both labels reserve the same space; a successful copy cannot move adjacent actions. */
+.copy-value-label { display: inline-grid; align-items: center; justify-items: center; }
+.copy-value-label > span { grid-area: 1 / 1; transition: opacity var(--motion-fast, 120ms) var(--ease-ui, ease-out); }
+.copy-value-label > span[data-visible="false"] { opacity: 0; }

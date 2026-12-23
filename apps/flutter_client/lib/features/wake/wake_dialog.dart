@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/app_tokens.dart';
+import '../../app/p2wlan_colors.dart';
+import '../../shared/widgets/app_motion.dart';
+import '../../shared/widgets/desktop_icon.dart';
 import '../../core/api/wake_api.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
@@ -15,6 +19,7 @@ Future<void> showWakeDialog(
   required WakeTarget target,
 }) => showDialog<void>(
   context: context,
+  animationStyle: AppMotion.dialogStyleOf(context),
   builder: (_) => WakeDialog(
     settingsStore: settingsStore,
     strings: strings,
@@ -51,6 +56,7 @@ class _WakeDialogState extends State<WakeDialog> {
   String? _jobAgent;
   bool _trackingExisting = false;
   bool _busy = true;
+  bool _pickingAgent = false;
   bool _timedOut = false;
   bool _valid = true;
 
@@ -127,34 +133,82 @@ class _WakeDialogState extends State<WakeDialog> {
     return null;
   }
 
-  Future<WakeAgent?> _pickAgent(List<WakeAgent> agents) =>
-      showDialog<WakeAgent>(
-        context: context,
-        builder: (dialogContext) => SimpleDialog(
-          title: Text(_s.chooseAgent),
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-              child: Text(_s.sameLan),
-            ),
-            for (final agent in agents)
-              SimpleDialogOption(
-                onPressed: () => Navigator.pop(dialogContext, agent),
-                child: Text(agent.name.isEmpty ? agent.id : agent.name),
-              ),
-          ],
+  Future<WakeAgent?> _pickAgent(List<WakeAgent> agents) {
+    final nameCounts = <String, int>{};
+    for (final agent in agents) {
+      nameCounts.update(agent.name, (count) => count + 1, ifAbsent: () => 1);
+    }
+    final preferredId = _chosenAgent?.id;
+    return showDialog<WakeAgent>(
+      context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
+      builder: (dialogContext) => AlertDialog(
+        title: Text(_s.chooseAgent),
+        scrollable: true,
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(_s.sameLan),
+              const SizedBox(height: AppTokens.space12),
+              for (final agent in agents)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppTokens.space8,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  ),
+                  leading: const DesktopIcon('monitor', size: AppTokens.iconMd),
+                  title: Text(agent.name.isEmpty ? agent.id : agent.name),
+                  subtitle:
+                      agent.name.isNotEmpty && (nameCounts[agent.name] ?? 0) > 1
+                      ? Text(agent.id)
+                      : null,
+                  selected: agent.id == preferredId,
+                  trailing: agent.id == preferredId
+                      ? DesktopIcon(
+                          'status-check',
+                          color: P2WlanColors.of(dialogContext).successText,
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(dialogContext, agent),
+                ),
+            ],
+          ),
         ),
-      );
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(_s.cancel),
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _trigger({bool choose = false}) async {
     final status = _status;
     if (!_live ||
         _busy ||
+        _pickingAgent ||
         _deadline != null ||
         status == null ||
         status.availability != WakeAvailability.ready) {
       return;
     }
+    var agent = choose ? null : _chosenAgent;
+    if (agent == null) {
+      setState(() => _pickingAgent = true);
+      try {
+        agent = await _pickAgent(status.agents);
+      } finally {
+        if (_live) setState(() => _pickingAgent = false);
+      }
+    }
+    if (!_live || agent == null) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -164,9 +218,6 @@ class _WakeDialogState extends State<WakeDialog> {
       _timedOut = false;
     });
     try {
-      final selected = choose ? null : _chosenAgent;
-      final agent = selected ?? await _pickAgent(status.agents);
-      if (!_live || agent == null) return;
       final job = await _api.trigger(widget.target, agentId: agent.id);
       if (!_live) return;
       final assigned = job.agentId ?? agent.id;
@@ -299,6 +350,39 @@ class _WakeDialogState extends State<WakeDialog> {
         widget.target.enabled ? _s.availability(value) : _s.disabled,
       _ => _s.loading,
     };
+    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
+    final (statusIcon, statusColor) = switch ((
+      _error,
+      _timedOut,
+      availability,
+      _job?.state,
+      _busy,
+      _deadline != null,
+    )) {
+      ('already_online', _, _, _, _, _) => ('status-check', colors.successText),
+      (String(), _, _, _, _, _) => ('status-info', colors.warningText),
+      (_, true, _, _, _, _) => ('clock', colors.warningText),
+      (_, _, WakeAvailability.online, _, _, _) => (
+        'status-check',
+        colors.successText,
+      ),
+      (_, _, _, WakeJobState.failed || WakeJobState.expired, _, _) => (
+        'status-alert',
+        colors.warningText,
+      ),
+      (_, _, _, _, true, _) ||
+      (_, _, _, _, _, true) => ('clock', colors.progress),
+      (_, _, _, WakeJobState.sent, _, _) => (
+        'arrow-right',
+        colors.textSecondary,
+      ),
+      (_, _, WakeAvailability.ready, _, _, _) when widget.target.enabled => (
+        'power',
+        colors.textPrimary,
+      ),
+      _ => ('status-info', colors.textSecondary),
+    };
     return AlertDialog(
       title: Text(_s.title),
       scrollable: true,
@@ -313,8 +397,40 @@ class _WakeDialogState extends State<WakeDialog> {
                 widget.target.name,
                 style: Theme.of(context).textTheme.titleSmall,
               ),
-            const SizedBox(height: 8),
-            Semantics(liveRegion: true, child: Text(statusText)),
+            const SizedBox(height: AppTokens.space12),
+            Semantics(
+              liveRegion: true,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTokens.space12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      DesktopIcon(
+                        statusIcon,
+                        color: statusColor,
+                        size: AppTokens.iconMd,
+                      ),
+                      const SizedBox(width: AppTokens.space8),
+                      Expanded(
+                        child: AppEntrance(
+                          identity: statusText,
+                          child: Text(
+                            statusText,
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
             if (_jobAgent case final agent?)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
@@ -335,7 +451,9 @@ class _WakeDialogState extends State<WakeDialog> {
                 ),
               if ((_status?.agents.length ?? 0) > 1 && _chosenAgent != null)
                 TextButton(
-                  onPressed: () => _trigger(choose: true),
+                  onPressed: _pickingAgent
+                      ? null
+                      : () => _trigger(choose: true),
                   child: Text(_s.chooseAndWake),
                 ),
             ],
@@ -348,9 +466,15 @@ class _WakeDialogState extends State<WakeDialog> {
           child: Text(_s.close),
         ),
         if (canSend)
-          FilledButton(onPressed: _trigger, child: Text(_s.confirm))
-        else if (_live && !_busy && _deadline == null)
-          OutlinedButton(onPressed: _load, child: Text(_s.refresh)),
+          FilledButton(
+            onPressed: _pickingAgent ? null : _trigger,
+            child: Text(_s.confirm),
+          )
+        else if (_live)
+          OutlinedButton(
+            onPressed: _busy || _deadline != null ? null : _load,
+            child: Text(_s.refresh),
+          ),
       ],
     );
   }

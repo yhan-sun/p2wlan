@@ -1443,6 +1443,119 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'room back aligns to the content and header action keeps focus on resize',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 1300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, snapshot: _snapshot());
+      final heading = find.byKey(
+        const ValueKey('room-detail-heading-$_roomId'),
+      );
+      final back = find.byKey(const ValueKey('rooms-detail-back'));
+      expect(
+        tester.getTopLeft(back).dx,
+        closeTo(tester.getTopLeft(heading).dx, 1),
+      );
+      final node = Focus.of(tester.element(find.text('生成邀请')));
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isTrue);
+      tester.view.physicalSize = const Size(390, 1300);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(back).dx,
+        closeTo(tester.getTopLeft(heading).dx, 1),
+      );
+      expect(Focus.of(tester.element(find.text('邀请'))), same(node));
+      expect(node.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('room connection disclosure stays open across width changes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pump(tester, snapshot: _snapshot());
+    final options = find.byKey(
+      const ValueKey('room-connection-options-$_roomId'),
+    );
+    final info = find.descendant(of: options, matching: find.text('房间网段'));
+    final side = find.byKey(const ValueKey('room-workspace-side-$_roomId'));
+    final devices = find.byKey(const ValueKey('room-workspace-main-$_roomId'));
+    final originalState = tester.state(options);
+    await tester.ensureVisible(options);
+    await tester.tap(
+      find.descendant(of: options, matching: find.text('连接与自动连接')),
+    );
+    await tester.pumpAndSettle();
+    expect(info, findsOneWidget);
+    expect(
+      tester.getTopLeft(side).dx,
+      greaterThan(tester.getTopRight(devices).dx),
+    );
+    final management = find.byKey(const ValueKey('room-members-$_roomId'));
+    expect(
+      tester.getTopLeft(management).dy - tester.getBottomLeft(devices).dy,
+      lessThanOrEqualTo(24),
+    );
+    tester.view.physicalSize = const Size(900, 1300);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(side).dy,
+      greaterThan(tester.getBottomLeft(devices).dy),
+    );
+    expect(
+      tester.getTopLeft(management).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(side).dy),
+    );
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    tester.view.physicalSize = const Size(1440, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    // Independently expand each sibling. None may read another tile's
+    // boolean state or overwrite the ListView's numeric scroll position.
+    final siblingTitles = [
+      ('成员管理 · 2', '房主', 'room-members'),
+      ('房间设置', '锁定新成员加入', 'room-settings'),
+      ('邀请管理', '尚未生成邀请；已生成链接的凭证不会再次返回。', 'room-invites'),
+    ];
+    for (final (title, detail, key) in siblingTitles) {
+      final tile = find.byKey(ValueKey('$key-$_roomId'));
+      final child = find.descendant(of: tile, matching: find.text(detail));
+      expect(child, findsNothing);
+      await tester.ensureVisible(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(child, findsOneWidget);
+    }
+    tester.view.physicalSize = const Size(390, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    for (final (title, detail, key) in siblingTitles.reversed) {
+      final tile = find.byKey(ValueKey('$key-$_roomId'));
+      final child = find.descendant(of: tile, matching: find.text(detail));
+      expect(child, findsOneWidget);
+      await tester.ensureVisible(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(child, findsNothing);
+      expect(info, findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final windowWidth in [1440.0, 900.0, 390.0]) {
     testWidgets('room workspace keeps devices primary at width $windowWidth', (
       tester,

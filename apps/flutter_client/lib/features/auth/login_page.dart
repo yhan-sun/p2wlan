@@ -74,6 +74,7 @@ class _LoginPageState extends State<LoginPage> {
   final _identifierFocus = FocusNode();
   final _passwordFocus = FocusNode();
   final _submissionErrorKey = GlobalKey();
+  final _formContentKey = GlobalKey();
   _ServerFieldError? _serverError;
   var _identifierError = false;
   var _passwordError = false;
@@ -140,6 +141,20 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  Widget _formSize({required BuildContext context, required Widget child}) {
+    // A zero-duration RenderAnimatedSize can request layout during layout.
+    // Keep the same autofill/focus subtree when the accessibility setting flips.
+    final content = KeyedSubtree(key: _formContentKey, child: child);
+    final duration = AppMotion.durationOf(context);
+    if (duration == Duration.zero) return content;
+    return AnimatedSize(
+      duration: duration,
+      curve: AppMotion.curve,
+      alignment: Alignment.topCenter,
+      child: content,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scopedStrings = AppStringsScope.of(context);
@@ -158,7 +173,6 @@ class _LoginPageState extends State<LoginPage> {
       final size = MediaQuery.sizeOf(themedContext);
       final compactWidth = size.width < 600;
       final narrowWidth = size.width < 400;
-      final motionDuration = AppMotion.durationOf(themedContext);
       final serverErrorText = switch (_serverError) {
         _ServerFieldError.required => strings.loginServerRequiredTitle,
         _ServerFieldError.invalid => strings.loginErrorInvalidServerTitle,
@@ -233,18 +247,13 @@ class _LoginPageState extends State<LoginPage> {
                               MediaQuery.textScalerOf(themedContext)
                                       .scale(14) <=
                                   18)
-                            AnimatedSwitcher(
-                              duration: motionDuration,
-                              switchInCurve: AppMotion.curve,
-                              switchOutCurve: AppMotion.curve,
-                              layoutBuilder: (currentChild, previousChildren) =>
-                                  Stack(
-                                    alignment: AlignmentDirectional.centerStart,
-                                    children: [
-                                      ...previousChildren,
-                                      ?currentChild,
-                                    ],
-                                  ),
+                            AppEntrance(
+                              identity: (
+                                widget.isReauthentication,
+                                desktopCopy,
+                                strings.appLanguage.code,
+                              ),
+                              travel: 0,
                               child: Text(
                                 widget.isReauthentication
                                     ? strings.reauthSubtitle
@@ -277,10 +286,8 @@ class _LoginPageState extends State<LoginPage> {
                               padding: EdgeInsets.all(
                                 compactWidth ? 0 : AppTokens.space16,
                               ),
-                              child: AnimatedSize(
-                                duration: motionDuration,
-                                curve: AppMotion.curve,
-                                alignment: Alignment.topCenter,
+                              child: _formSize(
+                                context: themedContext,
                                 child: AutofillGroup(
                                   child: Column(
                                     crossAxisAlignment:
@@ -452,10 +459,13 @@ class _LoginPageState extends State<LoginPage> {
                                                             .person_add_outlined
                                                       : Icons.login_rounded,
                                                 ),
-                                          label: AnimatedSwitcher(
-                                            duration: motionDuration,
-                                            switchInCurve: AppMotion.curve,
-                                            switchOutCurve: AppMotion.curve,
+                                          label: AppEntrance(
+                                            identity: (
+                                              _submitting,
+                                              _register,
+                                              strings.appLanguage.code,
+                                            ),
+                                            travel: 0,
                                             child: Text(
                                               _submitting
                                                   ? (_register
@@ -477,10 +487,12 @@ class _LoginPageState extends State<LoginPage> {
                                           onPressed: _submitting
                                               ? null
                                               : _toggleMode,
-                                          child: AnimatedSwitcher(
-                                            duration: motionDuration,
-                                            switchInCurve: AppMotion.curve,
-                                            switchOutCurve: AppMotion.curve,
+                                          child: AppEntrance(
+                                            identity: (
+                                              _register,
+                                              strings.appLanguage.code,
+                                            ),
+                                            travel: 0,
                                             child: Text(
                                               _register
                                                   ? strings.alreadyHaveAccount
@@ -509,20 +521,13 @@ class _LoginPageState extends State<LoginPage> {
                           ConstrainedBox(
                             key: credentialFailure ? null : _submissionErrorKey,
                             constraints: const BoxConstraints(minHeight: 64),
-                            child: AnimatedSwitcher(
-                              duration: motionDuration,
-                              switchInCurve: AppMotion.curve,
-                              switchOutCurve: AppMotion.curve,
-                              layoutBuilder: (currentChild, previousChildren) =>
-                                  Stack(
-                                    alignment: Alignment.topCenter,
-                                    children: [
-                                      ...previousChildren,
-                                      ?currentChild,
-                                    ],
-                                  ),
-                              transitionBuilder: (child, anim) =>
-                                  FadeTransition(opacity: anim, child: child),
+                            child: AppEntrance(
+                              identity: (
+                                activeBanner?.title,
+                                activeBanner?.body,
+                                credentialFailure,
+                              ),
+                              travel: 0,
                               child: activeBanner == null || credentialFailure
                                   ? const SizedBox.shrink()
                                   : Semantics(
@@ -707,6 +712,7 @@ class _LoginPageState extends State<LoginPage> {
     final strings = AppStringsScope.of(context);
     return showDialog<void>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         scrollable: true,
@@ -862,6 +868,7 @@ class _LoginHeaderBar extends StatelessWidget {
                     duration: AppMotion.feedbackDurationOf(context),
                     switchInCurve: AppMotion.revealCurve,
                     switchOutCurve: AppMotion.collapseCurve,
+                    layoutBuilder: AppMotion.iconLayout,
                     transitionBuilder: AppMotion.iconTransition,
                     child: Icon(
                       isDark

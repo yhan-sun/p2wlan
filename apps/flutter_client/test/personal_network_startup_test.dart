@@ -178,6 +178,68 @@ void main() {
   );
 
   test(
+    'in-flight personal launch is not displayed as the saved legacy room',
+    () async {
+      final settings = _LoadedSettings(_configured);
+      final api = _StatusApi();
+      final controller = _Controller(api);
+      final store = StatusStore(
+        settingsStore: settings,
+        diagnosticsApi: api,
+        daemonController: controller,
+        enableEventPolling: false,
+        startupCatalogRefreshTimeout: Duration.zero,
+      );
+      addTearDown(store.dispose);
+      NetworkScopeSnapshot? during;
+      controller.onAdmission = () {
+        expect(store.daemonStarting, isTrue);
+        expect(store.primaryNetworkId, _roomId);
+        expect(store.primaryStartingNetworkId, _personalId);
+        during = NetworkOverview.read(store).scopes.single;
+      };
+      final result = await store.startPersonalNetwork();
+      expect(result.ok, isTrue);
+      expect(during?.state, NetworkDisplayState.starting);
+      expect(during?.roomId, isNull);
+      expect(store.primaryStartingNetworkId, isNull);
+      expect(store.primaryNetworkId, _personalId);
+      expect(settings.settings.networkId, _roomId);
+    },
+  );
+
+  test(
+    'a discovered competing room remains real, not the personal launch intent',
+    () async {
+      final settings = _LoadedSettings(_configured);
+      final api = _StatusApi();
+      final controller = _Controller(api);
+      final store = StatusStore(
+        settingsStore: settings,
+        diagnosticsApi: api,
+        daemonController: controller,
+        enableEventPolling: false,
+        startupCatalogRefreshTimeout: Duration.zero,
+      );
+      addTearDown(store.dispose);
+      NetworkScopeSnapshot? during;
+      controller.waitAdmission = () async {
+        api.network = _roomId;
+        await store.refresh();
+        during = NetworkOverview.read(store).scopes.single;
+      };
+      final result = await store.startPersonalNetwork();
+      expect(result.ok, isFalse);
+      expect(during?.snapshot?.networkId, _roomId);
+      expect(during?.roomId, _roomId);
+      expect(during?.state, NetworkDisplayState.running);
+      expect(store.primaryStartingNetworkId, isNull);
+      expect(controller.launches, isEmpty);
+      expect(controller.stops, 0);
+    },
+  );
+
+  test(
     'running legacy room remains occupied even when status is stale',
     () async {
       final settings = _LoadedSettings(_configured);
@@ -371,6 +433,7 @@ class _Controller implements DaemonController {
   final interactive = <bool>[];
   int stops = 0;
   void Function()? onAdmission;
+  Future<void> Function()? waitAdmission;
 
   @override
   Future<DaemonCommandResult> startIfStopped(
@@ -380,6 +443,7 @@ class _Controller implements DaemonController {
     bool Function()? launchAllowed,
   }) async {
     onAdmission?.call();
+    if (waitAdmission case final wait?) await wait();
     if (launchAllowed?.call() == false) {
       return const DaemonCommandResult(
         ok: false,

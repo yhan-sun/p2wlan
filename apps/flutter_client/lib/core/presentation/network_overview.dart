@@ -44,7 +44,16 @@ class NetworkOverview {
               (_roomState(entry) == NetworkDisplayState.running ||
                   _roomState(entry) == NetworkDisplayState.attention),
         );
-    final primaryState = store.daemonStarting
+    final startingNetwork = store.primaryStartingNetworkId;
+    final primaryIdentity = primary == null && startingNetwork != null
+        ? startingNetwork
+        : store.primaryNetworkId;
+    // A discovered runtime is authoritative even if a different start attempt
+    // is waiting for admission or settling. An intent must not relabel it.
+    final primaryStarting =
+        startingNetwork != null &&
+        (primary == null || primary.networkId == startingNetwork);
+    final primaryState = primaryStarting
         ? NetworkDisplayState.starting
         : primaryStale
         ? NetworkDisplayState.stale
@@ -60,9 +69,7 @@ class NetworkOverview {
         if (!preferParallelDuplicate)
           NetworkScopeSnapshot(
             id: primaryScopeId,
-            roomId: isRoomNetwork(store.primaryNetworkId)
-                ? store.primaryNetworkId
-                : null,
+            roomId: isRoomNetwork(primaryIdentity) ? primaryIdentity : null,
             name: null,
             profileId: null,
             ownerRevision: store.sessionRevision,

@@ -400,6 +400,7 @@ extension _SettingsPageActions on _SettingsPageState {
 
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (context) => AlertDialog(
         title: Text(strings.uploadLogsTitle),
         content: Text(strings.uploadLogsBody),

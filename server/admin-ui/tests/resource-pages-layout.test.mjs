@@ -57,7 +57,30 @@ test('resource headings stay separate from filters and result metadata retains t
     assert.match(html, /class="resource-list-toolbar" role="search"/)
     assert.ok(html.includes(search))
     assert.match(html, /导出已加载记录/)
-    if (kind !== 'accounts') assert.match(html, /<summary aria-label="详情: [^"]+" title="技术信息">详情<\/summary>/)
+    if (kind !== 'accounts') assert.match(html, /class="resource-detail-toggle" aria-label="详情: [^"]+" title="技术信息" aria-expanded="false" aria-controls="[^"]+"/)
+  }
+})
+
+test('resource rows share stable record identities in desktop and mobile views across refreshes', (t) => {
+  const room = { ...network, id: 'room-a', code: '12345678', join_locked: false }
+  for (const [kind, url, item] of [
+    ['accounts', '/accounts', account],
+    ['devices', '/devices', device],
+    ['networks', '/networks', network],
+    ['networks', '/networks?tab=rooms', room],
+  ]) {
+    const inserted = { ...item, id: 'new-record' }
+    for (const items of [[item], [inserted, item], [item, inserted]]) {
+      const html = renderResource(t, kind, url, { items, total: items.length })
+      assert.deepEqual(
+        [...html.matchAll(/<tr[^>]+data-row-id="([^"]+)"/g)].map(match => match[1]),
+        items.map(record => record.id),
+      )
+      assert.deepEqual(
+        [...html.matchAll(/<article[^>]+data-row-id="([^"]+)"/g)].map(match => match[1]),
+        items.map(record => record.id),
+      )
+    }
   }
 })
 

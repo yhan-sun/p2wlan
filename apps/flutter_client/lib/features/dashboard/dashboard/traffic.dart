@@ -33,6 +33,7 @@ class _TrafficHistoryEntry extends StatelessWidget {
           key: const Key('home-traffic-history-entry'),
           onPressed: () => showDialog<void>(
             context: context,
+            animationStyle: AppMotion.dialogStyleOf(context),
             builder: (_) => AppStringsScope(
               strings: strings,
               child: _TrafficDetailsDialog(
@@ -93,6 +94,7 @@ class _TrafficOverviewSection extends StatelessWidget {
                 key: const Key('home-traffic-details'),
                 onPressed: () => showDialog<void>(
                   context: context,
+                  animationStyle: AppMotion.dialogStyleOf(context),
                   builder: (_) => AppStringsScope(
                     strings: strings,
                     child: _TrafficDetailsDialog(
