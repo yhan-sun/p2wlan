@@ -10,6 +10,38 @@ import '../../app/app_strings.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/security/redactor.dart';
 
+class DiagnosticsModelCache {
+  Object? _key;
+  DiagnosticsModel? _value;
+
+  DiagnosticsModel resolve({
+    required AppStrings strings,
+    required bool healthReachable,
+    required bool statusReachable,
+    required bool snapshotStale,
+    required DiagnosticsSnapshot? snapshot,
+  }) {
+    final key = (
+      snapshot,
+      healthReachable,
+      statusReachable,
+      snapshotStale,
+      strings.appLanguage.code,
+    );
+    if (_key == key && _value != null) return _value!;
+    final model = buildDiagnosticsModel(
+      strings: strings,
+      healthReachable: healthReachable,
+      statusReachable: statusReachable,
+      snapshotStale: snapshotStale,
+      snapshot: snapshot,
+    );
+    _key = key;
+    _value = model;
+    return model;
+  }
+}
+
 enum DiagnosticSeverity { good, warning, bad, neutral }
 
 /// Lightweight presentation-level issue category. Drives the *safe* action a

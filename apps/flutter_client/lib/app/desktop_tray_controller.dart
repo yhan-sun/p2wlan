@@ -91,6 +91,7 @@ class DesktopTrayController with TrayListener, WindowListener {
     windowManager.addListener(this);
     settingsStore.addListener(_scheduleMenuUpdate);
     statusStore.addListener(_scheduleMenuUpdate);
+    statusStore.refreshActivity.addListener(_scheduleMenuUpdate);
     statusStore.parallelRooms.addListener(_scheduleMenuUpdate);
     _trace('initialize.listeners-added');
 
@@ -130,6 +131,7 @@ class DesktopTrayController with TrayListener, WindowListener {
     _menuUpdateRequested = false;
     settingsStore.removeListener(_scheduleMenuUpdate);
     statusStore.removeListener(_scheduleMenuUpdate);
+    statusStore.refreshActivity.removeListener(_scheduleMenuUpdate);
     statusStore.parallelRooms.removeListener(_scheduleMenuUpdate);
     windowManager.removeListener(this);
     trayManager.removeListener(this);

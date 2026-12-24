@@ -43,6 +43,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
           1,
     );
     widget.statusStore.addListener(_handleStatusChanged);
+    widget.statusStore.speedTestActivity.addListener(_handleStatusChanged);
     if (_runningForPeer) {
       _resetTelemetry();
     } else {
@@ -64,6 +65,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     _disposed = true;
     _sampleTimer?.cancel();
     widget.statusStore.removeListener(_handleStatusChanged);
+    widget.statusStore.speedTestActivity.removeListener(_handleStatusChanged);
     if (_runningForPeer) {
       final store = widget.statusStore;
       final runId = store.speedTestRunId;

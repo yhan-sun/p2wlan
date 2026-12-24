@@ -264,6 +264,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _updateService = widget.updateService ?? UpdateService();
     _statusViewNotifier = ValueNotifier(_statusProjection(widget.statusStore));
     widget.statusStore.addListener(_onStatusChanged);
+    widget.statusStore.refreshActivity.addListener(_onStatusChanged);
     final settings = widget.settingsStore.settings;
     _usernameController = UsernameSettingsController(
       username: settings.accountUsername,
@@ -340,7 +341,9 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (oldWidget.statusStore != widget.statusStore) {
       oldWidget.statusStore.removeListener(_onStatusChanged);
+      oldWidget.statusStore.refreshActivity.removeListener(_onStatusChanged);
       widget.statusStore.addListener(_onStatusChanged);
+      widget.statusStore.refreshActivity.addListener(_onStatusChanged);
       _statusViewNotifier.value = _statusProjection(widget.statusStore);
     }
   }
@@ -403,6 +406,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     widget.controller?._detach(_handleBackRequest);
     widget.statusStore.removeListener(_onStatusChanged);
+    widget.statusStore.refreshActivity.removeListener(_onStatusChanged);
     if (_ownsControlApi) _controlApi.close();
     for (final controller in [
       _diagnosticsUrlController,
