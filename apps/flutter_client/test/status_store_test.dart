@@ -1260,6 +1260,34 @@ void main() {
     },
   );
 
+  test('fresh status store after Android process restart accepts reset runtime incarnation', () async {
+    // runtime_incarnation is allocated in the Android app process (OwnerId
+    // starts at 1 per process and resets if the process restarts). The
+    // Flutter StatusStore lives in that same default process (manifest has
+    // no separate android:process for MainActivity/P2wlanVpnService), so a
+    // process restart also starts a new empty store and must accept runtime 1.
+    final fixture = await _loadFixture();
+    final restarted = _identitySnapshot(
+      fixture,
+      processId: 9001,
+      runtimeIncarnation: 1,
+      revision: 1,
+      uptimeMs: 5,
+      networkGeneration: 1,
+      subnetState: 'waiting',
+    );
+    final api = _SwitchingDiagnosticsApi(snapshot: restarted);
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+
+    expect(stores.statusStore.snapshot?.processId, 9001);
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 1);
+    expect(stores.statusStore.snapshot?.revision, 1);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+  });
+
   test('disposed store cannot restart polling', () async {
     final fixture = await _loadFixture();
     final api = _SwitchingDiagnosticsApi(snapshot: fixture);
