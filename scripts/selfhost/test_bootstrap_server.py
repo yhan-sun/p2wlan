@@ -1026,6 +1026,25 @@ FIXTURE
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(all('https://objects.example.test/' in url for url in self.json_lines(self.curl_log)))
 
+    def test_publisher_envelope_is_installable_through_the_bootstrap_entry_point(self):
+        public = self.sign_fixture_index()
+        path = self.path / 'index.json'
+        private = base64.b64encode((self.path / 'fixture-key.pem').read_bytes()).decode()
+        # Call the same producer entry the optional GitHub workflow uses, then
+        # pass its exact envelope through bash stdin like a real installation.
+        publish = subprocess.run([sys.executable, str(ROOT/'scripts/release/sign_distribution_index.py'),
+                                  '--index', str(path), '--repo', 'yhan-sun/p2wlan'],
+                                 env={**os.environ, 'P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY': private,
+                                      'P2WLAN_DISTRIBUTION_PUBLIC_KEY': public},
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(publish.returncode, 0, publish.stderr)
+        (self.path/'index-envelope.json').write_bytes((self.path/'distribution-index.signed.json').read_bytes())
+        result = self.run_bootstrap('--index-key',public,'--asset-mirror','https://objects.example.test',
+                                    '--dry-run',version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.json_lines(self.curl_log)), 2)
+        self.assertIn('Verified docker', result.stdout)
+
     def test_tampered_envelope_retries_canonical_and_rejects_mismatched_payload(self):
         self.env['BOOTSTRAP_TAMPER_INDEX'] = '1'
         public = self.sign_fixture_index()
