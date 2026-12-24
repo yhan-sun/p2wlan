@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/p2wlan_colors.dart';
 import '../../app/app_tokens.dart';
+import '../../app/app_typography.dart';
 
 /// Section container with a title row and optional trailing action.
 ///
@@ -50,7 +51,7 @@ class AppPanel extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
         border: Border.all(color: c.border, width: 1),
         boxShadow: isDark ? const [] : AppTokens.shadowBorder,
       ),
@@ -77,15 +78,7 @@ class _PanelHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final titleWidget = Text(
-      title,
-      style: TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-        color: Theme.of(context).colorScheme.onSurface,
-        letterSpacing: 0,
-      ),
-    );
+    final titleWidget = Text(title, style: AppTypography.sectionTitle(context));
 
     final trailingWidget = trailing;
     if (trailingWidget == null) return titleWidget;

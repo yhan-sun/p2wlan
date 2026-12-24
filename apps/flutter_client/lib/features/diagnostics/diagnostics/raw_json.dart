@@ -137,28 +137,10 @@ class _RawJsonConsole extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 220),
-      padding: const EdgeInsets.all(AppTokens.space12),
-      decoration: BoxDecoration(
-        color: AppTokens.colorConsoleBg,
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        border: Border.all(color: AppTokens.colorConsoleBorder),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Text(
-          raw,
-          style: const TextStyle(
-            color: AppTokens.colorConsoleText,
-            fontFamily: 'monospace',
-            fontSize: 12.5,
-            height: 1.4,
-            fontFeatures: AppTokens.tabularFontFeatures,
-          ),
-        ),
-      ),
+    return ConsoleSurface(
+      minHeight: 220,
+      horizontalScroll: true,
+      child: Text(raw, style: ConsoleSurface.textStyle(context)),
     );
   }
 }

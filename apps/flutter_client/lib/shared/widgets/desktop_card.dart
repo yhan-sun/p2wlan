@@ -33,7 +33,7 @@ class DesktopCard extends StatelessWidget {
       // Status belongs to the content, not a full-width background tint.
       color: P2WlanColors.of(context).surfaceElevated,
       border: Border.all(color: borderColor ?? borderOf(context)),
-      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+      borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
     );
   }
 
@@ -43,7 +43,7 @@ class DesktopCard extends StatelessWidget {
       decoration: decorationOf(context, borderColor: borderColor),
       child: Material(
         type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
         clipBehavior: Clip.antiAlias,
         child: Padding(padding: padding, child: child),
       ),

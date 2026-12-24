@@ -204,7 +204,7 @@ class _SettingsSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppTokens.radiusOverlay);
     return Container(
       decoration: BoxDecoration(borderRadius: radius),
       child: Material(
