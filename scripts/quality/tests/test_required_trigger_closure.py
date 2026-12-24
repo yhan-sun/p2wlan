@@ -96,11 +96,11 @@ def _pattern(pattern):
     recursive = pattern.endswith("/**")
     literal = pattern[:-3] if recursive else pattern
     if "*" in literal:
-        # Only a single-segment basename wildcard such as *.md is supported.
+        # Only basename wildcards such as *.md or *distribution*.py are supported.
         segments = literal.split("/")
-        if recursive or "*" in "/".join(segments[:-1]) or literal.count("*") != 1:
+        if recursive or "*" in "/".join(segments[:-1]) or segments[-1] in {"*", ""}:
             raise ValueError(f"unsupported path filter: {pattern!r}")
-        if not re.fullmatch(r"[A-Za-z0-9_./*-]+", literal) or segments[-1] in {"*", ""}:
+        if not re.fullmatch(r"[A-Za-z0-9_./*-]+", literal):
             raise ValueError(f"unsupported path filter: {pattern!r}")
         return literal, recursive
     if not literal or not re.fullmatch(r"[A-Za-z0-9_./-]+", literal):
