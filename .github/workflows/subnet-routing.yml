@@ -4,10 +4,14 @@ on:
     branches: [main]
     paths:
       - 'client/**'
-      - 'server/**'
+      - 'server/api/subnet_*.go'
+      - 'server/database/subnet_*.go'
       - 'scripts/parallel-rooms/**'
       - '.github/workflows/subnet-routing.yml'
       - 'Cargo.lock'
+      - "scripts/quality/**"
+      - "scripts/relay_keygen.go"
+      - "contracts/**"
   push:
     branches: [main]
     paths:

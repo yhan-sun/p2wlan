@@ -13,6 +13,9 @@ on:
       - 'scripts/deploy-server.sh'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
+      - "deploy/**"
+      - "scripts/quality/**"
+      - "scripts/staging/**"
   push:
     branches: [main]
     paths:

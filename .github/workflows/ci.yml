@@ -17,6 +17,9 @@ on:
       - "skills/**"
       - "assets/readme/**"
       - "*.md"
+      - "apps/flutter_client/lib/features/**"
+      - "apps/flutter_client/lib/shared/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:

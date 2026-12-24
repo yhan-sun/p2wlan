@@ -68,7 +68,7 @@ python3 scripts/quality/run_rust_tests.py hard_hard_ --package p2pnet-nat --each
 
 ## 变更分类与 CI 分层
 
-PR 使用 `scripts/quality/classify_changes.py` 依据 `scripts/quality/component_map.json` 计算检查计划，未知路径、分类规则自身变化与异常 diff 一律回退完整检查；纯文档 PR 仅执行始终运行的 Repository Policy（AGENTS 基础检查、仓库契约与安全策略扫描）。主分支推送与发布候选保留完整门禁与全量矩阵。
+PR 使用 `scripts/quality/classify_changes.py` 依据 `scripts/quality/component_map.json` 计算检查计划，未知路径、分类规则自身变化与异常 diff 一律回退完整检查；纯文档 PR 仅执行始终运行的 Repository Policy（AGENTS 基础检查、仓库契约与安全策略扫描），纯 Flutter UI 变更仅触发 Repository Policy 与 Flutter Client（平台构建按检查计划裁剪），Go API 变更触发 CI Go、Self-hosted Server、Windows Server Candidate 与 Repository Policy，工作流文件变更触发 Repository Policy 与 Workflow Lint。Repository Policy Required 对账全部计划内检查：policy 由本工作流内结果验证，其他检查按其 owner workflow 的对应作业或整条工作流做 fail-closed 等待，失败、跳过、缺失与 API 异常均阻断，不再由各专项 workflow 链式轮询其他 workflow。主分支推送与发布候选保留完整门禁与全量矩阵。
 
 重型矩阵在普通 PR 运行代表场景；主分支推送、夜间定时、`workflow_dispatch`、发布候选以及带 `ci:full` 标签的 PR 运行完整矩阵，由 `scripts/quality/ci_matrix_plan.py` 或对应工作流矩阵表达式决定。Rust fmt/clippy/工作区测试由 CI 统一执行，Go vet 与 `go test -race` 由 CI Go 检查统一执行，Flutter analyze/基础测试由 Flutter Client 主任务执行，其他工作流只保留平台或生命周期专属验证。
 

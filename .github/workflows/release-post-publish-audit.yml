@@ -10,6 +10,9 @@ on:
       - 'scripts/release/test_verify_published_release.py'
       - '.github/workflows/release-post-publish-audit.yml'
       - 'docs/reference/release-contract.md'
+      - "scripts/quality/**"
+      - "scripts/release/**"
+      - "scripts/install-linux-cli.sh"
   push:
     branches: [main]
     paths:

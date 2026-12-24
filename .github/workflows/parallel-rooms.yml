@@ -5,18 +5,29 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "README.en.md"
-      - "AGENTS.md"
-      - "CONTRIBUTING.md"
-      - "PRIVACY.md"
-      - "SECURITY.md"
-      - "LICENSE"
-      - "skills/**"
-      - "assets/readme/**"
-      - "*.md"
+    paths:
+      - "scripts/quality/classify_changes.py"
+      - "scripts/quality/component_map.json"
+      - "scripts/quality/tests/test_classify_changes.py"
+      - "scripts/quality/tests/test_required_trigger_closure.py"
+      - "scripts/quality/check_required_gates.py"
+      - "scripts/quality/tests/test_required_gates.py"
+      - "scripts/quality/tests/test_required_gate_visibility.py"
+      - "scripts/quality/tests/test_required_gates_transport.py"
+      - "contracts/**"
+      - "client/daemon/src/rooms/**"
+      - "client/daemon/src/rooms.rs"
+      - "server/api/room_*.go"
+      - "server/database/room*.go"
+      - "scripts/parallel-rooms/**"
+      - "scripts/dual-end/**"
+      - "scripts/relay_keygen.go"
+      - "apps/flutter_client/test/parallel_rooms_test.dart"
+      - "apps/flutter_client/test/room_route_inventory_test.dart"
+      - "apps/flutter_client/lib/core/rooms/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/quality/**"
   workflow_dispatch:
 
 permissions:

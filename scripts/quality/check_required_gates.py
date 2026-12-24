@@ -97,6 +97,45 @@ GATE_WORKFLOWS: Mapping[str, str] = {
     "Repository Policy Required": "Repository Policy",
 }
 
+# Logical classifier check -> (owner workflow, bound job name or None for a
+# workflow-wide check). Every component_map check must have an entry so the
+# single plan-aware PR gate can evaluate exactly the planned checks.
+CHECK_GATES: Mapping[str, tuple[str, str | None]] = {
+    "policy": ("Repository Policy", "Repository Policy Required"),
+    "workflow_lint": ("Workflow Lint", "Actionlint"),
+    "rust": ("CI", "Rust Check"),
+    "rust_windows": ("CI", "Rust Check (Windows)"),
+    "go": ("CI", "Go Check"),
+    "admin_ui": ("CI", "Admin UI"),
+    "business_mtu": ("Business MTU Budget Required", "Business MTU Budget Required"),
+    "dplpmtud": ("DPLPMTUD Required", "DPLPMTUD Required"),
+    "path_state_machine": ("Path State Machine", "Path State Machine Required"),
+    "nat_topology": ("NAT Topology Gate", "NAT Topology Required"),
+    "path_observability": ("Path Observability", "Path Observability Required"),
+    "rekey": ("Rekey Reliability", None),
+    "windows_lifecycle": ("Windows Lifecycle", "Windows Lifecycle Required"),
+    "mobile_lifecycle": ("Mobile Lifecycle", "Mobile Lifecycle Required"),
+    "windows_pid_identity": ("Windows PID Identity", None),
+    "subnet_routing": ("Subnet Routing", None),
+    "parallel_rooms": ("Parallel Rooms", "Parallel Rooms Required"),
+    "room_connectivity": ("Room Connectivity", None),
+    "selfhost": ("Self-hosted Server", None),
+    "windows_server_bundle": ("Windows Server Candidate", None),
+    "openwrt": ("OpenWrt Packages", "OpenWrt Packages Required"),
+    "flutter_analyze": ("Flutter Client", "Analyze and Test"),
+    "flutter_android": ("Flutter Client", "Android arm64 CI test APK"),
+    "flutter_ios": ("Flutter Client", "iOS Compile"),
+    "flutter_macos": ("Flutter Client", "macOS Release Apps"),
+    "flutter_linux": ("Flutter Client", "Linux x64 Release Bundle"),
+    "flutter_windows": ("Flutter Client", "Windows x64 Release Bundle"),
+    "package_test": ("Package Test Builds", None),
+    "security_deps_rust": ("Security Audit", "Rust advisory license ban and source audit"),
+    "security_deps_go": ("Security Audit", "Go vulnerability and module audit"),
+    "security_deps_flutter": ("Security Audit", "Flutter dependency source and maintenance audit"),
+    "security_release_assets": ("Security Audit", "Published release checksum and plaintext audit"),
+    "release_contract": ("Release Post-publish Audit", "Published release audit contract tests"),
+}
+
 # Release gate contract: every release requires these workflow identities at the
 # exact immutable source SHA. The release workflow calls this script with
 # ``--release``; keep the list here as the single shared source of truth.
@@ -352,7 +391,16 @@ def classify_gate(
     workflow_name = GATE_WORKFLOWS.get(job_name)
     if workflow_name is None:
         return GateFinding(job_name, "<unknown>", GateState.API_ERROR, "no workflow is bound to this gate name")
+    return _classify_job_gate(job_name, workflow_name, runs, head_sha=head_sha)
 
+
+def _classify_job_gate(
+    job_name: str,
+    workflow_name: str,
+    runs: Sequence[WorkflowRun],
+    *,
+    head_sha: str | None = None,
+) -> GateFinding:
     candidates = [
         run
         for run in runs
@@ -400,6 +448,24 @@ def classify_workflow_gate(
         reverse=True,
     )
     return _aggregate_run_states(workflow_name, workflow_name, evaluated, "authoritative")
+
+
+def classify_check(
+    check_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
+) -> GateFinding:
+    """Classify one logical classifier check through its owning workflow gate."""
+    spec = CHECK_GATES.get(check_name)
+    if spec is None:
+        return GateFinding(
+            check_name, "<unknown>", GateState.API_ERROR,
+            "no workflow gate is bound to this classifier check",
+        )
+    workflow_name, job_name = spec
+    if job_name is not None:
+        finding = _classify_job_gate(job_name, workflow_name, runs, head_sha=head_sha)
+        return GateFinding(check_name, workflow_name, finding.state, finding.detail)
+    finding = classify_workflow_gate(workflow_name, runs, head_sha=head_sha)
+    return GateFinding(check_name, workflow_name, finding.state, finding.detail)
 
 
 def evaluate(
@@ -626,6 +692,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--sha", default=os.environ.get("P2WLAN_EXACT_HEAD") or os.environ.get("GITHUB_SHA"))
     parser.add_argument("--require", action="append", default=[], metavar="JOB_NAME")
     parser.add_argument("--release", action="store_true", help="evaluate the shared release workflow gate once")
+    parser.add_argument("--plan-checks", metavar="CHECKS", default=None,
+                        help="comma-separated classifier check ids for plan-aware PR gate")
+    parser.add_argument("--plan-fallback", choices=("true", "false"), default=None)
+    parser.add_argument("--satisfied-check", action="append", default=[], metavar="CHECK",
+                        help="planned check satisfied by the caller workflow itself")
     parser.add_argument("--timeout-seconds", type=int, default=3900)
     parser.add_argument("--poll-seconds", type=int, default=20)
     args = parser.parse_args(argv)
@@ -633,11 +704,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.sha:
         print("FAIL required gates: no target SHA was provided", file=sys.stderr)
         return 2
+    plan_mode = args.plan_checks is not None
     if args.release and args.require:
         print("FAIL required gates: --release cannot be combined with --require", file=sys.stderr)
         return 2
-    if not args.release and not args.require:
-        print("FAIL required gates: no --require gate or --release mode was provided", file=sys.stderr)
+    if plan_mode and (args.release or args.require):
+        print("FAIL required gates: --plan-checks cannot be combined with --release or --require", file=sys.stderr)
+        return 2
+    if plan_mode and args.plan_fallback is None:
+        print("FAIL required gates: --plan-checks requires --plan-fallback true|false", file=sys.stderr)
+        return 2
+    if not args.release and not args.require and not plan_mode:
+        print("FAIL required gates: no --require gate, --plan-checks or --release mode was provided", file=sys.stderr)
         return 2
     if args.require:
         unknown = [name for name in args.require if name not in GATE_WORKFLOWS]
@@ -647,11 +725,45 @@ def main(argv: Sequence[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 2
+    plan_checks: list[str] = []
+    satisfied: list[GateFinding] = []
+    if plan_mode:
+        if args.plan_fallback == "true":
+            plan_checks = list(CHECK_GATES)
+        else:
+            plan_checks = [item for item in args.plan_checks.split(",") if item]
+            if not plan_checks:
+                print("FAIL required gates: empty plan checks without fallback", file=sys.stderr)
+                return 2
+        unknown_checks = [name for name in plan_checks if name not in CHECK_GATES]
+        if unknown_checks:
+            print(
+                "FAIL required gates: these classifier checks have no bound gate: " + ", ".join(unknown_checks),
+                file=sys.stderr,
+            )
+            return 2
+        for name in args.satisfied_check:
+            if name not in plan_checks:
+                print(
+                    f"FAIL required gates: satisfied check {name!r} is not part of the required plan",
+                    file=sys.stderr,
+                )
+                return 2
+            satisfied.append(GateFinding(name, CHECK_GATES[name][0], GateState.PASS, "satisfied by caller workflow"))
+        external_checks = [name for name in plan_checks if name not in set(args.satisfied_check)]
+    else:
+        external_checks = []
     required_workflows = (
         frozenset(RELEASE_WORKFLOWS)
         if args.release
         else frozenset(GATE_WORKFLOWS[name] for name in args.require)
+        if args.require
+        else frozenset(CHECK_GATES[name][0] for name in external_checks)
     )
+
+    if plan_mode and not external_checks:
+        print(f"PASS planned gates for {args.sha}: " + ", ".join(finding.job_name for finding in satisfied))
+        return 0
 
     try:
         client = _client()
@@ -687,7 +799,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     while True:
         try:
             runs = client.runs_for(args.sha, required_workflows=required_workflows)
-            findings = evaluate(args.require, runs, head_sha=args.sha)
+            if plan_mode:
+                findings = [
+                    classify_check(name, runs, head_sha=args.sha)
+                    for name in external_checks
+                ] + satisfied
+            else:
+                findings = evaluate(args.require, runs, head_sha=args.sha)
         except (GateVisibilityError, GateTransientRequestError) as error:
             # No previous finding is reused. Await a complete fresh snapshot
             # within the same deadline. Authentication, malformed data and

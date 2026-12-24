@@ -15,6 +15,9 @@ on:
       - "skills/**"
       - "assets/readme/**"
       - "*.md"
+      - "apps/flutter_client/**"
+      - "server/**"
+      - ".github/workflows/**"
   push:
     branches: [main]
   schedule:

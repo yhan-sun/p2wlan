@@ -131,8 +131,16 @@ jobs:
     name: Repository Policy Required
     if: always()
     needs: [policy]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
+    timeout-minutes: 95
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Enforce repository policy result
         env:
           POLICY_RESULT: ${{ needs.policy.result }}
@@ -140,3 +148,66 @@ jobs:
           set -euo pipefail
           test "$POLICY_RESULT" = "success"
           echo "repository policy succeeded"
+      - name: Compute PR gate plan from trusted base rules
+        id: plan
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/trusted-pr-gate"
+          mkdir -p "$trusted"
+          output="$RUNNER_TEMP/pr-gate-plan.txt"
+          : > "$output"
+          gate_script="scripts/quality/check_required_gates.py"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            && git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/classify_changes.py" > "$trusted/classify_changes.py" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/component_map.json" > "$trusted/component_map.json" 2>/dev/null; then
+            python3 "$trusted/classify_changes.py" \
+              --map "$trusted/component_map.json" \
+              --repo-root . \
+              --base "$BASE_SHA" \
+              --head "$HEAD_SHA" \
+              --range-mode merge-base \
+              --github-output "$output" > "$RUNNER_TEMP/pr-gate-plan.json"
+          else
+            echo "trusted classifier unavailable; falling back to full checks" >&2
+            printf 'checks=\ncomponents=\nfallback=true\nfallback_reason=trusted_classifier_unavailable\nchanged_count=0\nunknown_count=0\n' > "$output"
+          fi
+          # Prefer the trusted base gate implementation once it supports plans.
+          # The transitional bootstrap only applies while the base still lacks
+          # the plan-aware gate introduced by this change.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && git show "$BASE_SHA:scripts/quality/check_required_gates.py" > "$trusted/check_required_gates.py" 2>/dev/null \
+            && grep -q -- "--plan-checks" "$trusted/check_required_gates.py"; then
+            gate_script="$trusted/check_required_gates.py"
+          fi
+          checks="$(sed -n 's/^checks=//p' "$output" | head -n 1)"
+          fallback="$(sed -n 's/^fallback=//p' "$output" | head -n 1)"
+          test "$fallback" = "true" -o "$fallback" = "false"
+          {
+            echo "checks=$checks"
+            echo "fallback=$fallback"
+            echo "gate_script=$gate_script"
+          } >> "$GITHUB_OUTPUT"
+      - name: Enforce planned component gates
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKS: ${{ steps.plan.outputs.checks }}
+          FALLBACK: ${{ steps.plan.outputs.fallback }}
+          GATE_SCRIPT: ${{ steps.plan.outputs.gate_script }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 "$GATE_SCRIPT" \
+            --sha "$HEAD_SHA" \
+            --plan-checks "$CHECKS" \
+            --plan-fallback "$FALLBACK" \
+            --satisfied-check policy \
+            --timeout-seconds 5400 \
+            --poll-seconds 15

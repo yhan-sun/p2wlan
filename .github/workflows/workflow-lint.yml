@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/**"
+      - "scripts/quality/**"
+      - "contracts/**"
   workflow_dispatch:
 
 permissions:

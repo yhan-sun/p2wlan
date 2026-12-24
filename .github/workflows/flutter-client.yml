@@ -45,13 +45,15 @@ on:
       - "client/tun/**"
       - "scripts/build_android_native.sh"
       - "scripts/release/**"
-      - "client/daemon/src/diagnostics/**"
-      - "client/daemon/src/route/**"
-      - "client/daemon/src/connection_timeline.rs"
-      - "client/daemon/**"
       - "client/tray/**"
       - "contracts/**"
-      - ".github/workflows/**"
+      - "assets/iconpark/**"
+      - "assets/p2wlan_icon.svg"
+      - "client/desktop-host/**"
+      - "client/harmony-native/**"
+      - "scripts/build-tray-macos-app.sh"
+      - "scripts/build_harmony_native.sh"
+      - "scripts/install-linux-cli.sh"
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
       - "client/netbind/**"
       - "client/wireguard/**"
@@ -87,6 +89,50 @@ defaults:
     working-directory: apps/flutter_client
 
 jobs:
+  plan:
+    name: Plan Flutter checks
+    runs-on: ubuntu-latest
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+      fallback: ${{ steps.plan.outputs.fallback }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute Flutter change plan from trusted base rules
+        id: plan
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            printf 'checks=\nfallback=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          trusted="$RUNNER_TEMP/trusted-flutter-plan"
+          mkdir -p "$trusted"
+          output="$RUNNER_TEMP/flutter-plan-output.txt"
+          : > "$output"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            && git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/classify_changes.py" > "$trusted/classify_changes.py" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/component_map.json" > "$trusted/component_map.json" 2>/dev/null; then
+            python3 "$trusted/classify_changes.py" \
+              --map "$trusted/component_map.json" \
+              --repo-root . \
+              --base "$BASE_SHA" \
+              --head "$HEAD_SHA" \
+              --range-mode merge-base \
+              --github-output "$output" > /dev/null
+          else
+            printf 'checks=\ncomponents=\nfallback=true\nfallback_reason=trusted_classifier_unavailable\nchanged_count=0\nunknown_count=0\n' > "$output"
+          fi
+          cat "$output" >> "$GITHUB_OUTPUT"
   analyze-test:
     name: Analyze and Test
     runs-on: ubuntu-latest
@@ -447,6 +493,18 @@ jobs:
   ios:
     name: iOS Compile
     runs-on: macos-15
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,') }}
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,') }}
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') }}
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') }}
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') }}
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_analyze,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 

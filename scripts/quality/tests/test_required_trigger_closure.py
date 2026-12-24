@@ -8,12 +8,18 @@ not approximate GitHub Actions with Python's different glob rules.
 
 import ast
 import copy
+import json
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import classify_changes as classifier
+
 DOC_IGNORE_ALLOWED = frozenset({
     "docs/**", "README.md", "README.en.md", "AGENTS.md", "CONTRIBUTING.md",
     "PRIVACY.md", "SECURITY.md", "LICENSE", "skills/**", "assets/readme/**",
@@ -229,59 +235,79 @@ def _workflow_triggered_by(text, paths, event="pull_request"):
     return any(_triggers(trigger, path) for path in paths)
 
 
+def _job_definitions(text):
+    jobs = text.split("\njobs:\n", 1)[1]
+    return re.findall(r"(?m)^  [a-z0-9_-]+:\s*$", jobs)
+
+
+def _plan_closure_failures(workflows, paths):
+    mapping = classifier.load_component_map(ROOT / "scripts/quality/component_map.json")
+    raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+    owner_by_check = {
+        check: metadata["workflow"] for check, metadata in raw["checks"].items()
+    }
+    all_checks = set(raw["checks"])
+    failures = []
+    for path in paths:
+        plan = classifier.classify_change_list(
+            [classifier.Change("M", None, None, path)], mapping
+        )
+        checks = all_checks if plan["fallback"] else set(plan["checks"])
+        for check in sorted(checks):
+            owner = owner_by_check[check]
+            triggered = _workflow_triggered_by(workflows[owner]["text"], [path])
+            if triggered is not True:
+                failures.append((owner, check, path, "no_pr_trigger" if triggered is None else "filtered_out"))
+    return failures
+
+
 class RequiredTriggerClosureTests(unittest.TestCase):
-    def test_prerequisite_path_languages_are_closed(self):
-        self.assertEqual(_dependency_failures(_workflows(), _gate_owners()), [])
+    def test_tracked_paths_trigger_every_planned_owner_workflow(self):
+        workflows = _workflows()
+        tracked = subprocess.check_output(
+            ["git", "-C", str(ROOT), "ls-files"], text=True
+        ).splitlines()
+        failures = _plan_closure_failures(workflows, tracked)
+        self.assertEqual(failures[:20], [])
 
-    def test_required_lists_keep_the_original_gate_counts(self):
-        actual = {name: len(value["required"]) for name, value in _workflows().items() if value["required"]}
-        self.assertEqual(actual, {
-            "Business MTU Budget Required": 15,
-            "DPLPMTUD Required": 18,
-            "Path State Machine": 4,
-        })
+    def test_rules_self_change_triggers_every_check_owner(self):
+        workflows = _workflows()
+        raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+        owners = sorted({metadata["workflow"] for metadata in raw["checks"].values()})
+        rule = next(item for item in raw["rules"] if item["id"] == "rules-self-change")
+        for path in rule["patterns"]:
+            triggered = [
+                name for name in owners
+                if _workflow_triggered_by(workflows[name]["text"], [path]) is True
+            ]
+            self.assertEqual(triggered, sorted(owners), path)
 
-    def test_dependency_graph_has_real_owners_and_no_cycles(self):
-        workflows, owners = _workflows(), _gate_owners()
-        self.assertTrue(set(owners.values()) <= workflows.keys())
-        graph = {name: {owners[gate] for gate in item["required"]} for name, item in workflows.items()}
-        def visit(name, ancestors):
-            self.assertNotIn(name, ancestors, f"same-head prerequisite cycle through {name}")
-            for target in graph[name]:
-                visit(target, ancestors | {name})
-        for name in graph:
-            visit(name, set())
+    def test_legacy_cross_workflow_polling_removed(self):
+        for name, item in _workflows().items():
+            self.assertNotIn("--require", item["text"], name)
+            self.assertNotIn("existing_required_gates", item["text"], name)
+            self.assertNotIn("lifecycle_and_topology_gates", item["text"], name)
 
-    def test_workflow_only_changes_trigger_all_filtered_gate_owners(self):
-        workflows, owners = _workflows(), _gate_owners()
-        for owner in sorted(set(owners.values())):
-            for event in ("pull_request", "push"):
-                trigger = _event(workflows[owner]["text"], event)
-                for changed in workflows.values():
-                    relative = changed["path"].relative_to(ROOT).as_posix()
-                    with self.subTest(owner=owner, event=event, changed=relative):
-                        self.assertTrue(_triggers(trigger, relative))
+    def test_workflow_only_change_uses_single_plan_gate(self):
+        workflows = _workflows()
+        triggered = sorted(
+            name for name, item in workflows.items()
+            if _workflow_triggered_by(item["text"], [".github/workflows/ci.yml"]) is True
+        )
+        self.assertEqual(triggered, ["Repository Policy", "Workflow Lint"])
 
-    def test_quality_changes_trigger_all_filtered_gate_owners(self):
-        workflows, owners = _workflows(), _gate_owners()
-        for owner in sorted(set(owners.values())):
-            for event in ("pull_request", "push"):
-                trigger = _event(workflows[owner]["text"], event)
-                for path in (ROOT / "scripts/quality").rglob("*.py"):
-                    relative = path.relative_to(ROOT).as_posix()
-                    with self.subTest(owner=owner, event=event, changed=relative):
-                        self.assertTrue(_triggers(trigger, relative))
-
-    def test_missing_relay_trigger_is_a_dependency_violation(self):
-        workflows, owners = _workflows(), _gate_owners()
+    def test_missing_needed_trigger_pattern_is_detected(self):
+        workflows = _workflows()
         mutated = copy.deepcopy(workflows)
         flutter = mutated["Flutter Client"]["text"]
-        # Removing the actual recursive Relay entry recreates the PR199 gap.
-        flutter = re.sub(r'^      - "client/relay/\*\*"\n', "", flutter, flags=re.MULTILINE)
-        self.assertNotEqual(flutter, mutated["Flutter Client"]["text"])
-        mutated["Flutter Client"]["text"] = flutter
-        findings = _dependency_failures(mutated, owners)
-        self.assertIn(("DPLPMTUD Required", "Flutter Client", "pull_request", "client/relay/**"), findings)
+        mutated["Flutter Client"]["text"] = flutter.replace(
+            '      - "apps/flutter_client/**"\n', ""
+        )
+        self.assertNotEqual(mutated["Flutter Client"]["text"], flutter)
+        failures = _plan_closure_failures(
+            mutated, ["apps/flutter_client/lib/features/dashboard/dashboard_page.dart"]
+        )
+        self.assertTrue(any(owner == "Flutter Client" for owner, *_ in failures))
 
     def test_path_coverage_is_directional_and_recursive(self):
         self.assertTrue(_covers("client/relay/**", "client/**"))
@@ -300,21 +326,41 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _event("on:\n  pull_request:\n    branches: [main]\n    paths-ignore:\n      - '!client/**'\n", "pull_request")
 
-    def test_paths_ignore_only_excludes_documents_and_never_build_inputs(self):
+    def _owned_checks(self, workflow_name):
+        mapping = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+        return {
+            check for check, metadata in mapping["checks"].items()
+            if metadata["workflow"] == workflow_name
+        }
+
+    def _plan_checks(self, path):
+        mapping = classifier.load_component_map(ROOT / "scripts/quality/component_map.json")
+        plan = classifier.classify_change_list([
+            classifier.Change("M", None, None, path)
+        ], mapping)
+        if plan["fallback"]:
+            return None
+        return set(plan["checks"])
+
+    def test_paths_ignore_never_removes_a_required_check(self):
         workflows = _workflows()
-        build_inputs = [
+        sample_paths = [
             ".github/workflows/ci.yml",
             "scripts/quality/check_required_gates.py",
             "client/daemon/src/transport/session.rs",
-            "apps/flutter_client/lib/features/home.dart",
+            "apps/flutter_client/lib/features/dashboard/dashboard_page.dart",
+            "apps/flutter_client/lib/features/rooms/rooms_page.dart",
+            "apps/flutter_client/lib/shared/widgets/nav.dart",
             "apps/flutter_client/lib/core/state/status_store.dart",
             "apps/flutter_client/pubspec.lock",
             "server/api/api.go",
+            "server/api/room_handlers.go",
             "server/admin-ui/src/App.tsx",
             "Cargo.lock",
             "deploy/openwrt/Makefile",
             "contracts/dplpmtud_acceptance.json",
             "scripts/openwrt/build.py",
+            "new-unknown-directory/src/file.rs",
         ]
         seen_ignore = False
         for name, item in workflows.items():
@@ -324,11 +370,50 @@ class RequiredTriggerClosureTests(unittest.TestCase):
             if trigger["paths-ignore"] is None:
                 continue
             seen_ignore = True
-            self.assertTrue(set(trigger["paths-ignore"]) <= DOC_IGNORE_ALLOWED, name)
-            for path in build_inputs:
-                with self.subTest(workflow=name, path=path):
-                    self.assertTrue(_triggers(trigger, path), f"{path} must not be ignored by {name}")
+            owned = self._owned_checks(name)
+            self.assertTrue(owned, f"PR-filtered workflow {name} must own a classified check")
+            for path in sample_paths:
+                plan_checks = self._plan_checks(path)
+                if plan_checks is None:
+                    self.assertTrue(_triggers(trigger, path), f"fallback path {path} must trigger {name}")
+                    continue
+                if plan_checks & owned:
+                    self.assertTrue(_triggers(trigger, path), f"{path} must trigger {name}")
         self.assertTrue(seen_ignore)
+
+    def test_pure_flutter_ui_triggers_only_policy_and_flutter_client_within_target(self):
+        workflows = _workflows()
+        paths = [
+            "apps/flutter_client/lib/features/dashboard/dashboard_page.dart",
+            "apps/flutter_client/lib/shared/widgets/nav.dart",
+        ]
+        triggered = sorted(
+            name for name, item in workflows.items()
+            if _workflow_triggered_by(item["text"], paths) is True
+        )
+        self.assertEqual(triggered, ["Flutter Client", "Repository Policy"])
+        job_count = sum(len(_job_definitions(workflows[name]["text"])) for name in triggered)
+        self.assertEqual(job_count, 9)
+        self.assertLessEqual(job_count, 10)
+        self.assertGreaterEqual(job_count, 6)
+        flutter = workflows["Flutter Client"]["text"]
+        self.assertIn("needs: plan", flutter)
+        for check in ("flutter_analyze", "flutter_android", "flutter_ios", "flutter_macos", "flutter_linux", "flutter_windows"):
+            self.assertIn(f"',{check},'", flutter)
+
+    def test_go_api_triggers_only_go_owners_within_target(self):
+        workflows = _workflows()
+        triggered = sorted(
+            name for name, item in workflows.items()
+            if _workflow_triggered_by(item["text"], ["server/api/api.go"]) is True
+        )
+        self.assertEqual(
+            triggered,
+            ["CI", "Repository Policy", "Self-hosted Server", "Windows Server Candidate"],
+        )
+        job_count = sum(len(_job_definitions(workflows[name]["text"])) for name in triggered)
+        self.assertLessEqual(job_count, 12)
+        self.assertGreaterEqual(job_count, 8)
 
     def test_docs_only_pr_triggers_only_repository_policy(self):
         workflows = _workflows()
@@ -354,7 +439,7 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         }
         self.assertTrue({
             "Repository Policy", "CI", "OpenWrt Packages",
-            "Parallel Rooms", "Rekey Reliability", "Room Connectivity", "Security Audit",
+            "Rekey Reliability", "Room Connectivity", "Security Audit",
         } <= triggered)
 
     def test_main_push_triggers_remain_unchanged_and_unfiltered_where_before(self):

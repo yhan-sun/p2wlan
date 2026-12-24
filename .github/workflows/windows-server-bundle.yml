@@ -19,6 +19,9 @@ on:
       - 'LICENSE'
       - 'scripts/selfhost/run-native.ps1'
       - 'scripts/selfhost/smoke.go'
+      - "scripts/quality/**"
+      - "scripts/selfhost/**"
+      - "contracts/**"
 
 permissions:
   contents: read

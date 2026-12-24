@@ -10,6 +10,8 @@ on:
       - "apps/flutter_client/test/windows_pid_identity_test.dart"
       - "apps/flutter_client/test/daemon_controller_log_test.dart"
       - "apps/flutter_client/test/windows_startup_trace_test.dart"
+      - "apps/flutter_client/test/windows_*"
+      - "scripts/quality/**"
   push:
     branches: [main]
     paths:

@@ -14,6 +14,17 @@ on:
       - "skills/**"
       - "assets/readme/**"
       - "*.md"
+      - "apps/flutter_client/lib/features/auth/**"
+      - "apps/flutter_client/lib/features/dashboard/**"
+      - "apps/flutter_client/lib/features/diagnostics/**"
+      - "apps/flutter_client/lib/features/nodes/**"
+      - "apps/flutter_client/lib/features/onboarding/**"
+      - "apps/flutter_client/lib/features/settings/**"
+      - "apps/flutter_client/lib/features/update/**"
+      - "apps/flutter_client/lib/features/wake/**"
+      - "apps/flutter_client/lib/shared/**"
+      - "server/**"
+      - ".github/workflows/**"
   push:
     branches: [main]
 permissions:

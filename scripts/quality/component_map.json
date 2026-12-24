@@ -867,7 +867,11 @@
         "scripts/quality/check_required_gates.py",
         "scripts/quality/tests/test_required_gates.py",
         "scripts/quality/tests/test_required_gate_visibility.py",
-        "scripts/quality/tests/test_required_gates_transport.py"
+        "scripts/quality/tests/test_required_gates_transport.py",
+        "scripts/quality/ci_matrix_plan.py",
+        "scripts/quality/tests/test_ci_matrix_plan.py",
+        "scripts/quality/tests/test_ci_workflow_layering.py",
+        "scripts/quality/tests/test_required_gates_plan.py"
       ],
       "components": [
         "full_required"

@@ -35,8 +35,8 @@ on:
       - "contracts/dplpmtud_acceptance.json"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "client/crypto/**"
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
-      - ".github/workflows/**"
       - "scripts/quality/**"
   schedule:
     - cron: "17 18 * * *"
@@ -251,56 +251,12 @@ jobs:
       - name: Build Windows daemon
         run: cargo build -p p2wlan-daemon
 
-  existing_required_gates:
-    name: DPLPMTUD external required gates
-    needs:
-      - contract
-      - dplpmtud_linux
-      - runtime_acceptance
-      - live_evidence
-      - dplpmtud_windows
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Require same-SHA business, path, topology, lifecycle, package, security and observability gates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # Untrusted event data must reach the shell through a validated env
-          # value, never by direct interpolation.
-          P2WLAN_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 scripts/quality/check_required_gates.py \
-            --sha "$P2WLAN_GATE_HEAD_SHA" \
-            --require "Business MTU Budget Required" \
-            --require "Path State Machine Required" \
-            --require "NAT Topology Required" \
-            --require "Windows Lifecycle Required" \
-            --require "Mobile Lifecycle Required" \
-            --require "Path Observability Required" \
-            --require "Security Audit Required" \
-            --require "CI Required" \
-            --require "Repository Policy Required" \
-            --require "OpenWrt Packages Required" \
-            --require "Analyze and Test" \
-            --require "Android arm64 CI test APK" \
-            --require "iOS Compile" \
-            --require "Linux x64 Release Bundle" \
-            --require "macOS Release Apps" \
-            --require "Windows x64 Release Bundle" \
-            --require "macOS arm64 test DMG" \
-            --require "Android arm64 test APK" \
-            --timeout-seconds 3900
   evidence_aggregate:
     name: DPLPMTUD evidence aggregate
     if: always()
     needs:
       - contract
       - live_evidence
-      - existing_required_gates
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -387,7 +343,6 @@ jobs:
         if: always()
         env:
           COMPONENT_RESULT: ${{ needs.live_evidence.result }}
-          EXTERNAL_RESULT: ${{ needs.existing_required_gates.result }}
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_HEAD_SHA: ${{ steps.identity.outputs.source_head_sha }}
           WORKFLOW_SHA: ${{ steps.identity.outputs.workflow_sha }}
@@ -400,7 +355,7 @@ jobs:
             --workflow-sha "$WORKFLOW_SHA" \
             --event-name "$EVENT_NAME" \
             --component-result "$COMPONENT_RESULT" \
-            --external-gates-result "$EXTERNAL_RESULT" \
+            --external-gates-result "skipped" \
             --component-run-id "${{ steps.select.outputs.component_run_id }}" \
             --component-run-attempt "${{ steps.select.outputs.component_run_attempt }}" \
             --component-reused "${{ steps.select.outputs.component_reused }}" \
@@ -443,7 +398,6 @@ jobs:
       - runtime_acceptance
       - live_evidence
       - dplpmtud_windows
-      - existing_required_gates
       - evidence_aggregate
     runs-on: ubuntu-latest
     steps:
@@ -454,9 +408,7 @@ jobs:
           ACCEPTANCE_RESULT: ${{ needs.runtime_acceptance.result }}
           LIVE_RESULT: ${{ needs.live_evidence.result }}
           WINDOWS_RESULT: ${{ needs.dplpmtud_windows.result }}
-          EXTERNAL_RESULT: ${{ needs.existing_required_gates.result }}
           EVIDENCE_RESULT: ${{ needs.evidence_aggregate.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           test "$CONTRACT_RESULT" = "success"
@@ -465,8 +417,3 @@ jobs:
           test "$LIVE_RESULT" = "success"
           test "$WINDOWS_RESULT" = "success"
           test "$EVIDENCE_RESULT" = "success"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            test "$EXTERNAL_RESULT" = "success"
-          else
-            test "$EXTERNAL_RESULT" = "skipped"
-          fi
