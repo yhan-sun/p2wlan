@@ -783,9 +783,9 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         || previous_candidate_sources != candidate_sources
         || previous_network_identity != next_network_identity;
 
-    let Some(commit) = crate::candidate_refresh::commit_candidate_gather(
+    drop(refresh_guard);
+    let commit = match crate::candidate_refresh::commit_candidate_gather(
         &gather_fence,
-        &refresh_guard,
         &udp,
         peers,
         candidate_snapshot,
@@ -804,13 +804,21 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         should_advance_generation.then_some("pre-signal UDP network identity changed"),
     )
     .await
-    else {
-        debug!(
-            "Pre-signal UDP candidate refresh discarded after publication fence changed for {reason}"
-        );
-        return None;
+    {
+        Ok(commit) => commit,
+        Err(crate::candidate_refresh::CandidateGatherCommitFailure::Stale(reason)) => {
+            debug!(
+                "Pre-signal UDP candidate refresh discarded after fence changed for {reason}: {reason:?}"
+            );
+            return None;
+        }
+        Err(crate::candidate_refresh::CandidateGatherCommitFailure::LockContentionDeadline) => {
+            debug!("Pre-signal UDP candidate refresh discarded after commit lock deadline for {reason}");
+            return None;
+        }
     };
     let nat_publication = commit.nat_publication;
+    let publication_fence = commit.endpoint_fence;
     if changed {
         info!(
             "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?})",
@@ -820,9 +828,7 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         );
     }
 
-    let publication_fence = crate::control::EndpointPublicationFence::new(&udp, peers);
     if let Some(endpoint) = control_udp_endpoint_from_candidates(&candidates, &candidate_sources) {
-        drop(refresh_guard);
         let nat_type = report
             .nat_profile
             .control_label_with_generation_and_observation(
@@ -835,8 +841,6 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         {
             warn!("Failed to publish pre-signal UDP endpoint '{endpoint}': {err}");
         }
-    } else {
-        drop(refresh_guard);
     }
 
     Some((candidates, candidate_sources))

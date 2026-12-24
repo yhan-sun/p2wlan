@@ -963,3 +963,139 @@ async fn cancelled_queued_endpoint_publication_does_not_start_http_or_update_sna
     assert!(harness.events().is_empty());
     assert_eq!(peers.current_network_generation_sync(), 0);
 }
+
+#[tokio::test]
+async fn endpoint_fence_rejects_same_owner_generation_snapshot_version_interleave() {
+    let (peers, udp, _base_fence) = endpoint_fence_fixture().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let version = snapshots.read().await.as_ref().unwrap().version;
+    let fence = EndpointPublicationFence::with_snapshot(&udp, &peers, &snapshots, Some(version));
+    assert!(fence.is_current());
+    // Same candidate hash, same owner and same generation: only the snapshot
+    // version changes. This is still a new authoritative commit.
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let new_version = snapshots.read().await.as_ref().unwrap().version;
+    assert!(new_version > version);
+    assert!(!fence.is_current());
+    for critical in [false, true] {
+        let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+        let mut harness = CommandHarness::new(&stub.base_url);
+        harness.health.set_device_lease_healthy(true);
+        let result = invoke_fenced_endpoint(&mut harness, fence.clone(), critical).await;
+        assert!(result.is_err());
+        assert!(
+            stub.requests().is_empty(),
+            "stale snapshot version must not start HTTP (critical={critical})"
+        );
+        assert!(harness.advertised().endpoint.is_empty());
+        assert!(harness.device_lease_healthy().await);
+        assert!(harness.events().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn endpoint_fence_late_http_error_after_retirement_does_not_mark_unhealthy_or_retry() {
+    for critical in [false, true] {
+        for change_generation in [false, true] {
+            let (peers, udp, fence) = endpoint_fence_fixture().await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let (arrived_tx, arrived_rx) = oneshot::channel();
+            let (release_tx, release_rx) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut socket).await.unwrap();
+                assert!(request
+                    .line
+                    .starts_with("PATCH /api/v1/devices/node-a/endpoint"));
+                arrived_tx.send(()).unwrap();
+                release_rx.await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\ncontent-length: 20\r\nconnection: close\r\n\r\n{\"error\":\"stale-fail\"}")
+                    .await
+                    .unwrap();
+            });
+            let mut harness = CommandHarness::new(&base);
+            harness.health.set_device_lease_healthy(true);
+            let snapshot = harness.advertised_snapshot.clone();
+            {
+                let request = invoke_fenced_endpoint(&mut harness, fence, critical);
+                tokio::pin!(request);
+                timeout(Duration::from_secs(2), async {
+                    tokio::select! {
+                        result = &mut request => panic!("HTTP finished before retirement: {result:?}"),
+                        arrived = arrived_rx => arrived.unwrap(),
+                    }
+                })
+                .await
+                .unwrap();
+                retire_endpoint_publication(&peers, &udp, change_generation).await;
+                release_tx.send(()).unwrap();
+                assert!(request.await.is_err());
+            }
+            server.await.unwrap();
+            assert_eq!(snapshot.lock().unwrap().endpoint, "");
+            assert!(
+                harness.health.snapshot(&[]).await.device_lease_healthy,
+                "a late stale error must not clear the lease health of the new owner"
+            );
+            assert!(
+                harness.events().is_empty(),
+                "stale errors must not emit ServerError/ControlHealthy or request retry"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelled_queued_critical_endpoint_publication_does_not_start_http() {
+    let (_peers, _udp, fence) = endpoint_fence_fixture().await;
+    let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+    let mut harness = CommandHarness::new(&stub.base_url);
+    harness.health.set_device_lease_healthy(true);
+    let (response_tx, response_rx) = oneshot::channel();
+    drop(response_rx);
+    let (_auth_tx, auth_rx) = watch::channel(Some(CriticalControlAuth {
+        wake_device_credential: false,
+        wake_proxy_v1: false,
+        accepted_peer_capabilities: PeerCapabilities::current(),
+        base_url: harness.base_url.clone(),
+        token: harness.token.clone(),
+        self_node_id: harness.self_node_id.clone(),
+        registration_seq: harness.registration_seq,
+        signal_signing_identity: None,
+    }));
+    let (lifecycle_tx, _lifecycle_rx) = mpsc::unbounded_channel();
+    run_critical_endpoint_command(
+        harness.http.clone(),
+        auth_rx,
+        "203.0.113.10:41000".into(),
+        "p2v2:m=endpoint_independent".into(),
+        Some(fence),
+        response_tx,
+        harness.event_tx.clone(),
+        Arc::new(Semaphore::new(1)),
+        None,
+        Some(harness.health.clone()),
+        harness.advertised_snapshot.clone(),
+        lifecycle_tx,
+    )
+    .await;
+    assert!(stub.requests().is_empty());
+    assert!(harness.advertised().endpoint.is_empty());
+    assert!(harness.device_lease_healthy().await);
+    assert!(harness.events().is_empty());
+}

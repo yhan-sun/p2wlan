@@ -539,9 +539,9 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 next_network_identity.clone(),
             )
         });
-        let Some(commit) = commit_candidate_gather(
+        drop(refresh_guard);
+        let commit = match commit_candidate_gather(
             &gather_fence,
-            &refresh_guard,
             &udp,
             &peers,
             &candidate_snapshot,
@@ -554,13 +554,25 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             should_advance_generation.then_some("UDP network identity changed"),
         )
         .await
-        else {
-            debug!(
-                target: "p2wlan_daemon::candidate_refresh",
-                event = "candidate_gather_commit_discarded",
-                "Discarding discovery after its candidate/transport/publication identity changed while waiting to commit"
-            );
-            continue;
+        {
+            Ok(commit) => commit,
+            Err(CandidateGatherCommitFailure::Stale(reason)) => {
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "candidate_gather_commit_discarded",
+                    reason,
+                    "Discarding discovery after its candidate/transport/publication identity changed while waiting to commit"
+                );
+                continue;
+            }
+            Err(CandidateGatherCommitFailure::LockContentionDeadline) => {
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "candidate_gather_commit_lock_deadline",
+                    "Discarding discovery after candidate commit lock acquisition exceeded its bounded deadline"
+                );
+                continue;
+            }
         };
         udp.apply_candidate_report_socket_pool_policy(&report);
         let nat_publication = commit.nat_publication;
@@ -627,7 +639,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             }
         }
         if !candidate_refresh_requires_commit(real_change, should_advance_generation) {
-            drop(refresh_guard);
             if profile_changed || nat_publication.observation_advanced {
                 debug!(
                     "Publishing refreshed UDP NAT evidence without advertised candidate endpoint changes: mapping={:?} public={:?} observation={:?}",
@@ -687,7 +698,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         .or(advertised_endpoint)
         .unwrap_or_default();
         let publication_generation = peers.current_network_generation_sync();
-        drop(refresh_guard);
 
         // A pending volatile publication belongs to the old candidate state.
         // Do not allow it to reappear after a generation or public-readiness

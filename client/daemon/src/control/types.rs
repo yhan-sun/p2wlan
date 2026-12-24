@@ -942,18 +942,22 @@ struct CandidateOfferCommand {
     response_tx: oneshot::Sender<PeerOfferSendOutcome>,
 }
 
-/// A snapshot of the existing UDP publication owner and network generation.
-/// Control queues carry it to their request/response boundaries; it owns no
-/// independently evolving state and cannot revoke an already-sent HTTP.
+/// A snapshot of the existing UDP publication owner, network generation, and
+/// committed candidate snapshot version. Control queues carry it to their
+/// request/response boundaries; it owns no independently evolving state and
+/// cannot revoke an already-sent HTTP.
 #[derive(Clone, Debug)]
 pub(crate) struct EndpointPublicationFence {
     publication_owner: std::sync::Weak<std::sync::atomic::AtomicU64>,
     peers: std::sync::Weak<crate::peer::PeerManager>,
+    snapshot_store: Option<std::sync::Weak<RwLock<Option<crate::CandidateSnapshotLease>>>>,
     owner: u64,
     generation: u64,
+    snapshot_version: Option<u64>,
 }
 
 impl EndpointPublicationFence {
+    #[cfg(test)]
     pub(crate) fn new(udp: &crate::UdpTransport, peers: &Arc<crate::peer::PeerManager>) -> Self {
         Self::from_identity(
             udp,
@@ -963,6 +967,7 @@ impl EndpointPublicationFence {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn from_identity(
         udp: &crate::UdpTransport,
         peers: &Arc<crate::peer::PeerManager>,
@@ -972,8 +977,46 @@ impl EndpointPublicationFence {
         Self {
             publication_owner: udp.inbound_publication_owner_weak(),
             peers: Arc::downgrade(peers),
+            snapshot_store: None,
             owner,
             generation,
+            snapshot_version: None,
+        }
+    }
+
+    /// Bind the publication to the exact committed snapshot version as well as
+    /// the owner/generation. A same-hash newer snapshot is a distinct commit.
+    pub(crate) fn with_snapshot(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        snapshot_store: &Arc<RwLock<Option<crate::CandidateSnapshotLease>>>,
+        snapshot_version: Option<u64>,
+    ) -> Self {
+        Self::from_identity_with_snapshot(
+            udp,
+            peers,
+            udp.inbound_publication_owner(),
+            peers.current_network_generation_sync(),
+            snapshot_store,
+            snapshot_version,
+        )
+    }
+
+    pub(crate) fn from_identity_with_snapshot(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        owner: u64,
+        generation: u64,
+        snapshot_store: &Arc<RwLock<Option<crate::CandidateSnapshotLease>>>,
+        snapshot_version: Option<u64>,
+    ) -> Self {
+        Self {
+            publication_owner: udp.inbound_publication_owner_weak(),
+            peers: Arc::downgrade(peers),
+            snapshot_store: Some(Arc::downgrade(snapshot_store)),
+            owner,
+            generation,
+            snapshot_version,
         }
     }
 
@@ -982,9 +1025,27 @@ impl EndpointPublicationFence {
         else {
             return false;
         };
-        self.owner != 0
-            && owner.load(std::sync::atomic::Ordering::Acquire) == self.owner
-            && peers.current_network_generation_sync() == self.generation
+        if self.owner == 0
+            || owner.load(std::sync::atomic::Ordering::Acquire) != self.owner
+            || peers.current_network_generation_sync() != self.generation
+        {
+            return false;
+        }
+        if let Some(snapshot_store) = self.snapshot_store.as_ref() {
+            let Some(snapshot_store) = snapshot_store.upgrade() else {
+                return false;
+            };
+            // Never await while a control command is checked under another
+            // synchronous lock: a busy candidate snapshot writer is treated
+            // conservatively as "not current" and the publication is rejected.
+            let Ok(snapshot) = snapshot_store.try_read() else {
+                return false;
+            };
+            if snapshot.as_ref().map(|lease| lease.version) != self.snapshot_version {
+                return false;
+            }
+        }
+        true
     }
 }
 

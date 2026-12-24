@@ -332,7 +332,18 @@ impl Daemon {
             }
         }
         let refreshed = self.refresh_local_candidates_core(udp, reason).await?;
-        let publication_fence = crate::control::EndpointPublicationFence::new(udp, &self.peers);
+        let snapshot_version = self
+            .candidate_snapshot
+            .read()
+            .await
+            .as_ref()
+            .map(|snapshot| snapshot.version);
+        let publication_fence = crate::control::EndpointPublicationFence::with_snapshot(
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+            snapshot_version,
+        );
         if let Some(endpoint) = control_udp_endpoint_from_candidates(&refreshed.0, &refreshed.1) {
             let nat_type = self
                 .nat_profile
@@ -487,9 +498,9 @@ impl Daemon {
         // the same fenced transaction as the periodic refresh. A stale
         // pre-signal gather must never overwrite a newer snapshot/profile or
         // advance the generation after its transport/owner was replaced.
-        let Some(_commit) = crate::candidate_refresh::commit_candidate_gather(
+        drop(_refresh_guard);
+        let _commit = match crate::candidate_refresh::commit_candidate_gather(
             &gather_fence,
-            &_refresh_guard,
             udp,
             &self.peers,
             &self.candidate_snapshot,
@@ -506,11 +517,20 @@ impl Daemon {
             should_advance_generation.then_some("pre-signal UDP network identity changed"),
         )
         .await
-        else {
-            debug!(
-                "Pre-signal UDP candidate refresh discarded after publication fence changed for {reason}"
-            );
-            return None;
+        {
+            Ok(commit) => commit,
+            Err(crate::candidate_refresh::CandidateGatherCommitFailure::Stale(reason)) => {
+                debug!(
+                    "Pre-signal UDP candidate refresh discarded after fence changed for {reason}: {reason:?}"
+                );
+                return None;
+            }
+            Err(crate::candidate_refresh::CandidateGatherCommitFailure::LockContentionDeadline) => {
+                debug!(
+                    "Pre-signal UDP candidate refresh discarded after commit lock deadline for {reason}"
+                );
+                return None;
+            }
         };
         info!(
             "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
