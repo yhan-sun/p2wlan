@@ -670,22 +670,23 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 ),
               )
             : null;
-        final pageSignature = [
+        // Compare section widget identities instead of concatenating large
+        // signature strings into the page key.
+        final pageSignature = (
           strings.appLanguage,
           page.showHeader,
           widget.capabilities.canActAsLocalVpnNode,
           restingOffline,
           showDevicePreview,
-          connectionSignature,
-          devicePreviewSignature,
-          diagnosticsSignature,
-          liveMetricsSignature,
-          activitySignature,
-          trafficSummarySignature,
           hasTrafficSnapshot,
-          _roomPickerSignature(overview, selectedId),
           overview.hasRooms,
           selectedId,
+          connection,
+          devicePreview,
+          diagnostics,
+          liveMetrics,
+          activity,
+          trafficSummary,
           page.onOpenDevices != null,
           page.onOpenTroubleshooting != null,
           store.daemonBusy,
@@ -695,8 +696,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
           store.lastDaemonFailureCode,
           store.lastDaemonManualCommand,
           store.daemonStarting,
-          store.daemonBusy,
-        ].join('||');
+        );
         return _cachedSection(
           'page',
           pageSignature,
