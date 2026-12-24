@@ -81,16 +81,17 @@ impl AdapterBuffer {
     }
 
     fn address(&self, address: SOCKET_ADDRESS) -> Option<IpAddr> {
+        let length = usize::try_from(address.iSockaddrLength).ok()?;
         let family = self.read(address.lpSockaddr.cast::<u16>())?;
         match family {
-            AF_INET if address.iSockaddrLength as usize >= size_of::<SOCKADDR_IN>() => {
+            AF_INET if length >= size_of::<SOCKADDR_IN>() => {
                 let value = self.read(address.lpSockaddr.cast::<SOCKADDR_IN>())?;
                 // SAFETY: AF_INET identifies the IPv4 address union member.
                 Some(IpAddr::V4(Ipv4Addr::from(
                     unsafe { value.sin_addr.S_un.S_addr }.to_ne_bytes(),
                 )))
             }
-            AF_INET6 if address.iSockaddrLength as usize >= size_of::<SOCKADDR_IN6>() => {
+            AF_INET6 if length >= size_of::<SOCKADDR_IN6>() => {
                 let value = self.read(address.lpSockaddr.cast::<SOCKADDR_IN6>())?;
                 // SAFETY: AF_INET6 identifies the IPv6 byte representation.
                 Some(IpAddr::V6(Ipv6Addr::from(unsafe {
@@ -137,10 +138,12 @@ fn read_adapters(buffer: &mut AdapterBuffer) -> Option<Vec<WindowsAdapter>> {
     let mut result = Vec::new();
     let mut current = buffer.pointer();
     let mut address_count = 0;
-    for _ in 0..MAX_ADAPTERS {
-        if current.is_null() {
-            return Some(result);
+    let mut adapter_count = 0;
+    while !current.is_null() {
+        if adapter_count >= MAX_ADAPTERS {
+            return None;
         }
+        adapter_count += 1;
         let adapter = buffer.read(current)?;
         let name = buffer.name(adapter.FriendlyName)?;
         let mut addresses = Vec::new();
@@ -179,7 +182,7 @@ fn read_adapters(buffer: &mut AdapterBuffer) -> Option<Vec<WindowsAdapter>> {
         });
         current = adapter.Next;
     }
-    None
+    Some(result)
 }
 
 struct RouteTable(*mut MIB_IPFORWARD_TABLE2);
@@ -340,15 +343,20 @@ mod tests {
         buffer
     }
 
-    fn test_adapter(name: *mut u16, next: *mut IP_ADAPTER_ADDRESSES_LH,
-                    unicast: *mut IP_ADAPTER_UNICAST_ADDRESS_LH) -> IP_ADAPTER_ADDRESSES_LH {
+    fn test_adapter(
+        name: *mut u16,
+        next: *mut IP_ADAPTER_ADDRESSES_LH,
+        unicast: *mut IP_ADAPTER_UNICAST_ADDRESS_LH,
+    ) -> IP_ADAPTER_ADDRESSES_LH {
         let mut adapter: IP_ADAPTER_ADDRESSES_LH = zeroed();
         adapter.FriendlyName = name;
         adapter.Next = next;
         adapter.FirstUnicastAddress = unicast;
         adapter.IfType = 6;
         adapter.OperStatus = IfOperStatusUp;
-        adapter.Luid = NET_LUID_LH { Value: 0x0102_0304_0506_0708 };
+        adapter.Luid = NET_LUID_LH {
+            Value: 0x0102_0304_0506_0708,
+        };
         adapter.NetworkGuid = windows_sys::core::GUID {
             data1: 0x0102_0304,
             data2: 0x0506,
@@ -376,7 +384,13 @@ mod tests {
         }
         assert_eq!(buffer.name(pointer), None);
         assert_eq!(buffer.name(ptr::null()), None);
-        let outside = unsafe { buffer.pointer().cast::<u8>().add(buffer.bytes).cast::<u16>() };
+        let outside = unsafe {
+            buffer
+                .pointer()
+                .cast::<u8>()
+                .add(buffer.bytes)
+                .cast::<u16>()
+        };
         assert_eq!(buffer.name(outside), None);
         assert_eq!(buffer.read(ptr::null::<u16>()), None);
         let mut read_buffer = adapter_buffer_for_test(64);
@@ -394,7 +408,10 @@ mod tests {
             lpSockaddr: ipv4.cast(),
             iSockaddrLength: size_of::<SOCKADDR_IN>() as i32,
         };
-        assert_eq!(buffer.address(ipv4_socket), Some("192.0.2.1".parse().unwrap()));
+        assert_eq!(
+            buffer.address(ipv4_socket),
+            Some("192.0.2.1".parse().unwrap())
+        );
         let short = SOCKET_ADDRESS {
             iSockaddrLength: (size_of::<SOCKADDR_IN>() - 1) as i32,
             ..ipv4_socket
@@ -420,7 +437,10 @@ mod tests {
             lpSockaddr: ipv6.cast(),
             iSockaddrLength: size_of::<SOCKADDR_IN6>() as i32,
         };
-        assert_eq!(buffer.address(ipv6_socket), Some("fe80::1".parse().unwrap()));
+        assert_eq!(
+            buffer.address(ipv6_socket),
+            Some("fe80::1".parse().unwrap())
+        );
         let unsupported = SOCKET_ADDRESS {
             lpSockaddr: unsafe { buffer.pointer().cast::<u8>().add(128).cast() },
             iSockaddrLength: size_of::<SOCKADDR_IN6>() as i32,
@@ -452,17 +472,21 @@ mod tests {
         assert!(!parsed.tunnel);
         assert_eq!(parsed.ipv4_metric, 20);
         assert_eq!(parsed.ipv6_metric, 30);
-        assert_eq!(parsed.addresses, vec![("198.51.100.2".parse().unwrap(), 24)]);
         assert_eq!(
-            parsed.network_id,
-            "01020304-0506-0708-090a0b0c0d0e0f10"
+            parsed.addresses,
+            vec![("198.51.100.2".parse().unwrap(), 24)]
         );
+        assert_eq!(parsed.network_id, "01020304-0506-0708-090a0b0c0d0e0f10");
         let _ = adapter;
 
         // A cyclic adapter chain is bounded and degrades to None, never loops forever.
         let mut cyclic = adapter_buffer_for_test(4096);
         let name_ptr = write_utf16(&mut cyclic, 2048, "Loop");
-        let adapter_ptr = write_value(&mut cyclic, 0, test_adapter(name_ptr, ptr::null_mut(), ptr::null_mut()));
+        let adapter_ptr = write_value(
+            &mut cyclic,
+            0,
+            test_adapter(name_ptr, ptr::null_mut(), ptr::null_mut()),
+        );
         unsafe { (*adapter_ptr).Next = adapter_ptr };
         assert!(read_adapters(&mut cyclic).is_none());
 
@@ -494,7 +518,11 @@ mod tests {
                 .add(out_of_bounds.bytes)
                 .cast::<u16>()
         };
-        let adapter = write_value(&mut out_of_bounds, 0, test_adapter(outside, ptr::null_mut(), ptr::null_mut()));
+        let adapter = write_value(
+            &mut out_of_bounds,
+            0,
+            test_adapter(outside, ptr::null_mut(), ptr::null_mut()),
+        );
         let _ = adapter;
         assert!(read_adapters(&mut out_of_bounds).is_none());
     }
@@ -511,7 +539,10 @@ mod tests {
             let name_ptr = write_utf16(&mut buffer, name_offset, "Ethernet");
             for index in 0..count {
                 let next = if index + 1 < count {
-                    unsafe { base.add((index + 1) * stride).cast::<IP_ADAPTER_ADDRESSES_LH>() }
+                    unsafe {
+                        base.add((index + 1) * stride)
+                            .cast::<IP_ADAPTER_ADDRESSES_LH>()
+                    }
                 } else {
                     ptr::null_mut()
                 };
@@ -523,13 +554,21 @@ mod tests {
             }
             read_adapters(&mut buffer)
         }
-        assert_eq!(chain(MAX_ADAPTERS).map(|items| items.len()), Some(MAX_ADAPTERS));
+        assert_eq!(
+            chain(MAX_ADAPTERS).map(|items| items.len()),
+            Some(MAX_ADAPTERS)
+        );
         assert!(chain(MAX_ADAPTERS + 1).is_none());
     }
 
     #[test]
     fn route_address_rejects_unknown_families() {
-        assert_eq!(route_address(SOCKADDR_INET { si_family: AF_UNSPEC }), None);
+        assert_eq!(
+            route_address(SOCKADDR_INET {
+                si_family: AF_UNSPEC
+            }),
+            None
+        );
         assert_eq!(route_address(SOCKADDR_INET { si_family: 0xffff }), None);
     }
 
