@@ -54,12 +54,14 @@ class MatrixLayeringTests(unittest.TestCase):
                 text = workflow(filename)
                 self.assertRegex(text, r"(?m)^  schedule:\n    - cron: ")
                 self.assertIn("github.event_name == 'pull_request'", text)
-                self.assertIn("ci:full", text)
+                self.assertIn("inputs.full_matrix", text)
+                self.assertIn("workflow_call:", text)
                 self.assertIn("fromJSON(", text)
+                self.assertNotIn("pull_request.labels.*.name, 'ci:full'", text)
 
     def test_nat_and_security_schedules_remain_independent(self):
         nat = workflow("nat-topology-gate.yml")
-        self.assertIn('group: nat-topology-${{ github.event_name }}-', nat)
+        self.assertIn('group: nat-topology-${{ github.workflow }}-${{ github.event_name }}-', nat)
         security = workflow("security-audit-required.yml")
         self.assertIn('group: security-audit-${{ github.event_name }}-', security)
         self.assertIn("schedule:", security)

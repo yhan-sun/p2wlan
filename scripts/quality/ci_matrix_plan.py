@@ -142,17 +142,24 @@ def _changed_paths(repo_root: Path, base_sha: str, head_sha: str) -> list[str] |
     return [item for item in text.split("\x00") if item]
 
 
-def choose_matrix(profile: str, event_name: str, event: Mapping[str, object], repo_root: Path) -> tuple[dict[str, object], str, str]:
+def choose_matrix(
+    profile: str,
+    event_name: str,
+    event: Mapping[str, object],
+    repo_root: Path,
+    *,
+    force_full: bool = False,
+) -> tuple[dict[str, object], str, str]:
     """Return (matrix, mode, reason). Any uncertainty selects the full matrix."""
     if profile not in PROFILES:
         raise ValueError(f"unknown matrix profile: {profile}")
     spec = PROFILES[profile]
     full = dict(spec["full"])  # type: ignore[arg-type]
     pr = dict(spec["pr"])  # type: ignore[arg-type]
+    if force_full:
+        return full, "full", "force_full"
     if event_name != "pull_request":
         return full, "full", f"event={event_name}"
-    if "ci:full" in _labels(event):
-        return full, "full", "label=ci:full"
     base_sha, head_sha = _pull_request_shas(event)
     if not base_sha or not head_sha:
         return full, "full", "missing_pull_request_shas"
@@ -181,6 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--event-path", default=os.environ.get("GITHUB_EVENT_PATH", ""))
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument("--force-full", action="store_true")
     args = parser.parse_args(argv)
     event: Mapping[str, object] = {}
     if args.event_path:
@@ -190,7 +198,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 event = raw
         except (OSError, UnicodeError, json.JSONDecodeError):
             event = {}
-    matrix, mode, reason = choose_matrix(args.profile, args.event_name, event, args.repo_root)
+    matrix, mode, reason = choose_matrix(
+        args.profile, args.event_name, event, args.repo_root, force_full=args.force_full
+    )
     rendered = {"profile": args.profile, "mode": mode, "reason": reason, "matrix": matrix}
     print(json.dumps(rendered, ensure_ascii=False, sort_keys=True))
     if args.github_output is not None:

@@ -1,0 +1,49 @@
+name: CI Full Verification
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+
+concurrency:
+  # Unrelated labels use a unique group so they never cancel an active full
+  # verification.  Adding ci:full, pushing while it exists, or removing it all
+  # share the active group; removing the label cancels superseded full runs.
+  group: ci-full-${{ github.event.pull_request.number }}-${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'ci:full') && github.run_id || 'active' }}
+  cancel-in-progress: true
+
+jobs:
+  business-mtu:
+    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    uses: ./.github/workflows/business-mtu-budget-required.yml
+    with:
+      full_matrix: true
+
+  dplpmtud:
+    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    uses: ./.github/workflows/dplpmtud-required.yml
+    with:
+      full_matrix: true
+
+  nat-topology:
+    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    uses: ./.github/workflows/nat-topology-gate.yml
+    with:
+      full_matrix: true
+
+  openwrt-full:
+    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    uses: ./.github/workflows/openwrt.yml
+    with:
+      full_matrix: true
+
+  rekey:
+    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    uses: ./.github/workflows/rekey-reliability.yml
+    with:
+      full_matrix: true

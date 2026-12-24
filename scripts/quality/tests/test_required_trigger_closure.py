@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import classify_changes as classifier
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import check_required_gates as gates
 
 DOC_IGNORE_ALLOWED = frozenset({
     "docs/**", "README.md", "README.en.md", "AGENTS.md", "CONTRIBUTING.md",
@@ -98,6 +100,7 @@ def _event(text, event):
         "paths": fields.get("paths"),
         "paths-ignore": fields.get("paths-ignore"),
         "types": fields.get("types"),
+        "branches": fields.get("branches"),
     }
 
 
@@ -250,6 +253,10 @@ def _dependency_failures(workflows, owners):
 def _workflow_triggered_by(text, paths, event="pull_request"):
     if re.search(rf"(?m)^  {event}:[ \t]*$", text) is None:
         return None
+    # The controlled full-verification entry is event/label-gated, not a
+    # path-triggered check owner; tests exercise it explicitly.
+    if "github.event.label.name == 'ci:full'" in text:
+        return False
     trigger = _event(text, event)
     return any(_triggers(trigger, path) for path in paths)
 
@@ -531,68 +538,115 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         import render_pr_triggers
         self.assertEqual(render_pr_triggers.render_all(check=True), [])
 
-    def test_ci_full_labeled_event_is_subscribed_and_paths_not_blocked(self):
+    def test_ci_full_controlled_entry_and_label_behaviors(self):
         workflows = _workflows()
-        raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
-        full_workflows = {
-            "Business MTU Budget Required": "client/daemon/src/transport/session.rs",
-            "DPLPMTUD Required": "client/daemon/src/transport/session.rs",
-            "NAT Topology Gate": "client/daemon/src/transport/session.rs",
-            "OpenWrt Packages": "deploy/openwrt/Makefile",
-            "Rekey Reliability": "client/daemon/src/transport/session.rs",
-        }
-        for name, sample in full_workflows.items():
-            with self.subTest(workflow=name, path=sample):
-                trigger = _event(workflows[name]["text"], "pull_request")
-                self.assertIn("labeled", trigger["types"] or ())
-                self.assertTrue(_triggers(trigger, sample))
-        # Matrix planner treats labeled pull_request events with ci:full as full.
-        import ci_matrix_plan
-        event = {"pull_request": {"labels": [{"name": "ci:full"}]}}
-        for profile in ("business-mtu", "dplpmtud", "nat-topology"):
-            matrix, mode, reason = ci_matrix_plan.choose_matrix(
-                profile, "pull_request", event, ROOT
-            )
-            self.assertEqual(mode, "full", profile)
-            self.assertEqual(reason, "label=ci:full", profile)
-            self.assertEqual(matrix, dict(ci_matrix_plan.PROFILES[profile]["full"]), profile)
-        # Inline openwrt/rekey expressions mention ci:full and labeled types.
-        for file_name in ("openwrt.yml", "rekey-reliability.yml"):
-            text = (ROOT / ".github/workflows" / file_name).read_text(encoding="utf-8")
-            self.assertIn("github.event.pull_request.labels.*.name", text)
-            self.assertIn("ci:full", text)
-            self.assertIn("labeled", _event(text, "pull_request")["types"] or ())
+        files = ROOT / ".github/workflows"
+        entry = workflows["CI Full Verification"]["text"]
+        trigger = _event(entry, "pull_request")
+        self.assertIsNone(trigger["paths"])
+        self.assertIsNone(trigger["paths-ignore"])
+        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled", "synchronize"})
+        self.assertIn("cancel-in-progress: true", entry)
+        self.assertIn("github.event.label.name != 'ci:full'", entry)
+        self.assertIn("&& github.run_id || 'active'", entry)
+        self.assertIn("github.event.label.name == 'ci:full'", entry)
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
+        for caller in gates.FULL_ENTRY_CALLS:
+            self.assertIn(f"  {caller}:\n", entry)
+            self.assertIn("full_matrix: true", entry.split(f"  {caller}:\n", 1)[1].split("\n\n", 1)[0])
+        self.assertIn("./.github/workflows/business-mtu-budget-required.yml", entry)
+        self.assertIn("./.github/workflows/dplpmtud-required.yml", entry)
+        self.assertIn("./.github/workflows/nat-topology-gate.yml", entry)
+        self.assertIn("./.github/workflows/openwrt.yml", entry)
+        self.assertIn("./.github/workflows/rekey-reliability.yml", entry)
+        # Normal path-filtered workflows do not subscribe labeled and do not
+        # duplicate label logic; the controlled entry owns ci:full.
+        for name in ("Business MTU Budget Required", "DPLPMTUD Required",
+                     "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability"):
+            text = workflows[name]["text"]
+            normal = _event(text, "pull_request")
+            self.assertNotIn("labeled", normal["types"] or (), name)
+            self.assertIn("workflow_call:", text, name)
+            self.assertIn("full_matrix", text, name)
+        # Pure docs/UI paths are still not path-triggered for heavy workflows,
+        # while the no-path controlled entry is available for label events.
+        for path in (
+            "docs/guides/client.md",
+            "apps/flutter_client/lib/features/dashboard/dashboard_page.dart",
+        ):
+            for name in ("Business MTU Budget Required", "DPLPMTUD Required",
+                         "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability"):
+                self.assertFalse(_workflow_triggered_by(workflows[name]["text"], [path]), (name, path))
+        # Repository Policy subscribes label changes and reconciles full matrices.
+        policy_text = workflows["Repository Policy"]["text"]
+        policy_trigger = _event(policy_text, "pull_request")
+        self.assertIn("labeled", policy_trigger["types"] or ())
+        self.assertIn("unlabeled", policy_trigger["types"] or ())
+        self.assertIn("CI_FULL:", policy_text)
+        self.assertIn("--plan-full-matrix", policy_text)
+        self.assertIn("business_mtu", policy_text)
 
-    def test_main_push_triggers_remain_unchanged_and_unfiltered_where_before(self):
+    def test_ci_full_plan_matrix_gate_requires_full_entry(self):
+        entry_jobs = []
+        for caller, owner in gates.FULL_ENTRY_CALLS.items():
+            entry_jobs.extend(
+                job for job in (f"{caller} / {name}" for name in gates.RELEASE_REQUIRED_JOBS[owner])
+            )
+        run = gates.WorkflowRun(
+            run_id=1, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha="a" * 40, status="completed", conclusion="success",
+            run_attempt=1, created_at="2026-01-01T00:00:00Z",
+            jobs=tuple(gates.JobResult(name, "completed", "success") for name in entry_jobs),
+        )
+        checks = sorted(gates.FULL_ENTRY_CHECKS)
+        for check in checks:
+            self.assertIs(
+                gates.classify_check(check, [run], head_sha="a" * 40, full_matrix=True).state,
+                gates.GateState.PASS,
+                check,
+            )
+        partial = gates.WorkflowRun(
+            **{**run.__dict__,
+               "jobs": tuple(
+                   item for item in run.jobs
+                   if item.name != "openwrt-full / OpenWrt 25.12 x64"
+               )}
+        )
+        self.assertIs(
+            gates.classify_check("openwrt", [partial], head_sha="a" * 40, full_matrix=True).state,
+            gates.GateState.MISSING,
+        )
+    def test_release_main_push_triggers_are_unfiltered_and_cover_all_paths(self):
         workflows, owners = _workflows(), _gate_owners()
+        release = _release_workflows()
+        samples = [
+            "docs/guides/client.md",
+            "README.md",
+            "apps/flutter_client/lib/features/dashboard/dashboard_page.dart",
+            "apps/flutter_client/lib/shared/widgets/nav.dart",
+            "server/api/api.go",
+            "server/go.mod",
+            "client/daemon/src/transport/session.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "apps/flutter_client/pubspec.yaml",
+            ".github/workflows/release.yml",
+            "scripts/release/verify_release_set.py",
+        ]
+        for workflow in release:
+            with self.subTest(workflow=workflow):
+                trigger = _event(workflows[workflow]["text"], "push")
+                self.assertIsNone(trigger["paths"], workflow)
+                self.assertIsNone(trigger["paths-ignore"], workflow)
+                self.assertIn("main", trigger["branches"])
+                for sample in samples:
+                    self.assertTrue(_triggers(trigger, sample), (workflow, sample))
         for owner in sorted(set(owners.values())):
             trigger = _event(workflows[owner]["text"], "push")
+            self.assertIsNone(trigger["paths"], owner)
             self.assertIsNone(trigger["paths-ignore"], owner)
-        # Removed PR-only doc triggers must still be present on the push paths.
-        expected_push_docs = {
-            ".github/workflows/business-mtu-budget-required.yml": {"docs/reference/networking.md"},
-            ".github/workflows/dplpmtud-required.yml": {"docs/reference/networking.md"},
-            ".github/workflows/flutter-client.yml": {"docs/reference/networking.md"},
-            ".github/workflows/mobile-lifecycle.yml": {
-                "docs/explanation/connection-lifecycle.md",
-                "docs/reference/networking.md",
-            },
-            ".github/workflows/nat-topology-gate.yml": {"docs/reference/networking.md"},
-            ".github/workflows/package-test.yml": {"docs/reference/networking.md"},
-            ".github/workflows/path-observability-required.yml": {"docs/reference/networking.md"},
-            ".github/workflows/path-state-machine-required.yml": None,  # unfiltered on push
-            ".github/workflows/windows-lifecycle.yml": {"docs/reference/networking.md"},
-        }
-        for path, docs in expected_push_docs.items():
-            trigger = _event((ROOT / path).read_text(), "push")
-            if docs is None:
-                self.assertIsNone(trigger["paths"])
-                continue
-            self.assertIsNotNone(trigger["paths"], path)
-            for doc in docs:
-                self.assertIn(doc, trigger["paths"], path)
-        self.assertEqual(len(_release_workflows()), 18)
-        self.assertIn("Repository Policy", _release_workflows())
+        self.assertEqual(len(release), 18)
+        self.assertIn("Repository Policy", release)
 
 
 if __name__ == "__main__":

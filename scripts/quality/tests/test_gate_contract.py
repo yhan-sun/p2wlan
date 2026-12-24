@@ -31,6 +31,9 @@ def job(name="CI Required", status="completed", conclusion="success"):
     return gates.JobResult(name=name, status=status, conclusion=conclusion)
 
 
+UNSET = object()
+
+
 def run(
     workflow="CI",
     event="push",
@@ -42,8 +45,10 @@ def run(
     status="completed",
     conclusion="success",
     head_sha=SHA,
-    head_branch=None,
+    head_branch=UNSET,
 ):
+    if head_branch is UNSET:
+        head_branch = "main" if event == "push" else "feature"
     return gates.WorkflowRun(
         run_id=run_id,
         workflow_name=workflow,
@@ -450,6 +455,24 @@ class ReleaseCandidateValidationTests(unittest.TestCase):
                 head_sha=SHA,
             ).state,
             gates.GateState.PASS,
+        )
+
+    def test_missing_empty_or_invalid_head_branch_blocks_release(self):
+        for branch in (None, "", "   ", " main", "main ", "main\n", 123):
+            with self.subTest(branch=repr(branch)):
+                self._assert_blocked(
+                    "CI",
+                    [run("CI", "push", passing_jobs_for("CI"), head_branch=branch)],
+                    gates.GateState.API_ERROR,
+                )
+        # Invalid metadata blocks even if another trusted main success exists.
+        self._assert_blocked(
+            "CI",
+            [
+                run("CI", "push", passing_jobs_for("CI"), run_id=1, head_branch="main"),
+                run("CI", "push", passing_jobs_for("CI"), run_id=2, head_branch=None),
+            ],
+            gates.GateState.API_ERROR,
         )
 
     def test_partial_matrices_block_release(self):

@@ -107,6 +107,90 @@ class PlanCliTests(unittest.TestCase):
             self.assertEqual(code, 1, err)
             self.assertIn("FAIL required gates", err)
 
+    def _full_entry_run(self, omit=None):
+        jobs = []
+        for caller, owner in gates.FULL_ENTRY_CALLS.items():
+            for name in gates.RELEASE_REQUIRED_JOBS[owner]:
+                full_name = f"{caller} / {name}"
+                if full_name != omit:
+                    jobs.append(job(full_name))
+        return run(gates.FULL_ENTRY_WORKFLOW, jobs)
+
+    def test_plan_full_matrix_requires_complete_controlled_entry(self):
+        checks = ",".join(sorted(gates.FULL_ENTRY_CHECKS))
+        client = Mock()
+        client.runs_for.return_value = [self._full_entry_run()]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", checks, "--plan-fallback", "false",
+            "--plan-full-matrix",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertIn("PASS required gates", out)
+        call = client.runs_for.call_args
+        self.assertEqual(call.args[0], SHA)
+        expected = {
+            gates.CHECK_GATES[name][0] for name in gates.FULL_ENTRY_CHECKS
+        } | {gates.FULL_ENTRY_WORKFLOW}
+        self.assertEqual(call.kwargs["required_workflows"], frozenset(expected))
+
+        # Missing a single concrete matrix job blocks.
+        client = Mock()
+        client.runs_for.return_value = [self._full_entry_run("openwrt-full / OpenWrt 25.12 x64")]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix",
+        ], client)
+        self.assertEqual(code, 1, err)
+        self.assertIn("missing", err.getvalue() if hasattr(err, "getvalue") else err)
+
+        # A skipped matrix job blocks.
+        skipped_jobs = [
+            gates.JobResult(item.name, "completed", "skipped")
+            if item.name == "business-mtu / Business MTU production path 5/5"
+            else item
+            for item in self._full_entry_run().jobs
+        ]
+        client = Mock()
+        client.runs_for.return_value = [run(gates.FULL_ENTRY_WORKFLOW, skipped_jobs)]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "business_mtu", "--plan-fallback", "false",
+            "--plan-full-matrix",
+        ], client)
+        self.assertEqual(code, 1, err)
+        self.assertIn("skipped", err)
+
+        # Non-pull_request entry runs are not accepted.
+        client = Mock()
+        manual = gates.WorkflowRun(
+            run_id=9, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="workflow_dispatch",
+            head_sha=SHA, status="completed", conclusion="success", run_attempt=1,
+            created_at="2026-01-01T00:00:00Z", jobs=self._full_entry_run().jobs,
+        )
+        client.runs_for.return_value = [manual]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix",
+        ], client)
+        self.assertEqual(code, 1, err)
+
+        # A normal owner workflow success cannot replace full entry evidence.
+        normal = run("OpenWrt Packages", [job("OpenWrt 25.12 x64"), job("OpenWrt Packages Required")])
+        client = Mock()
+        client.runs_for.return_value = [normal]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix",
+        ], client)
+        self.assertEqual(code, 1, err)
+
+        # Without the full-matrix flag the ordinary owner workflow remains valid.
+        client = Mock()
+        client.runs_for.return_value = [normal]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+        ], client)
+        self.assertEqual(code, 0, err)
+
     def test_fallback_plan_requires_every_check_owner(self):
         client = Mock()
         client.runs_for.side_effect = gates.GateRequestError("stop after scope check")
@@ -127,6 +211,9 @@ class PlanCliTests(unittest.TestCase):
             ["--sha", SHA, "--plan-checks", "", "--plan-fallback", "false"],
             ["--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false", "--release"],
             ["--sha", SHA, "--plan-checks", "policy"],
+            ["--sha", SHA, "--plan-full-matrix"],
+            ["--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+             "--plan-full-matrix", "--release"],
         ):
             with self.subTest(argv=argv):
                 code, _out, err, _ = self._main(argv)
@@ -146,6 +233,21 @@ class RepositoryPolicyWorkflowTests(unittest.TestCase):
         self.assertIn("trusted-pr-gate", required)
         self.assertIn("check_required_gates.py", required)
         self.assertIn("github.event.pull_request.head.sha", required)
+
+    def test_repository_policy_reconciles_ci_full_label(self):
+        text = workflow("repository-policy.yml")
+        trigger = text.split("  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
+        self.assertIn("labeled", trigger)
+        self.assertIn("unlabeled", trigger)
+        self.assertIn("CI_FULL:", text)
+        self.assertIn("--plan-full-matrix", text)
+        for check in gates.FULL_ENTRY_CHECKS:
+            self.assertIn(check, text)
+        self.assertIn("FULL_MATRIX:", text)
+        self.assertIn("--plan-full-matrix", text.split("Enforce planned component gates", 1)[1])
+        # Transitional base gate selection must not pass the new flag to an old
+        # base script that only supports --plan-checks.
+        self.assertIn('grep -q -- "--plan-full-matrix"', text)
 
     def test_policy_job_retains_agents_basic_checks(self):
         policy = workflow("repository-policy.yml").split("  policy:\n", 1)[1].split("  required:\n", 1)[0]

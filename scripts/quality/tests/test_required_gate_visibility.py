@@ -12,8 +12,8 @@ SHA = 'a' * 40
 OTHER = 'b' * 40
 
 
-def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False):
-    return dict(id=run_id, name=workflow, head_sha=head, event=event,
+def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False, head_branch='feature'):
+    return dict(id=run_id, name=workflow, head_sha=head, event=event, head_branch=head_branch,
                 status='completed' if complete else 'in_progress',
                 conclusion='success' if complete else None,
                 run_attempt=1, created_at='2026-10-21T00:00:00Z')

@@ -294,6 +294,21 @@ RELEASE_REQUIRED_JOBS: Mapping[str, tuple[str, ...]] = {
 RELEASE_AUTHORITATIVE_EVENTS: frozenset[str] = frozenset({"push"})
 RELEASE_TRUSTED_BRANCH = "main"
 
+# Controlled label-triggered full-matrix entry (ci-full.yml).  Its reusable
+# workflow call jobs appear in the GitHub API as "<caller_job_id> / <job name>";
+# plan-mode ci:full reconciliation requires every concrete full-matrix job.
+FULL_ENTRY_WORKFLOW = "CI Full Verification"
+FULL_ENTRY_CALLS: Mapping[str, str] = {
+    "business-mtu": "Business MTU Budget Required",
+    "dplpmtud": "DPLPMTUD Required",
+    "nat-topology": "NAT Topology Gate",
+    "openwrt-full": "OpenWrt Packages",
+    "rekey": "Rekey Reliability",
+}
+FULL_ENTRY_CHECKS: frozenset[str] = frozenset({
+    "business_mtu", "dplpmtud", "nat_topology", "openwrt", "rekey",
+})
+
 # States that block regardless of any passing run for the same SHA.
 _BLOCKING_PRIORITY: tuple[GateState, ...] = (
     GateState.FAIL,
@@ -410,33 +425,28 @@ def _run_state(run: WorkflowRun, job_name: str) -> tuple[GateState, str]:
     return state, job_detail
 
 
-def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
-    """Classify one run as complete release-candidate evidence.
-
-    Ordinary PR runs may legitimately skip components that the path classifier
-    did not select.  Release evidence must instead prove every concrete
-    component/matrix job in RELEASE_REQUIRED_JOBS executed successfully.  Other
-    auxiliary jobs may be skipped without blocking.
-    """
+def _required_jobs_run_state(
+    run: WorkflowRun,
+    required_names: tuple[str, ...],
+    *,
+    context: str,
+) -> tuple[GateState, str]:
+    """Require complete concrete component/matrix jobs plus workflow success."""
     attempt = f"run {run.run_id} {run.event} attempt={run.run_attempt}"
-    required = RELEASE_REQUIRED_JOBS.get(workflow_name)
-    if required is None:
-        return GateState.API_ERROR, f"{workflow_name!r} has no release requirement definition"
     jobs = list(run.jobs)
     by_name: dict[str, list[JobResult]] = {}
     for job in jobs:
         by_name.setdefault(job.name, []).append(job)
     if run.status != "completed":
-        # An already-failed required component cannot be recovered by waiting.
-        for name in required:
+        for name in required_names:
             for job in by_name.get(name, ()):
                 if _job_state(job) is GateState.FAIL:
-                    return GateState.FAIL, f"{attempt} required job {name!r} already failed while in flight"
+                    return GateState.FAIL, f"{attempt} {context} required job {name!r} already failed while in flight"
         return GateState.PENDING, f"{attempt} is {run.status}"
     if run.conclusion == "cancelled":
-        for name in required:
+        for name in required_names:
             if any(_job_state(job) is GateState.FAIL for job in by_name.get(name, ())):
-                return GateState.FAIL, f"{attempt} was cancelled after required job {name!r} failed"
+                return GateState.FAIL, f"{attempt} was cancelled after {context} required job {name!r} failed"
         return GateState.CANCELLED, f"{attempt} was cancelled"
     if run.conclusion in TERMINAL_FAILURES:
         return GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion}"
@@ -447,14 +457,14 @@ def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[G
     if len({job.name for job in jobs}) != len(jobs):
         return GateState.API_ERROR, f"{attempt} reports duplicate job names"
     states: list[tuple[GateState, str]] = []
-    for name in required:
+    for name in required_names:
         matches = by_name.get(name, [])
         if not matches:
-            states.append((GateState.MISSING, f"{attempt} missing required job {name!r}"))
+            states.append((GateState.MISSING, f"{attempt} missing {context} required job {name!r}"))
             continue
         job = matches[0]
         state = _job_state(job)
-        detail = f"{attempt} required job {name!r} is {job.status}/{job.conclusion or 'pending'}"
+        detail = f"{attempt} {context} required job {name!r} is {job.status}/{job.conclusion or 'pending'}"
         if state is not GateState.PASS:
             states.append((state, detail))
     for severity in _BLOCKING_PRIORITY:
@@ -466,8 +476,43 @@ def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[G
             return GateState.PENDING, detail
         if state is not GateState.PASS:
             return state, detail
-    return GateState.PASS, f"{attempt} workflow success and all {len(required)} release component/matrix job(s) passed"
+    return (
+        GateState.PASS,
+        f"{attempt} workflow success and all {len(required_names)} {context} required job(s) passed",
+    )
 
+
+def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+    """Classify one run as complete release-candidate evidence.
+
+    Ordinary PR runs may legitimately skip components that the path classifier
+    did not select.  Release evidence must instead prove every concrete
+    component/matrix job in RELEASE_REQUIRED_JOBS executed successfully.  Other
+    auxiliary jobs may be skipped without blocking.
+    """
+    required = RELEASE_REQUIRED_JOBS.get(workflow_name)
+    if required is None:
+        return GateState.API_ERROR, f"{workflow_name!r} has no release requirement definition"
+    return _required_jobs_run_state(
+        run, required, context=f"release {workflow_name!r}"
+    )
+
+
+def _full_entry_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+    caller = next(
+        (job_id for job_id, owner in FULL_ENTRY_CALLS.items() if owner == workflow_name),
+        None,
+    )
+    if caller is None:
+        return GateState.API_ERROR, f"{workflow_name!r} has no controlled full verification entry job"
+    required = tuple(
+        f"{caller} / {name}" for name in RELEASE_REQUIRED_JOBS.get(workflow_name, ())
+    )
+    if not required:
+        return GateState.API_ERROR, f"{workflow_name!r} has no concrete matrix requirement"
+    return _required_jobs_run_state(
+        run, required, context=f"full verification {workflow_name!r}"
+    )
 
 def _workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
     """Classify one run for ordinary PR/plan workflow checks.
@@ -663,10 +708,25 @@ def classify_workflow_gate(
         for run in runs
         if run.workflow_name == workflow_name and (head_sha is None or run.head_sha == head_sha)
     ]
+    push_candidates = [
+        run for run in candidates if run.event in RELEASE_AUTHORITATIVE_EVENTS
+    ]
+    invalid_branch = [
+        run for run in push_candidates
+        if not isinstance(run.head_branch, str)
+        or not run.head_branch
+        or run.head_branch.strip() != run.head_branch
+    ]
+    if invalid_branch:
+        return GateFinding(
+            workflow_name,
+            workflow_name,
+            GateState.API_ERROR,
+            f"push run for {head_sha} has missing, empty or invalid head_branch metadata; "
+            "release evidence requires explicit main branch identity",
+        )
     authoritative = [
-        run for run in candidates
-        if run.event in RELEASE_AUTHORITATIVE_EVENTS
-        and (run.head_branch is None or run.head_branch == RELEASE_TRUSTED_BRANCH)
+        run for run in push_candidates if run.head_branch == RELEASE_TRUSTED_BRANCH
     ]
     if not authoritative:
         detail = f"no authoritative push run from {RELEASE_TRUSTED_BRANCH} observed for {head_sha}"
@@ -681,8 +741,42 @@ def classify_workflow_gate(
     return _aggregate_run_states(workflow_name, workflow_name, evaluated, "push-authoritative")
 
 
+def classify_full_entry_matrix(
+    check_name: str,
+    owner_workflow: str,
+    runs: Sequence[WorkflowRun],
+    *,
+    head_sha: str | None = None,
+) -> GateFinding:
+    """Classify a full-matrix check from the controlled ci:full entry run."""
+    candidates = [
+        run for run in runs
+        if run.workflow_name == FULL_ENTRY_WORKFLOW
+        and run.event == "pull_request"
+        and (head_sha is None or run.head_sha == head_sha)
+    ]
+    if not candidates:
+        return GateFinding(
+            check_name,
+            owner_workflow,
+            GateState.MISSING,
+            f"no authoritative pull_request {FULL_ENTRY_WORKFLOW!r} run observed for {head_sha}",
+        )
+    evaluated = sorted(
+        ((*_full_entry_run_state(run, owner_workflow), run) for run in candidates),
+        key=lambda item: item[2].sort_key(),
+        reverse=True,
+    )
+    finding = _aggregate_run_states(check_name, owner_workflow, evaluated, "full-entry")
+    return finding
+
+
 def classify_check(
-    check_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
+    check_name: str,
+    runs: Sequence[WorkflowRun],
+    *,
+    head_sha: str | None = None,
+    full_matrix: bool = False,
 ) -> GateFinding:
     """Classify one logical classifier check through its owning workflow gate."""
     spec = CHECK_GATES.get(check_name)
@@ -692,6 +786,10 @@ def classify_check(
             "no workflow gate is bound to this classifier check",
         )
     workflow_name, job_name = spec
+    if full_matrix and check_name in FULL_ENTRY_CHECKS:
+        return classify_full_entry_matrix(
+            check_name, workflow_name, runs, head_sha=head_sha
+        )
     if job_name is not None:
         finding = _classify_job_gate(job_name, workflow_name, runs, head_sha=head_sha)
         return GateFinding(check_name, workflow_name, finding.state, finding.detail)
@@ -851,9 +949,15 @@ class GitHubClient:
             conclusion = run.get("conclusion")
             if conclusion is not None and not isinstance(conclusion, str):
                 raise GateRequestError("run entry has invalid conclusion metadata")
+            if "head_branch" not in run:
+                raise GateRequestError("run entry is missing head_branch metadata")
             head_branch = run.get("head_branch")
-            if head_branch is not None and not isinstance(head_branch, str):
-                raise GateRequestError("run entry has invalid head_branch metadata")
+            if (
+                not isinstance(head_branch, str)
+                or not head_branch
+                or head_branch.strip() != head_branch
+            ):
+                raise GateRequestError("run entry has missing, empty or invalid head_branch metadata")
             runs.append(
                 WorkflowRun(
                     run_id=run_id,
@@ -938,6 +1042,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--plan-fallback", choices=("true", "false"), default=None)
     parser.add_argument("--satisfied-check", action="append", default=[], metavar="CHECK",
                         help="planned check satisfied by the caller workflow itself")
+    parser.add_argument("--plan-full-matrix", action="store_true",
+                        help="require controlled full-verification evidence for ci:full matrix checks")
     parser.add_argument("--timeout-seconds", type=int, default=3900)
     parser.add_argument("--poll-seconds", type=int, default=20)
     args = parser.parse_args(argv)
@@ -954,6 +1060,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if plan_mode and args.plan_fallback is None:
         print("FAIL required gates: --plan-checks requires --plan-fallback true|false", file=sys.stderr)
+        return 2
+    if args.plan_full_matrix and not plan_mode:
+        print("FAIL required gates: --plan-full-matrix requires --plan-checks plan mode", file=sys.stderr)
         return 2
     if not args.release and not args.require and not plan_mode:
         print("FAIL required gates: no --require gate, --plan-checks or --release mode was provided", file=sys.stderr)
@@ -994,13 +1103,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         external_checks = [name for name in plan_checks if name not in set(args.satisfied_check)]
     else:
         external_checks = []
-    required_workflows = (
-        frozenset(RELEASE_WORKFLOWS)
-        if args.release
-        else frozenset(GATE_WORKFLOWS[name] for name in args.require)
-        if args.require
-        else frozenset(CHECK_GATES[name][0] for name in external_checks)
-    )
+    if args.release:
+        required_workflows = frozenset(RELEASE_WORKFLOWS)
+    elif args.require:
+        required_workflows = frozenset(GATE_WORKFLOWS[name] for name in args.require)
+    else:
+        owner_workflows = {CHECK_GATES[name][0] for name in external_checks}
+        if args.plan_full_matrix:
+            owner_workflows.add(FULL_ENTRY_WORKFLOW)
+        required_workflows = frozenset(owner_workflows)
 
     if plan_mode and not external_checks:
         print(f"PASS planned gates for {args.sha}: " + ", ".join(finding.job_name for finding in satisfied))
@@ -1042,7 +1153,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             runs = client.runs_for(args.sha, required_workflows=required_workflows)
             if plan_mode:
                 findings = [
-                    classify_check(name, runs, head_sha=args.sha)
+                    classify_check(
+                        name, runs, head_sha=args.sha,
+                        full_matrix=args.plan_full_matrix,
+                    )
                     for name in external_checks
                 ] + satisfied
             else:

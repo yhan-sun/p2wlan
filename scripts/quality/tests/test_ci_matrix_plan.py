@@ -65,12 +65,22 @@ class MatrixPlanTests(unittest.TestCase):
         self.assertEqual(len(plan.PROFILES["dplpmtud"]["full"]["include"]), 8)
         head = self._commit("docs/guide.md", "docs\n", "docs change")
         for profile in ("dplpmtud", "nat-topology"):
-            matrix, mode, _ = plan.choose_matrix(profile, "pull_request", self._event(head, labels=["ci:full"]), self.repo)
+            matrix, mode, reason = plan.choose_matrix(
+                profile, "pull_request", self._event(head, labels=["ci:full"]),
+                self.repo, force_full=True,
+            )
             self.assertEqual(mode, "full")
+            self.assertEqual(reason, "force_full")
             if profile == "dplpmtud":
                 self.assertEqual(len(matrix["include"]), 8)
             else:
                 self.assertEqual(matrix, {"run": [1, 2, 3, 4, 5]})
+            # The label alone no longer changes path-filtered normal runs;
+            # only the controlled full entry passes force_full.
+            _m, label_mode, _r = plan.choose_matrix(
+                profile, "pull_request", self._event(head, labels=["ci:full"]), self.repo
+            )
+            self.assertEqual(label_mode, "pr")
 
     def test_high_risk_paths_require_full_matrix(self):
         for profile, relative in (
@@ -99,12 +109,17 @@ class MatrixPlanTests(unittest.TestCase):
         bad = {"pull_request": {"base": {"sha": "f" * 40}, "head": {"sha": "e" * 40}, "labels": []}}
         self.assertEqual(plan.choose_matrix("dplpmtud", "pull_request", bad, self.repo)[1], "full")
 
-    def test_label_must_match_exactly(self):
+    def test_labels_are_not_interpolated_into_matrix_selection(self):
         head = self._commit("docs/guide.md", "docs\n", "docs change")
         event = self._event(head, labels=["ci:full-please", "CI:FULL", "ci:full $(touch /tmp/x)"])
         matrix, mode, _ = plan.choose_matrix("business-mtu", "pull_request", event, self.repo)
         self.assertEqual(mode, "pr")
         self.assertEqual(matrix, {"replica": [1]})
+        matrix, mode, reason = plan.choose_matrix(
+            "business-mtu", "pull_request", event, self.repo, force_full=True
+        )
+        self.assertEqual((mode, reason), ("full", "force_full"))
+        self.assertEqual(matrix, {"replica": [1, 2, 3, 4, 5]})
 
     def test_cli_outputs_github_output_and_never_interpolates_labels(self):
         head = self._commit("client/daemon/src/business_mtu.rs", "// change\n", "high risk")
@@ -126,6 +141,15 @@ class MatrixPlanTests(unittest.TestCase):
         self.assertIn('matrix={"replica":[1,2,3,4,5]}', text)
         self.assertIn("mode=full", text)
         self.assertIn("high_risk_path=", text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = plan.main([
+                "--profile", "business-mtu",
+                "--event-name", "pull_request",
+                "--event-path", str(event_path),
+                "--repo-root", str(self.repo),
+                "--force-full",
+            ])
+        self.assertEqual(rc, 0)
 
 
 if __name__ == "__main__":

@@ -15,9 +15,9 @@ Why this shape:
 - Pure docs/UI/Go/admin/workflow paths keep their narrow targets because the
   matching disjoint rules are ignored.
 
-Auxiliary jobs in workflows using the ``ci:full`` label also subscribe to the
-``labeled`` pull_request activity so adding the label to an existing PR starts
-the full matrix without an empty commit.
+PR triggers use GitHub's default pull_request activity types.  Full-matrix
+runs are coordinated by the separate controlled ``ci-full.yml`` entry so every
+heavy workflow does not maintain duplicate label/path logic.
 """
 
 from __future__ import annotations
@@ -30,14 +30,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MAP_PATH = ROOT / "scripts/quality/component_map.json"
 WORKFLOWS = ROOT / ".github" / "workflows"
-CI_FULL_WORKFLOWS = frozenset({
-    "Business MTU Budget Required",
-    "DPLPMTUD Required",
-    "NAT Topology Gate",
-    "OpenWrt Packages",
-    "Rekey Reliability",
-})
-CI_FULL_TYPES = "[opened, synchronize, reopened, labeled]"
 
 
 def _rule_checks(raw, rule):
@@ -113,13 +105,13 @@ def render_text(text, workflow_name, entries):
                 index += 1
             continue
         if re.match(r"    types:", line):
+            # The controlled CI Full Verification entry owns label events;
+            # normal path-filtered workflows use default PR activities.
             has_types = True
             index += 1
             continue
         kept.append(line)
         index += 1
-    if workflow_name in CI_FULL_WORKFLOWS:
-        kept.insert(0, f"    types: {CI_FULL_TYPES}")
     if not any(re.match(r"    branches:", line) for line in kept):
         raise ValueError(f"{workflow_name}: pull_request branches missing")
     kept.append(f"    paths-ignore: {_inline_list(entries)}")

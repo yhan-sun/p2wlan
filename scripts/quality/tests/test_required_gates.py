@@ -229,6 +229,7 @@ class ResponseTests(unittest.TestCase):
             "run_attempt": 2,
             "created_at": "2026-01-01T00:00:00Z",
             "head_sha": head_sha,
+            "head_branch": "main",
         }
 
     def _always_jobs(self, jobs):
@@ -267,6 +268,32 @@ class ResponseTests(unittest.TestCase):
         client, patcher, _ = self._client(lambda url: (200, self._runs_page([partial])))
         with patcher, self.assertRaises(gates.GateRequestError):
             client.runs_for(SHA)
+
+    def test_missing_or_invalid_head_branch_metadata_is_an_api_error(self):
+        for branch in (None, "", "   ", " main", "main ", 123):
+            with self.subTest(branch=repr(branch)):
+                entry = self._run_entry(7)
+                entry["head_branch"] = branch
+                client, patcher, _ = self._client(lambda url: (200, self._runs_page([entry])))
+                with patcher, self.assertRaises(gates.GateRequestError):
+                    client.runs_for(SHA)
+        entry = self._run_entry(7)
+        del entry["head_branch"]
+        client, patcher, _ = self._client(lambda url: (200, self._runs_page([entry])))
+        with patcher, self.assertRaises(gates.GateRequestError):
+            client.runs_for(SHA)
+        entry = self._run_entry(7)
+        entry["head_branch"] = "codex/feature"
+        def route(url):
+            if self.JOBS_URL in url:
+                return 200, self._jobs_page([
+                    {"name": "CI Required", "status": "completed", "conclusion": "success"}
+                ])
+            return 200, self._runs_page([entry])
+        client, patcher, _ = self._client(route)
+        with patcher:
+            runs = client.runs_for(SHA)
+        self.assertEqual(runs[0].head_branch, "codex/feature")
 
     def test_body_without_the_runs_field_is_an_api_error(self):
         client, patcher, _ = self._client(lambda url: (200, json.dumps({"total_count": 1}).encode()))

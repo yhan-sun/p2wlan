@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -162,6 +163,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CI_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
           set -euo pipefail
           trusted="$RUNNER_TEMP/trusted-pr-gate"
@@ -185,20 +187,37 @@ jobs:
             echo "trusted classifier unavailable; falling back to full checks" >&2
             printf 'checks=\ncomponents=\nfallback=true\nfallback_reason=trusted_classifier_unavailable\nchanged_count=0\nunknown_count=0\n' > "$output"
           fi
-          # Prefer the trusted base gate implementation once it supports plans.
-          # The transitional bootstrap only applies while the base still lacks
-          # the plan-aware gate introduced by this change.
-          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
-            && git show "$BASE_SHA:scripts/quality/check_required_gates.py" > "$trusted/check_required_gates.py" 2>/dev/null \
-            && grep -q -- "--plan-checks" "$trusted/check_required_gates.py"; then
-            gate_script="$trusted/check_required_gates.py"
-          fi
           checks="$(sed -n 's/^checks=//p' "$output" | head -n 1)"
           fallback="$(sed -n 's/^fallback=//p' "$output" | head -n 1)"
           test "$fallback" = "true" -o "$fallback" = "false"
+          full_matrix="false"
+          if [ "${CI_FULL:-false}" = "true" ]; then
+            full_matrix="true"
+            if [ "$fallback" != "true" ]; then
+              checks="$(CHECKS="$checks" python3 - <<'PY'
+          import os
+          items = {item for item in os.environ.get("CHECKS", "").split(",") if item}
+          items.update({
+              "business_mtu", "dplpmtud", "nat_topology", "openwrt", "rekey",
+          })
+          print(",".join(sorted(items)))
+          PY
+          )"
+            fi
+          fi
+          # Prefer the trusted base gate implementation once it supports plans
+          # and the full-matrix flag needed by this run. The transitional
+          # bootstrap only applies while the base still lacks those features.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && git show "$BASE_SHA:scripts/quality/check_required_gates.py" > "$trusted/check_required_gates.py" 2>/dev/null \
+            && grep -q -- "--plan-checks" "$trusted/check_required_gates.py" \
+            && { [ "$full_matrix" != "true" ] || grep -q -- "--plan-full-matrix" "$trusted/check_required_gates.py"; }; then
+            gate_script="$trusted/check_required_gates.py"
+          fi
           {
             echo "checks=$checks"
             echo "fallback=$fallback"
+            echo "full_matrix=$full_matrix"
             echo "gate_script=$gate_script"
           } >> "$GITHUB_OUTPUT"
       - name: Enforce planned component gates
@@ -207,14 +226,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECKS: ${{ steps.plan.outputs.checks }}
           FALLBACK: ${{ steps.plan.outputs.fallback }}
+          FULL_MATRIX: ${{ steps.plan.outputs.full_matrix }}
           GATE_SCRIPT: ${{ steps.plan.outputs.gate_script }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          python3 "$GATE_SCRIPT" \
-            --sha "$HEAD_SHA" \
-            --plan-checks "$CHECKS" \
-            --plan-fallback "$FALLBACK" \
-            --satisfied-check policy \
-            --timeout-seconds 5400 \
+          args=(
+            --sha "$HEAD_SHA"
+            --plan-checks "$CHECKS"
+            --plan-fallback "$FALLBACK"
+            --satisfied-check policy
+            --timeout-seconds 5400
             --poll-seconds 30
+          )
+          if [ "${FULL_MATRIX:-false}" = "true" ]; then
+            args+=(--plan-full-matrix)
+          fi
+          python3 "$GATE_SCRIPT" "${args[@]}"
