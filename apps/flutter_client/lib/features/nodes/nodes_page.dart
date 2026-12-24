@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_constants.dart';
 import '../../app/app_strings.dart';
+import '../../app/app_theme.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../app/session_ui_state.dart';
@@ -36,6 +37,7 @@ import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/device_type_icon.dart';
+import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/page_heading.dart';
 import '../../shared/widgets/page_scaffold.dart';

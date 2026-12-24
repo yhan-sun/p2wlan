@@ -1,0 +1,82 @@
+name: Sync fixed server image to configured registry
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published stable server release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: server-image-mirror
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: server-image-mirror
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      MIRROR_REPOSITORY: ${{ vars.SERVER_IMAGE_MIRROR_REPOSITORY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify origin release and configure immutable copy
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^server-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$MIRROR_REPOSITORY" =~ ^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?/[a-z0-9][a-z0-9._/-]*$ ]]
+          [[ "$MIRROR_REPOSITORY" != *//* && "$MIRROR_REPOSITORY" != */ && "$MIRROR_REPOSITORY" != *\/../* && "$MIRROR_REPOSITORY" != *\/.. ]]
+          metadata=$(mktemp -d)
+          gh release view "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease > "$metadata/release.json"
+          gh release download "$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --pattern 'SERVER-IMAGE.json*' --dir "$metadata"
+          python3 - "$metadata" <<'PY'
+          import hashlib, json, os, pathlib, re, sys
+          directory = pathlib.Path(sys.argv[1])
+          release = json.loads((directory / 'release.json').read_text())
+          version = os.environ['RELEASE_VERSION']
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+          require(release == {'tagName': version, 'isDraft': False, 'isPrerelease': False}, 'not the selected stable release')
+          raw = (directory / 'SERVER-IMAGE.json').read_bytes()
+          require((directory / 'SERVER-IMAGE.json.sha256').read_text().strip() == hashlib.sha256(raw).hexdigest() + '  SERVER-IMAGE.json', 'manifest SHA mismatch')
+          manifest = json.loads(raw)
+          require(manifest['schema_version'] == 1 and manifest['version'] == version, 'manifest identity mismatch')
+          require(re.fullmatch('[a-f0-9]{40}', manifest['source_sha']), 'missing source identity')
+          origin = 'ghcr.io/' + os.environ['GITHUB_REPOSITORY'].lower() + '/server'
+          require(re.fullmatch(re.escape(origin) + '@sha256:[a-f0-9]{64}', manifest['image']), 'not pinned to the canonical repository')
+          require(manifest.get('digest') == manifest['image'].split('@', 1)[1], 'manifest digest mismatch')
+          require(set(manifest.get('platforms', [])) == {'linux/amd64', 'linux/arm64'}, 'unexpected platform list')
+          require(os.environ['MIRROR_REPOSITORY'] != origin, 'mirror must not write to origin')
+          with open(os.environ['GITHUB_ENV'], 'a') as out:
+              out.write('SOURCE_IMAGE=' + manifest['image'] + '\n')
+          PY
+      - name: Copy all platforms without digest conversion
+        env:
+          MIRROR_USERNAME: ${{ secrets.SERVER_IMAGE_MIRROR_USERNAME }}
+          MIRROR_PASSWORD: ${{ secrets.SERVER_IMAGE_MIRROR_PASSWORD }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          test -n "$MIRROR_USERNAME" && test -n "$MIRROR_PASSWORD"
+          auth=$(mktemp)
+          trap 'rm -f "$auth"' EXIT
+          printf '{}' > "$auth"
+          chmod 600 "$auth"
+          printf '%s' "$MIRROR_PASSWORD" | skopeo login --authfile "$auth" --username "$MIRROR_USERNAME" --password-stdin "${MIRROR_REPOSITORY%%/*}"
+          digest=${SOURCE_IMAGE##*@}
+          destination_tag="$MIRROR_REPOSITORY:$RELEASE_VERSION"
+          skopeo copy --all --preserve-digests --authfile "$auth" "docker://$SOURCE_IMAGE" "docker://$destination_tag"
+          actual=$(skopeo inspect --raw --authfile "$auth" "docker://$destination_tag" | sha256sum | cut -d' ' -f1)
+          test "sha256:$actual" = "$digest"
+          actual=$(skopeo inspect --raw --authfile "$auth" "docker://$MIRROR_REPOSITORY@$digest" | sha256sum | cut -d' ' -f1)
+          test "sha256:$actual" = "$digest"
+          printf 'Verified immutable mirror digest: %s\n' "$digest"

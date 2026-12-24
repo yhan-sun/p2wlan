@@ -1,6 +1,7 @@
 """Exercise the released installer without network access or host mutations."""
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import select
@@ -17,6 +18,8 @@ if os.name == 'posix':
     import pty
     import termios
 
+
+from test_release_download import resume_fixture_curl
 
 ROOT = Path(__file__).resolve().parents[2]
 ACCOUNT_INPUT = [('管理员账号', 'operator'), ('管理员密码（', 'sample pass for test'), ('确认管理员密码', 'sample pass for test')]
@@ -407,6 +410,20 @@ printf fixture-key > "$output/tls.key"
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual((self.config / 'control.env').read_bytes(), sentinel)
         self.assertFalse(self.calls.exists())
+
+    def test_direct_version_download_resumes_without_default_total_deadline(self):
+        log = self.path / 'download-calls'
+        self.env.update(FIXTURE_DOWNLOAD_ARCHIVE=str(self.archive), FIXTURE_DOWNLOAD_CALLS=str(log),
+                        P2WLAN_DOWNLOAD_TIMEOUT='0')
+        self.executable(self.bin / 'curl', resume_fixture_curl())
+        result = self.run_installer('--version',VERSION,'--dry-run',archive=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(row) for row in log.read_text().splitlines()]
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--max-time', calls[0])
+        self.assertNotIn('--max-time', calls[1])
+        self.assertIn('-C', calls[2])
+        self.assert_no_mutation()
 
     def test_unattended_partial_pair_stops_before_manager_init(self):
         self.config.mkdir()

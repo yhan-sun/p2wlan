@@ -11,20 +11,29 @@ class StatusBadge extends StatelessWidget {
     required this.label,
     this.tone = StatusTone.neutral,
     this.compact = false,
+    this.wrap,
   });
 
   final String label;
   final StatusTone tone;
   final bool compact;
 
+  /// Key statuses wrap to a second line instead of hiding text behind an
+  /// ellipsis at large text scales; compact summaries stay single-line.
+  /// Defaults to wrapping for regular badges and ellipsis for compact ones.
+  final bool? wrap;
+
   @override
   Widget build(BuildContext context) {
     final (bg, border, text, dot) = _colors(context);
+    final allowWrap = wrap ?? !compact;
     return Semantics(
       label: label,
       excludeSemantics: true,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 24, maxWidth: 200),
+        constraints: allowWrap
+            ? const BoxConstraints(minHeight: 24)
+            : const BoxConstraints(minHeight: 24, maxWidth: 200),
         padding: compact
             ? EdgeInsets.zero
             : const EdgeInsets.symmetric(
@@ -40,18 +49,27 @@ class StatusBadge extends StatelessWidget {
               ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: allowWrap
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
           children: [
-            Container(
-              width: 6,
-              height: 6,
-              decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+            Padding(
+              padding: EdgeInsets.only(top: allowWrap ? 5 : 0),
+              child: Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
+              ),
             ),
             const SizedBox(width: AppTokens.space6),
             Flexible(
               child: Text(
                 label,
-                overflow: TextOverflow.ellipsis,
-                maxLines: 1,
+                overflow: allowWrap
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+                maxLines: allowWrap ? null : 1,
+                softWrap: allowWrap,
                 style: TextStyle(
                   color: text,
                   fontSize: 12,

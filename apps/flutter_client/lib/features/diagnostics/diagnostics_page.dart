@@ -24,9 +24,11 @@ import '../../shared/permission_copy.dart';
 import '../../shared/log_tail.dart';
 import '../../shared/log_presentation.dart';
 import '../../shared/network_overview_presentation.dart';
+import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_scaffold.dart';
+import '../../app/ui_perf_probe.dart';
 import '../../shared/widgets/status_badge.dart';
 import 'diagnostics/subnet_routing_panel.dart';
 import 'diagnostics_model.dart';
@@ -103,6 +105,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   late final PlatformCapabilities _capabilities;
   var _advancedExpanded = false;
   var _roomsExpanded = false;
+  final _modelCache = DiagnosticsModelCache();
   final _advancedKey = GlobalKey();
   final _advancedFocus = FocusNode(debugLabel: 'Advanced diagnostics');
 
@@ -142,6 +145,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     return AnimatedBuilder(
       animation: Listenable.merge([
         widget.statusStore,
+        widget.statusStore.refreshActivity,
         widget.settingsStore,
         widget.statusStore.parallelRooms,
       ]),
@@ -149,13 +153,17 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         final statusStore = widget.statusStore;
         final snapshot = statusStore.snapshot;
         final overview = NetworkOverview.read(statusStore);
-        final model = buildDiagnosticsModel(
-          strings: strings,
-          healthReachable: statusStore.healthReachable,
-          statusReachable: statusStore.statusReachable,
-          snapshotStale:
-              statusStore.snapshotStale || statusStore.statusSnapshotTimedOut,
-          snapshot: snapshot,
+        final stale =
+            statusStore.snapshotStale || statusStore.statusSnapshotTimedOut;
+        final model = UiPerfProbe.measure(
+          'diagnostics.model',
+          () => _modelCache.resolve(
+            strings: strings,
+            healthReachable: statusStore.healthReachable,
+            statusReachable: statusStore.statusReachable,
+            snapshotStale: stale,
+            snapshot: snapshot,
+          ),
         );
         final canLocal =
             _capabilities.canActAsLocalVpnNode &&

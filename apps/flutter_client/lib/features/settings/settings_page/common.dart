@@ -204,7 +204,7 @@ class _SettingsSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(AppTokens.radiusOverlay);
     return Container(
       decoration: BoxDecoration(borderRadius: radius),
       child: Material(
@@ -692,7 +692,7 @@ class _SaveBar extends StatelessWidget {
 /// Restrained error surface shown near the top of a category detail when a
 /// save fails validation. Not a giant red banner.
 class _SettingsErrorNotice extends StatelessWidget {
-  const _SettingsErrorNotice({required this.message});
+  const _SettingsErrorNotice({super.key, required this.message});
 
   final String message;
 

@@ -10,6 +10,8 @@
   --warning-text: var(--console-warning); --warning-soft: var(--console-warning-soft);
   --danger-text: var(--console-danger); --danger-soft: var(--console-danger-soft);
   --nav-active: var(--console-sidebar-active); --minimap-mask: rgb(226 232 240 / 60%);
+  --green: var(--success-text); --amber: var(--warning-text); --red: var(--danger-text);
+  --surface-hover: var(--console-surface-subtle);
 }
 :root[data-theme='dark'] { --minimap-mask: rgb(148 163 184 / 20%); }
 /* Resource graph nodes have a fixed geometry shared with their layout engine. */

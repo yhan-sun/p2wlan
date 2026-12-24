@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
+import '../../app/app_typography.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/presentation/network_overview.dart';
 import '../../features/wake/wake_strings.dart';
@@ -23,7 +24,7 @@ const _previewRttWidth = 76.0;
 const _previewActionWidth = 28.0;
 const _previewCopyWidth = 40.0;
 const _previewQuickMenuWidth = 40.0;
-const _copyFeedbackDuration = Duration(seconds: 2);
+const _copyFeedbackDuration = AppTokens.durationCopyFeedback;
 const _catalogColumnBreakpoint = 540.0;
 const _catalogPadding = AppTokens.space16;
 const _catalogMenuSize = 32.0;
@@ -710,17 +711,17 @@ class _CatalogDeviceRow extends StatelessWidget {
       dash(peer.displayName),
       maxLines: largeText ? null : 2,
       overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium!.copyWith(
-        color: colors.textPrimary,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-      ),
+      style: AppTypography.rowTitle(context),
     );
-    final address = Text(
-      dash(peer.virtualIp),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: _metricStyle(theme, colors),
+    final address = Tooltip(
+      message: dash(peer.virtualIp),
+      excludeFromSemantics: true,
+      child: Text(
+        dash(peer.virtualIp),
+        maxLines: largeText ? null : 2,
+        overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+        style: _metricStyle(theme, colors),
+      ),
     );
     final latencyReading = item.online ? formatLatency(peer.latencyMs) : '—';
     final latencyValue = _DeviceValue(value: latencyReading);
@@ -730,7 +731,9 @@ class _CatalogDeviceRow extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);
-        final path = _CatalogDevicePath(item: item, wrap: !wide);
+        // The active path is key status: wrap it instead of truncating the
+        // label when a narrow column or large translation needs two lines.
+        final path = _CatalogDevicePath(item: item, wrap: true);
         final ownStatus = wide && _showStatus(context, constraints.maxWidth);
         final ownLastSeen = _showLastSeen(context, constraints.maxWidth);
         final status = _CatalogDeviceStatus(
@@ -797,9 +800,7 @@ class _CatalogDeviceRow extends StatelessWidget {
                           caption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            color: colors.textMuted,
-                          ),
+                          style: AppTypography.caption(context),
                         ),
                       if (wide && !ownStatus) status,
                       if (!wide)

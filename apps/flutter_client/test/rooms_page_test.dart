@@ -3971,4 +3971,24 @@ void main() {
       reason: '500ms adaptive polling must fetch a fresh daemon snapshot',
     );
   });
+  testWidgets(
+    'authentication failure outranks catalog retry without duplicate prompts',
+    (tester) async {
+      final api = await pump(
+        tester,
+        enterRoom: false,
+        onReauthenticate: () {},
+        configureApi: (api) => api.listException = _expired,
+      );
+      expect(
+        find.byKey(const ValueKey('room-session-expired')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('retry-room-catalog')), findsNothing);
+      expect(find.text('重新登录'), findsOneWidget);
+      expect(api.listCalls, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

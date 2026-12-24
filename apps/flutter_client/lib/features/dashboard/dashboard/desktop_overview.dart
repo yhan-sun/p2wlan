@@ -58,7 +58,10 @@ class _DesktopHomeState extends State<_DesktopHome> {
         store.parallelRooms,
       ]),
       builder: (context, _) {
-        final overview = NetworkOverview.read(store);
+        final overview = UiPerfProbe.measure(
+          'dashboard.networkOverview',
+          () => NetworkOverview.read(store),
+        );
         final selectedId = overview.selected(widget.scopeId).isEmpty
             ? null
             : widget.scopeId;
@@ -68,7 +71,10 @@ class _DesktopHomeState extends State<_DesktopHome> {
           for (final scope in scopes)
             ...scope.peers.where((item) => item.online),
         ];
-        final counts = _countPeers(peers.map((item) => item.peer).toList());
+        final counts = UiPerfProbe.measure(
+          'dashboard.countPeers',
+          () => _countPeers(peers.map((item) => item.peer).toList()),
+        );
         final focus = scopes.length == 1 ? scopes.single : null;
         final representative =
             focus ??
@@ -187,10 +193,12 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 trafficScopes.length == 1 &&
                 trafficScopes.single.isPrimary) ...[
               const SizedBox(height: AppTokens.space12),
-              _NetworkActivity(
-                scope: trafficScopes.single,
-                store: store,
-                rate: rate,
+              RepaintBoundary(
+                child: _NetworkActivity(
+                  scope: trafficScopes.single,
+                  store: store,
+                  rate: rate,
+                ),
               ),
             ],
             if (trafficScopes.any((scope) => scope.snapshot != null)) ...[
@@ -761,7 +769,7 @@ class _ConnectedPulse extends StatefulWidget {
 
 class _ConnectedPulseState extends State<_ConnectedPulse>
     with SingleTickerProviderStateMixin {
-  static const _sweep = Duration(milliseconds: 650);
+  static const _sweep = AppTokens.durationConnectedPulse;
   late final AnimationController _halo = AnimationController(
     vsync: this,
     duration: _sweep,

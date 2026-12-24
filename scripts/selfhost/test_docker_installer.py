@@ -74,12 +74,15 @@ elif args[:1] == ['stop']:
     if os.environ.get('FAIL_FIXTURE_STOP'): sys.exit(1)
     pathlib.Path(os.environ['FIXTURE_WEB_CONTAINER']).unlink()
 elif args[:2] == ['image', 'inspect']:
-    print(json.dumps({'Id': os.environ['DOCKER_FIXTURE_ID'], 'RepoDigests': [os.environ['DOCKER_FIXTURE_IMAGE']],
+    reference = args[2]
+    mirror = os.environ.get('DOCKER_FIXTURE_MIRROR')
+    selected = reference if mirror == reference and not os.environ.get('BAD_MIRROR_DIGEST') else os.environ['DOCKER_FIXTURE_IMAGE']
+    print(json.dumps({'Id': os.environ['DOCKER_FIXTURE_ID'], 'RepoDigests': [selected],
           'Os': 'linux', 'Architecture': 'amd64',
           'Config': {'Labels': {'org.opencontainers.image.revision': os.environ.get('DOCKER_FIXTURE_LABEL_COMMIT', os.environ['DOCKER_FIXTURE_COMMIT']),
                                'org.opencontainers.image.version': os.environ.get('DOCKER_FIXTURE_VERSION', 'server-v9.9.9')}}}))
 elif args[:1] == ['pull']:
-    if os.environ.get('FAIL_DOCKER_PULL'): sys.exit(1)
+    if os.environ.get('FAIL_DOCKER_PULL') or (os.environ.get('FAIL_MIRROR_PULL') and args[1] == os.environ.get('DOCKER_FIXTURE_MIRROR')): sys.exit(1)
 elif args[:1] == ['run']:
     if '--version' in args and '--entrypoint' in args:
         component = pathlib.Path(args[args.index('--entrypoint') + 1]).name
@@ -868,6 +871,43 @@ esac
         settings = (self.target / '.env').read_text()
         self.assertIn(f'P2WLAN_IMAGE={IMAGE}', settings)
         self.assertIn(f'P2WLAN_COMMIT={COMMIT}', settings)
+
+    def test_image_mirror_preserves_origin_digest_and_manifest_identity(self):
+        self.manifest()
+        repo = 'mirror.example.test/team/server'
+        mirror = repo + '@' + IMAGE.split('@')[1]
+        self.env['DOCKER_FIXTURE_MIRROR'] = mirror
+        result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo, image=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call['args'] for call in self.calls() if call['args'][:1] == ['pull']], [['pull', mirror]])
+        self.assertIn(f'P2WLAN_IMAGE={mirror}', (self.target / '.env').read_text())
+
+    def test_failed_or_wrong_digest_mirror_falls_back_to_canonical(self):
+        repo = 'mirror.example.test/team/server'
+        mirror = repo + '@' + IMAGE.split('@')[1]
+        self.env['DOCKER_FIXTURE_MIRROR'] = mirror
+        for condition in ('FAIL_MIRROR_PULL', 'BAD_MIRROR_DIGEST'):
+            with self.subTest(condition=condition):
+                self.env[condition] = '1'
+                if self.log.exists():
+                    self.log.unlink()
+                result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([call['args'] for call in self.calls() if call['args'][:1] == ['pull']],
+                                 [['pull', mirror], ['pull', IMAGE]])
+                self.assertIn(f'P2WLAN_IMAGE={IMAGE}', (self.target / '.env').read_text())
+                del self.env[condition]
+
+    def test_offline_image_uses_preloaded_exact_digest_without_pull(self):
+        result = self.run_installer('--dev-localhost', '--no-start', '--offline-image')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['args'][:1] == ['pull'] for call in self.calls()))
+
+    def test_invalid_mirror_rejected_before_any_docker_call(self):
+        for repo in ('https://mirror.example.test/server', 'mirror.example.test/server:latest', 'mirror.example.test/server@sha256:abc'):
+            result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.calls(), [])
 
     def test_adjacent_manifest_checksum_mismatch_fails_before_docker(self):
         self.manifest(checksum=False)

@@ -73,12 +73,29 @@ abstract final class AppTokens {
   static const elevationMenu = 4.0;
   static const elevationDialog = 8.0;
   static const shadowBorder = <BoxShadow>[];
+  static const shadowMenu = <BoxShadow>[
+    BoxShadow(color: Color(0x1F0F172A), blurRadius: 16, offset: Offset(0, 4)),
+  ];
+  static const shadowDialog = <BoxShadow>[
+    BoxShadow(color: Color(0x290F172A), blurRadius: 28, offset: Offset(0, 10)),
+  ];
+  static const shadowOverlay = <BoxShadow>[
+    BoxShadow(color: Color(0x33000000), blurRadius: 28, offset: Offset(0, -8)),
+  ];
 
   // --- Radius & Spacing ---
   static const radiusXs = 4.0;
   static const radiusSm = 8.0;
   static const radiusMd = 10.0;
   static const radiusLg = 10.0;
+
+  /// Semantic radius roles. Prefer these in new UI:
+  /// controls/inputs → [radiusControl]; panels/cards → [radiusPanel];
+  /// dialogs/sheets/popovers → [radiusOverlay]; inner chips → [radiusChip].
+  static const radiusControl = radiusSm;
+  static const radiusPanel = radiusMd;
+  static const radiusOverlay = 12.0;
+  static const radiusChip = radiusXs;
 
   // --- Spacing scale (visual rhythm) ---
   // page/section/card rhythm uses these; per-row or painter-specific offsets
@@ -129,44 +146,137 @@ abstract final class AppTokens {
   static const durationPanel = Duration(milliseconds: 220);
   static const durationNavigation = Duration(milliseconds: 220);
   static const curveEase = Curves.easeOutQuart;
+  // Copy confirmation resets after one shared interval in every surface.
+  static const durationCopyFeedback = Duration(milliseconds: 1600);
+  // Chart-only timings keep their sampling semantics: the activity sweep is
+  // a coarse window transition, the speed-test reveal follows 200ms samples.
+  static const durationChartWindow = Duration(milliseconds: 260);
+  static const durationChartSampleReveal = Duration(milliseconds: 134);
+  static const durationConnectedPulse = Duration(milliseconds: 650);
+  static const durationHoverEnter = Duration(milliseconds: 60);
+  static const durationHoverExit = Duration(milliseconds: 36);
+  static const durationTooltipWait = Duration(milliseconds: 500);
 
   // --- Tabular Figures TextStyle modifier ---
   static const tabularFontFeatures = [FontFeature.tabularFigures()];
 
-  // Prefer modern, readable CJK UI fonts before generic platform fallbacks.
-  // This avoids Windows/Linux falling back to older serif-style glyphs
-  // across Simplified Chinese, Traditional Chinese, Japanese, and Korean.
-  static const fontFamilyFallback = [
+  // Ordered locale-specific fallbacks. The first families are the native UI
+  // faces for that language on Windows/macOS, followed by the open-source
+  // Noto/Source Han/WenQuanYi faces available on Linux and SDK ports.
+  static const _fallbackHans = [
     'Microsoft YaHei UI',
-    'Microsoft JhengHei UI',
-    'Yu Gothic UI',
-    'Malgun Gothic',
     'Microsoft YaHei',
     'PingFang SC',
-    'PingFang TC',
-    'Hiragino Sans',
-    'Apple SD Gothic Neo',
-    'Noto Sans CJK SC',
-    'Noto Sans CJK TC',
-    'Noto Sans CJK JP',
-    'Noto Sans CJK KR',
-    'Source Han Sans SC',
     'Hiragino Sans GB',
+    'Noto Sans CJK SC',
+    'Source Han Sans SC',
     'WenQuanYi Micro Hei',
+  ];
+  static const _fallbackHant = [
+    'Microsoft JhengHei UI',
+    'Microsoft JhengHei',
+    'PingFang TC',
+    'Noto Sans CJK TC',
+    'Source Han Sans TC',
+  ];
+  static const _fallbackJa = [
+    'Yu Gothic UI',
+    'Yu Gothic',
+    'Hiragino Sans',
+    'Noto Sans CJK JP',
+    'Source Han Sans JP',
+  ];
+  static const _fallbackKo = [
+    'Malgun Gothic',
+    'Apple SD Gothic Neo',
+    'Noto Sans CJK KR',
+    'Source Han Sans KR',
+  ];
+  static const _platformFallback = [
     'Segoe UI',
+    'SF Pro Text',
+    'Roboto',
+    'Noto Sans',
     'Arial',
     'sans-serif',
   ];
+
+  /// Default fallback order kept for callers that do not know the locale.
+  static const fontFamilyFallback = [
+    ..._fallbackHans,
+    ..._fallbackHant,
+    ..._fallbackJa,
+    ..._fallbackKo,
+    'HarmonyOS Sans',
+    ..._platformFallback,
+  ];
+
+  /// Locale-aware fallback list. Simplified Chinese fonts must not precede the
+  /// Japanese/Korean native faces for those locales, otherwise kanji/hangul
+  /// can render with Chinese glyph shapes and baselines.
+  static List<String> fontFamilyFallbackFor(String? languageCode) {
+    final code = (languageCode ?? '').trim().toLowerCase().replaceAll('_', '-');
+    final parts = code.split('-').where((part) => part.isNotEmpty).toList();
+    final lang = parts.isNotEmpty ? parts.first : '';
+    final rest = parts.skip(1).toSet();
+    if (lang == 'zh') {
+      final traditional =
+          rest.contains('hant') ||
+          rest.contains('tw') ||
+          rest.contains('hk') ||
+          rest.contains('mo');
+      return [
+        ...(traditional ? _fallbackHant : _fallbackHans),
+        ...(traditional ? _fallbackHans : _fallbackHant),
+        ..._fallbackJa,
+        ..._fallbackKo,
+        'HarmonyOS Sans',
+        ..._platformFallback,
+      ];
+    }
+    if (lang == 'ja') {
+      return [
+        ..._fallbackJa,
+        ..._fallbackHans,
+        ..._fallbackHant,
+        ..._fallbackKo,
+        'HarmonyOS Sans',
+        ..._platformFallback,
+      ];
+    }
+    if (lang == 'ko') {
+      return [
+        ..._fallbackKo,
+        ..._fallbackHans,
+        ..._fallbackHant,
+        ..._fallbackJa,
+        'HarmonyOS Sans',
+        ..._platformFallback,
+      ];
+    }
+    return fontFamilyFallback;
+  }
+
+  /// Native UI family for Latin text, with an explicit OHOS/Harmony branch.
+  /// Unknown SDK ports fall back to the common open-source sans family.
+  static String primaryFontFamilyFor(
+    TargetPlatform platform, {
+    String? operatingSystem,
+  }) {
+    if (operatingSystem == 'ohos') return 'HarmonyOS Sans';
+    return switch (platform) {
+      TargetPlatform.windows => 'Segoe UI',
+      TargetPlatform.macOS || TargetPlatform.iOS => 'SF Pro Text',
+      TargetPlatform.android || TargetPlatform.fuchsia => 'Roboto',
+      // Covers Linux and additional platforms supplied by SDK ports.
+      _ => 'Noto Sans',
+    };
+  }
 
   /// Use the native UI family for Latin text on each desktop/mobile platform
   /// and let the ordered fallback list fill in CJK glyphs. In particular,
   /// Windows must not inherit the renderer's generic fallback family: that
   /// produces visibly mismatched weights and awkward Chinese glyph metrics.
-  static String get primaryFontFamily => switch (defaultTargetPlatform) {
-    TargetPlatform.windows => 'Segoe UI',
-    TargetPlatform.macOS || TargetPlatform.iOS => 'SF Pro Text',
-    TargetPlatform.android || TargetPlatform.fuchsia => 'Roboto',
-    // Covers Linux and additional platforms supplied by SDK ports.
-    _ => 'Noto Sans',
-  };
+  static String get primaryFontFamily =>
+      primaryFontFamilyFor(defaultTargetPlatform);
 }

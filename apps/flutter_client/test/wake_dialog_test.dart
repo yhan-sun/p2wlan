@@ -318,4 +318,29 @@ void main() {
       await _close(tester);
     },
   );
+  testWidgets('failed job keeps one refresh recovery without resubmitting', (
+    tester,
+  ) async {
+    final settings = _Settings();
+    addTearDown(settings.dispose);
+    final api = _Api(_status(agents: [_agentA]))
+      ..result = const WakeJob('job', WakeJobState.failed, 'send_failed');
+    await _open(tester, settings, api);
+    await tester.tap(find.text(_strings.confirm));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.sentTo.length, 1);
+    expect(find.text(_strings.error('send_failed')), findsOneWidget);
+    final refresh = find.widgetWithText(OutlinedButton, _strings.refresh);
+    expect(refresh, findsOneWidget);
+    expect(tester.widget<OutlinedButton>(refresh).onPressed, isNotNull);
+    final calls = api.statusCalls;
+    api.current = _status(agents: [_agentA]);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(api.statusCalls, greaterThan(calls));
+    expect(api.sentTo.length, 1, reason: 'refresh must not resubmit wake');
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
 }

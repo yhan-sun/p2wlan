@@ -439,6 +439,16 @@ void main() {
       expect(unavailable, findsOneWidget);
       expect(find.text('Authorization needed'), findsNothing);
       expect(find.textContaining('private platform failure'), findsNothing);
+      // Only the retry-preflight action is primary while the probe is unknown.
+      expect(find.text('Grant & continue'), findsNothing);
+      expect(
+        tester.widget(find.byKey(const Key('onboarding-retry-preflight'))),
+        isA<FilledButton>(),
+      );
+      expect(
+        find.byKey(const ValueKey('onboarding-connection-settings')),
+        findsNothing,
+      );
       await tester.tap(find.byKey(const Key('onboarding-retry-preflight')));
       await tester.pumpAndSettle();
       expect(checks, 2);

@@ -12,6 +12,7 @@ import '../app/desktop_tray_controller.dart';
 import '../app/desktop_window_status_controller.dart';
 import '../app/app_strings.dart';
 import '../app/app_theme.dart';
+import '../app/app_tokens.dart';
 import '../app/p2wlan_colors.dart';
 import '../core/api/diagnostics_api.dart';
 import '../core/capabilities/platform_capabilities.dart';
@@ -128,6 +129,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         widget.trafficHistoryStore ?? TrafficHistoryStore(persistent: false);
     _statusStore.addListener(_recordTraffic);
     _statusStore.addListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.addListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.addListener(_recordTraffic);
     _statusStore.parallelRooms.addListener(_maybePrepareClientUpdate);
     _settingsStore.addListener(_recordTraffic);
@@ -483,6 +485,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     _desktopWindowStatusController?.dispose();
     _statusStore.removeListener(_recordTraffic);
     _statusStore.removeListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.removeListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.removeListener(_recordTraffic);
     _statusStore.parallelRooms.removeListener(_maybePrepareClientUpdate);
     _settingsStore.removeListener(_recordTraffic);
@@ -512,8 +515,14 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           navigatorKey: _navigatorKey,
           title: p2wlanAppName,
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
+          theme: AppTheme.lightThemeFor(
+            settings.languageCode,
+            operatingSystem: _capabilities.platform,
+          ),
+          darkTheme: AppTheme.darkThemeFor(
+            settings.languageCode,
+            operatingSystem: _capabilities.platform,
+          ),
           themeMode: themeMode,
           themeAnimationDuration: AppMotion.navigationDurationOf(context),
           themeAnimationCurve: AppMotion.curve,
@@ -619,7 +628,7 @@ class _BootScreen extends StatelessWidget {
               top: 0,
               left: 0,
               right: WindowsWindowControls.width,
-              height: 56,
+              height: AppTokens.desktopToolbarHeight,
               child: DragToMoveArea(child: SizedBox.expand()),
             ),
           Center(

@@ -73,6 +73,9 @@ class P2WlanShell extends StatefulWidget {
 class _P2WlanShellState extends State<P2WlanShell> {
   var _section = P2WlanSection.home;
 
+  bool get _usesMacosChrome => _usesMacosChromeFor(widget.capabilities);
+  bool get _usesWindowsChrome => _usesWindowsChromeFor(widget.capabilities);
+
   bool _homeDetailOpen = false;
   String? _selectedRoomId;
   String? _pendingRoomDeviceId;
@@ -348,7 +351,12 @@ class _P2WlanShellState extends State<P2WlanShell> {
                     height: 44,
                   ),
                 if (_usesWindowsChrome)
-                  const DragToMoveArea(child: SizedBox(height: 28)),
+                  const DragToMoveArea(
+                    child: SizedBox(
+                      key: Key('desktop-windows-drag-sidebar'),
+                      height: AppTokens.desktopToolbarHeight,
+                    ),
+                  ),
                 Expanded(child: _buildNavigation(strings, labeled)),
               ],
             ),
@@ -407,12 +415,12 @@ class _P2WlanShellState extends State<P2WlanShell> {
     final theme = Theme.of(context);
     final rooms = _section == P2WlanSection.interconnect;
     final settings = _section == P2WlanSection.settings;
-    return Padding(
+    final header = Padding(
       padding: EdgeInsets.only(
         // Keep right-hand Windows controls clear. The narrow macOS rail is
         // smaller than the traffic lights, so its content must clear them too.
         top: _usesWindowsChrome
-            ? AppTokens.desktopToolbarHeight
+            ? 0
             : compactRail && _usesMacosChrome
             ? 44
             : shortWindow
@@ -540,6 +548,23 @@ class _P2WlanShellState extends State<P2WlanShell> {
           },
         ),
       ),
+    );
+    if (!_usesWindowsChrome) return header;
+    // The caption bar area itself is the drag surface. Previously only the
+    // page heading below the 48px inset was draggable, which made the hit area
+    // appear shifted downward at high DPI (Issue #279).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const DragToMoveArea(
+          child: SizedBox(
+            key: Key('desktop-windows-drag-top'),
+            height: AppTokens.desktopToolbarHeight,
+            width: double.infinity,
+          ),
+        ),
+        header,
+      ],
     );
   }
 
@@ -961,9 +986,12 @@ class _P2WlanShellState extends State<P2WlanShell> {
 bool get _isDesktopShell =>
     !kIsWeb && AppTokens.isDesktopPlatform(defaultTargetPlatform);
 
-bool get _usesMacosChrome => !kIsWeb && Platform.isMacOS;
+bool _usesMacosChromeFor(PlatformCapabilities? capabilities) =>
+    !kIsWeb && (capabilities?.platform ?? Platform.operatingSystem) == 'macos';
 
-bool get _usesWindowsChrome => !kIsWeb && Platform.isWindows;
+bool _usesWindowsChromeFor(PlatformCapabilities? capabilities) =>
+    !kIsWeb &&
+    (capabilities?.platform ?? Platform.operatingSystem) == 'windows';
 
 class _DesktopHeaderWidth extends StatelessWidget {
   const _DesktopHeaderWidth({required this.child});
@@ -1129,7 +1157,7 @@ class _ShellRefresh extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: statusStore,
+    listenable: statusStore.refreshActivity,
     builder: (context, _) {
       final colors = P2WlanColors.of(context);
       final refreshing = forRooms

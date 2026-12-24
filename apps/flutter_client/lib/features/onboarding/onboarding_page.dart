@@ -286,6 +286,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       builder: (context, _) {
         final facts = _facts();
         final step = _model.step(facts);
+        final retryPreflight =
+            step == OnboardingStep.permission && _preflightUnavailable;
         return Scaffold(
           body: Stack(
             children: [
@@ -294,12 +296,14 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   top: 0,
                   left: 0,
                   right: WindowsWindowControls.width,
-                  height: 56,
+                  height: AppTokens.desktopToolbarHeight,
                   child: DragToMoveArea(child: SizedBox.expand()),
                 ),
               SafeArea(
                 minimum: EdgeInsets.only(
-                  top: _usesWindowsOnboardingChrome ? 56 : 0,
+                  top: _usesWindowsOnboardingChrome
+                      ? AppTokens.desktopToolbarHeight
+                      : 0,
                 ),
                 child: Center(
                   child: SingleChildScrollView(
@@ -349,8 +353,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               busy: _busy,
                               preflight: _preflight,
                             ),
-                            if (step == OnboardingStep.permission &&
-                                _preflightUnavailable) ...[
+                            if (retryPreflight) ...[
                               const SizedBox(height: AppTokens.space8),
                               Semantics(
                                 liveRegion: true,
@@ -359,21 +362,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                   key: const Key(
                                     'onboarding-preflight-unavailable',
                                   ),
-                                ),
-                              ),
-                              TextButton.icon(
-                                key: const Key('onboarding-retry-preflight'),
-                                onPressed: _busy || _checkingPermissions
-                                    ? null
-                                    : _refreshPreflight,
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(
-                                  _checkingPermissions
-                                      ? strings.refreshing
-                                      : strings.checkAgain,
                                 ),
                               ),
                             ],
@@ -398,21 +386,52 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               ),
                             ],
                             const SizedBox(height: AppTokens.space24),
-                            _PrimaryAction(
-                              step: step,
-                              strings: strings,
-                              busy: _busy,
-                              skippable: _model.canSkip(step),
-                              onPrimary: () => _onPrimaryAction(step),
-                              onSkip: () {
-                                if (step == OnboardingStep.virtualIp) {
-                                  // A VIP may take a moment; virtual IP step is not
-                                  // skippable but we allow "keep waiting" (no-op).
-                                } else if (_model.canSkip(step)) {
-                                  _completeOnce();
-                                }
-                              },
-                            ),
+                            if (retryPreflight)
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton.icon(
+                                  key: const Key('onboarding-retry-preflight'),
+                                  onPressed: _busy || _checkingPermissions
+                                      ? null
+                                      : _refreshPreflight,
+                                  icon:
+                                      _checkingPermissions &&
+                                          !MediaQuery.disableAnimationsOf(
+                                            context,
+                                          )
+                                      ? const SizedBox.square(
+                                          dimension: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(
+                                          Icons.refresh_rounded,
+                                          size: 18,
+                                        ),
+                                  label: Text(
+                                    _checkingPermissions
+                                        ? strings.refreshing
+                                        : strings.checkAgain,
+                                  ),
+                                ),
+                              )
+                            else
+                              _PrimaryAction(
+                                step: step,
+                                strings: strings,
+                                busy: _busy,
+                                skippable: _model.canSkip(step),
+                                onPrimary: () => _onPrimaryAction(step),
+                                onSkip: () {
+                                  if (step == OnboardingStep.virtualIp) {
+                                    // A VIP may take a moment; virtual IP step is not
+                                    // skippable but we allow "keep waiting" (no-op).
+                                  } else if (_model.canSkip(step)) {
+                                    _completeOnce();
+                                  }
+                                },
+                              ),
                             if (step != OnboardingStep.done &&
                                 (widget.onOpenConnectionSettings != null ||
                                     widget.onReauthenticate != null)) ...[
@@ -758,7 +777,7 @@ class _PermissionSummary extends StatelessWidget {
       padding: const EdgeInsets.all(AppTokens.space12),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: Column(

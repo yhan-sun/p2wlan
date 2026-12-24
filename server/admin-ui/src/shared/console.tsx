@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, CircleAlert } from 'lucide-react'
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { accountColor, colorWithAlpha } from '../colors'
+import { shouldActivateRow } from '../rowActivation'
 import { getLocale, tr } from '../i18n'
 import { readResourceReturn } from '../pageState'
 import type { AdminAccount, AdminTopology } from '../types'
@@ -74,7 +75,6 @@ export function AccountMark({ account, size = 'normal' }: { account: Pick<AdminA
   const initials = (account.username || '?').trim().slice(0, 2).toUpperCase()
   return <span className={`account-mark ${size}`} style={{
     '--account-mark-color': color,
-    color,
     background: colorWithAlpha(color, 0.12),
     borderColor: colorWithAlpha(color, 0.22),
   } as CSSProperties}>{initials}</span>
@@ -131,8 +131,10 @@ export function DataTable<T extends { id: string }>({ columns, data, onRowClick,
         return <th key={header.id} scope="col">{header.isPlaceholder ? null : typeof heading === 'string' ? tr(heading) : flexRender(heading, header.getContext())}</th>
       })}</tr>)}</thead>
       <tbody>
-        {rows.map((row) => <tr key={row.id} data-row-id={row.id} className={onRowClick ? 'clickable' : ''} tabIndex={onRowClick ? 0 : undefined} onClick={() => onRowClick?.(row.original)} onKeyDown={(event) => {
-          if (onRowClick && (event.key === 'Enter' || event.key === ' ')) {
+        {rows.map((row) => <tr key={row.id} data-row-id={row.id} className={onRowClick ? 'clickable' : ''} tabIndex={onRowClick ? 0 : undefined} onClick={(event) => {
+          if (onRowClick && shouldActivateRow(event)) onRowClick(row.original)
+        }} onKeyDown={(event) => {
+          if (onRowClick && (event.key === 'Enter' || event.key === ' ') && shouldActivateRow(event)) {
             event.preventDefault()
             onRowClick(row.original)
           }
@@ -157,7 +159,14 @@ export function DataTable<T extends { id: string }>({ columns, data, onRowClick,
           </div>
         </>
         return onRowClick
-          ? <button type="button" className="data-mobile-card clickable" key={row.id} data-row-id={row.id} onClick={() => onRowClick(row.original)}>{content}</button>
+          ? <article role="button" tabIndex={0} className="data-mobile-card clickable" key={row.id} data-row-id={row.id} onClick={(event) => {
+            if (shouldActivateRow(event)) onRowClick(row.original)
+          }} onKeyDown={(event) => {
+            if ((event.key === 'Enter' || event.key === ' ') && shouldActivateRow(event)) {
+              event.preventDefault()
+              onRowClick(row.original)
+            }
+          }}>{content}</article>
           : <article className="data-mobile-card" key={row.id} data-row-id={row.id}>{content}</article>
       })}
       {rows.length === 0 && <div className="data-mobile-empty">{tr(empty)}</div>}
