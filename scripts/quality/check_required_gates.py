@@ -775,7 +775,6 @@ def classify_gate(
 
 
 DRAFT_DEFERRAL_MARKER = "Draft deferral marker"
-READY_CONTINUATION_MARKER = "Ready continuation marker"
 DRAFT_DEFERRED_JOBS: Mapping[str, frozenset[str]] = {
     "Flutter Client": frozenset({
         "Android arm64 CI test APK",
@@ -784,9 +783,6 @@ DRAFT_DEFERRED_JOBS: Mapping[str, frozenset[str]] = {
         "macOS Release Apps",
         "Windows x64 Release Bundle",
     }),
-}
-READY_CONTINUATION_REUSED_JOBS: Mapping[str, frozenset[str]] = {
-    "Flutter Client": frozenset({"Analyze and Test"}),
 }
 
 
@@ -808,35 +804,17 @@ def _is_verified_draft_deferral_skip(
     )
 
 
-def _is_verified_ready_continuation_skip(
-    run: WorkflowRun, workflow_name: str, job_name: str
-) -> bool:
-    return (
-        job_name in READY_CONTINUATION_REUSED_JOBS.get(workflow_name, frozenset())
-        and _marker_job_success(run, READY_CONTINUATION_MARKER)
-    )
-
-
 def _append_verified_skip_warnings(
-    finding: GateFinding, ignored_draft: Sequence[WorkflowRun],
-    ignored_ready: Sequence[WorkflowRun]
+    finding: GateFinding, ignored_draft: Sequence[WorkflowRun]
 ) -> GateFinding:
-    extra = []
-    if ignored_draft:
-        shown = ", ".join(f"run {run.run_id}" for run in ignored_draft[:4])
-        if len(ignored_draft) > 4:
-            shown += f", +{len(ignored_draft) - 4} more"
-        extra.append(f"ignored verified Draft-deferred skipped runs: {shown}")
-    if ignored_ready:
-        shown = ", ".join(f"run {run.run_id}" for run in ignored_ready[:4])
-        if len(ignored_ready) > 4:
-            shown += f", +{len(ignored_ready) - 4} more"
-        extra.append(f"ignored verified Ready-continuation skipped runs: {shown}")
-    if not extra:
+    if not ignored_draft:
         return finding
+    shown = ", ".join(f"run {run.run_id}" for run in ignored_draft[:4])
+    if len(ignored_draft) > 4:
+        shown += f", +{len(ignored_draft) - 4} more"
     return GateFinding(
         finding.job_name, finding.workflow_name, finding.state,
-        f"{finding.detail}; " + "; ".join(extra),
+        f"{finding.detail}; ignored verified Draft-deferred skipped runs: {shown}",
     )
 
 
@@ -867,31 +845,29 @@ def _classify_job_gate(
     provenance = "authoritative" if authoritative else f"{source[0].event}-only"
     evaluated = []
     ignored_draft: list[WorkflowRun] = []
-    ignored_ready: list[WorkflowRun] = []
     for run in source:
         state, detail = _run_state(run, job_name)
         if state is GateState.SKIPPED:
-            # Only a skipped job inside a run carrying the matching successful
-            # marker and on the explicit allow-list is removed from evidence.
-            # A skipped run alone never becomes PASS: if no other evidence
-            # remains, candidate list empties and MISSING blocks.
+            # Only a skipped job inside a run carrying the successful Draft
+            # deferral marker and on the explicit platform allow-list is
+            # removed from evidence. A skipped run alone never becomes PASS:
+            # if no other evidence remains, candidate list empties and
+            # MISSING blocks. Ready never skips Analyze and Test, so there is
+            # no Ready-skip reuse exception.
             if _is_verified_draft_deferral_skip(run, workflow_name, job_name):
                 ignored_draft.append(run)
-                continue
-            if _is_verified_ready_continuation_skip(run, workflow_name, job_name):
-                ignored_ready.append(run)
                 continue
         evaluated.append((state, detail, run))
     if not evaluated:
         detail = (
             f"no authoritative non-skipped {workflow_name!r} run for {head_sha} "
-            "after verified Draft/Ready skip filtering"
+            "after verified Draft-deferred skip filtering"
         )
         finding = GateFinding(job_name, workflow_name, GateState.MISSING, detail)
-        return _append_verified_skip_warnings(finding, ignored_draft, ignored_ready)
+        return _append_verified_skip_warnings(finding, ignored_draft)
     evaluated.sort(key=lambda item: item[2].sort_key(), reverse=True)
     finding = _aggregate_run_states(job_name, workflow_name, evaluated, provenance)
-    return _append_verified_skip_warnings(finding, ignored_draft, ignored_ready)
+    return _append_verified_skip_warnings(finding, ignored_draft)
 
 
 def classify_workflow_check(

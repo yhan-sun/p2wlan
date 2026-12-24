@@ -424,10 +424,10 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         )
         self.assertEqual(triggered, ["Flutter Client", "Repository Policy"])
         job_count = sum(len(_job_definitions(workflows[name]["text"])) for name in triggered)
-        # Flutter Client adds two lightweight Draft/Ready marker job definitions;
+        # Flutter Client adds one lightweight Draft deferral marker definition;
         # pure UI still executes only plan + Analyze/Test on Draft.
-        self.assertEqual(job_count, 11)
-        self.assertLessEqual(job_count, 12)
+        self.assertEqual(job_count, 10)
+        self.assertLessEqual(job_count, 11)
         self.assertGreaterEqual(job_count, 6)
         flutter = workflows["Flutter Client"]["text"]
         self.assertIn("needs: plan", flutter)
@@ -616,16 +616,18 @@ class RequiredTriggerClosureTests(unittest.TestCase):
             text = workflows[name]["text"]
             trigger = _event(text, "pull_request")
             if name == "Flutter Client":
-                # Draft slice: Ready continuation trigger and verified markers.
+                # Draft slice: Ready triggers rerun path-selected analysis and
+                # deferred platforms; only the Draft deferral marker remains.
                 self.assertEqual(
                     set(trigger["types"] or ()),
                     {"opened", "synchronize", "reopened", "ready_for_review"},
                 )
                 self.assertIn("Draft deferral marker", text)
-                self.assertIn("Ready continuation marker", text)
+                self.assertNotIn("Ready continuation marker", text)
+                self.assertNotIn("ready-continuation-marker:", text)
                 self.assertIn("github.event.pull_request.draft != true", text)
-                self.assertIn("github.event.action != 'ready_for_review'", text)
-                marker = text.split("  draft-deferral-marker:\n", 1)[1].split("  ready-continuation-marker:", 1)[0]
+                self.assertNotIn("github.event.action != 'ready_for_review'", text)
+                marker = text.split("  draft-deferral-marker:\n", 1)[1].split("  plan:", 1)[0]
                 self.assertIn("needs: plan", marker)
                 self.assertIn("needs.plan.outputs.fallback == 'true'", marker)
                 self.assertIn("flutter_android", marker)
@@ -656,12 +658,14 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         )
         self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", rendered)
         self.assertIn("draft-deferral-marker:", text)
-        self.assertIn("ready-continuation-marker:", text)
-        # Analyze/test remains the lightweight Draft path; all five platform
-        # builds are Draft-deferred and Ready re-enters the workflow.
+        self.assertNotIn("ready-continuation-marker:", text)
+        # Analyze/test remains the lightweight Draft path and reruns on Ready
+        # per plan; all five platform builds are Draft-deferred.
         jobs = text.split("\njobs:\n", 1)[1]
         analyze = jobs.split("  analyze-test:\n", 1)[1].split("\n  android:\n", 1)[0]
-        self.assertIn("github.event.action != 'ready_for_review'", analyze)
+        self.assertNotIn("ready_for_review", analyze)
+        self.assertNotIn("draft != true", analyze)
+        self.assertIn("',flutter_analyze,'", analyze)
         for jid in ("android", "linux", "macos", "windows", "ios"):
             section = jobs.split(f"  {jid}:\n", 1)[1]
             section = re.split(r"(?m)^  [a-z0-9_-]+:\s*$", section, maxsplit=1)[0]
