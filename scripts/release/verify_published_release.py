@@ -22,10 +22,22 @@ COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 TOKEN_RE = re.compile(r"[A-Za-z0-9._-]+")
 
 
+def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"duplicate JSON key: {key}")
+        value[key] = item
+    return value
+
+
 def load_json(path: Path) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        value = json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=reject_duplicate_json_keys,
+        )
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"invalid JSON {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError(f"JSON root is not an object: {path}")

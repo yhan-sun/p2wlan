@@ -135,6 +135,37 @@ class ReleaseSetTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{field}=", result.stdout)
 
+    def test_duplicate_or_mixed_checksum_records_fail(self) -> None:
+        target = "p2wlan-linux-x64-cli.tar.gz"
+        path = self.root / f"{target}.sha256"
+        original = path.read_text(encoding="utf-8")
+        digest = sha256(self.root / target)
+        cases = {
+            "duplicate_target": f"{digest}  {target}\n{'0' * 64}  {target}\n",
+            "mixed_extra_target": f"{digest}  {target}\n{'1' * 64}  other-file.tar.gz\n",
+            "trailing_field": f"{digest}  {target} extra\n",
+        }
+        for label, content in cases.items():
+            with self.subTest(label=label):
+                path.write_text(content, encoding="utf-8")
+                result = self.verify()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("invalid checksum record", result.stdout)
+        path.write_text(original, encoding="utf-8")
+
+    def test_duplicate_metadata_json_keys_fail(self) -> None:
+        path = self.root / "p2wlan-android-arm64-release.apk.metadata.json"
+        raw = path.read_text(encoding="utf-8")
+        marker = '"platform": "android"'
+        self.assertIn(marker, raw)
+        path.write_text(
+            raw.replace(marker, '"platform": "ios",\n  ' + marker, 1),
+            encoding="utf-8",
+        )
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate JSON key", result.stdout)
+
 
 class PlatformApplicationIdentityTests(unittest.TestCase):
     def test_android_distribution_identity_is_canonical(self) -> None:

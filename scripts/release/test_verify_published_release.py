@@ -96,6 +96,17 @@ class PublishedReleaseAuditTests(unittest.TestCase):
         self.assertEqual(report["source_sha"], self.commit)
         self.assertEqual(report["manifest_schema_version"], 2)
 
+    def test_duplicate_json_keys_fail_closed(self) -> None:
+        raw = self.manifest_path.read_text(encoding="utf-8")
+        marker = f'"tag": "{self.tag}"'
+        self.assertIn(marker, raw)
+        self.manifest_path.write_text(
+            raw.replace(marker, f'"tag": "v9.9.9",\n  {marker}', 1),
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            MODULE.load_json(self.manifest_path)
+
     def test_manifest_schema_one_is_rejected(self) -> None:
         self.manifest["schema_version"] = 1
         self._write_manifest()
