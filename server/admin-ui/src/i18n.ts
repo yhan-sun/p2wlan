@@ -19,7 +19,7 @@ const english: Record<string, string> = {
   '图例': 'Legend', '关闭图例': 'Close legend', '资源类型': 'Resource types', '关系类型': 'Relationship types',
   '成员关系': 'Membership', '设备挂载': 'Device attachment', '切换到深色主题': 'Switch to dark theme', '切换到浅色主题': 'Switch to light theme',
   'active': 'Active',
-  '从未': 'Never', '刚刚': 'Just now', '在线': 'Online', '离线': 'Offline', '加载中…': 'Loading…',
+  '从未': 'Never', '刚刚': 'Just now', '在线': 'Online', '离线': 'Offline', '状态未知': 'Status unknown', '加载中…': 'Loading…',
   '加载失败': 'Failed to load', '无法加载数据': 'Unable to load data', '暂无数据': 'No data available',
   '浏览器当前离线，无法访问 Control。恢复网络后会自动重新请求。': 'Your browser is offline and cannot reach Control. Requests will resume when the network is back.',
   '上一页': 'Previous', '下一页': 'Next', '只读': 'Read-only',

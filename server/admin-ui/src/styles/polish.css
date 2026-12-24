@@ -986,7 +986,7 @@
 
 .data-mobile-card:last-child { border-bottom: 0; }
 
-button.data-mobile-card {
+button.data-mobile-card, .data-mobile-card[role='button'] {
   width: 100%;
   cursor: pointer;
 }
