@@ -775,6 +775,7 @@ def classify_gate(
 
 
 DRAFT_DEFERRAL_MARKER = "Draft deferral marker"
+PACKAGE_TEST_DRAFT_DEFERRAL_MARKER = "Package Test Draft deferral marker"
 DRAFT_DEFERRED_JOBS: Mapping[str, frozenset[str]] = {
     "Flutter Client": frozenset({
         "Android arm64 CI test APK",
@@ -782,6 +783,17 @@ DRAFT_DEFERRED_JOBS: Mapping[str, frozenset[str]] = {
         "Linux x64 Release Bundle",
         "macOS Release Apps",
         "Windows x64 Release Bundle",
+    }),
+}
+
+# Workflow-level checks with no single bound job (package_test): the proof must
+# include every concrete deferred build job skipped plus a successful Draft
+# marker. Ignoring such a run never creates PASS evidence; without another
+# complete successful run the candidate set empties and MISSING blocks.
+DRAFT_DEFERRED_WORKFLOW_JOBS: Mapping[str, frozenset[str]] = {
+    "Package Test Builds": frozenset({
+        "macOS arm64 test DMG",
+        "Android arm64 test APK",
     }),
 }
 
@@ -802,6 +814,28 @@ def _is_verified_draft_deferral_skip(
         job_name in DRAFT_DEFERRED_JOBS.get(workflow_name, frozenset())
         and _marker_job_success(run, DRAFT_DEFERRAL_MARKER)
     )
+
+
+def _is_verified_draft_deferred_workflow_run(
+    run: WorkflowRun, workflow_name: str
+) -> bool:
+    expected = DRAFT_DEFERRED_WORKFLOW_JOBS.get(workflow_name)
+    if expected is None:
+        return False
+    if run.status != "completed" or run.conclusion != "success":
+        return False
+    if not _marker_job_success(run, PACKAGE_TEST_DRAFT_DEFERRAL_MARKER):
+        return False
+    seen: set[str] = set()
+    for job in run.jobs:
+        if job.name == PACKAGE_TEST_DRAFT_DEFERRAL_MARKER:
+            continue
+        if job.name not in expected or job.name in seen:
+            return False
+        if job.status != "completed" or job.conclusion != "skipped":
+            return False
+        seen.add(job.name)
+    return seen == set(expected)
 
 
 def _append_verified_skip_warnings(
@@ -885,12 +919,26 @@ def classify_workflow_check(
         if candidates:
             detail += f" ({len(candidates)} non-authoritative run(s) ignored)"
         return GateFinding(workflow_name, workflow_name, GateState.MISSING, detail)
-    evaluated = sorted(
-        ((*_workflow_run_state(run, workflow_name), run) for run in authoritative),
-        key=lambda item: item[2].sort_key(),
-        reverse=True,
-    )
-    return _aggregate_run_states(workflow_name, workflow_name, evaluated, "authoritative")
+    evaluated = []
+    ignored_draft: list[WorkflowRun] = []
+    for run in authoritative:
+        state, detail = _workflow_run_state(run, workflow_name)
+        if state is GateState.SKIPPED and _is_verified_draft_deferred_workflow_run(
+            run, workflow_name
+        ):
+            ignored_draft.append(run)
+            continue
+        evaluated.append((state, detail, run))
+    if not evaluated:
+        detail = (
+            f"no authoritative non-skipped {workflow_name!r} run for {head_sha} "
+            "after verified Draft-deferred skip filtering"
+        )
+        finding = GateFinding(workflow_name, workflow_name, GateState.MISSING, detail)
+        return _append_verified_skip_warnings(finding, ignored_draft)
+    evaluated.sort(key=lambda item: item[2].sort_key(), reverse=True)
+    finding = _aggregate_run_states(workflow_name, workflow_name, evaluated, "authoritative")
+    return _append_verified_skip_warnings(finding, ignored_draft)
 
 
 def classify_workflow_gate(

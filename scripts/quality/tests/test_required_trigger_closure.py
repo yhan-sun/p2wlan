@@ -632,6 +632,15 @@ class RequiredTriggerClosureTests(unittest.TestCase):
                 self.assertIn("needs.plan.outputs.fallback == 'true'", marker)
                 self.assertIn("flutter_android", marker)
                 continue
+            if name == "Package Test Builds":
+                self.assertEqual(
+                    set(trigger["types"] or ()),
+                    {"opened", "synchronize", "reopened", "ready_for_review"},
+                )
+                self.assertIn("Draft deferral marker", text)
+                self.assertIn("github.event.pull_request.draft == true", text)
+                self.assertIn("github.event.pull_request.draft != true", text)
+                continue
             self.assertIn(trigger["types"], (None, ()), name)
             self.assertNotIn("github.event.pull_request.draft", text, name)
         # Repository Policy only defers its external aggregate step for Draft;
@@ -673,6 +682,36 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         # Main push and release paths are not Draft-filtered.
         push_trigger = _event(text, "push")
         self.assertIsNone(push_trigger.get("types") if isinstance(push_trigger, dict) else None)
+
+    def test_package_test_draft_deferral_slice_contract(self):
+        workflows = _workflows()
+        text = workflows["Package Test Builds"]["text"]
+        trigger = _event(text, "pull_request")
+        self.assertEqual(
+            set(trigger["types"] or ()),
+            {"opened", "synchronize", "reopened", "ready_for_review"},
+        )
+        self.assertIsNone(trigger["paths"])
+        # path filter stays generated from component_map; main/manual retained.
+        self.assertIsNotNone(trigger["paths-ignore"])
+        self.assertIn("  workflow_dispatch:", text)
+        push = _event(text, "push")
+        self.assertIn("main", push["branches"])
+        self.assertIsNone(push.get("types") if isinstance(push, dict) else None)
+        jobs = text.split("\njobs:\n", 1)[1]
+        marker = jobs.split("  draft-deferral-marker:\n", 1)[1].split("  macos-arm64:", 1)[0]
+        self.assertIn("github.event_name == 'pull_request'", marker)
+        self.assertIn("github.event.pull_request.draft == true", marker)
+        self.assertIn("runs-on: ubuntu-latest", marker)
+        self.assertIn("timeout-minutes: 2", marker)
+        self.assertNotIn("checkout", marker)
+        macos = jobs.split("  macos-arm64:\n", 1)[1].split("  android-arm64:", 1)[0]
+        android = jobs.split("  android-arm64:\n", 1)[1]
+        for section, name in ((macos, "macOS arm64 test DMG"), (android, "Android arm64 test APK")):
+            self.assertIn("github.event.pull_request.draft != true", section, name)
+        self.assertNotIn("github.event.pull_request.draft", macos.split("steps:", 1)[1])
+        self.assertNotIn("github.event.pull_request.draft", android.split("steps:", 1)[1])
+        self.assertNotIn("  plan:", jobs)
 
     def test_ci_full_plan_matrix_gate_requires_full_entry(self):
         entry_jobs = []

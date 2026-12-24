@@ -550,6 +550,125 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("取消", text)
 
 
+class PackageTestDraftDeferralTests(unittest.TestCase):
+    BUILDS = ("macOS arm64 test DMG", "Android arm64 test APK")
+
+    @staticmethod
+    def _run(run_id, head, jobs, *, event="pull_request", conclusion="success", created=None):
+        return gates.WorkflowRun(
+            run_id=run_id, workflow_name="Package Test Builds", event=event, head_sha=head,
+            status="completed", conclusion=conclusion, run_attempt=1,
+            created_at=created or f"2026-12-24T00:0{run_id}:00Z",
+            jobs=tuple(jobs),
+        )
+
+    def _draft_verified(self, run_id=1):
+        jobs = [gates.JobResult("Package Test Draft deferral marker", "completed", "success")]
+        jobs.extend(gates.JobResult(name, "completed", "skipped") for name in self.BUILDS)
+        return self._run(run_id, SHA, jobs)
+
+    def _draft_cancelled(self, run_id=1):
+        jobs = [gates.JobResult("Package Test Draft deferral marker", "completed", "skipped")]
+        jobs.extend(gates.JobResult(name, "completed", "skipped") for name in self.BUILDS)
+        return self._run(run_id, SHA, jobs, conclusion="cancelled")
+
+    def _ready(self, run_id=2, *, results=None):
+        results = results or {"macOS arm64 test DMG": "success",
+                              "Android arm64 test APK": "success"}
+        jobs = [gates.JobResult("Package Test Draft deferral marker", "completed", "skipped")]
+        jobs.extend(gates.JobResult(name, "completed", result) for name, result in results.items())
+        return self._run(run_id, SHA, jobs)
+
+    def test_fast_ready_after_draft_cancel_passes_with_both_builds(self):
+        cancelled = self._draft_cancelled()
+        ready = self._ready()
+        finding = gates.classify_check("package_test", [cancelled, ready], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.PASS, finding)
+        self.assertIn("run 1", finding.detail)
+        self.assertTrue(gates.authorized([finding]))
+
+    def test_draft_marker_alone_never_fakes_packaging_success(self):
+        draft = self._draft_verified()
+        finding = gates.classify_check("package_test", [draft], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.MISSING, finding)
+        self.assertFalse(gates.authorized([finding]))
+
+    def test_draft_verified_deferral_reused_only_with_ready_build_success(self):
+        draft = self._draft_verified()
+        ready = self._ready()
+        finding = gates.classify_check("package_test", [draft, ready], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.PASS, finding)
+        self.assertIn("ignored verified Draft-deferred skipped runs: run 1", finding.detail)
+
+    def test_ready_without_history_new_push_main_and_old_sha(self):
+        ready = self._ready()
+        self.assertIs(gates.classify_check("package_test", [ready], head_sha=SHA).state,
+                      gates.GateState.PASS)
+        new_sha = "c" * 40
+        new_ready = self._ready(run_id=5)
+        new_ready = gates.WorkflowRun(
+            run_id=5, workflow_name="Package Test Builds", event="pull_request",
+            head_sha=new_sha, status="completed", conclusion="success", run_attempt=1,
+            created_at="2026-12-24T00:05:00Z", jobs=new_ready.jobs,
+        )
+        self.assertIs(gates.classify_check("package_test", [new_ready], head_sha=new_sha).state,
+                      gates.GateState.PASS)
+        main = self._ready(run_id=6)
+        main = gates.WorkflowRun(
+            run_id=6, workflow_name="Package Test Builds", event="push", head_sha=new_sha,
+            status="completed", conclusion="success", run_attempt=1,
+            created_at="2026-12-24T00:06:00Z", jobs=main.jobs,
+        )
+        self.assertIs(gates.classify_check("package_test", [main], head_sha=new_sha).state,
+                      gates.GateState.PASS)
+        # Old-SHA success is not reused for a new SHA.
+        self.assertIs(gates.classify_check("package_test", [ready], head_sha=new_sha).state,
+                      gates.GateState.MISSING)
+
+    def test_partial_failure_real_skipped_unmarked_and_marker_failure(self):
+        draft = self._draft_verified()
+        partial = self._ready(run_id=7, results={
+            "macOS arm64 test DMG": "failure", "Android arm64 test APK": "success"})
+        self.assertIs(
+            gates.classify_check("package_test", [draft, partial], head_sha=SHA).state,
+            gates.GateState.FAIL,
+        )
+        skipped_one = self._ready(run_id=8, results={
+            "macOS arm64 test DMG": "skipped", "Android arm64 test APK": "success"})
+        self.assertIs(
+            gates.classify_check("package_test", [draft, skipped_one], head_sha=SHA).state,
+            gates.GateState.SKIPPED,
+        )
+        # Marker success plus one skipped and one success is not a pure deferral;
+        # marker success cannot fake packaging or mask the skipped build.
+        fake = self._run(9, SHA, [
+            gates.JobResult("Package Test Draft deferral marker", "completed", "success"),
+            gates.JobResult("macOS arm64 test DMG", "completed", "skipped"),
+            gates.JobResult("Android arm64 test APK", "completed", "success"),
+        ])
+        self.assertIsNot(
+            gates.classify_check("package_test", [fake], head_sha=SHA).state,
+            gates.GateState.PASS,
+        )
+        unmarked = self._run(10, SHA, [
+            gates.JobResult("Package Test Draft deferral marker", "completed", "skipped"),
+            *[gates.JobResult(name, "completed", "skipped") for name in self.BUILDS],
+        ])
+        ready = self._ready(run_id=11)
+        self.assertIs(
+            gates.classify_check("package_test", [unmarked, ready], head_sha=SHA).state,
+            gates.GateState.SKIPPED,
+        )
+        marker_failed = self._run(12, SHA, [
+            gates.JobResult("Package Test Draft deferral marker", "completed", "failure"),
+            *[gates.JobResult(name, "completed", "skipped") for name in self.BUILDS],
+        ], conclusion="failure")
+        self.assertIs(
+            gates.classify_check("package_test", [marker_failed, ready], head_sha=SHA).state,
+            gates.GateState.FAIL,
+        )
+
+
 class DraftReadyDeferralTests(unittest.TestCase):
     PLATFORM_JOBS = (
         "Android arm64 CI test APK", "iOS Compile", "Linux x64 Release Bundle",
