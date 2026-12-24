@@ -377,7 +377,7 @@ mod tests {
         let pointer = write_utf16(&mut buffer, 0, &max_name);
         assert_eq!(buffer.name(pointer), Some(max_name));
         // 257 non-NUL code units must be rejected rather than reading past 256.
-        let pointer = unsafe { buffer.storage.as_mut_ptr().cast::<u16>() };
+        let pointer = buffer.storage.as_mut_ptr().cast::<u16>();
         for index in 0..257 {
             // SAFETY: 514 bytes fit in the 1024-byte owned buffer.
             unsafe { ptr::write_unaligned(pointer.add(index), 0x41) };
