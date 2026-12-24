@@ -35,6 +35,7 @@ class StatusStore extends ChangeNotifier {
     this.startupCatalogRefreshInterval = defaultStartupCatalogRefreshInterval,
     this.routeVerificationInterval = Duration.zero,
     this.metricsUpdateInterval = defaultMetricsUpdateInterval,
+    this.speedTestTimeout = const Duration(seconds: 45),
   }) : parallelRooms =
            parallelRooms ??
            ParallelRooms(
@@ -138,6 +139,11 @@ class StatusStore extends ChangeNotifier {
   final Duration routeVerificationInterval;
   final Duration metricsUpdateInterval;
 
+  /// Store-side upper bound for one speed test. The API has its own request
+  /// timeout; this guarantees [speedTestRunning] cannot stick true even if a
+  /// diagnostics API implementation or transport hangs past it.
+  final Duration speedTestTimeout;
+
   Timer? _timer;
   Timer? _staleTimer;
   Future<void>? _eventLoopFuture;
@@ -184,11 +190,22 @@ class StatusStore extends ChangeNotifier {
   String? _speedTestPeerVirtualIp;
   String? _speedTestPeerNodeId;
   DateTime? _speedTestStartedAt;
+  ({
+    int? processId,
+    int? runtimeIncarnation,
+    int networkGeneration,
+    String networkId,
+    String nodeId,
+    String peerNodeId,
+    String peerVirtualIp,
+  })?
+  _speedTestOwner;
   var _peerTrafficSamples = <String, _PeerTrafficSample>{};
   _PeerTrafficOwner? _peerTrafficOwner;
   int? _peerTrafficUptimeMs;
   var _peerTransferRatesBytesPerSecond = <String, int>{};
   var _peerDirectionalTransferRates = <String, PeerTransferRate>{};
+  var _peerTrafficRevision = 0;
   final _peerOrder = <String, int>{};
   var _nextPeerOrder = 0;
   final _peerOnlineState = <String, bool>{};
@@ -267,6 +284,10 @@ class StatusStore extends ChangeNotifier {
   DateTime? get speedTestStartedAt => _speedTestStartedAt;
   Map<String, int> get peerTransferRatesBytesPerSecond =>
       Map.unmodifiable(_peerTransferRatesBytesPerSecond);
+
+  /// Monotonic revision for traffic sampling/rate publication. Used by the
+  /// NetworkOverview cache so unrelated store notifications do not rebuild it.
+  int get peerTrafficRevision => _peerTrafficRevision;
 
   /// Actual counter sampling instant, not a refresh timestamp. It may refer
   /// to the first (baseline-only) sample or a stale snapshot. Consumers must
@@ -587,8 +608,11 @@ class StatusStore extends ChangeNotifier {
       final remaining = interval - DateTime.now().difference(last);
       if (remaining > Duration.zero) await Future<void>.delayed(remaining);
     }
-    if (_disposed || !_autoRefreshEnabled || _speedTestRunning) return;
+    if (_disposed || !_autoRefreshEnabled) return;
     _lastAutomaticRefreshAt = DateTime.now();
+    // Keep critical connection state polling alive while a speed test runs.
+    // Speed-test progress is delivered through speedTestActivity, and
+    // unchanged snapshots still do not notify data listeners.
     await refresh(silent: true);
   }
 
@@ -792,6 +816,7 @@ class StatusStore extends ChangeNotifier {
       if (!health) {
         _statusSnapshotTimedOut = false;
         _consecutiveHealthFailures += 1;
+        if (_speedTestRunning) cancelSpeedTest();
         if (throttleMetrics &&
             _snapshot != null &&
             _consecutiveHealthFailures < _automaticHealthFailureThreshold) {
@@ -868,16 +893,13 @@ class StatusStore extends ChangeNotifier {
             // received. Only this owner's successful start can confirm that.
             _appliedPrimaryConfiguration = null;
             _eventLoopFuture = null;
-            if (_snapshot != null) cancelSpeedTest();
+            if (_speedTestRunning) cancelSpeedTest();
           }
         }
-        if (!_sameSnapshotData(snapshot, _snapshot)) {
-          _updatePeerTrafficRates(
-            snapshot,
-            fetchedAt,
-            throttle: throttleMetrics,
-          );
-        }
+        // Always advance the traffic sampler so idle rates expire even when
+        // the status content (minus uptime) is unchanged. The sampler itself
+        // is throttled in silent refresh mode.
+        _updatePeerTrafficRates(snapshot, fetchedAt, throttle: throttleMetrics);
         _accountRequiresRestart = false;
         _clearRetiredSessionIdentity();
         _snapshot = snapshot;
@@ -896,6 +918,7 @@ class StatusStore extends ChangeNotifier {
           _staleTimer?.cancel();
           _staleTimer = null;
         }
+        _reconcileSpeedTestWithSnapshot(snapshot);
         _ensureEventLoop();
       } catch (error) {
         if (generation != _refreshGeneration) {
@@ -946,6 +969,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _clearSnapshot() {
+    if (_speedTestRunning) cancelSpeedTest();
     _snapshot = null;
     _snapshotStale = false;
     _clearPeerTrafficSampling();
@@ -955,6 +979,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _clearPeerTrafficSampling() {
+    _peerTrafficRevision += 1;
     _peerTrafficSamples = <String, _PeerTrafficSample>{};
     _peerTrafficOwner = null;
     _peerTrafficUptimeMs = null;
@@ -1076,6 +1101,7 @@ class StatusStore extends ChangeNotifier {
     _peerTrafficSamples = nextSamples;
     _peerTransferRatesBytesPerSecond = nextRates;
     _peerDirectionalTransferRates = nextDirectionalRates;
+    _peerTrafficRevision += 1;
     _peerTransferIntervalStartAt =
         nextRates.isNotEmpty &&
             lastSampleAt != null &&
@@ -1340,28 +1366,60 @@ class StatusStore extends ChangeNotifier {
     if (_disposed || _speedTestRunning) return;
     final peerVirtualIp = peer.virtualIp.trim();
     if (peerVirtualIp.isEmpty) return;
+    final peerNodeId = peer.nodeId.trim();
     final runId = ++_speedTestRunId;
     final url = settingsStore.settings.diagnosticsUrl;
+    final startedWithSnapshot = _snapshot != null;
+    final owner = _speedTestOwnerForSnapshot(
+      _snapshot,
+      peerNodeId: peerNodeId,
+      peerVirtualIp: peerVirtualIp,
+    );
     _speedTestRunning = true;
     _speedTestPeerVirtualIp = peerVirtualIp;
-    _speedTestPeerNodeId = peer.nodeId.trim();
+    _speedTestPeerNodeId = peerNodeId;
     _speedTestStartedAt = DateTime.now();
+    _speedTestOwner = owner;
     _speedTestClock
       ..reset()
       ..start();
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
     _notifySpeedTestChanged();
-    bool acceptsSession() =>
-        !_disposed &&
-        runId == _speedTestRunId &&
-        url == settingsStore.settings.diagnosticsUrl;
+    bool acceptsSession() {
+      if (_disposed ||
+          runId != _speedTestRunId ||
+          url != settingsStore.settings.diagnosticsUrl) {
+        return false;
+      }
+      final snapshot = _snapshot;
+      if (snapshot == null) return !startedWithSnapshot;
+      if (!_speedTestOwnerMatchesSnapshot(owner, snapshot)) return false;
+      final currentPeer = _speedTestPeerInSnapshot(owner, snapshot);
+      return snapshot.hasFreshPeerSnapshot &&
+          !_snapshotStale &&
+          currentPeer != null &&
+          currentPeer.online &&
+          currentPeer.path != 'offline';
+    }
+
     try {
-      final result = await diagnosticsApi.runSpeedTest(
-        url,
-        peerVirtualIp: peerVirtualIp,
-        duration: const Duration(seconds: 10),
-      );
+      final result = await diagnosticsApi
+          .runSpeedTest(
+            url,
+            peerVirtualIp: peerVirtualIp,
+            duration: const Duration(seconds: 10),
+          )
+          .timeout(
+            speedTestTimeout,
+            onTimeout: () {
+              diagnosticsApi.cancelSpeedTest();
+              throw const DiagnosticsApiException(
+                'Speed test timed out',
+                reasonCode: 'speedtest_timeout',
+              );
+            },
+          );
       if (!acceptsSession()) return;
       if (result.peerVirtualIp.trim() != peerVirtualIp ||
           result.durationMs <= 0 ||
@@ -1380,12 +1438,108 @@ class StatusStore extends ChangeNotifier {
     } catch (error) {
       if (acceptsSession()) _lastSpeedTestError = error.toString();
     } finally {
-      if (acceptsSession()) {
+      // Only the run that still owns _speedTestRunId may clear the running
+      // state. Even if the URL/session changed without a cancel callback, the
+      // run terminates its own flag instead of leaving speedTestRunning true.
+      if (!_disposed && runId == _speedTestRunId) {
+        final sessionValid = acceptsSession();
         _speedTestClock.stop();
         _speedTestRunning = false;
         _speedTestStartedAt = null;
+        _speedTestOwner = null;
+        if (!sessionValid) {
+          _speedTestPeerVirtualIp = null;
+          _speedTestPeerNodeId = null;
+          _lastSpeedTestResult = null;
+          _lastSpeedTestError = null;
+        }
         _notifySpeedTestChanged();
       }
+    }
+  }
+
+  ({
+    int? processId,
+    int? runtimeIncarnation,
+    int networkGeneration,
+    String networkId,
+    String nodeId,
+    String peerNodeId,
+    String peerVirtualIp,
+  })
+  _speedTestOwnerForSnapshot(
+    DiagnosticsSnapshot? snapshot, {
+    required String peerNodeId,
+    required String peerVirtualIp,
+  }) {
+    return (
+      processId: snapshot?.processId,
+      runtimeIncarnation: snapshot?.runtimeIncarnation,
+      networkGeneration: snapshot?.networkGeneration ?? 0,
+      networkId: snapshot?.networkId ?? '',
+      nodeId: snapshot?.nodeId ?? '',
+      peerNodeId: peerNodeId,
+      peerVirtualIp: peerVirtualIp,
+    );
+  }
+
+  bool _speedTestOwnerMatchesSnapshot(
+    ({
+      int? processId,
+      int? runtimeIncarnation,
+      int networkGeneration,
+      String networkId,
+      String nodeId,
+      String peerNodeId,
+      String peerVirtualIp,
+    })
+    owner,
+    DiagnosticsSnapshot snapshot,
+  ) {
+    return owner.processId == snapshot.processId &&
+        owner.runtimeIncarnation == snapshot.runtimeIncarnation &&
+        owner.networkGeneration == snapshot.networkGeneration &&
+        owner.networkId == snapshot.networkId &&
+        owner.nodeId == snapshot.nodeId;
+  }
+
+  PeerSnapshot? _speedTestPeerInSnapshot(
+    ({
+      int? processId,
+      int? runtimeIncarnation,
+      int networkGeneration,
+      String networkId,
+      String nodeId,
+      String peerNodeId,
+      String peerVirtualIp,
+    })
+    owner,
+    DiagnosticsSnapshot snapshot,
+  ) {
+    for (final candidate in snapshot.peers) {
+      if (candidate.virtualIp.trim() == owner.peerVirtualIp &&
+          candidate.nodeId.trim() == owner.peerNodeId) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  void _reconcileSpeedTestWithSnapshot(DiagnosticsSnapshot snapshot) {
+    if (!_speedTestRunning) return;
+    final owner = _speedTestOwner;
+    if (owner == null) {
+      cancelSpeedTest();
+      return;
+    }
+    final peer = _speedTestPeerInSnapshot(owner, snapshot);
+    final ownerMatches = _speedTestOwnerMatchesSnapshot(owner, snapshot);
+    final peerOnline = peer != null && peer.online && peer.path != 'offline';
+    if (!ownerMatches ||
+        !snapshot.hasFreshPeerSnapshot ||
+        _snapshotStale ||
+        !peerOnline) {
+      cancelSpeedTest();
     }
   }
 
@@ -1400,6 +1554,7 @@ class StatusStore extends ChangeNotifier {
     _speedTestPeerVirtualIp = null;
     _speedTestPeerNodeId = null;
     _speedTestStartedAt = null;
+    _speedTestOwner = null;
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
     if (changed) _notifySpeedTestChanged();
@@ -1632,7 +1787,6 @@ bool _sameSnapshotData(DiagnosticsSnapshot? a, DiagnosticsSnapshot? b) {
       a.capturedRevision != b.capturedRevision ||
       a.peerSnapshotStale != b.peerSnapshotStale ||
       a.networkGeneration != b.networkGeneration ||
-      a.uptimeMs != b.uptimeMs ||
       a.readyPhase != b.readyPhase ||
       a.relayConnected != b.relayConnected ||
       a.stats.totalPeers != b.stats.totalPeers ||
