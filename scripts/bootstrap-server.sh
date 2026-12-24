@@ -18,6 +18,14 @@ main() {
   BOOT_DOCKER_OPTIONS=0
   BOOT_NATIVE_OPTIONS=0
   BOOT_NO_START=0
+  BOOT_ASSET_MIRROR=${P2WLAN_ASSET_MIRROR:-}
+  BOOT_INDEX=0
+  BOOT_INDEX_KEY=${P2WLAN_DISTRIBUTION_PUBLIC_KEY:-}
+  BOOT_INDEX_FLOOR=${P2WLAN_INDEX_NOT_BEFORE:-0}
+  BOOT_FETCH_UNTIL=0
+  BOOT_OFFLINE=
+  BOOT_DIGEST=
+  BOOT_IMAGE_OPTIONS=()
 
   die() { echo "bootstrap-server: $*" >&2; exit 1; }
   ui_paint() {
@@ -50,7 +58,15 @@ One-line interactive deployment (no checkout required):
 Options:
   --method native|docker     installation method; interactive menu if omitted
   --docker-mode build|image  Docker source build (default) or released GHCR image
-  --version server-vX.Y.Z    exact server release (default: latest complete release)
+  --version server-vX.Y.Z    exact server release (otherwise select a compatible stable release)
+  --asset-mirror HTTPS_BASE   prefer this object mirror for the archive bytes only
+  --use-index                discover via the repository's published compact index
+  --index-key BASE64         trusted raw 32-byte Ed25519 PUBLIC key; require signed index
+  --index-not-before EPOCH   reject signed index issued before independently known UTC epoch
+  --bundle-sha256 HEX        independently obtained archive SHA-256 (requires --version)
+  --offline-dir DIR          local bundle + --bundle-sha256; native install or any dry-run
+  --image-mirror REG/REPO    prefer this repository for an identical OCI digest (image mode)
+  --offline-image            use a preloaded digest for the server image only (image mode)
   --interactive              use /dev/tty for the deployment wizard
   --non-interactive          never prompt; deploys the latest release unless pinned
   --install-deps             allow missing prerequisites for the selected method
@@ -89,7 +105,7 @@ request and renew a trusted certificate in the wizard and serve the panel over
 HTTPS; --edge-mode nginx configures host nginx on 80/443, while external reuses an existing proxy.
 Native installs still need their own certificate and proxy. Unattended deployments
 should specify --method; its compatibility default is docker. Without --version,
-the bootstrap installs the newest stable release with a complete package for
+the bootstrap selects a recent stable release with a complete package for
 the selected method. Docker builds that source release with Compose by default,
 without a registry login.
 Go and Node run inside the build containers, not on the deployment host.
@@ -113,6 +129,14 @@ HELP
       --method) value "$@"; BOOT_METHOD=$2; shift 2 ;;
       --docker-mode) value "$@"; BOOT_DOCKER_MODE=$2; BOOT_DOCKER_OPTIONS=1; shift 2 ;;
       --repo) value "$@"; BOOT_REPO=$2; shift 2 ;;
+      --asset-mirror) value "$@"; BOOT_ASSET_MIRROR=$2; shift 2 ;;
+      --use-index) BOOT_INDEX=1; shift ;;
+      --index-key) value "$@"; BOOT_INDEX_KEY=$2; shift 2 ;;
+      --index-not-before) value "$@"; BOOT_INDEX_FLOOR=$2; shift 2 ;;
+      --bundle-sha256) value "$@"; BOOT_DIGEST=$2; shift 2 ;;
+      --offline-dir) value "$@"; BOOT_OFFLINE=$2; shift 2 ;;
+      --image-mirror) value "$@"; BOOT_IMAGE_OPTIONS+=("$1" "$2"); BOOT_DOCKER_OPTIONS=1; shift 2 ;;
+      --offline-image) BOOT_IMAGE_OPTIONS+=("$1"); BOOT_DOCKER_OPTIONS=1; shift ;;
       --interactive) BOOT_INTERACTIVE=1; shift ;;
       --non-interactive) BOOT_INTERACTIVE=0; shift ;;
       --install-deps) BOOT_INSTALL_DEPS=1; shift ;;
@@ -133,6 +157,26 @@ HELP
   [[ "$BOOT_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'repo must be OWNER/REPO'
   BOOT_FORWARD[1]=$BOOT_REPO
   [ -z "$BOOT_VERSION" ] || valid_version "$BOOT_VERSION"
+  if [ -n "$BOOT_ASSET_MIRROR" ]; then
+    [[ "$BOOT_ASSET_MIRROR" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
+      die '--asset-mirror requires an HTTPS base URL without userinfo, query or fragment'
+    BOOT_ASSET_MIRROR=${BOOT_ASSET_MIRROR%/}
+    BOOT_INDEX=1
+  fi
+  if [ -n "$BOOT_INDEX_KEY" ]; then
+    [[ "$BOOT_INDEX_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die 'invalid trusted Ed25519 public key'
+    [ -z "$BOOT_DIGEST" ] || die 'choose one trust policy: signed index, or explicitly pinned --bundle-sha256'
+    BOOT_INDEX=1
+  fi
+  [[ "$BOOT_INDEX_FLOOR" =~ ^[0-9]{1,12}$ ]] && { [ "$BOOT_INDEX_FLOOR" = 0 ] || [ -n "$BOOT_INDEX_KEY" ]; } ||
+    die '--index-not-before requires a trusted public key and a nonnegative epoch'
+  if [ -n "$BOOT_DIGEST" ]; then
+    [[ "$BOOT_DIGEST" =~ ^[a-fA-F0-9]{64}$ ]] && [ -n "$BOOT_VERSION" ] || die '--bundle-sha256 requires a 64-digit SHA-256 and --version'
+  fi
+  if [ -n "$BOOT_OFFLINE" ]; then
+    [ -d "$BOOT_OFFLINE" ] && [ -n "$BOOT_DIGEST" ] || die '--offline-dir requires a directory, --version and independently trusted --bundle-sha256'
+    [ "$BOOT_INDEX" -eq 0 ] && [ "$BOOT_INSTALL_DEPS" -eq 0 ] || die '--offline-dir cannot use a mirror, online index or --install-deps'
+  fi
   case "$BOOT_METHOD" in ''|native|docker) ;; *) die 'method must be native or docker' ;; esac
   case "$BOOT_DOCKER_MODE" in build|image) ;; *) die 'docker mode must be build or image' ;; esac
   [ "$(uname -s)" = Linux ] || die 'server bootstrap requires Linux'
@@ -167,6 +211,12 @@ HELP
     ui_step 3 '阶段二：检测系统与准备运行环境'
   fi
   BOOT_METHOD=${BOOT_METHOD:-docker}
+  if [ -n "$BOOT_OFFLINE" ] && [ "$BOOT_METHOD" = docker ] && [ "$BOOT_DRY_RUN" = 0 ]; then
+    die '--offline-dir supports native installation or bundle verification (--dry-run); container build/pull may require the network'
+  fi
+  if [ "${#BOOT_IMAGE_OPTIONS[@]}" -gt 0 ] && { [ "$BOOT_METHOD" != docker ] || [ "$BOOT_DOCKER_MODE" != image ]; }; then
+    die '--image-mirror and --offline-image require --method docker --docker-mode image'
+  fi
   if [ "$BOOT_METHOD" = native ]; then
     [ "$BOOT_DOCKER_OPTIONS" -eq 0 ] || die '--docker-mode, --dir, --publish-host, --wait-timeout and automatic TLS options apply only to Docker; use --root/--config-dir/--data-dir for native installation'
     if [ "$BOOT_DRY_RUN" -eq 0 ]; then
@@ -188,7 +238,8 @@ HELP
   trap 'exit 143' TERM
 
   need_base=0
-  base_prerequisites=(python3 curl)
+  base_prerequisites=(python3)
+  [ -n "$BOOT_OFFLINE" ] || base_prerequisites+=(curl)
   [ "$BOOT_METHOD" != native ] || base_prerequisites+=(tar openssl useradd sha256sum)
   for prerequisite in "${base_prerequisites[@]}"; do
     command -v "$prerequisite" >/dev/null 2>&1 || need_base=1
@@ -210,6 +261,7 @@ HELP
   need_docker=0
   [ "$need_engine" -eq 0 ] && [ "$need_compose" -eq 0 ] && [ "$need_buildx" -eq 0 ] || need_docker=1
   if [ "$BOOT_DRY_RUN" -eq 0 ] && { [ "$need_base" -eq 1 ] || [ "$need_docker" -eq 1 ]; }; then
+    [ -z "$BOOT_OFFLINE" ] || die "offline install requires all $BOOT_METHOD prerequisites already installed"
     os_file=${P2WLAN_BOOTSTRAP_OS_RELEASE:-/etc/os-release}
     [ -f "$os_file" ] || die "cannot identify Linux distribution; prepare the $BOOT_METHOD prerequisites manually"
     os_value() { awk -F= -v key="$1" '$1 == key { v=substr($0,index($0,"=")+1); gsub(/^"|"$/, "", v); print v; exit }' "$os_file"; }
@@ -282,7 +334,8 @@ SOURCES
       fi
     fi
   fi
-  command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 || die 'Python 3 and curl are required; dry-run never installs prerequisites'
+  command -v python3 >/dev/null 2>&1 || die 'Python 3 is required; dry-run never installs prerequisites'
+  [ -n "$BOOT_OFFLINE" ] || command -v curl >/dev/null 2>&1 || die 'curl is required for online downloads'
   if [ "$BOOT_DRY_RUN" -eq 0 ] && [ "$BOOT_METHOD" = docker ]; then
     command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || die 'Docker Compose is unavailable after dependency preparation'
     if [ "$BOOT_DOCKER_MODE" = build ]; then
@@ -322,10 +375,14 @@ PY_ENGINE
   fi
 
   cat > "$BOOT_TMP_DIR/verify.py" <<'PY'
+import base64
 import collections
 import datetime
 import hashlib
 import json
+import os
+import stat
+import subprocess
 from pathlib import Path, PurePosixPath
 import re
 import sys
@@ -490,9 +547,7 @@ def verify_source(archive, output, requested):
             target.chmod(0o755 if member.mode & 0o111 else 0o600)
     print('Verified source ' + requested + ' source=' + metadata['source_sha'] + '; Compose will build locally')
 
-def verify(archive, output, requested, method, arch):
-    archive, output = Path(archive), Path(output)
-    limit = 256 * 1024 * 1024 if method == 'native' else (128 * 1024 * 1024 if method == 'docker-source' else 16 * 1024 * 1024)
+def check_archive(archive, limit):
     if archive.stat().st_size > limit:
         raise ValueError('deployment archive exceeds its size limit')
     checksum = archive.with_name(archive.name + '.sha256').read_text().strip()
@@ -501,6 +556,11 @@ def verify(archive, output, requested, method, arch):
         digest = hash_stream(source)
     if not match or digest != match[1].lower():
         raise ValueError('deployment archive checksum mismatch')
+
+def verify(archive, output, requested, method, arch):
+    archive, output = Path(archive), Path(output)
+    limit = 256 * 1024 * 1024 if method == 'native' else (128 * 1024 * 1024 if method == 'docker-source' else 16 * 1024 * 1024)
+    check_archive(archive, limit)
     if method == 'native':
         verify_native(archive, output, requested, arch)
         return
@@ -545,23 +605,90 @@ try:
         releases = json.loads(Path(path).read_text())
         version = page_candidates(releases, method, arch)
         print(f"{len(releases)}:{version}")
+    elif sys.argv[1] == 'signature':
+        index, sidecar, public_key, floor = sys.argv[2:]
+        raw = base64.b64decode(public_key, validate=True)
+        sig = base64.b64decode(Path(sidecar).read_bytes().strip(), validate=True)
+        if len(raw) != 32 or not any(raw) or len(sig) != 64:
+            raise ValueError('invalid index signature encoding')
+        folder = Path(index).parent
+        # Ed25519 SubjectPublicKeyInfo; no network-selected key or algorithm.
+        public = folder / 'distribution-key.der'
+        public.write_bytes(bytes.fromhex('302a300506032b6570032100') + raw)
+        sigfile = folder / 'distribution.sig'
+        sigfile.write_bytes(sig)
+        check = subprocess.run(['openssl','pkeyutl','-verify','-rawin','-pubin',
+                                '-keyform','DER','-inkey',str(public),'-sigfile',str(sigfile),
+                                '-in',index], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=5)
+        if check.returncode != 0:
+            raise ValueError('distribution index signature did not verify')
+        issued = json.loads(Path(index).read_bytes()).get('generated_at')
+        stamp = datetime.datetime.strptime(issued, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=datetime.timezone.utc)
+        now = datetime.datetime.now(datetime.timezone.utc)
+        if not (-300 <= (now-stamp).total_seconds() <= 86400) or stamp.timestamp() < int(floor):
+            raise ValueError('distribution index outside trusted freshness window')
+    elif sys.argv[1] == 'index':
+        path, repo, method, arch, version, asset = sys.argv[2:]
+        data = json.loads(Path(path).read_text())
+        if not isinstance(data, dict) or data.get('schema') != 1 or data.get('repository') != repo:
+            raise ValueError('invalid distribution index identity')
+        rows = data.get('releases')
+        if not isinstance(rows, list) or len(rows) > 128:
+            raise ValueError('invalid distribution catalog')
+        rows = [row for row in rows if isinstance(row, dict) and (not version or row.get('tag_name') == version)]
+        chosen = page_candidates(rows, method, arch)
+        found = [row for row in rows if row.get('tag_name') == chosen]
+        if not chosen or len(found) != 1:
+            raise ValueError('no matching unique complete release in index')
+        record, = [a for a in found[0]['assets'] if isinstance(a, dict) and a.get('name') == asset]
+        digest = record.get('digest')
+        if not isinstance(digest, str) or not re.fullmatch('sha256:[a-f0-9]{64}', digest):
+            raise ValueError('no trusted archive digest in index')
+        print(chosen + ':' + digest[7:])
+    elif sys.argv[1] == 'check':
+        archive = Path(sys.argv[2])
+        limit = int(sys.argv[3])
+        check_archive(archive, limit)
+    elif sys.argv[1] == 'copy':
+        source, target, limit = Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4])
+        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), 'rb') as src:
+            info = os.fstat(src.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+                raise ValueError('offline archive must be a bounded regular file')
+            copied = 0
+            with target.open('xb') as dst:
+                for block in iter(lambda: src.read(1024 * 1024), b''):
+                    copied += len(block)
+                    if copied > limit:
+                        raise ValueError('offline archive grew beyond size limit')
+                    dst.write(block)
     elif sys.argv[1] == 'verify':
         verify(*sys.argv[2:])
     else:
         raise ValueError('unknown verification action')
-except (OSError, ValueError, TypeError, AttributeError, tarfile.TarError, UnicodeError) as error:
+except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired, tarfile.TarError, UnicodeError) as error:
     sys.exit('bootstrap-server: ' + str(error))
 PY
 
   # Retry transport/protocol errors once with HTTP/1.1; do not retry an HTTP
   # verdict, failed certificate validation or local write errors as a protocol issue.
   fetch_https() {
-    local rc
-    if curl --proto '=https' --proto-redir '=https' "$@"; then return 0; else rc=$?; fi
-    case "$rc" in
-      16|18|28|92) curl --http1.1 --proto '=https' --proto-redir '=https' "$@" ;;
-      *) return "$rc" ;;
-    esac
+    local rc proto remaining
+    local -a protocol budget
+    for proto in default http1; do
+      protocol=(); budget=()
+      [ "$proto" = default ] || protocol=(--http1.1)
+      if [ "$BOOT_FETCH_UNTIL" -gt 0 ]; then
+        remaining=$((BOOT_FETCH_UNTIL-SECONDS))
+        [ "$remaining" -gt 0 ] || { echo 'version discovery deadline reached; use a fixed --version' >&2; return 28; }
+        [ "$remaining" -le 12 ] || remaining=12
+        budget=(--max-time "$remaining")
+      fi
+      if curl -q ${protocol[@]+"${protocol[@]}"} --proto '=https' --proto-redir '=https' "$@" ${budget[@]+"${budget[@]}"}; then return 0; else rc=$?; fi
+      case "$rc" in 16|18|28|92) ;; *) return "$rc" ;; esac
+    done
+    return "$rc"
   }
 
   bundle_method=$BOOT_METHOD
@@ -574,9 +701,47 @@ PY
   fi
   ui_fd=1
   [ "$BOOT_INTERACTIVE" -eq 0 ] || ui_fd=3
+  asset=p2wlan-server-docker.tar.gz
+  max_size=16777216
+  download_timeout=120
+  if [ "$BOOT_METHOD" = native ]; then
+    asset="p2wlan-server-linux-$BOOT_ARCH.tar.gz"
+    max_size=268435456
+    download_timeout=300
+  elif [ "$BOOT_DOCKER_MODE" = build ]; then
+    asset=p2wlan-server-source.tar.gz
+    max_size=134217728
+    download_timeout=300
+  fi
+  BOOT_FETCH_UNTIL=$((SECONDS+45))
+  if [ "$BOOT_INDEX" -eq 1 ] && [ -z "$BOOT_DIGEST" ]; then
+    official="https://github.com/$BOOT_REPO/releases/download/distribution-index-v1/distribution-index.json"
+    catalogs=("$official")
+    if [ -n "$BOOT_INDEX_KEY" ] && [ -n "$BOOT_ASSET_MIRROR" ]; then
+      catalogs=("$BOOT_ASSET_MIRROR/distribution-index.json" "$official")
+    fi
+    for catalog in "${catalogs[@]}"; do
+      index_path=$BOOT_TMP_DIR/index.json
+      fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 524288 "$catalog" -o "$index_path" || continue
+      if [ -n "$BOOT_INDEX_KEY" ]; then
+        fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 256 "$catalog.sig" -o "$index_path.sig" &&
+          python3 "$BOOT_TMP_DIR/verify.py" signature "$index_path" "$index_path.sig" "$BOOT_INDEX_KEY" "$BOOT_INDEX_FLOOR" || continue
+      fi
+      if row=$(python3 "$BOOT_TMP_DIR/verify.py" index "$index_path" "$BOOT_REPO" "$bundle_method" "$BOOT_ARCH" "$BOOT_VERSION" "$asset"); then
+        BOOT_VERSION=${row%%:*}
+        BOOT_DIGEST=${row#*:}
+        ui_ok "$ui_fd" "已按分发索引选定：${BOOT_VERSION}"
+        break
+      fi
+    done
+    if [ -z "$BOOT_DIGEST" ]; then
+      [ -z "$BOOT_INDEX_KEY" ] || die 'no trusted fresh signed index matched; refusing unsigned fallback'
+      echo 'Compact index unavailable or unsuitable; using canonical GitHub release metadata.' >&2
+    fi
+  fi
   if [ -z "$BOOT_VERSION" ]; then
-    ui_step "$ui_fd" '阶段三：获取最新正式版本'
-    ui_wait "$ui_fd" "正在查找带完整${bundle_label}的最新正式版本…"
+    ui_step "$ui_fd" '阶段三：查找兼容的正式版本'
+    ui_wait "$ui_fd" "正在查找带完整${bundle_label}的首个 GitHub 列表页…"
     page_size=10
     for ((page=1; page<=50; page++)); do
       result="$BOOT_TMP_DIR/releases-page.json"
@@ -590,31 +755,46 @@ PY
       [ "${selection%%:*}" -ge "$page_size" ] || break
     done
     [ -n "$BOOT_VERSION" ] || die "no stable server release with complete $bundle_method deployment assets was found; publish a compatible server release or pass a fixed --version"
-    ui_ok "$ui_fd" "已选择最新正式版本：${BOOT_VERSION}"
+    ui_ok "$ui_fd" "已选择首个匹配页内最新正式版本：${BOOT_VERSION}"
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     ui_step 3 "阶段三：使用指定服务端版本 ${BOOT_VERSION}"
   fi
+  BOOT_FETCH_UNTIL=0
   ui_step 1 "阶段四：下载并校验发布包 ${BOOT_VERSION}（${bundle_label}）"
-  asset=p2wlan-server-docker.tar.gz
-  max_size=16777216
-  download_timeout=120
-  if [ "$BOOT_METHOD" = native ]; then
-    asset="p2wlan-server-linux-$BOOT_ARCH.tar.gz"
-    max_size=268435456
-    download_timeout=300
-  elif [ "$BOOT_DOCKER_MODE" = build ]; then
-    asset=p2wlan-server-source.tar.gz
-    max_size=134217728
-    download_timeout=300
-  fi
   base="https://github.com/$BOOT_REPO/releases/download/$BOOT_VERSION"
-  for name in "$asset" "$asset.sha256"; do
-    if ! fetch_https -fSL --progress-bar --retry 1 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
-        "$base/$name" -o "$BOOT_TMP_DIR/$name"; then
-      die "failed to download release asset $name for $BOOT_VERSION"
+  archive="$BOOT_TMP_DIR/$asset"
+  if [ -n "$BOOT_DIGEST" ]; then
+    printf '%s  %s\n' "$BOOT_DIGEST" "$asset" > "$archive.sha256"
+  else
+    fetch_https -fsSL --connect-timeout 8 --max-time 30 --max-filesize 1024 "$base/$asset.sha256" -o "$archive.sha256" ||
+      die "failed to download release asset $asset.sha256 from trusted origin"
+  fi
+  if [ -n "$BOOT_OFFLINE" ]; then
+    python3 "$BOOT_TMP_DIR/verify.py" copy "$BOOT_OFFLINE/$asset" "$archive" "$max_size"
+  else
+    mirrored=0
+    if [ -n "$BOOT_ASSET_MIRROR" ]; then
+      if fetch_https -fSL --connect-timeout 5 --max-time "$download_timeout" --max-filesize "$max_size" \
+        "$BOOT_ASSET_MIRROR/releases/download/$BOOT_VERSION/$asset" -o "$archive" &&
+        python3 "$BOOT_TMP_DIR/verify.py" check "$archive" "$max_size"; then
+        mirrored=1
+      else
+        echo 'Object mirror failed availability or digest verification; trying the canonical release.' >&2
+      fi
     fi
-  done
+    if [ "$mirrored" = 0 ]; then
+      fetch_https -fSL --progress-bar --retry 1 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
+        "$base/$asset" -o "$archive" || die "failed to download release asset $asset for $BOOT_VERSION"
+    fi
+  fi
   python3 "$BOOT_TMP_DIR/verify.py" verify "$BOOT_TMP_DIR/$asset" "$BOOT_TMP_DIR/deployment" "$BOOT_VERSION" "$bundle_method" "$BOOT_ARCH"
+  if [ "${#BOOT_IMAGE_OPTIONS[@]}" -gt 0 ]; then
+    installer_help=$(bash "$BOOT_TMP_DIR/deployment/install-server-docker.sh" --help) || die 'cannot inspect verified Docker installer'
+    for opt in "${BOOT_IMAGE_OPTIONS[@]}"; do
+      case "$opt" in --image-mirror|--offline-image) [[ "$installer_help" == *"$opt"* ]] || die "this server release does not support $opt" ;; esac
+    done
+    BOOT_FORWARD+=("${BOOT_IMAGE_OPTIONS[@]}")
+  fi
   if [ "$BOOT_DRY_RUN" -eq 1 ]; then
     echo "Verified $BOOT_METHOD deployment bundle; would configure and deploy the selected release."
     return 0
