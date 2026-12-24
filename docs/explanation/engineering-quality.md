@@ -66,6 +66,12 @@ python3 scripts/quality/run_rust_tests.py hard_hard_ --package p2pnet-nat --each
 - `scripts/security/dependency_reports.py`
 - `scripts/docs/verify_repository.py`
 
+## 变更分类与 CI 分层
+
+PR 使用 `scripts/quality/classify_changes.py` 依据 `scripts/quality/component_map.json` 计算检查计划，未知路径、分类规则自身变化与异常 diff 一律回退完整检查；纯文档 PR 仅执行始终运行的 Repository Policy（AGENTS 基础检查、仓库契约与安全策略扫描）。主分支推送与发布候选保留完整门禁与全量矩阵。
+
+重型矩阵在普通 PR 运行代表场景；主分支推送、夜间定时、`workflow_dispatch`、发布候选以及带 `ci:full` 标签的 PR 运行完整矩阵，由 `scripts/quality/ci_matrix_plan.py` 或对应工作流矩阵表达式决定。Rust fmt/clippy/工作区测试由 CI 统一执行，Go vet 与 `go test -race` 由 CI Go 检查统一执行，Flutter analyze/基础测试由 Flutter Client 主任务执行，其他工作流只保留平台或生命周期专属验证。
+
 ## 变更与测试分层
 
 涉及连接、并发或数据面的变更应明确状态所有者、fencing identity、资源上界以及故障退化路径，并按如下层次补充验证：

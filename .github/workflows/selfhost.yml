@@ -57,17 +57,11 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - name: Vet and full server tests
+      - name: Windows server tests (unique platform; Linux vet/test-race lives in CI)
+        if: runner.os == 'Windows'
         shell: bash
         working-directory: server
-        run: |
-          set -euo pipefail
-          go vet ./...
-          if [ "$RUNNER_OS" = Linux ]; then
-            go test -race ./... -count=1
-          else
-            go test ./... -count=1
-          fi
+        run: go test ./... -count=1
       - name: Build real native binaries and run authenticated two-process smoke
         shell: bash
         working-directory: server

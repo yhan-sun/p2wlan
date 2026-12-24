@@ -69,10 +69,6 @@
       "description": "房间数据面、身份、防火墙脚本与房间 UI 回归",
       "workflow": "Room Connectivity"
     },
-    "friend_rooms": {
-      "description": "房间服务端 Go race/vet 回归",
-      "workflow": "Friend Rooms"
-    },
     "go": {
       "description": "Go 检查：vet、test（含 race/去重后的服务端回归）",
       "workflow": "CI"
@@ -154,7 +150,6 @@
         "flutter_linux",
         "flutter_macos",
         "flutter_windows",
-        "friend_rooms",
         "go",
         "mobile_lifecycle",
         "nat_topology",
@@ -476,7 +471,6 @@
     },
     "room_server": {
       "checks": [
-        "friend_rooms",
         "parallel_rooms"
       ],
       "description": "房间服务端：附加房间 race 与并行房间集成"

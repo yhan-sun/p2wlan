@@ -353,7 +353,7 @@ class RequiredTriggerClosureTests(unittest.TestCase):
             if _workflow_triggered_by(item["text"], unknown) is True
         }
         self.assertTrue({
-            "Repository Policy", "CI", "Friend Rooms", "OpenWrt Packages",
+            "Repository Policy", "CI", "OpenWrt Packages",
             "Parallel Rooms", "Rekey Reliability", "Room Connectivity", "Security Audit",
         } <= triggered)
 

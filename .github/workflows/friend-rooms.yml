@@ -3,20 +3,6 @@ name: Friend Rooms
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - "README.md"
-      - "README.en.md"
-      - "AGENTS.md"
-      - "CONTRIBUTING.md"
-      - "PRIVACY.md"
-      - "SECURITY.md"
-      - "LICENSE"
-      - "skills/**"
-      - "assets/readme/**"
-      - "*.md"
   workflow_dispatch:
 
 permissions:
@@ -41,9 +27,6 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
-      - name: Go vet
-        working-directory: server
-        run: go vet ./...
       - name: Race and regression tests
         working-directory: server
         run: go test -race ./... -count=1

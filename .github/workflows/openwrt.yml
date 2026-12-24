@@ -17,6 +17,8 @@ on:
       - "*.md"
   push:
     branches: [main]
+  schedule:
+    - cron: "37 18 * * *"
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -39,8 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: ['24.10', '25.12']
-        arch: [arm64, x64]
+        include: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:full')) && '[{"series":"25.12","arch":"x64"}]' || '[{"series":"24.10","arch":"arm64"},{"series":"24.10","arch":"x64"},{"series":"25.12","arch":"arm64"},{"series":"25.12","arch":"x64"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

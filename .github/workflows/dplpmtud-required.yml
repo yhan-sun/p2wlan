@@ -38,6 +38,8 @@ on:
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
       - ".github/workflows/**"
       - "scripts/quality/**"
+  schedule:
+    - cron: "17 18 * * *"
   workflow_dispatch:
     inputs:
       validation_sha:
@@ -64,6 +66,31 @@ env:
   P2WLAN_EXACT_HEAD: ${{ github.event.pull_request.head.sha || inputs.validation_sha || github.sha }}
 
 jobs:
+  plan:
+    name: Plan DPLPMTUD matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute layered matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          set -euo pipefail
+          python3 scripts/quality/ci_matrix_plan.py \
+            --profile dplpmtud \
+            --event-name "$EVENT_NAME" \
+            --event-path "$EVENT_PATH" \
+            --repo-root . \
+            --github-output "$GITHUB_OUTPUT"
+
   contract:
     name: DPLPMTUD contract and evidence tests
     runs-on: ubuntu-24.04
@@ -128,48 +155,19 @@ jobs:
             librsvg2-dev \
             xdotool \
             patchelf
-      - name: Cargo format
-        run: cargo fmt --all -- --check
-      - name: Cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: DPLPMTUD reducer and wire tests
         run: python3 scripts/quality/run_rust_tests.py dplpmtud
       - name: Encrypted UDP blackhole test with evidence
         run: python3 scripts/quality/run_rust_tests.py dplpmtud::runtime::tests::encrypted_udp_blackhole_converges_without_path_failure_or_worker_leak --exact --nocapture
-      - name: Workspace tests except hard-hard E2E
-        env:
-          RUST_TEST_THREADS: "1"
-        run: |
-          set -o pipefail
-          cargo test --workspace --all-features -- --test-threads=1 --skip hard_hard_ 2>&1 | tee /tmp/workspace-tests.log
-          ! grep -qE '0 tests, [1-9][0-9]* benchmarks' /tmp/workspace-tests.log
-      - name: Hard-hard E2E tests
-        run: python3 scripts/quality/run_rust_tests.py hard_hard_ --each
 
   runtime_acceptance:
     name: DPLPMTUD acceptance (${{ matrix.scenario }})
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - scenario: blackhole
-            test: dplpmtud::runtime::tests::encrypted_udp_blackhole_converges_without_path_failure_or_worker_leak
-          - scenario: base-confirmation
-            test: dplpmtud::state_machine::tests::base_requires_a_positive_probe_before_any_confirmed_budget
-          - scenario: downward-1392-to-1280
-            test: dplpmtud::runtime::tests::runtime_downward_recovery_withholds_budget_until_fresh_base_ack
-          - scenario: below-base-1392-to-1100
-            test: dplpmtud::runtime::tests::same_identity_below_base_failure_enters_error_without_budget
-          - scenario: cancel-close-budget
-            test: dplpmtud::runtime::tests::cancel_close_generation_and_relay_budget_invalidation_acceptance
-          - scenario: budget-revision-aba
-            test: dplpmtud::runtime::tests::budget_revision_is_monotonic_and_closes_identity_aba
-          - scenario: local-emsgsize
-            test: dplpmtud::state_machine::tests::local_emsgsize_shrinks_upper_bound_without_reopening_full_ceiling
-          - scenario: worker-leak
-            test: dplpmtud::runtime::tests::close_and_peer_left_remove_all_worker_ownership
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

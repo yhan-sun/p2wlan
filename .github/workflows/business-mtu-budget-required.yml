@@ -40,6 +40,8 @@ on:
       - ".github/workflows/**"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
+  schedule:
+    - cron: "27 18 * * *"
   workflow_dispatch:
     inputs:
       validation_sha:
@@ -66,6 +68,31 @@ env:
   P2WLAN_VALIDATION_SHA: ${{ github.event.pull_request.head.sha || inputs.validation_sha || github.sha }}
 
 jobs:
+  plan:
+    name: Plan Business MTU matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute layered matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          set -euo pipefail
+          python3 scripts/quality/ci_matrix_plan.py \
+            --profile business-mtu \
+            --event-name "$EVENT_NAME" \
+            --event-path "$EVENT_PATH" \
+            --repo-root . \
+            --github-output "$GITHUB_OUTPUT"
+
   linux_validation:
     name: Business MTU Linux validation
     runs-on: ubuntu-24.04
@@ -95,12 +122,6 @@ jobs:
             librsvg2-dev \
             xdotool \
             patchelf
-
-      - name: Cargo format
-        run: cargo fmt --all -- --check
-
-      - name: Cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Cargo workspace tests
         id: workspace_tests
@@ -134,12 +155,12 @@ jobs:
 
   production_e2e:
     name: Business MTU production path ${{ matrix.replica }}/5
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        replica: [1, 2, 3, 4, 5]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

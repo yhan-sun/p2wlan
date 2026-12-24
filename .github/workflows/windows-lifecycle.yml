@@ -181,7 +181,6 @@ jobs:
       - name: Formatting gates
         shell: bash
         run: |
-          cargo fmt --all -- --check
           rustfmt --edition 2021 --check scripts/windows_lifecycle/console_ctrl_c.rs
           cd apps/flutter_client
           dart format --output=none --set-exit-if-changed \
@@ -256,11 +255,6 @@ jobs:
           Copy-Item "${{ github.workspace }}\target\release\p2wlan-daemon.exe" "$release\p2wlan-daemon.exe" -Force
           .\apps\flutter_client\scripts\fetch_wintun.ps1 -DestinationDirectory $release -Architecture amd64
           .\apps\flutter_client\scripts\bundle_msvc_runtime.ps1 -DestinationDirectory $release
-
-      - name: Flutter analyze gate
-        working-directory: apps/flutter_client
-        shell: bash
-        run: flutter analyze
 
       - name: Run Flutter UI stop lifecycle evidence
         working-directory: apps/flutter_client

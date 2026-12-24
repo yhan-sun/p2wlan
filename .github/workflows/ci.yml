@@ -252,9 +252,9 @@ jobs:
       - name: Go Vet
         working-directory: server
         run: go vet ./...
-      - name: Go Test
+      - name: Go Test (race)
         working-directory: server
-        run: go test ./... -count=1
+        run: go test -race ./... -count=1
 
   admin_ui:
     name: Admin UI

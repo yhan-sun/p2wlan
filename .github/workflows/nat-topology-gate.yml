@@ -65,6 +65,31 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  plan:
+    name: Plan NAT topology matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute layered matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+        run: |
+          set -euo pipefail
+          python3 scripts/quality/ci_matrix_plan.py \
+            --profile nat-topology \
+            --event-name "$EVENT_NAME" \
+            --event-path "$EVENT_PATH" \
+            --repo-root . \
+            --github-output "$GITHUB_OUTPUT"
+
   macos-clock:
     name: macOS cross-process deadline controls
     runs-on: macos-15
@@ -182,13 +207,12 @@ jobs:
 
   relay:
     name: Relay blackhole topology ${{ matrix.run }}/5
-    needs: unit
+    needs: [plan, unit]
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        run: [1, 2, 3, 4, 5]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
