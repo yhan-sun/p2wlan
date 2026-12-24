@@ -666,4 +666,21 @@ mod backoff_route_tests {
         );
         assert!(super::relay_selection_generation_current(advanced, &peers));
     }
+
+    #[tokio::test(start_paused = true)]
+    async fn sleep_wake_between_short_retries_preserves_pending_route_handover() {
+        let wifi = vec!["default:en0:192.168.1.10".to_string()];
+        let hotspot = vec!["default:en5:172.20.10.2".to_string()];
+        let mut routes = super::RetryRouteState::default();
+        assert!(!routes.observe(wifi.clone()));
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(routes.pending_confirm());
+        // A host sleep/wake gap between retries must not discard the first
+        // observation; the next wait confirms the handover once.
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        assert!(routes.observe(hotspot));
+        assert!(!routes.pending_confirm());
+        assert!(!routes.observe(wifi.clone()));
+        assert!(routes.observe(wifi));
+    }
 }
