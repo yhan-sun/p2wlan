@@ -217,4 +217,4 @@ jobs:
             --plan-fallback "$FALLBACK" \
             --satisfied-check policy \
             --timeout-seconds 5400 \
-            --poll-seconds 15
+            --poll-seconds 30

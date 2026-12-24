@@ -155,7 +155,7 @@ class WorkflowChangeValidationTests(unittest.TestCase):
     def test_repository_policy_polling_optimizes_inflight_api_usage(self):
         text = (ROOT / ".github/workflows/repository-policy.yml").read_text(encoding="utf-8")
         self.assertIn("--timeout-seconds 5400", text)
-        self.assertIn("--poll-seconds 15", text)
+        self.assertIn("--poll-seconds 30", text)
         gate_text = (ROOT / "scripts/quality/check_required_gates.py").read_text(encoding="utf-8")
         self.assertIn('run.workflow_name in wanted and run.status == "completed"', gate_text)
 

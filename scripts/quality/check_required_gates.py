@@ -24,12 +24,14 @@ Rules this module enforces:
   stand alongside historical cancelled runs (records are never deleted and the
   retained cancelled runs are listed), but a newer pending run is awaited and
   a failure can never be masked by an older success.
-* The release gate uses the same authority/attempt/aggregation rules as the PR
-  gate through :func:`classify_workflow_gate`. Manual or scheduled runs cannot
-  satisfy a release workflow gate. A successful workflow must also have its
-  bound component gates pass; workflows without a bound aggregate gate must
-  have every job in the effective attempt completed with success (a skipped
-  component blocks).
+* The release candidate gate uses :func:`classify_workflow_gate` with stricter
+  evidence than ordinary PR/plan checks (:func:`classify_workflow_check`):
+  only exact-SHA ``push`` runs from ``main`` count, and every concrete
+  component/matrix job listed in ``RELEASE_REQUIRED_JOBS`` must complete with
+  success. Trimmed PR successes, skipped required jobs, partial matrices,
+  scheduled/manual runs and non-main pushes cannot satisfy release evidence;
+  only explicitly auxiliary/conditional not-applicable jobs may be skipped
+  while the workflow conclusion remains success.
 * A failed request, an unreadable response, a response missing required fields
   or an unfinished pagination walk produces ``api_error`` -- never success.
   Temporary transport failures can await a complete fresh query within the
