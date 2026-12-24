@@ -1,5 +1,36 @@
 part of '../dashboard_page.dart';
 
+typedef _PeerRowKey = ({String scopeId, String nodeId});
+
+typedef _PeerRowDisplay = ({
+  String scopeId,
+  String? roomId,
+  String? roomName,
+  bool current,
+  String nodeId,
+  String deviceName,
+  String platform,
+  String virtualIp,
+  bool online,
+  String state,
+  String? activePath,
+  String directType,
+  bool isRelay,
+  String? warning,
+  String? lastError,
+  String path,
+  String connectionType,
+  int? latencyMs,
+  int? latestRttMs,
+  int? jitterMs,
+  int? probeLatencyMs,
+  bool isDirectVerified,
+  bool isRelayVerified,
+  String? relayConfirmedEndpoint,
+  int? relayConfirmedGeneration,
+  String? scopeLabel,
+});
+
 /// Desktop Home presents runtime status, current measurements and recent
 /// peers in reading order. The scope selector changes presentation only.
 class _DesktopHome extends StatefulWidget {
@@ -26,7 +57,9 @@ class _DesktopHomeState extends State<_DesktopHome> {
   final _diagnosticsAnchor = GlobalKey();
   final _diagnosticPeer = ValueNotifier<String?>(null);
   final Map<String, ({Object signature, Widget widget})> _sectionCache = {};
-  final Map<String, ({String signature, Widget widget})> _rowCache = {};
+  final Map<_PeerRowKey, ({_PeerRowDisplay signature, Widget widget})>
+  _rowCache = {};
+  final Map<_PeerRowKey, NetworkPeerSnapshot> _latestPreviewByKey = {};
   Object? _lastLanguageCode;
 
   DashboardPage get page => widget.page;
@@ -97,80 +130,92 @@ class _DesktopHomeState extends State<_DesktopHome> {
     final raw = snapshot.raw;
     final keys = raw.keys.where((key) => !volatile.contains(key)).toList()
       ..sort();
-    final buffer = StringBuffer();
-    for (final key in keys) {
-      buffer
-        ..write(key)
-        ..write('=')
-        ..write(jsonEncode(raw[key]))
-        ..write(';');
-    }
-    return buffer.toString();
+    return jsonEncode({for (final key in keys) key: raw[key]});
   }
 
-  String _peerSignature(PeerSnapshot peer) {
-    return [
-      peer.nodeId,
-      peer.deviceName,
-      peer.virtualIp,
-      peer.online,
-      peer.state,
-      peer.activePath,
-      peer.directType,
-      peer.isRelay,
-      peer.warning,
-      peer.lastError,
-      peer.path,
-      peer.connectionType,
-      peer.latencyMs,
-      peer.latestRttMs,
-      peer.jitterMs,
-      peer.probeLatencyMs,
-      peer.isDirectVerified,
-      peer.isRelayVerified,
-      peer.relayConfirmedEndpoint,
-      peer.relayConfirmedGeneration,
-    ].join('|');
+  _PeerRowKey _rowKey(NetworkPeerSnapshot item) =>
+      (scopeId: item.scopeId, nodeId: item.peer.nodeId.trim());
+
+  _PeerRowDisplay _rowDisplay(NetworkPeerSnapshot item, String? scopeLabel) {
+    final peer = item.peer;
+    return (
+      scopeId: item.scopeId,
+      roomId: item.roomId,
+      roomName: item.roomName,
+      current: item.current,
+      nodeId: peer.nodeId,
+      deviceName: peer.deviceName,
+      platform: peer.platform,
+      virtualIp: peer.virtualIp,
+      online: peer.online,
+      state: peer.state,
+      activePath: peer.activePath,
+      directType: peer.directType,
+      isRelay: peer.isRelay,
+      warning: peer.warning,
+      lastError: peer.lastError,
+      path: peer.path,
+      connectionType: peer.connectionType,
+      latencyMs: peer.latencyMs,
+      latestRttMs: peer.latestRttMs,
+      jitterMs: peer.jitterMs,
+      probeLatencyMs: peer.probeLatencyMs,
+      isDirectVerified: peer.isDirectVerified,
+      isRelayVerified: peer.isRelayVerified,
+      relayConfirmedEndpoint: peer.relayConfirmedEndpoint,
+      relayConfirmedGeneration: peer.relayConfirmedGeneration,
+      scopeLabel: scopeLabel,
+    );
   }
 
-  String _networkPeerSignature(NetworkPeerSnapshot item) {
-    return [
-      item.scopeId,
-      item.roomId,
-      item.roomName,
-      item.current,
-      item.transferBytesPerSecond,
-      _peerSignature(item.peer),
-    ].join('|');
-  }
+  List<Object?> _rowDisplayValues(_PeerRowDisplay display) => [
+    display.scopeId,
+    display.roomId,
+    display.roomName,
+    display.current,
+    display.nodeId,
+    display.deviceName,
+    display.platform,
+    display.virtualIp,
+    display.online,
+    display.state,
+    display.activePath,
+    display.directType,
+    display.isRelay,
+    display.warning,
+    display.lastError,
+    display.path,
+    display.connectionType,
+    display.latencyMs,
+    display.latestRttMs,
+    display.jitterMs,
+    display.probeLatencyMs,
+    display.isDirectVerified,
+    display.isRelayVerified,
+    display.relayConfirmedEndpoint,
+    display.relayConfirmedGeneration,
+    display.scopeLabel,
+  ];
 
   String _roomPickerSignature(NetworkOverview overview, String? selectedId) {
-    final buffer = StringBuffer()..write(selectedId);
-    for (final scope in overview.scopes) {
-      buffer
-        ..write('|')
-        ..write(scope.id)
-        ..write(':')
-        ..write(scope.roomId)
-        ..write(':')
-        ..write(scope.name)
-        ..write(':')
-        ..write(scope.state);
-    }
-    return buffer.toString();
+    return jsonEncode([
+      selectedId,
+      for (final scope in overview.scopes)
+        [scope.id, scope.roomId, scope.name, scope.state.toString()],
+    ]);
   }
 
   String _scopeLocalSignature(NetworkScopeSnapshot scope) {
-    return [
+    return jsonEncode([
       scope.id,
       scope.roomId,
       scope.name,
       scope.profileId,
       scope.ownerRevision,
-      scope.state,
+      scope.state.toString(),
       scope.isRunning,
       _localSnapshotSignature(scope.snapshot),
-    ].join('|');
+    ]);
   }
 
   String _connectionSignature({
@@ -180,100 +225,58 @@ class _DesktopHomeState extends State<_DesktopHome> {
     required NetworkScopeSnapshot? focus,
     required NetworkScopeSnapshot? representative,
   }) {
-    final buffer = StringBuffer()
-      ..write('focus:')
-      ..write(focus?.id)
-      ..write('|')
-      ..write(focus?.state)
-      ..write('|')
-      ..write(focus?.isRunning)
-      ..write('|')
-      ..write(focus?.roomId)
-      ..write('|')
-      ..write(focus?.name)
-      ..write('|')
-      ..write(focus?.profileId)
-      ..write('|rep:')
-      ..write(representative?.id)
-      ..write('|')
-      ..write(representative?.state)
-      ..write('|')
-      ..write(representative?.isRunning)
-      ..write('|')
-      ..write(representative?.isPrimary)
-      ..write('|ov:')
-      ..write(overview.hasRooms)
-      ..write('|')
-      ..write(overview.hasRunningNetwork)
-      ..write('|')
-      ..write(overview.isStarting)
-      ..write('|store:')
-      ..write(store.sessionRevision)
-      ..write('|')
-      ..write(store.healthReachable)
-      ..write('|')
-      ..write(store.statusReachable)
-      ..write('|')
-      ..write(store.snapshotStale)
-      ..write('|')
-      ..write(store.lastError)
-      ..write('|')
-      ..write(store.lastStatusError)
-      ..write('|')
-      ..write(store.lastHealthError)
-      ..write('|')
-      ..write(store.daemonBusy)
-      ..write('|')
-      ..write(store.daemonStarting)
-      ..write('|')
-      ..write(store.daemonReachable)
-      ..write('|')
-      ..write(store.lastDaemonFailureCode)
-      ..write('|')
-      ..write(store.lastDaemonManualCommand)
-      ..write('|')
-      ..write(store.startupCatalogSettling)
-      ..write('|')
-      ..write(store.lastFetchedAt == null)
-      ..write('|')
-      ..write(store.primaryStartingNetworkId)
-      ..write('|')
-      ..write(store.canStartPersonalNetwork)
-      ..write('|')
-      ..write(store.parallelRooms.connectionsPaused)
-      ..write('|settings:')
-      ..write(identityHashCode(page.settingsStore.settings))
-      ..write('|local:')
-      ..write(_localSnapshotSignature(store.snapshot))
-      ..write('|focalsnap:')
-      ..write(_localSnapshotSignature(focus?.snapshot))
-      ..write('|repLocal:')
-      ..write(_localSnapshotSignature(representative?.snapshot))
-      ..write('|scopes:');
-    for (final scope in scopes) {
-      buffer
-        ..write(_scopeLocalSignature(scope))
-        ..write(';');
-    }
-    buffer.write('|rooms:');
-    for (final entry in store.parallelRooms.sessions.values) {
-      buffer
-        ..write(entry.plan.room.id)
-        ..write('|')
-        ..write(entry.revision)
-        ..write('|')
-        ..write(entry.phase)
-        ..write('|')
-        ..write(entry.message)
-        ..write('|')
-        ..write(identityHashCode(entry.snapshot))
-        ..write(';');
-    }
-    return buffer.toString();
+    final settings = page.settingsStore.settings;
+    return jsonEncode([
+      focus?.id,
+      focus?.state.toString(),
+      focus?.isRunning,
+      focus?.roomId,
+      focus?.name,
+      focus?.profileId,
+      representative?.id,
+      representative?.state.toString(),
+      representative?.isRunning,
+      representative?.isPrimary,
+      overview.hasRooms,
+      overview.hasRunningNetwork,
+      overview.isStarting,
+      store.sessionRevision,
+      store.healthReachable,
+      store.statusReachable,
+      store.snapshotStale,
+      store.lastError,
+      store.lastStatusError,
+      store.lastHealthError,
+      store.daemonBusy,
+      store.daemonStarting,
+      store.daemonReachable,
+      store.lastDaemonFailureCode?.toString(),
+      store.lastDaemonManualCommand,
+      store.startupCatalogSettling,
+      store.lastFetchedAt == null,
+      store.primaryStartingNetworkId,
+      store.canStartPersonalNetwork,
+      store.parallelRooms.connectionsPaused,
+      settings.deviceName,
+      settings.networkId,
+      settings.authToken.trim().isEmpty,
+      _localSnapshotSignature(store.snapshot),
+      _localSnapshotSignature(focus?.snapshot),
+      _localSnapshotSignature(representative?.snapshot),
+      [for (final scope in scopes) _scopeLocalSignature(scope)],
+      [
+        for (final entry in store.parallelRooms.sessions.values)
+          [
+            entry.plan.room.id,
+            entry.revision,
+            entry.phase.toString(),
+            entry.message,
+          ],
+      ],
+    ]);
   }
 
   String _devicePreviewSignature({
-    required StatusStore store,
     required NetworkOverview overview,
     required String? selectedId,
     required List<NetworkPeerSnapshot> preview,
@@ -281,22 +284,16 @@ class _DesktopHomeState extends State<_DesktopHome> {
     required bool hasCurrentData,
     required bool hasLastKnownDevices,
   }) {
-    final buffer = StringBuffer()
-      ..write(scopeLabels)
-      ..write('|')
-      ..write(hasCurrentData)
-      ..write('|')
-      ..write(hasLastKnownDevices)
-      ..write('|')
-      ..write(_roomPickerSignature(overview, selectedId));
-    for (final item in preview) {
-      buffer
-        ..write('||')
-        ..write(_networkPeerSignature(item))
-        ..write('|rate:')
-        ..write(store.peerTransferRatesBytesPerSecond[item.peer.nodeId]);
-    }
-    return buffer.toString();
+    return jsonEncode([
+      scopeLabels,
+      hasCurrentData,
+      hasLastKnownDevices,
+      _roomPickerSignature(overview, selectedId),
+      for (final item in preview)
+        _rowDisplayValues(
+          _rowDisplay(item, scopeLabels ? item.roomName ?? '' : null),
+        ),
+    ]);
   }
 
   String _liveMetricsSignature({
@@ -310,7 +307,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
     final rtt = latency.isEmpty
         ? null
         : (latency[(latency.length - 1) ~/ 2] + latency[middle]) / 2;
-    return [
+    return jsonEncode([
       counts.online,
       counts.direct,
       counts.relay,
@@ -319,27 +316,30 @@ class _DesktopHomeState extends State<_DesktopHome> {
       rate?.downloadBytesPerSecond,
       latency.length,
       rtt,
-    ].join('|');
+    ]);
   }
 
   String _diagnosticPeerSignature(NetworkPeerSnapshot item) {
     final peer = item.peer;
     final path = peer.pathObservability;
-    final transitions = path.transitions
-        .take(6)
-        .map(
-          (event) =>
-              '${event.eventKind}/${event.decision}/${event.reasonCode}/${event.previousPath}/${event.currentPath}/${event.ageMs}',
-        )
-        .join(',');
-    return [
-      _networkPeerSignature(item),
+    return jsonEncode([
+      _rowDisplayValues(_rowDisplay(item, null)),
       path.currentPath,
       path.previousPath,
       path.lastPathChangeReason,
       path.directState,
-      transitions,
-    ].join('|');
+      [
+        for (final event in path.transitions.take(6))
+          [
+            event.eventKind,
+            event.decision,
+            event.reasonCode,
+            event.previousPath,
+            event.currentPath,
+            event.ageMs,
+          ],
+      ],
+    ]);
   }
 
   String _diagnosticsSignature({
@@ -357,49 +357,28 @@ class _DesktopHomeState extends State<_DesktopHome> {
     final selected =
         peers.where((item) => item.identity == selectedId).firstOrNull ??
         peers.firstOrNull;
-    final buffer = StringBuffer()
-      ..write('summary:')
-      ..write(current)
-      ..write('|')
-      ..write(roomSummary)
-      ..write('|')
-      ..write(confirmed)
-      ..write('|')
-      ..write(peers.length)
-      ..write('|')
-      ..write(representative?.isRunning)
-      ..write('|')
-      ..write(representative?.snapshot?.health.controlConnected)
-      ..write('|')
-      ..write(selectedId)
-      ..write('|metrics:')
-      ..write(liveMetricsVisible)
-      ..write('|')
-      ..write(liveMetricsSignature)
-      ..write('|scopes:');
-    for (final scope in scopes) {
-      buffer
-        ..write(_scopeLocalSignature(scope))
-        ..write(';');
-    }
-    buffer.write('|options:');
-    for (final item in peers) {
-      buffer
-        ..write(item.identity)
-        ..write('/')
-        ..write(item.peer.displayName)
-        ..write('/')
-        ..write(item.roomName)
-        ..write('/')
-        ..write(item.peer.virtualIp)
-        ..write(';');
-    }
-    if (selected != null) {
-      buffer
-        ..write('|selected:')
-        ..write(_diagnosticPeerSignature(selected));
-    }
-    return buffer.toString();
+    return jsonEncode([
+      current,
+      roomSummary,
+      confirmed,
+      peers.length,
+      representative?.isRunning,
+      representative?.snapshot?.health.controlConnected,
+      selectedId,
+      liveMetricsVisible,
+      liveMetricsSignature,
+      [for (final scope in scopes) _scopeLocalSignature(scope)],
+      [
+        for (final item in peers)
+          [
+            item.identity,
+            item.peer.displayName,
+            item.roomName,
+            item.peer.virtualIp,
+          ],
+      ],
+      selected == null ? null : _diagnosticPeerSignature(selected),
+    ]);
   }
 
   String _activitySignature(
@@ -408,7 +387,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
     StatusStore store,
   ) {
     final snapshot = scope.snapshot;
-    return [
+    return jsonEncode([
       _scopeLocalSignature(scope),
       snapshot?.uptimeMs,
       snapshot?.hasFreshPeerSnapshot,
@@ -416,7 +395,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
       rate?.downloadBytesPerSecond,
       store.peerTransferSampleAt?.microsecondsSinceEpoch,
       store.peerTransferIntervalStartAt?.microsecondsSinceEpoch,
-    ].join('|');
+    ]);
   }
 
   String _trafficSummarySignature({
@@ -427,30 +406,34 @@ class _DesktopHomeState extends State<_DesktopHome> {
     final counters = _scopeCounters(trafficScopes);
     final historical = trafficScopes.any((scope) => !scope.isRunning);
     final networkId = _trafficNetworkId(trafficScopes, selectedId, store);
-    return [
+    return jsonEncode([
       counters.uploadBytes,
       counters.downloadBytes,
       historical,
       networkId,
-      for (final scope in trafficScopes)
-        '${scope.id}:${scope.state}:${scope.snapshot?.networkId}',
-    ].join('|');
+      [
+        for (final scope in trafficScopes)
+          [scope.id, scope.state.toString(), scope.snapshot?.networkId],
+      ],
+    ]);
   }
 
   List<Widget> _previewRows(
     List<NetworkPeerSnapshot> previewPeers,
     bool scopeLabels,
+    AppStrings strings,
   ) {
-    final keep = {for (final item in previewPeers) item.identity};
+    final keep = {for (final item in previewPeers) _rowKey(item)};
     _rowCache.removeWhere((key, _) => !keep.contains(key));
     final rows = <Widget>[];
     for (final item in previewPeers) {
-      final signature = [
-        _networkPeerSignature(item),
-        scopeLabels ? (item.roomName ?? '') : '',
-      ].join('|');
-      final existing = _rowCache[item.identity];
-      if (existing != null && existing.signature == signature) {
+      final key = _rowKey(item);
+      final scopeLabel = scopeLabels
+          ? item.roomName ?? strings.homeCurrentNetwork
+          : null;
+      final display = _rowDisplay(item, scopeLabel);
+      final existing = _rowCache[key];
+      if (existing != null && existing.signature == display) {
         rows.add(existing.widget);
         continue;
       }
@@ -459,13 +442,17 @@ class _DesktopHomeState extends State<_DesktopHome> {
         item: item,
         rowKey: Key('home-device-row-${item.identity}'),
         showCopy: true,
-        scopeLabel: scopeLabels
-            ? item.roomName ?? AppStringsScope.of(context).homeCurrentNetwork
-            : null,
-        onOpen: _peerAction(item),
-        onDiagnostics: () => _openDiagnostics(item),
+        scopeLabel: scopeLabel,
+        onOpen: () {
+          final latest = _latestPreviewByKey[key];
+          if (latest != null) _peerAction(latest)?.call();
+        },
+        onDiagnostics: () {
+          final latest = _latestPreviewByKey[key];
+          if (latest != null) _openDiagnostics(latest);
+        },
       );
-      _rowCache[item.identity] = (signature: signature, widget: widget);
+      _rowCache[key] = (signature: display, widget: widget);
       rows.add(widget);
     }
     return rows;
@@ -530,21 +517,28 @@ class _DesktopHomeState extends State<_DesktopHome> {
           ...peers.where((item) => !item.available),
         ];
         final previewPeers = preview.take(5).toList(growable: false);
+        final scopeLabels = focus == null;
         final devicePreviewSignature = _devicePreviewSignature(
-          store: store,
           overview: overview,
           selectedId: selectedId,
           preview: previewPeers,
-          scopeLabels: focus == null,
+          scopeLabels: scopeLabels,
           hasCurrentData: running.isNotEmpty,
           hasLastKnownDevices: hasLastKnownDevices,
         );
+        // Always refresh the identity -> latest peer lookup so a cached row
+        // action opens the newest object even when row display is unchanged.
+        _latestPreviewByKey
+          ..clear()
+          ..addEntries(
+            previewPeers.map((item) => MapEntry(_rowKey(item), item)),
+          );
         final devicePreview = _cachedSection(
           'devicePreview',
           devicePreviewSignature,
           () => _DesktopOnlineDevices(
             peers: previewPeers,
-            rows: _previewRows(previewPeers, focus == null),
+            rows: _previewRows(previewPeers, scopeLabels, strings),
             onOpenDevices: page.onOpenDevices,
             hasCurrentData: running.isNotEmpty,
             hasLastKnownDevices: hasLastKnownDevices,
