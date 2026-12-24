@@ -14,7 +14,22 @@ Rules this module enforces:
   ``schedule``/``workflow_dispatch`` runs of the same workflow may add evidence
   but must never mask an authoritative failure or cancellation.
 * Every gate ends in exactly one of ``pass``, ``fail``, ``cancelled``,
-  ``missing``, ``api_error`` or ``pending``. Only ``pass`` authorizes a merge.
+  ``skipped``, ``missing``, ``api_error`` or ``pending``. Only ``pass``
+  authorizes a merge. ``skipped`` is not success: an unverified skipped job is
+  reported separately from failure/cancellation and still blocks.
+* Within one run only the explicitly selected ``run_attempt`` is examined.
+  Across authoritative runs for the same immutable SHA, any fail, skipped,
+  missing/duplicate job or API error blocks even when another run passed;
+  conflicting runs are shown in the finding detail. A completed success may
+  stand alongside historical cancelled runs (records are never deleted and the
+  retained cancelled runs are listed), but a newer pending run is awaited and
+  a failure can never be masked by an older success.
+* The release gate uses the same authority/attempt/aggregation rules as the PR
+  gate through :func:`classify_workflow_gate`. Manual or scheduled runs cannot
+  satisfy a release workflow gate. A successful workflow must also have its
+  bound component gates pass; workflows without a bound aggregate gate must
+  have every job in the effective attempt completed with success (a skipped
+  component blocks).
 * A failed request, an unreadable response, a response missing required fields
   or an unfinished pagination walk produces ``api_error`` -- never success.
   Temporary transport failures can await a complete fresh query within the
@@ -42,6 +57,7 @@ class GateState(str, Enum):
     PASS = "pass"
     FAIL = "fail"
     CANCELLED = "cancelled"
+    SKIPPED = "skipped"
     MISSING = "missing"
     API_ERROR = "api_error"
     PENDING = "pending"
@@ -79,6 +95,37 @@ GATE_WORKFLOWS: Mapping[str, str] = {
     "macOS arm64 test DMG": "Package Test Builds",
     "Android arm64 test APK": "Package Test Builds",
 }
+
+# Release gate contract: every release requires these workflow identities at the
+# exact immutable source SHA. The release workflow calls this script with
+# ``--release``; keep the list here as the single shared source of truth.
+RELEASE_WORKFLOWS: tuple[str, ...] = (
+    "CI",
+    "Flutter Client",
+    "Package Test Builds",
+    "OpenWrt Packages",
+    "Windows Lifecycle",
+    "Mobile Lifecycle",
+    "Self-hosted Server",
+    "Security Audit",
+    "NAT Topology Gate",
+    "Path State Machine",
+    "Path Observability",
+    "DPLPMTUD Required",
+    "Business MTU Budget Required",
+    "Friend Rooms",
+    "Parallel Rooms",
+    "Room Connectivity",
+    "Rekey Reliability",
+)
+
+# States that block regardless of any passing run for the same SHA.
+_BLOCKING_PRIORITY: tuple[GateState, ...] = (
+    GateState.FAIL,
+    GateState.API_ERROR,
+    GateState.MISSING,
+    GateState.SKIPPED,
+)
 
 
 class GateRequestError(RuntimeError):
@@ -152,6 +199,8 @@ def _job_state(job: JobResult) -> GateState:
         return GateState.CANCELLED
     if job.conclusion in TERMINAL_FAILURES:
         return GateState.FAIL
+    if job.conclusion == "skipped":
+        return GateState.SKIPPED
     if job.conclusion is None:
         return GateState.PENDING
     return GateState.FAIL
@@ -160,18 +209,138 @@ def _job_state(job: JobResult) -> GateState:
 def _run_state(run: WorkflowRun, job_name: str) -> tuple[GateState, str]:
     jobs = [job for job in run.jobs if job.name == job_name]
     attempt = f"attempt={run.run_attempt}"
-    if run.status == "completed" and run.conclusion == "cancelled":
-        return GateState.CANCELLED, f"run {run.run_id} {run.event} {attempt} was cancelled"
-    if not jobs:
-        if run.status == "completed":
-            return GateState.MISSING, f"run {run.run_id} {run.event} {attempt} has no job {job_name!r}"
-        return GateState.PENDING, f"run {run.run_id} {run.event} {attempt} has not published the job yet"
     if len(jobs) > 1:
         # GitHub does not normally repeat a job name inside one run; if it does,
         # fail closed rather than choosing one of the duplicates.
         return GateState.API_ERROR, f"run {run.run_id} reports {len(jobs)} jobs named {job_name!r}"
-    state = _job_state(jobs[0])
-    return state, f"run {run.run_id} {run.event} {attempt} job {jobs[0].status}/{jobs[0].conclusion or 'pending'}"
+    if not jobs:
+        if run.status == "completed":
+            if run.conclusion == "cancelled":
+                return GateState.CANCELLED, f"run {run.run_id} {run.event} {attempt} was cancelled before publishing the job"
+            return GateState.MISSING, f"run {run.run_id} {run.event} {attempt} has no job {job_name!r}"
+        return GateState.PENDING, f"run {run.run_id} {run.event} {attempt} has not published the job yet"
+    job = jobs[0]
+    state = _job_state(job)
+    job_detail = f"run {run.run_id} {run.event} {attempt} job {job.status}/{job.conclusion or 'pending'}"
+    # A failed gate job always wins, even when another job cancelled the run.
+    if state is GateState.FAIL:
+        return state, job_detail
+    if run.status == "completed":
+        if run.conclusion == "cancelled":
+            return GateState.CANCELLED, f"run {run.run_id} {run.event} {attempt} was cancelled; {job_detail}"
+        if run.conclusion in TERMINAL_FAILURES:
+            # The workflow failed even though this job succeeded: fail closed.
+            return GateState.FAIL, f"run {run.run_id} {run.event} {attempt} failed; {job_detail}"
+    return state, job_detail
+
+
+def _workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+    """Classify one run of a required workflow for the release gate."""
+    attempt = f"run {run.run_id} attempt={run.run_attempt}"
+    bound_gates = [gate for gate, owner in GATE_WORKFLOWS.items() if owner == workflow_name]
+    if run.status != "completed":
+        if bound_gates:
+            states = [_run_state(run, gate)[0] for gate in bound_gates]
+            if any(state is GateState.FAIL for state in states):
+                return GateState.FAIL, f"{attempt} has a failed component gate while in flight"
+        return GateState.PENDING, f"{attempt} is {run.status}"
+    if bound_gates:
+        states: list[tuple[GateState, str]] = [(state, detail) for state, detail in (_run_state(run, gate) for gate in bound_gates)]
+        for severity in _BLOCKING_PRIORITY:
+            for state, detail in states:
+                if state is severity:
+                    return severity, f"{attempt} component gate {detail}"
+        if run.conclusion == "cancelled":
+            return GateState.CANCELLED, f"{attempt} was cancelled"
+        if run.conclusion in TERMINAL_FAILURES:
+            return GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion}"
+        if run.conclusion != "success":
+            return GateState.PENDING if run.conclusion is None else GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion or 'pending'}"
+        for state in (s for s, _ in states):
+            if state is GateState.PENDING:
+                return GateState.PENDING, f"{attempt} has an unfinished component gate"
+            if state is not GateState.PASS:
+                return state, f"{attempt} has component gate state {state.value}"
+        return GateState.PASS, f"{attempt} workflow success and {len(bound_gates)} component gate(s) passed"
+
+    jobs = list(run.jobs)
+    if run.conclusion == "cancelled":
+        for job in jobs:
+            if _job_state(job) is GateState.FAIL:
+                return GateState.FAIL, f"{attempt} was cancelled with a failed job {job.name!r}"
+        return GateState.CANCELLED, f"{attempt} was cancelled"
+    if run.conclusion in TERMINAL_FAILURES:
+        return GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion}"
+    if run.conclusion != "success":
+        return GateState.PENDING if run.conclusion is None else GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion or 'pending'}"
+    if not jobs:
+        return GateState.API_ERROR, f"{attempt} completed successfully but published no jobs"
+    if len({job.name for job in jobs}) != len(jobs):
+        return GateState.API_ERROR, f"{attempt} reports duplicate job names"
+    for job in jobs:
+        state = _job_state(job)
+        if state is not GateState.PASS:
+            return state, f"{attempt} job {job.name!r} is {job.status}/{job.conclusion or 'pending'}"
+    return GateState.PASS, f"{attempt} workflow success and all {len(jobs)} job(s) passed"
+
+
+def _aggregate_run_states(
+    gate_name: str,
+    workflow_name: str,
+    evaluated: Sequence[tuple[GateState, str, WorkflowRun]],
+    provenance: str,
+) -> GateFinding:
+    """Aggregate all authoritative run states for one gate/workflow identity.
+
+    ``evaluated`` is ordered newest-first by ``WorkflowRun.sort_key``.
+    """
+    retained = [
+        f"run {run.run_id} {run.event} attempt={run.run_attempt} {state.value}"
+        for state, _detail, run in evaluated
+        if state is not GateState.PASS
+    ]
+    retained_detail = ""
+    if retained:
+        shown = ", ".join(retained[:4])
+        if len(retained) > 4:
+            shown += f", +{len(retained) - 4} more"
+        retained_detail = f"; retained non-pass runs: {shown}"
+
+    for severity in _BLOCKING_PRIORITY:
+        matches = [item for item in evaluated if item[0] is severity]
+        if matches:
+            _state, detail, _run = matches[0]
+            passes = [
+                f"run {run.run_id} {run.event} attempt={run.run_attempt} pass"
+                for state, _d, run in evaluated
+                if state is GateState.PASS
+            ]
+            conflict_detail = ""
+            if passes:
+                shown_passes = ", ".join(passes[:4])
+                if len(passes) > 4:
+                    shown_passes += f", +{len(passes) - 4} more"
+                conflict_detail = f"; conflicting passing runs present: {shown_passes}"
+            return GateFinding(
+                gate_name,
+                workflow_name,
+                severity,
+                f"{provenance}; {detail}{retained_detail}{conflict_detail}",
+            )
+
+    passes = [item for item in evaluated if item[0] is GateState.PASS]
+    newest_state, newest_detail, newest_run = evaluated[0]
+    if newest_state is GateState.PENDING:
+        return GateFinding(gate_name, workflow_name, GateState.PENDING, f"{provenance}; {newest_detail}{retained_detail}")
+    if newest_state is GateState.PASS:
+        return GateFinding(gate_name, workflow_name, GateState.PASS, f"{provenance}; {newest_detail}{retained_detail}")
+    # Newest run is cancelled. Historical cancelled attempts never delete
+    # records and never mask a completed authoritative success for the same
+    # immutable SHA; only when no completed success exists does cancellation block.
+    if passes:
+        _state, detail, _run = passes[0]
+        return GateFinding(gate_name, workflow_name, GateState.PASS, f"{provenance}; {detail}{retained_detail}")
+    return GateFinding(gate_name, workflow_name, GateState.CANCELLED, f"{provenance}; {newest_detail}{retained_detail}")
 
 
 def classify_gate(
@@ -200,29 +369,35 @@ def classify_gate(
     # commit has no authoritative validation at all.
     source = authoritative if authoritative else candidates
     provenance = "authoritative" if authoritative else f"{source[0].event}-only"
-
     evaluated = sorted(
-        ((_run_state(run, job_name), run) for run in source),
-        key=lambda item: item[1].sort_key(),
+        ((*_run_state(run, job_name), run) for run in source),
+        key=lambda item: item[2].sort_key(),
         reverse=True,
     )
+    return _aggregate_run_states(job_name, workflow_name, evaluated, provenance)
 
-    # Fail closed: an authoritative failure or cancellation is reported even if
-    # some other run of the same gate happened to finish green.
-    for (state, _detail), run in evaluated:
-        if state in (GateState.FAIL, GateState.CANCELLED, GateState.API_ERROR):
-            run_state, run_detail = _run_state(run, job_name)
-            return GateFinding(
-                job_name,
-                workflow_name,
-                run_state,
-                f"{provenance}; {run_detail}",
-            )
 
-    (state, detail), _run = evaluated[0]
-    if state is GateState.PASS:
-        return GateFinding(job_name, workflow_name, GateState.PASS, f"{provenance}; {detail}")
-    return GateFinding(job_name, workflow_name, state, f"{provenance}; {detail}")
+def classify_workflow_gate(
+    workflow_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
+) -> GateFinding:
+    """Release-style workflow gate: authoritative evidence and component gates."""
+    candidates = [
+        run
+        for run in runs
+        if run.workflow_name == workflow_name and (head_sha is None or run.head_sha == head_sha)
+    ]
+    authoritative = [run for run in candidates if run.authoritative]
+    if not authoritative:
+        detail = f"no authoritative push/pull_request run observed for {head_sha}"
+        if candidates:
+            detail += f" ({len(candidates)} non-authoritative run(s) ignored)"
+        return GateFinding(workflow_name, workflow_name, GateState.MISSING, detail)
+    evaluated = sorted(
+        ((*_workflow_run_state(run, workflow_name), run) for run in authoritative),
+        key=lambda item: item[2].sort_key(),
+        reverse=True,
+    )
+    return _aggregate_run_states(workflow_name, workflow_name, evaluated, "authoritative")
 
 
 def evaluate(
@@ -448,6 +623,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", default=os.environ.get("P2WLAN_EXACT_HEAD") or os.environ.get("GITHUB_SHA"))
     parser.add_argument("--require", action="append", default=[], metavar="JOB_NAME")
+    parser.add_argument("--release", action="store_true", help="evaluate the shared release workflow gate once")
     parser.add_argument("--timeout-seconds", type=int, default=3900)
     parser.add_argument("--poll-seconds", type=int, default=20)
     args = parser.parse_args(argv)
@@ -455,22 +631,53 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.sha:
         print("FAIL required gates: no target SHA was provided", file=sys.stderr)
         return 2
-    if not args.require:
-        print("FAIL required gates: no --require gate was provided", file=sys.stderr)
+    if args.release and args.require:
+        print("FAIL required gates: --release cannot be combined with --require", file=sys.stderr)
         return 2
-    unknown = [name for name in args.require if name not in GATE_WORKFLOWS]
-    if unknown:
-        print(
-            "FAIL required gates: these gate names have no bound workflow: " + ", ".join(unknown),
-            file=sys.stderr,
-        )
+    if not args.release and not args.require:
+        print("FAIL required gates: no --require gate or --release mode was provided", file=sys.stderr)
         return 2
-    required_workflows = frozenset(GATE_WORKFLOWS[name] for name in args.require)
+    if args.require:
+        unknown = [name for name in args.require if name not in GATE_WORKFLOWS]
+        if unknown:
+            print(
+                "FAIL required gates: these gate names have no bound workflow: " + ", ".join(unknown),
+                file=sys.stderr,
+            )
+            return 2
+    required_workflows = (
+        frozenset(RELEASE_WORKFLOWS)
+        if args.release
+        else frozenset(GATE_WORKFLOWS[name] for name in args.require)
+    )
 
     try:
         client = _client()
     except GateRequestError as error:
         print(f"FAIL required gates: {error}", file=sys.stderr)
+        return 1
+
+    if args.release:
+        try:
+            runs = client.runs_for(args.sha, required_workflows=required_workflows)
+        except GateVisibilityError as error:
+            print(f"FAIL required release gates for {args.sha}: api_error: {error}", file=sys.stderr)
+            return 1
+        except GateRequestError as error:
+            print(f"FAIL required release gates for {args.sha}: api_error: {error}", file=sys.stderr)
+            return 1
+        findings = [
+            classify_workflow_gate(name, runs, head_sha=args.sha) for name in RELEASE_WORKFLOWS
+        ]
+        for finding in findings:
+            print(f"release gate {finding.render()}")
+        if authorized(findings):
+            print(f"PASS release gates for {args.sha}: {len(findings)} workflows")
+            return 0
+        print(f"FAIL release gates for {args.sha}", file=sys.stderr)
+        for finding in findings:
+            if finding.state is not GateState.PASS:
+                print(f"- {finding.render()}", file=sys.stderr)
         return 1
 
     deadline = time.monotonic() + args.timeout_seconds

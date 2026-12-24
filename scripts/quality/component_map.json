@@ -1,0 +1,1798 @@
+{
+  "schema": 1,
+  "description": "P2WLAN 唯一组件路径映射与 PR 检查计划。规则按顺序 first-match；未匹配路径回退全量。始终包含 always_checks。",
+  "always_checks": [
+    "policy"
+  ],
+  "checks": {
+    "policy": {
+      "description": "始终运行的仓库/质量/安全策略基础检查（AGENTS 四项 + 仓库契约 + 质量与安全策略单测 + workflow 权限与凭据扫描）",
+      "workflow": "CI"
+    },
+    "workflow_lint": {
+      "description": "actionlint 校验 .github/workflows/*.yml",
+      "workflow": "Workflow Lint"
+    },
+    "rust": {
+      "description": "Linux Rust 检查：fmt、clippy、doc、general/hard-hard/route/diagnostics/identity 测试、构建身份",
+      "workflow": "CI"
+    },
+    "rust_windows": {
+      "description": "Windows Rust 检查：fmt、clippy、general/hard-hard/直接身份回归测试",
+      "workflow": "CI"
+    },
+    "business_mtu": {
+      "description": "Business MTU 预算与生产路径验证（含 Linux/Windows/矩阵子集）",
+      "workflow": "Business MTU Budget Required"
+    },
+    "dplpmtud": {
+      "description": "DPLPMTUD 契约、定向单测、运行时验收与证据聚合",
+      "workflow": "DPLPMTUD Required"
+    },
+    "path_state_machine": {
+      "description": "路径状态机 Rust/Windows 定向与生命周期/拓扑依赖",
+      "workflow": "Path State Machine"
+    },
+    "nat_topology": {
+      "description": "NAT 拓扑仿真门禁（Direct、Relay 多轮、macOS 时钟、fail-closed）",
+      "workflow": "NAT Topology Gate"
+    },
+    "path_observability": {
+      "description": "路径可观测性类型化回归、状态契约、Flutter/Go 契约与证据",
+      "workflow": "Path Observability"
+    },
+    "rekey": {
+      "description": "Rekey/维护竞争回归（Ubuntu/macOS）",
+      "workflow": "Rekey Reliability"
+    },
+    "windows_lifecycle": {
+      "description": "Windows 生产生命周期验收与托盘/WER/服务集成",
+      "workflow": "Windows Lifecycle"
+    },
+    "mobile_lifecycle": {
+      "description": "移动端 Flutter/Android JVM/Rust/Android 包生命周期契约",
+      "workflow": "Mobile Lifecycle"
+    },
+    "windows_pid_identity": {
+      "description": "Windows PID 身份与启动追踪回归",
+      "workflow": "Windows PID Identity"
+    },
+    "subnet_routing": {
+      "description": "子网路由策略与真实 TUN 转发（direct/relay）",
+      "workflow": "Subnet Routing"
+    },
+    "parallel_rooms": {
+      "description": "并行房间生命周期、真实 TUN 与撤销/路由清单",
+      "workflow": "Parallel Rooms"
+    },
+    "room_connectivity": {
+      "description": "房间数据面、身份、防火墙脚本与房间 UI 回归",
+      "workflow": "Room Connectivity"
+    },
+    "friend_rooms": {
+      "description": "房间服务端 Go race/vet 回归",
+      "workflow": "Friend Rooms"
+    },
+    "go": {
+      "description": "Go 检查：vet、test（含 race/去重后的服务端回归）",
+      "workflow": "CI"
+    },
+    "admin_ui": {
+      "description": "管理台 typecheck/test/build、嵌入资产一致性与 Harmony 主机契约",
+      "workflow": "CI"
+    },
+    "selfhost": {
+      "description": "自托管部署：native/docker/升级服务生命周期与静态产物兼容",
+      "workflow": "Self-hosted Server"
+    },
+    "windows_server_bundle": {
+      "description": "Windows 服务端候选包构建、哈希与 TLS 冒烟",
+      "workflow": "Windows Server Candidate"
+    },
+    "openwrt": {
+      "description": "OpenWrt 原生包构建与匹配内核 VM 验证",
+      "workflow": "OpenWrt Packages"
+    },
+    "flutter_analyze": {
+      "description": "Flutter/Dart 格式、analyze、单元与组件测试",
+      "workflow": "Flutter Client"
+    },
+    "flutter_android": {
+      "description": "Flutter Android arm64 构建/身份验证",
+      "workflow": "Flutter Client"
+    },
+    "flutter_ios": {
+      "description": "Flutter iOS 无签名编译",
+      "workflow": "Flutter Client"
+    },
+    "flutter_macos": {
+      "description": "Flutter macOS Release 应用构建",
+      "workflow": "Flutter Client"
+    },
+    "flutter_linux": {
+      "description": "Flutter Linux x64 Release Bundle 构建",
+      "workflow": "Flutter Client"
+    },
+    "flutter_windows": {
+      "description": "Flutter Windows x64 Release Bundle 与启动集成测试",
+      "workflow": "Flutter Client"
+    },
+    "package_test": {
+      "description": "macOS arm64 DMG 与 Android arm64 APK 测试包构建",
+      "workflow": "Package Test Builds"
+    },
+    "security_deps_rust": {
+      "description": "Rust 依赖漏洞、许可证、禁用与源审计",
+      "workflow": "Security Audit"
+    },
+    "security_deps_go": {
+      "description": "Go 模块校验、govulncheck 与测试",
+      "workflow": "Security Audit"
+    },
+    "security_deps_flutter": {
+      "description": "Flutter 依赖源、锁与维护审计",
+      "workflow": "Security Audit"
+    },
+    "security_release_assets": {
+      "description": "已发布 Release 摘要与明文安全审计",
+      "workflow": "Security Audit"
+    },
+    "release_contract": {
+      "description": "发布后审计与发布契约测试（verify_published_release 等）",
+      "workflow": "Release Post-publish Audit"
+    }
+  },
+  "components": {
+    "full_required": {
+      "checks": [
+        "admin_ui",
+        "business_mtu",
+        "dplpmtud",
+        "flutter_analyze",
+        "flutter_android",
+        "flutter_ios",
+        "flutter_linux",
+        "flutter_macos",
+        "flutter_windows",
+        "friend_rooms",
+        "go",
+        "mobile_lifecycle",
+        "nat_topology",
+        "openwrt",
+        "package_test",
+        "parallel_rooms",
+        "path_observability",
+        "path_state_machine",
+        "policy",
+        "rekey",
+        "release_contract",
+        "room_connectivity",
+        "rust",
+        "rust_windows",
+        "security_deps_flutter",
+        "security_deps_go",
+        "security_deps_rust",
+        "security_release_assets",
+        "selfhost",
+        "subnet_routing",
+        "windows_lifecycle",
+        "windows_pid_identity",
+        "windows_server_bundle",
+        "workflow_lint"
+      ],
+      "description": "分类/门禁规则自身或无法安全缩小的变更：回退全量检查"
+    },
+    "workflow_config": {
+      "checks": [
+        "workflow_lint"
+      ],
+      "description": "workflow 定义：lint + 始终策略检查；消费者契约由 policy 中的门禁/触发闭包测试覆盖"
+    },
+    "repo_docs": {
+      "checks": [],
+      "description": "仓库文档/模板：仅始终策略检查"
+    },
+    "docs": {
+      "checks": [],
+      "description": "纯文档与示意资源：仅始终策略检查（verify_repository 等）"
+    },
+    "docs_release_contract": {
+      "checks": [
+        "release_contract"
+      ],
+      "description": "发布契约文档变更：附加发布后审计契约测试"
+    },
+    "docs_path_observability": {
+      "checks": [
+        "path_observability"
+      ],
+      "description": "路径可观测性契约文档变更：附加类型化契约检查"
+    },
+    "rust_shared": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "security_deps_rust",
+        "openwrt"
+      ],
+      "description": "Cargo 工作区/锁文件：Linux/Windows Rust 构建 + 依赖审计 + OpenWrt musl 构建"
+    },
+    "rust_security": {
+      "checks": [
+        "security_deps_rust"
+      ],
+      "description": "deny.toml / 安全例外：Rust 依赖审计"
+    },
+    "flutter_toolchain": {
+      "checks": [
+        "flutter_analyze",
+        "flutter_android",
+        "flutter_ios",
+        "flutter_macos",
+        "flutter_linux",
+        "flutter_windows",
+        "package_test",
+        "mobile_lifecycle",
+        "windows_lifecycle"
+      ],
+      "description": ".fvmrc 工具链：全部 Flutter 构建与生命周期检查"
+    },
+    "proto": {
+      "checks": [
+        "rust",
+        "go"
+      ],
+      "description": "协议定义：Rust 与 Go 编译/测试"
+    },
+    "mtu_contract": {
+      "checks": [
+        "dplpmtud",
+        "business_mtu"
+      ],
+      "description": "MTU/DPLPMTUD 契约"
+    },
+    "mobile_contract": {
+      "checks": [
+        "mobile_lifecycle"
+      ],
+      "description": "移动端生命周期契约"
+    },
+    "benchmark_contract": {
+      "checks": [
+        "nat_topology"
+      ],
+      "description": "网络核心基准契约"
+    },
+    "shared_contracts": {
+      "checks": [
+        "rust",
+        "go"
+      ],
+      "description": "跨端共享 fixtures"
+    },
+    "rust_fuzz": {
+      "checks": [
+        "rust",
+        "security_deps_rust"
+      ],
+      "description": "fuzz 目标与依赖"
+    },
+    "app_assets": {
+      "checks": [
+        "flutter_analyze",
+        "admin_ui"
+      ],
+      "description": "应用图标/来源资源"
+    },
+    "mtu_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "dplpmtud",
+        "business_mtu"
+      ],
+      "description": "daemon DPLPMTUD/Business MTU 核心"
+    },
+    "path_state_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "path_state_machine"
+      ],
+      "description": "daemon 路径状态机核心"
+    },
+    "transport_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "business_mtu",
+        "dplpmtud",
+        "path_state_machine",
+        "path_observability",
+        "nat_topology",
+        "rekey"
+      ],
+      "description": "daemon 传输/UDP/WireGuard/Crypto/Netbind 共享协议核心"
+    },
+    "room_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "room_connectivity",
+        "parallel_rooms"
+      ],
+      "description": "daemon 房间核心"
+    },
+    "subnet_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "subnet_routing",
+        "path_state_machine"
+      ],
+      "description": "daemon 子网/路由核心"
+    },
+    "observability_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "path_observability"
+      ],
+      "description": "daemon 诊断/连接时间线核心"
+    },
+    "relay_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "business_mtu",
+        "dplpmtud",
+        "nat_topology",
+        "path_observability"
+      ],
+      "description": "daemon/Relay 核心"
+    },
+    "daemon_entry": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "business_mtu",
+        "dplpmtud",
+        "path_state_machine",
+        "path_observability",
+        "nat_topology",
+        "rekey",
+        "windows_lifecycle",
+        "mobile_lifecycle"
+      ],
+      "description": "daemon 入口/生命周期/主模块"
+    },
+    "daemon_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "business_mtu",
+        "dplpmtud",
+        "path_state_machine",
+        "path_observability",
+        "nat_topology",
+        "rekey",
+        "windows_lifecycle",
+        "mobile_lifecycle",
+        "room_connectivity",
+        "subnet_routing"
+      ],
+      "description": "daemon 其他核心文件（保守涵盖共享状态/数据面）"
+    },
+    "android_native": {
+      "checks": [
+        "rust",
+        "flutter_android",
+        "mobile_lifecycle",
+        "package_test"
+      ],
+      "description": "Android 原生桥接"
+    },
+    "harmony_native": {
+      "checks": [
+        "rust",
+        "flutter_analyze",
+        "admin_ui"
+      ],
+      "description": "Harmony 原生桥接与主机契约"
+    },
+    "tun_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "business_mtu",
+        "dplpmtud",
+        "path_state_machine",
+        "path_observability",
+        "windows_lifecycle",
+        "mobile_lifecycle"
+      ],
+      "description": "TUN 平台/报文核心"
+    },
+    "cli_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "path_observability",
+        "windows_lifecycle"
+      ],
+      "description": "CLI"
+    },
+    "tray_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "flutter_windows",
+        "windows_lifecycle"
+      ],
+      "description": "Tray/桌面宿主"
+    },
+    "desktop_host_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "flutter_windows",
+        "flutter_macos",
+        "flutter_linux",
+        "windows_lifecycle"
+      ],
+      "description": "桌面宿主与托盘应用"
+    },
+    "nat_core": {
+      "checks": [
+        "rust",
+        "rust_windows",
+        "nat_topology",
+        "path_state_machine"
+      ],
+      "description": "NAT/STUN/ICE/打洞核心"
+    },
+    "go_only": {
+      "checks": [
+        "go"
+      ],
+      "description": "Go 服务端基础检查"
+    },
+    "go_server": {
+      "checks": [
+        "go",
+        "selfhost",
+        "windows_server_bundle"
+      ],
+      "description": "Go 服务端变更：Go 检查 + 自托管集成 + Windows 服务端构建"
+    },
+    "go_deps": {
+      "checks": [
+        "go",
+        "selfhost",
+        "windows_server_bundle",
+        "security_deps_go"
+      ],
+      "description": "Go 模块依赖：Go 检查 + 自托管集成 + Windows 构建 + 依赖审计"
+    },
+    "room_server": {
+      "checks": [
+        "friend_rooms",
+        "parallel_rooms"
+      ],
+      "description": "房间服务端：附加房间 race 与并行房间集成"
+    },
+    "subnet_server": {
+      "checks": [
+        "subnet_routing"
+      ],
+      "description": "子网服务端：附加真实 TUN 子网路由"
+    },
+    "relay_server": {
+      "checks": [
+        "nat_topology"
+      ],
+      "description": "Relay 服务端：附加 NAT 拓扑门禁"
+    },
+    "obs_server": {
+      "checks": [
+        "path_observability"
+      ],
+      "description": "服务端路径遥测：附加可观测性契约"
+    },
+    "admin_ui_comp": {
+      "checks": [
+        "admin_ui",
+        "go"
+      ],
+      "description": "管理台与嵌入资产"
+    },
+    "selfhost_deploy": {
+      "checks": [
+        "selfhost"
+      ],
+      "description": "自托管部署模板/脚本"
+    },
+    "openwrt_comp": {
+      "checks": [
+        "openwrt"
+      ],
+      "description": "OpenWrt 构建"
+    },
+    "policy_scripts": {
+      "checks": [],
+      "description": "仓库/质量策略脚本"
+    },
+    "quality_scripts": {
+      "checks": [],
+      "description": "质量门禁与测试：policy 始终运行质量单测"
+    },
+    "security_tooling": {
+      "checks": [
+        "security_deps_rust",
+        "security_deps_go",
+        "security_deps_flutter",
+        "security_release_assets"
+      ],
+      "description": "安全审计工具：全部安全审计消费者"
+    },
+    "release_tooling": {
+      "checks": [
+        "release_contract",
+        "flutter_android",
+        "flutter_ios",
+        "flutter_macos",
+        "flutter_linux",
+        "flutter_windows",
+        "package_test"
+      ],
+      "description": "发布/打包脚本：全部平台构建与发布契约"
+    },
+    "dplpmtud_scripts": {
+      "checks": [
+        "dplpmtud",
+        "business_mtu"
+      ],
+      "description": "DPLPMTUD 脚本与契约测试"
+    },
+    "nat_scripts": {
+      "checks": [
+        "nat_topology"
+      ],
+      "description": "NAT 仿真脚本"
+    },
+    "parallel_room_scripts": {
+      "checks": [
+        "parallel_rooms",
+        "subnet_routing"
+      ],
+      "description": "并行房间/子网 TUN 脚本"
+    },
+    "dual_end_scripts": {
+      "checks": [
+        "parallel_rooms"
+      ],
+      "description": "双端测试工具（日志契约另由 policy 验证）"
+    },
+    "mobile_lifecycle_scripts": {
+      "checks": [
+        "mobile_lifecycle"
+      ],
+      "description": "移动生命周期脚本"
+    },
+    "windows_lifecycle_scripts": {
+      "checks": [
+        "windows_lifecycle"
+      ],
+      "description": "Windows 生命周期脚本"
+    },
+    "selfhost_scripts": {
+      "checks": [
+        "selfhost",
+        "windows_server_bundle"
+      ],
+      "description": "自托管打包/部署脚本"
+    },
+    "selfhost_entry": {
+      "checks": [
+        "selfhost"
+      ],
+      "description": "自托管安装入口"
+    },
+    "openwrt_entry": {
+      "checks": [
+        "openwrt"
+      ],
+      "description": "OpenWrt 安装入口"
+    },
+    "linux_cli_install": {
+      "checks": [
+        "flutter_linux",
+        "release_contract"
+      ],
+      "description": "Linux CLI 安装入口"
+    },
+    "mtu_smoke": {
+      "checks": [
+        "dplpmtud",
+        "business_mtu"
+      ],
+      "description": "MTU 冒烟脚本"
+    },
+    "obs_script": {
+      "checks": [
+        "path_observability"
+      ],
+      "description": "可观测性证据脚本"
+    },
+    "nat_diag_script": {
+      "checks": [
+        "nat_topology"
+      ],
+      "description": "NAT 诊断认证脚本"
+    },
+    "room_conn_script": {
+      "checks": [
+        "room_connectivity"
+      ],
+      "description": "房间防火墙脚本"
+    },
+    "android_native_script": {
+      "checks": [
+        "flutter_android",
+        "mobile_lifecycle"
+      ],
+      "description": "Android 原生构建脚本"
+    },
+    "harmony_native_script": {
+      "checks": [
+        "flutter_analyze",
+        "admin_ui"
+      ],
+      "description": "Harmony 原生构建脚本"
+    },
+    "tray_macos_script": {
+      "checks": [
+        "flutter_macos"
+      ],
+      "description": "macOS tray 构建脚本"
+    },
+    "relay_keygen": {
+      "checks": [
+        "go",
+        "nat_topology",
+        "parallel_rooms",
+        "subnet_routing"
+      ],
+      "description": "Relay keygen Go 工具"
+    },
+    "staging_scripts": {
+      "checks": [
+        "selfhost"
+      ],
+      "description": "staging 校验脚本"
+    },
+    "manual_scripts": {
+      "checks": [],
+      "description": "未被 CI 直接消费的运维/调研脚本：policy 检查语法/仓库契约"
+    },
+    "flutter_ui": {
+      "checks": [
+        "flutter_analyze"
+      ],
+      "description": "Flutter 纯界面（features/shared）：格式、analyze、单测"
+    },
+    "flutter_room_ui": {
+      "checks": [
+        "flutter_analyze",
+        "room_connectivity"
+      ],
+      "description": "Flutter 房间界面"
+    },
+    "flutter_room_core": {
+      "checks": [
+        "flutter_analyze",
+        "room_connectivity",
+        "parallel_rooms"
+      ],
+      "description": "Flutter 房间状态/数据核心"
+    },
+    "flutter_daemon_core": {
+      "checks": [
+        "flutter_analyze",
+        "windows_pid_identity",
+        "windows_lifecycle",
+        "mobile_lifecycle"
+      ],
+      "description": "Flutter daemon 控制/身份"
+    },
+    "flutter_lifecycle_core": {
+      "checks": [
+        "flutter_analyze",
+        "windows_lifecycle",
+        "mobile_lifecycle"
+      ],
+      "description": "Flutter 生命周期/平台"
+    },
+    "flutter_models": {
+      "checks": [
+        "flutter_analyze",
+        "path_observability"
+      ],
+      "description": "Flutter 模型/诊断（可观测性契约）"
+    },
+    "flutter_state_core": {
+      "checks": [
+        "flutter_analyze",
+        "mobile_lifecycle",
+        "windows_lifecycle"
+      ],
+      "description": "Flutter 状态/API/安全/更新等核心逻辑（非纯展示）"
+    },
+    "flutter_app_entry": {
+      "checks": [
+        "flutter_analyze",
+        "windows_lifecycle",
+        "mobile_lifecycle"
+      ],
+      "description": "Flutter app 入口/控制器"
+    },
+    "flutter_lib_fallback": {
+      "checks": [
+        "flutter_analyze",
+        "mobile_lifecycle",
+        "windows_lifecycle",
+        "path_observability"
+      ],
+      "description": "Flutter lib 未知文件（保守非纯展示）"
+    },
+    "flutter_test_ui": {
+      "checks": [
+        "flutter_analyze"
+      ],
+      "description": "Flutter UI 测试"
+    },
+    "flutter_test_parallel": {
+      "checks": [
+        "flutter_analyze",
+        "parallel_rooms"
+      ],
+      "description": "并行房间测试"
+    },
+    "flutter_test_room": {
+      "checks": [
+        "flutter_analyze",
+        "room_connectivity"
+      ],
+      "description": "房间连接测试"
+    },
+    "flutter_test_windows": {
+      "checks": [
+        "flutter_analyze",
+        "windows_lifecycle",
+        "windows_pid_identity"
+      ],
+      "description": "Windows/daemon Flutter 测试"
+    },
+    "flutter_test_mobile": {
+      "checks": [
+        "flutter_analyze",
+        "mobile_lifecycle"
+      ],
+      "description": "移动生命周期测试"
+    },
+    "flutter_test_obs": {
+      "checks": [
+        "flutter_analyze",
+        "path_observability"
+      ],
+      "description": "诊断/可观测性测试"
+    },
+    "flutter_platform_android": {
+      "checks": [
+        "flutter_android",
+        "mobile_lifecycle",
+        "package_test"
+      ],
+      "description": "Android 平台工程"
+    },
+    "flutter_platform_ios": {
+      "checks": [
+        "flutter_ios"
+      ],
+      "description": "iOS 平台工程"
+    },
+    "flutter_platform_macos": {
+      "checks": [
+        "flutter_macos",
+        "package_test"
+      ],
+      "description": "macOS 平台工程"
+    },
+    "flutter_platform_linux": {
+      "checks": [
+        "flutter_linux"
+      ],
+      "description": "Linux 平台工程"
+    },
+    "flutter_platform_windows": {
+      "checks": [
+        "flutter_windows",
+        "windows_lifecycle"
+      ],
+      "description": "Windows 平台工程"
+    },
+    "flutter_platform_harmony": {
+      "checks": [
+        "flutter_analyze",
+        "admin_ui"
+      ],
+      "description": "Harmony 平台工程"
+    },
+    "flutter_scripts": {
+      "checks": [
+        "flutter_analyze",
+        "admin_ui"
+      ],
+      "description": "Flutter 构建/主机契约脚本"
+    },
+    "flutter_assets": {
+      "checks": [
+        "flutter_analyze"
+      ],
+      "description": "Flutter 资源（纯界面输入）"
+    },
+    "flutter_deps": {
+      "checks": [
+        "flutter_analyze",
+        "flutter_android",
+        "flutter_ios",
+        "flutter_macos",
+        "flutter_linux",
+        "flutter_windows",
+        "package_test",
+        "mobile_lifecycle",
+        "security_deps_flutter"
+      ],
+      "description": "Flutter 依赖清单/锁：全部 Flutter 构建 + 依赖审计"
+    },
+    "flutter_meta": {
+      "checks": [
+        "flutter_analyze"
+      ],
+      "description": "Flutter 工具配置"
+    }
+  },
+  "rules": [
+    {
+      "id": "rules-self-change",
+      "patterns": [
+        "scripts/quality/classify_changes.py",
+        "scripts/quality/component_map.json",
+        "scripts/quality/tests/test_classify_changes.py",
+        "scripts/quality/tests/test_required_trigger_closure.py",
+        "scripts/quality/check_required_gates.py",
+        "scripts/quality/tests/test_required_gates.py",
+        "scripts/quality/tests/test_required_gate_visibility.py",
+        "scripts/quality/tests/test_required_gates_transport.py"
+      ],
+      "components": [
+        "full_required"
+      ]
+    },
+    {
+      "id": "workflow-files",
+      "patterns": [
+        ".github/workflows/**"
+      ],
+      "components": [
+        "workflow_config"
+      ]
+    },
+    {
+      "id": "github-meta",
+      "patterns": [
+        ".github/dependabot.yml",
+        ".github/pull_request_template.md",
+        ".github/ISSUE_TEMPLATE/**"
+      ],
+      "components": [
+        "repo_docs"
+      ]
+    },
+    {
+      "id": "release-contract-doc",
+      "patterns": [
+        "docs/reference/release-contract.md"
+      ],
+      "components": [
+        "docs",
+        "docs_release_contract"
+      ]
+    },
+    {
+      "id": "path-obs-doc",
+      "patterns": [
+        "docs/reference/path-observability.md"
+      ],
+      "components": [
+        "docs",
+        "docs_path_observability"
+      ]
+    },
+    {
+      "id": "docs",
+      "patterns": [
+        "docs/**",
+        "README.md",
+        "README.en.md",
+        "AGENTS.md",
+        "CONTRIBUTING.md",
+        "PRIVACY.md",
+        "SECURITY.md",
+        "LICENSE",
+        "skills/**",
+        "assets/readme/**",
+        "scripts/README.md",
+        ".gitignore",
+        "*.md"
+      ],
+      "components": [
+        "docs"
+      ]
+    },
+    {
+      "id": "app-assets",
+      "patterns": [
+        "assets/iconpark/**",
+        "assets/p2wlan_icon.svg"
+      ],
+      "components": [
+        "app_assets"
+      ]
+    },
+    {
+      "id": "cargo-shared",
+      "patterns": [
+        "Cargo.toml",
+        "Cargo.lock"
+      ],
+      "components": [
+        "rust_shared"
+      ]
+    },
+    {
+      "id": "rust-security",
+      "patterns": [
+        "deny.toml",
+        "security/**"
+      ],
+      "components": [
+        "rust_security"
+      ]
+    },
+    {
+      "id": "flutter-toolchain",
+      "patterns": [
+        ".fvmrc"
+      ],
+      "components": [
+        "flutter_toolchain"
+      ]
+    },
+    {
+      "id": "proto-shared",
+      "patterns": [
+        "proto/**"
+      ],
+      "components": [
+        "proto"
+      ]
+    },
+    {
+      "id": "mtu-contract",
+      "patterns": [
+        "contracts/dplpmtud_acceptance.json"
+      ],
+      "components": [
+        "mtu_contract"
+      ]
+    },
+    {
+      "id": "mobile-contract",
+      "patterns": [
+        "contracts/mobile_lifecycle.json"
+      ],
+      "components": [
+        "mobile_contract"
+      ]
+    },
+    {
+      "id": "benchmark-contract",
+      "patterns": [
+        "contracts/network_core_benchmark.json"
+      ],
+      "components": [
+        "benchmark_contract"
+      ]
+    },
+    {
+      "id": "contract-fixtures",
+      "patterns": [
+        "contracts/fixtures/**"
+      ],
+      "components": [
+        "shared_contracts"
+      ]
+    },
+    {
+      "id": "contracts-catchall",
+      "patterns": [
+        "contracts/**"
+      ],
+      "components": [
+        "full_required"
+      ]
+    },
+    {
+      "id": "fuzz",
+      "patterns": [
+        "fuzz/**"
+      ],
+      "components": [
+        "rust_fuzz"
+      ]
+    },
+    {
+      "id": "daemon-mtu",
+      "patterns": [
+        "client/daemon/src/dplpmtud/**",
+        "client/daemon/src/dplpmtud.rs",
+        "client/daemon/src/business_mtu.rs",
+        "client/daemon/src/business_evidence/**",
+        "client/daemon/src/business_evidence.rs"
+      ],
+      "components": [
+        "mtu_core"
+      ]
+    },
+    {
+      "id": "daemon-path-state",
+      "patterns": [
+        "client/daemon/src/peer/path_state_machine/**",
+        "client/daemon/src/path_commit.rs"
+      ],
+      "components": [
+        "path_state_core"
+      ]
+    },
+    {
+      "id": "daemon-transport",
+      "patterns": [
+        "client/daemon/src/transport/**",
+        "client/daemon/src/transport.rs",
+        "client/daemon/src/transport_tuning/**",
+        "client/daemon/src/transport_tuning.rs",
+        "client/daemon/src/udp/**",
+        "client/daemon/src/udp.rs",
+        "client/wireguard/**",
+        "client/crypto/**",
+        "client/netbind/src/wake/**",
+        "client/netbind/**"
+      ],
+      "components": [
+        "transport_core"
+      ]
+    },
+    {
+      "id": "daemon-rooms",
+      "patterns": [
+        "client/daemon/src/rooms/**",
+        "client/daemon/src/rooms.rs"
+      ],
+      "components": [
+        "room_core"
+      ]
+    },
+    {
+      "id": "daemon-subnet",
+      "patterns": [
+        "client/daemon/src/subnet_os/**",
+        "client/daemon/src/subnet_os.rs",
+        "client/daemon/src/subnet_runtime/**",
+        "client/daemon/src/subnet_runtime.rs",
+        "client/daemon/src/control/subnet/**",
+        "client/daemon/src/route/**",
+        "client/daemon/src/route.rs"
+      ],
+      "components": [
+        "subnet_core"
+      ]
+    },
+    {
+      "id": "daemon-observability",
+      "patterns": [
+        "client/daemon/src/diagnostics/**",
+        "client/daemon/src/diagnostics.rs",
+        "client/daemon/src/connection_timeline/**",
+        "client/daemon/src/connection_timeline.rs"
+      ],
+      "components": [
+        "observability_core"
+      ]
+    },
+    {
+      "id": "daemon-relay",
+      "patterns": [
+        "client/daemon/src/relay/**",
+        "client/daemon/src/relay.rs",
+        "client/daemon/src/relay_runtime/**",
+        "client/daemon/src/relay_runtime.rs",
+        "client/daemon/src/relay_probe.rs",
+        "client/relay/**"
+      ],
+      "components": [
+        "relay_core"
+      ]
+    },
+    {
+      "id": "daemon-entry",
+      "patterns": [
+        "client/daemon/src/lib/daemon/**",
+        "client/daemon/src/main/**",
+        "client/daemon/src/main.rs",
+        "client/daemon/src/lib.rs"
+      ],
+      "components": [
+        "daemon_entry"
+      ]
+    },
+    {
+      "id": "daemon-tests-runtime",
+      "patterns": [
+        "client/daemon/src/lib/tests/**",
+        "client/daemon/src/lib/direct_runtime/**"
+      ],
+      "components": [
+        "transport_core"
+      ]
+    },
+    {
+      "id": "daemon-catchall",
+      "patterns": [
+        "client/daemon/**"
+      ],
+      "components": [
+        "daemon_core"
+      ]
+    },
+    {
+      "id": "android-native",
+      "patterns": [
+        "client/android-native/**"
+      ],
+      "components": [
+        "android_native"
+      ]
+    },
+    {
+      "id": "harmony-native",
+      "patterns": [
+        "client/harmony-native/**"
+      ],
+      "components": [
+        "harmony_native"
+      ]
+    },
+    {
+      "id": "tun-core",
+      "patterns": [
+        "client/tun/**"
+      ],
+      "components": [
+        "tun_core"
+      ]
+    },
+    {
+      "id": "cli-core",
+      "patterns": [
+        "client/cli/**"
+      ],
+      "components": [
+        "cli_core"
+      ]
+    },
+    {
+      "id": "tray-core",
+      "patterns": [
+        "client/tray/**"
+      ],
+      "components": [
+        "tray_core"
+      ]
+    },
+    {
+      "id": "desktop-host-core",
+      "patterns": [
+        "client/desktop-host/**"
+      ],
+      "components": [
+        "desktop_host_core"
+      ]
+    },
+    {
+      "id": "nat-core",
+      "patterns": [
+        "client/nat/**"
+      ],
+      "components": [
+        "nat_core"
+      ]
+    },
+    {
+      "id": "admin-ui",
+      "patterns": [
+        "server/admin-ui/**",
+        "server/admin/**"
+      ],
+      "components": [
+        "admin_ui_comp"
+      ]
+    },
+    {
+      "id": "go-deps",
+      "patterns": [
+        "server/go.mod",
+        "server/go.sum"
+      ],
+      "components": [
+        "go_deps"
+      ]
+    },
+    {
+      "id": "server-room",
+      "patterns": [
+        "server/api/room_*.go",
+        "server/database/room*.go"
+      ],
+      "components": [
+        "go_server",
+        "room_server"
+      ]
+    },
+    {
+      "id": "server-subnet",
+      "patterns": [
+        "server/api/subnet_*.go",
+        "server/database/subnet_*.go"
+      ],
+      "components": [
+        "go_server",
+        "subnet_server"
+      ]
+    },
+    {
+      "id": "server-obs",
+      "patterns": [
+        "server/api/path_telemetry*",
+        "server/database/path_telemetry*",
+        "server/api/testdata/path_telemetry*"
+      ],
+      "components": [
+        "go_server",
+        "obs_server"
+      ]
+    },
+    {
+      "id": "server-relay",
+      "patterns": [
+        "server/relay/**"
+      ],
+      "components": [
+        "go_server",
+        "relay_server"
+      ]
+    },
+    {
+      "id": "server-catchall",
+      "patterns": [
+        "server/**"
+      ],
+      "components": [
+        "go_server"
+      ]
+    },
+    {
+      "id": "deploy-openwrt",
+      "patterns": [
+        "deploy/openwrt/**"
+      ],
+      "components": [
+        "openwrt_comp"
+      ]
+    },
+    {
+      "id": "deploy-other",
+      "patterns": [
+        "deploy/**"
+      ],
+      "components": [
+        "selfhost_deploy"
+      ]
+    },
+    {
+      "id": "scripts-docs",
+      "patterns": [
+        "scripts/docs/**"
+      ],
+      "components": [
+        "policy_scripts"
+      ]
+    },
+    {
+      "id": "scripts-quality",
+      "patterns": [
+        "scripts/quality/**"
+      ],
+      "components": [
+        "quality_scripts"
+      ]
+    },
+    {
+      "id": "scripts-security",
+      "patterns": [
+        "scripts/security/**"
+      ],
+      "components": [
+        "security_tooling"
+      ]
+    },
+    {
+      "id": "scripts-release",
+      "patterns": [
+        "scripts/release/**"
+      ],
+      "components": [
+        "release_tooling"
+      ]
+    },
+    {
+      "id": "scripts-dplpmtud",
+      "patterns": [
+        "scripts/dplpmtud/**"
+      ],
+      "components": [
+        "dplpmtud_scripts"
+      ]
+    },
+    {
+      "id": "scripts-nat",
+      "patterns": [
+        "scripts/nat-sim/**"
+      ],
+      "components": [
+        "nat_scripts"
+      ]
+    },
+    {
+      "id": "scripts-parallel-rooms",
+      "patterns": [
+        "scripts/parallel-rooms/**"
+      ],
+      "components": [
+        "parallel_room_scripts"
+      ]
+    },
+    {
+      "id": "scripts-dual-end",
+      "patterns": [
+        "scripts/dual-end/**"
+      ],
+      "components": [
+        "dual_end_scripts"
+      ]
+    },
+    {
+      "id": "scripts-mobile-lifecycle",
+      "patterns": [
+        "scripts/mobile_lifecycle/**",
+        "scripts/mobile-lifecycle-regression.sh"
+      ],
+      "components": [
+        "mobile_lifecycle_scripts"
+      ]
+    },
+    {
+      "id": "scripts-windows-lifecycle",
+      "patterns": [
+        "scripts/windows_lifecycle/**",
+        "scripts/windows/**"
+      ],
+      "components": [
+        "windows_lifecycle_scripts"
+      ]
+    },
+    {
+      "id": "scripts-openwrt",
+      "patterns": [
+        "scripts/openwrt/**",
+        "scripts/install-openwrt.sh"
+      ],
+      "components": [
+        "openwrt_comp"
+      ]
+    },
+    {
+      "id": "scripts-selfhost",
+      "patterns": [
+        "scripts/selfhost/**"
+      ],
+      "components": [
+        "selfhost_scripts"
+      ]
+    },
+    {
+      "id": "scripts-selfhost-entry",
+      "patterns": [
+        "scripts/install-server.sh",
+        "scripts/install-server-docker.sh",
+        "scripts/bootstrap-server.sh",
+        "scripts/deploy-server.sh",
+        "scripts/p2wlan-server"
+      ],
+      "components": [
+        "selfhost_entry"
+      ]
+    },
+    {
+      "id": "scripts-linux-cli-install",
+      "patterns": [
+        "scripts/install-linux-cli.sh"
+      ],
+      "components": [
+        "linux_cli_install"
+      ]
+    },
+    {
+      "id": "scripts-mtu-smoke",
+      "patterns": [
+        "scripts/mtu-smoke.sh"
+      ],
+      "components": [
+        "mtu_smoke"
+      ]
+    },
+    {
+      "id": "scripts-obs",
+      "patterns": [
+        "scripts/path-observability-evidence.py"
+      ],
+      "components": [
+        "obs_script"
+      ]
+    },
+    {
+      "id": "scripts-nat-diag",
+      "patterns": [
+        "scripts/diagnostics-auth.sh"
+      ],
+      "components": [
+        "nat_diag_script"
+      ]
+    },
+    {
+      "id": "scripts-room-conn",
+      "patterns": [
+        "scripts/room-connectivity/**"
+      ],
+      "components": [
+        "room_conn_script"
+      ]
+    },
+    {
+      "id": "scripts-android-native",
+      "patterns": [
+        "scripts/build_android_native.sh"
+      ],
+      "components": [
+        "android_native_script"
+      ]
+    },
+    {
+      "id": "scripts-harmony-native",
+      "patterns": [
+        "scripts/build_harmony_native.sh"
+      ],
+      "components": [
+        "harmony_native_script"
+      ]
+    },
+    {
+      "id": "scripts-tray-macos",
+      "patterns": [
+        "scripts/build-tray-macos-app.sh"
+      ],
+      "components": [
+        "tray_macos_script"
+      ]
+    },
+    {
+      "id": "scripts-relay-keygen",
+      "patterns": [
+        "scripts/relay_keygen.go"
+      ],
+      "components": [
+        "relay_keygen"
+      ]
+    },
+    {
+      "id": "scripts-staging",
+      "patterns": [
+        "scripts/staging/**"
+      ],
+      "components": [
+        "staging_scripts"
+      ]
+    },
+    {
+      "id": "scripts-manual",
+      "patterns": [
+        "scripts/validation/**",
+        "scripts/outbound-liveness/**",
+        "scripts/p2wlan-r1b/**",
+        "scripts/punch-research/**",
+        "scripts/control-smoke.sh",
+        "scripts/direct-path-verify.sh",
+        "scripts/test_live_analyze.py",
+        "scripts/generate-icons.py"
+      ],
+      "components": [
+        "manual_scripts"
+      ]
+    },
+    {
+      "id": "flutter-test-parallel",
+      "patterns": [
+        "apps/flutter_client/test/parallel_rooms_test.dart",
+        "apps/flutter_client/test/room_route_inventory_test.dart"
+      ],
+      "components": [
+        "flutter_test_parallel"
+      ]
+    },
+    {
+      "id": "flutter-test-room",
+      "patterns": [
+        "apps/flutter_client/test/room_connectivity_test.dart",
+        "apps/flutter_client/test/room_dataplane_test.dart",
+        "apps/flutter_client/test/rooms_page_test.dart"
+      ],
+      "components": [
+        "flutter_test_room"
+      ]
+    },
+    {
+      "id": "flutter-test-windows",
+      "patterns": [
+        "apps/flutter_client/test/windows_*",
+        "apps/flutter_client/test/daemon_controller_log_test.dart"
+      ],
+      "components": [
+        "flutter_test_windows"
+      ]
+    },
+    {
+      "id": "flutter-test-mobile",
+      "patterns": [
+        "apps/flutter_client/test/mobile_*"
+      ],
+      "components": [
+        "flutter_test_mobile"
+      ]
+    },
+    {
+      "id": "flutter-test-obs",
+      "patterns": [
+        "apps/flutter_client/test/diagnostics_*"
+      ],
+      "components": [
+        "flutter_test_obs"
+      ]
+    },
+    {
+      "id": "flutter-test-all",
+      "patterns": [
+        "apps/flutter_client/test/**"
+      ],
+      "components": [
+        "flutter_test_ui"
+      ]
+    },
+    {
+      "id": "flutter-lib-room-ui",
+      "patterns": [
+        "apps/flutter_client/lib/features/rooms/**"
+      ],
+      "components": [
+        "flutter_room_ui"
+      ]
+    },
+    {
+      "id": "flutter-lib-room-core",
+      "patterns": [
+        "apps/flutter_client/lib/core/rooms/**"
+      ],
+      "components": [
+        "flutter_room_core"
+      ]
+    },
+    {
+      "id": "flutter-lib-ui",
+      "patterns": [
+        "apps/flutter_client/lib/features/**",
+        "apps/flutter_client/lib/shared/**"
+      ],
+      "components": [
+        "flutter_ui"
+      ]
+    },
+    {
+      "id": "flutter-lib-daemon",
+      "patterns": [
+        "apps/flutter_client/lib/core/daemon/**"
+      ],
+      "components": [
+        "flutter_daemon_core"
+      ]
+    },
+    {
+      "id": "flutter-lib-lifecycle",
+      "patterns": [
+        "apps/flutter_client/lib/core/lifecycle/**",
+        "apps/flutter_client/lib/core/platform/**"
+      ],
+      "components": [
+        "flutter_lifecycle_core"
+      ]
+    },
+    {
+      "id": "flutter-lib-models",
+      "patterns": [
+        "apps/flutter_client/lib/core/models/**",
+        "apps/flutter_client/lib/core/diagnostics/**"
+      ],
+      "components": [
+        "flutter_models"
+      ]
+    },
+    {
+      "id": "flutter-lib-state",
+      "patterns": [
+        "apps/flutter_client/lib/core/**"
+      ],
+      "components": [
+        "flutter_state_core"
+      ]
+    },
+    {
+      "id": "flutter-lib-entry",
+      "patterns": [
+        "apps/flutter_client/lib/app/**",
+        "apps/flutter_client/lib/main.dart"
+      ],
+      "components": [
+        "flutter_app_entry"
+      ]
+    },
+    {
+      "id": "flutter-lib-fallback",
+      "patterns": [
+        "apps/flutter_client/lib/**"
+      ],
+      "components": [
+        "flutter_lib_fallback"
+      ]
+    },
+    {
+      "id": "flutter-platform-android",
+      "patterns": [
+        "apps/flutter_client/android/**"
+      ],
+      "components": [
+        "flutter_platform_android"
+      ]
+    },
+    {
+      "id": "flutter-platform-ios",
+      "patterns": [
+        "apps/flutter_client/ios/**"
+      ],
+      "components": [
+        "flutter_platform_ios"
+      ]
+    },
+    {
+      "id": "flutter-platform-macos",
+      "patterns": [
+        "apps/flutter_client/macos/**"
+      ],
+      "components": [
+        "flutter_platform_macos"
+      ]
+    },
+    {
+      "id": "flutter-platform-linux",
+      "patterns": [
+        "apps/flutter_client/linux/**"
+      ],
+      "components": [
+        "flutter_platform_linux"
+      ]
+    },
+    {
+      "id": "flutter-platform-windows",
+      "patterns": [
+        "apps/flutter_client/windows/**"
+      ],
+      "components": [
+        "flutter_platform_windows"
+      ]
+    },
+    {
+      "id": "flutter-platform-harmony",
+      "patterns": [
+        "apps/flutter_client/harmony/**"
+      ],
+      "components": [
+        "flutter_platform_harmony"
+      ]
+    },
+    {
+      "id": "flutter-scripts",
+      "patterns": [
+        "apps/flutter_client/scripts/**"
+      ],
+      "components": [
+        "flutter_scripts"
+      ]
+    },
+    {
+      "id": "flutter-assets",
+      "patterns": [
+        "apps/flutter_client/assets/**"
+      ],
+      "components": [
+        "flutter_assets"
+      ]
+    },
+    {
+      "id": "flutter-deps",
+      "patterns": [
+        "apps/flutter_client/pubspec.yaml",
+        "apps/flutter_client/pubspec.lock"
+      ],
+      "components": [
+        "flutter_deps"
+      ]
+    },
+    {
+      "id": "flutter-meta",
+      "patterns": [
+        "apps/flutter_client/analysis_options.yaml",
+        "apps/flutter_client/.metadata",
+        "apps/flutter_client/.gitignore"
+      ],
+      "components": [
+        "flutter_meta"
+      ]
+    },
+    {
+      "id": "flutter-readme",
+      "patterns": [
+        "apps/flutter_client/README.md"
+      ],
+      "components": [
+        "docs"
+      ]
+    }
+  ]
+}
