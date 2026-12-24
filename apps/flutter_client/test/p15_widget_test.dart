@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
+import 'ui06b_screenshot_helper.dart';
+
 import 'dart:ui' show PointerDeviceKind, SemanticsAction, Tristate;
 
 import 'package:flutter/foundation.dart';
@@ -18,6 +21,7 @@ import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_app.dart';
 import 'package:p2wlan_flutter_client/core/api/control_api.dart';
+import 'package:p2wlan_flutter_client/core/build_info.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/permission_preflight.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
@@ -47,6 +51,8 @@ import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_section.dar
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 import 'package:p2wlan_flutter_client/core/presentation/traffic_statistics.dart';
 import 'package:p2wlan_flutter_client/shared/formatters.dart';
+import 'package:p2wlan_flutter_client/shared/control_error_copy.dart';
+import 'package:p2wlan_flutter_client/core/diagnostics/session_log_bundle.dart';
 
 part 'p15_widget/dashboard_tests.dart';
 part 'p15_widget/dashboard_layout_tests.dart';
@@ -71,9 +77,11 @@ part 'p15_widget/ui03_tests.dart';
 part 'p15_widget/ui04_tests.dart';
 part 'p15_widget/ui06_tests.dart';
 part 'p15_widget/ui07_tests.dart';
+part 'p15_widget/ui06b_tests.dart';
 part 'p15_widget/helpers.dart';
 
 void main() {
+  setUpAll(prepareUi06bScreenshotFonts);
   _registerDashboardTests();
   _registerDashboardLayoutTests();
   _registerTrafficTests();
@@ -96,5 +104,6 @@ void main() {
   _registerUi03Tests();
   _registerUi04Tests();
   _registerUi06Tests();
+  _registerUi06bTests();
   _registerUi07Tests();
 }

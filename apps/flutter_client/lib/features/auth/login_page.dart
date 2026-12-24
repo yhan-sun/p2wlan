@@ -955,6 +955,16 @@ _LoginError _errorTextFor(AppStrings strings, Object error) {
         title: strings.loginErrorNetworkTitle,
         body: strings.loginErrorNetworkBody,
       );
+    case LoginErrorKind.tls:
+      return _LoginError(
+        title: strings.loginErrorTlsTitle,
+        body: strings.loginErrorTlsBody,
+      );
+    case LoginErrorKind.permissionDenied:
+      return _LoginError(
+        title: strings.loginFailedTitle,
+        body: strings.runtimeControlPermissionDenied,
+      );
     case LoginErrorKind.timeout:
       return _LoginError(
         title: strings.loginErrorNetworkTitle,

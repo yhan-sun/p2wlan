@@ -503,6 +503,8 @@ const Map<String, String> appStringsEn = {
       'This email is already registered. Sign in instead.',
   'loginErrorRegistrationFailedBody': 'Registration failed. Please try again.',
   'loginErrorRateLimitedBody': 'Too many attempts. Please try again later.',
+  'loginErrorTlsTitle': 'Secure connection failed',
+  'loginErrorTlsBody': 'Could not establish a trusted HTTPS connection to the control server. Check the server certificate and device time, then retry.',
   'loginErrorNetworkTitle': 'Cannot reach control server',
   'loginErrorNetworkBody':
       'Check your network or the self-hosted server address.',

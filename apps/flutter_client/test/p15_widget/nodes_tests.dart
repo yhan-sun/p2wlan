@@ -2336,6 +2336,59 @@ void _registerNodesTests() {
       expect(find.byKey(const Key('nodes-sort-button')), findsOneWidget);
     },
   );
+  testWidgets(
+    'UI06B speed test dialog focuses inside, cancels on Escape, and captures screenshot',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final api = _Ui06bPendingSpeedApi(snapshot);
+      final stores = (await tester.runAsync(() => _makeStores(api: api)))!;
+      addTearDown(stores.dispose);
+      await stores.statusStore.refresh();
+      await tester.pumpWidget(
+        _TestApp(
+          child: NodesPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('node-row-peer-direct-001')));
+      await tester.pumpAndSettle();
+      final action = find.byKey(
+        const Key('node-detail-speedtest-peer-direct-001'),
+      );
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      final dialog = find.byType(Dialog);
+      expect(dialog, findsOneWidget);
+      expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+      await tester.tap(find.byKey(const Key('node-speedtest-start')));
+      await tester.pump();
+      await saveUi06bScreenshot(tester, 'speed-test-dialog');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(api.cancelCalls, greaterThanOrEqualTo(1));
+      expect(tester.takeException(), isNull);
+      api.pending.complete(
+        SpeedTestResult(
+          peerVirtualIp: '10.20.0.11',
+          durationMs: 10000,
+          downloadMbps: 1,
+          uploadMbps: 1,
+          downloadBytes: 1,
+          uploadBytes: 1,
+        ),
+      );
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 /// Three peers for search coverage: Laptop / NAS / Office PC with distinct
@@ -2409,6 +2462,25 @@ Map<String, dynamic> _relaySelection() => {
   'direct_confirmed': false,
   'relay_hedged': false,
 };
+
+class _Ui06bPendingSpeedApi extends _FakeDiagnosticsApi {
+  _Ui06bPendingSpeedApi(DiagnosticsSnapshot snapshot)
+    : super(health: true, snapshot: snapshot);
+  final pending = Completer<SpeedTestResult>();
+  var cancelCalls = 0;
+
+  @override
+  Future<SpeedTestResult> runSpeedTest(
+    String diagnosticsUrl, {
+    required String peerVirtualIp,
+    Duration duration = const Duration(seconds: 10),
+  }) => pending.future;
+
+  @override
+  void cancelSpeedTest() {
+    cancelCalls += 1;
+  }
+}
 
 class _PendingSampleSpeedApi extends _FakeDiagnosticsApi {
   _PendingSampleSpeedApi(DiagnosticsSnapshot snapshot)

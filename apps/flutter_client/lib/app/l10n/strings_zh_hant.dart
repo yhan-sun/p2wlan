@@ -482,6 +482,8 @@ const Map<String, String> appStringsZhHant = {
   'loginErrorAccountExistsBody': '此電子郵件已註冊，請直接登入。',
   'loginErrorRegistrationFailedBody': '註冊失敗，請稍後重試。',
   'loginErrorRateLimitedBody': '請求過於頻繁，請稍後再試。',
+  'loginErrorTlsTitle': '安全連線失敗',
+  'loginErrorTlsBody': '無法與控制伺服器建立可信的 HTTPS 安全連線。請檢查伺服器憑證與裝置時間後重試。',
   'loginErrorNetworkTitle': '無法連線控制伺服器',
   'loginErrorNetworkBody': '請檢查網路或自架伺服器位址。',
   'loginErrorTimeoutBody': '連線控制伺服器逾時，請稍後重試。',

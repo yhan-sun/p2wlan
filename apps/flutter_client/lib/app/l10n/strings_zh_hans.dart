@@ -481,6 +481,8 @@ const Map<String, String> appStringsZhHans = {
   'loginErrorAccountExistsBody': '该邮箱已注册，请直接登录。',
   'loginErrorRegistrationFailedBody': '注册失败，请稍后重试。',
   'loginErrorRateLimitedBody': '请求过于频繁，请稍后再试。',
+  'loginErrorTlsTitle': '安全连接失败',
+  'loginErrorTlsBody': '无法与控制服务器建立可信的 HTTPS 安全连接。请检查服务器证书和设备时间后重试。',
   'loginErrorNetworkTitle': '无法连接控制服务器',
   'loginErrorNetworkBody': '请检查网络或自托管服务器地址。',
   'loginErrorTimeoutBody': '连接控制服务器超时，请稍后重试。',

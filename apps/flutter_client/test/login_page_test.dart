@@ -15,6 +15,7 @@ import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/features/auth/login_errors.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 
 void main() {
@@ -1489,6 +1490,406 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  test(
+    'login error kinds keep TLS, offline, timeout and permission distinct',
+    () {
+      expect(
+        loginErrorKindOf(
+          const ControlApiException(
+            '控制服务器 TLS 握手失败：https://secret.example.test',
+            code: ControlApiErrorCode.networkTls,
+          ),
+        ),
+        LoginErrorKind.tls,
+      );
+      expect(
+        loginErrorKindOf(
+          const ControlApiException(
+            '无法连接控制服务器：https://secret.example.test',
+            code: ControlApiErrorCode.networkUnreachable,
+          ),
+        ),
+        LoginErrorKind.network,
+      );
+      expect(
+        loginErrorKindOf(
+          const ControlApiException(
+            '连接控制服务器超时：https://secret.example.test',
+            code: ControlApiErrorCode.networkTimeout,
+          ),
+        ),
+        LoginErrorKind.timeout,
+      );
+      expect(
+        loginErrorKindOf(
+          const ControlApiException(
+            '当前账号没有权限执行该操作',
+            code: ControlApiErrorCode.permissionDenied,
+          ),
+        ),
+        LoginErrorKind.permissionDenied,
+      );
+      expect(
+        loginErrorKindOf(
+          const ControlApiException(
+            '邮箱或密码错误',
+            code: ControlApiErrorCode.authentication,
+          ),
+        ),
+        LoginErrorKind.authentication,
+      );
+      expect(loginErrorScopeOf(LoginErrorKind.tls), LoginErrorScope.global);
+      expect(
+        loginErrorScopeOf(LoginErrorKind.permissionDenied),
+        LoginErrorScope.global,
+      );
+      expect(
+        loginErrorScopeOf(LoginErrorKind.authentication),
+        LoginErrorScope.form,
+      );
+    },
+  );
+
+  for (final code in ['en', 'zh-Hans']) {
+    testWidgets(
+      'TLS failure shows safe actionable localized copy without host or bypass ($code)',
+      (tester) async {
+        final stores = (await tester.runAsync(_makeStores))!;
+        addTearDown(stores.dispose);
+        final api = _FakeControlApi(
+          error: const ControlApiException(
+            '控制服务器 TLS 握手失败：https://secret.example.test',
+            code: ControlApiErrorCode.networkTls,
+          ),
+        );
+        await _pumpLogin(
+          tester,
+          stores,
+          controlApi: api,
+          controlServer: 'https://secret.example.test',
+          languageCode: code,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('login-identifier')),
+          'demo@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('login-password')),
+          'secret123',
+        );
+        final signIn = find.text(code == 'en' ? 'Sign in' : '登录');
+        await tester.ensureVisible(signIn);
+        await tester.pumpAndSettle();
+        await tester.tap(signIn);
+        await _waitFor(tester, () => api.authenticateCalls == 1);
+        await tester.pumpAndSettle();
+        final strings = AppStrings.fromCode(code);
+        final banner = find.byKey(const Key('login-error-banner'));
+        expect(banner, findsOneWidget);
+        expect(find.text(strings.loginErrorTlsTitle), findsOneWidget);
+        expect(find.text(strings.loginErrorTlsBody), findsOneWidget);
+        expect(
+          find.descendant(
+            of: banner,
+            matching: find.textContaining('secret.example.test'),
+          ),
+          findsNothing,
+          reason: 'TLS guidance must not expose the control-server host',
+        );
+        expect(find.textContaining('TLS 握手失败'), findsNothing);
+        for (final bypass in [
+          'Trust certificate',
+          'Continue anyway',
+          '信任证书',
+          '忽略证书',
+          '继续访问',
+        ]) {
+          expect(find.text(bypass), findsNothing);
+        }
+        expect(
+          tester
+              .getSemantics(banner)
+              .getSemanticsData()
+              .flagsCollection
+              .isLiveRegion,
+          isTrue,
+        );
+        await tester.ensureVisible(signIn);
+        await tester.pumpAndSettle();
+        await tester.tap(signIn);
+        await _waitFor(tester, () => api.authenticateCalls == 2);
+        await tester.pumpAndSettle();
+        expect(find.text(strings.loginErrorTlsTitle), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('permission denied is not shown as wrong credentials ($code)', (
+      tester,
+    ) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(
+        error: const ControlApiException(
+          '当前账号没有权限执行该操作',
+          code: ControlApiErrorCode.permissionDenied,
+        ),
+      );
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        languageCode: code,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'secret123',
+      );
+      final signIn = find.text(code == 'en' ? 'Sign in' : '登录');
+      await tester.ensureVisible(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(signIn);
+      await _waitFor(tester, () => api.authenticateCalls == 1);
+      await tester.pumpAndSettle();
+      final strings = AppStrings.fromCode(code);
+      final banner = find.byKey(const Key('login-error-banner'));
+      expect(banner, findsOneWidget);
+      expect(find.text(strings.runtimeControlPermissionDenied), findsOneWidget);
+      expect(find.text(strings.loginErrorAuthenticationBody), findsNothing);
+      final password = tester.widget<TextField>(
+        find.byKey(const ValueKey('login-password')),
+      );
+      expect(password.decoration?.errorText, isNull);
+      expect(password.focusNode!.hasFocus, isFalse);
+      expect(
+        tester
+            .getSemantics(banner)
+            .getSemanticsData()
+            .flagsCollection
+            .isLiveRegion,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'small 200% login shows distinct safe errors without host or overflow',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final cases = [
+        (
+          'en',
+          const ControlApiException(
+            '无法连接控制服务器：https://secret.example.test',
+            code: ControlApiErrorCode.networkUnreachable,
+          ),
+          (AppStrings s) => s.loginErrorNetworkBody,
+        ),
+        (
+          'zh-Hans',
+          const ControlApiException(
+            '连接控制服务器超时：https://secret.example.test',
+            code: ControlApiErrorCode.networkTimeout,
+          ),
+          (AppStrings s) => s.loginErrorTimeoutBody,
+        ),
+        (
+          'en',
+          const ControlApiException(
+            '控制服务器 TLS 握手失败：https://secret.example.test',
+            code: ControlApiErrorCode.networkTls,
+          ),
+          (AppStrings s) => s.loginErrorTlsBody,
+        ),
+        (
+          'zh-Hans',
+          const ControlApiException(
+            '当前账号没有权限执行该操作',
+            code: ControlApiErrorCode.permissionDenied,
+          ),
+          (AppStrings s) => s.runtimeControlPermissionDenied,
+        ),
+      ];
+      for (final (code, error, bodyOf) in cases) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final api = _FakeControlApi(error: error);
+        await _pumpLogin(
+          tester,
+          stores,
+          controlApi: api,
+          controlServer: 'https://secret.example.test',
+          languageCode: code,
+          textScale: 2,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('login-identifier')),
+          'demo@example.com',
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('login-password')),
+          'secret123',
+        );
+        final signIn = find.text(code == 'en' ? 'Sign in' : '登录');
+        await tester.ensureVisible(signIn);
+        await tester.pumpAndSettle();
+        await tester.tap(signIn);
+        await _waitFor(tester, () => api.authenticateCalls == 1);
+        await tester.pumpAndSettle();
+        final strings = AppStrings.fromCode(code);
+        expect(find.text(bodyOf(strings)), findsOneWidget);
+        final banner = find.byKey(const Key('login-error-banner'));
+        expect(
+          find.descendant(
+            of: banner,
+            matching: find.textContaining('secret.example.test'),
+          ),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'login retries, switches URL and ignores late success from a replaced URL',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final scripted = _ScriptedControlApi([
+        (server) async => throw const ControlApiException(
+          '控制服务器 TLS 握手失败：https://secret.example.test',
+          code: ControlApiErrorCode.networkTls,
+        ),
+        (server) async => throw const ControlApiException(
+          '当前账号没有权限执行该操作',
+          code: ControlApiErrorCode.permissionDenied,
+        ),
+        (server) async =>
+            AuthSession(token: 'fresh-token', controlServer: server),
+      ]);
+      var authenticated = 0;
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: scripted,
+        controlServer: 'https://control.example.com',
+        onAuthenticated: () => authenticated++,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'secret123',
+      );
+      final signIn = find.text('Sign in');
+      await tester.ensureVisible(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(signIn);
+      await _waitFor(tester, () => scripted.calls == 1);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(AppStrings.fromCode('en').loginErrorTlsBody),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('login-server')));
+      await tester.enterText(
+        find.byKey(const ValueKey('login-server')),
+        'https://new.example.test',
+      );
+      await tester.ensureVisible(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(signIn);
+      await _waitFor(tester, () => scripted.calls == 2);
+      await tester.pumpAndSettle();
+      expect(scripted.servers, [
+        'https://control.example.com',
+        'https://new.example.test',
+      ]);
+      expect(
+        find.text(AppStrings.fromCode('en').runtimeControlPermissionDenied),
+        findsOneWidget,
+      );
+      expect(find.textContaining('secret.example.test'), findsNothing);
+      await tester.ensureVisible(signIn);
+      await tester.pumpAndSettle();
+      await tester.tap(signIn);
+      await _waitFor(tester, () => scripted.calls == 3);
+      await _waitFor(tester, () => authenticated == 1);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(authenticated, 1);
+      expect(stores.settingsStore.settings.authToken, 'fresh-token');
+      expect(
+        stores.settingsStore.settings.controlServer,
+        'https://new.example.test',
+      );
+      expect(find.byKey(const Key('login-error-banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'late success from a replaced URL does not authenticate new scope',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(completer: Completer<AuthSession>());
+      var authenticated = 0;
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        onAuthenticated: () => authenticated++,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'secret123',
+      );
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
+      await tester.pump();
+      await tester.runAsync(
+        () => stores.settingsStore.updateSettings(
+          stores.settingsStore.settings.copyWith(
+            controlServer: 'https://next.example.com',
+          ),
+        ),
+      );
+      api.completer!.complete(
+        const AuthSession(
+          token: 'stale-token',
+          controlServer: 'https://control.example.com',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(authenticated, 0);
+      expect(stores.settingsStore.settings.authToken, isEmpty);
+      expect(
+        stores.settingsStore.settings.controlServer,
+        'https://next.example.com',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Future<void> _pumpLogin(
@@ -1572,6 +1973,28 @@ Future<void> _waitFor(WidgetTester tester, bool Function() condition) async {
     await tester.pump();
   }
   fail('Condition not met after polling.');
+}
+
+typedef _AuthAttempt = Future<AuthSession> Function(String controlServer);
+
+class _ScriptedControlApi extends ControlApi {
+  _ScriptedControlApi(this.attempts);
+
+  final List<_AuthAttempt> attempts;
+  int calls = 0;
+  final List<String> servers = [];
+
+  @override
+  Future<AuthSession> authenticate({
+    required AuthMode mode,
+    required String controlServer,
+    required String email,
+    required String password,
+  }) {
+    calls += 1;
+    servers.add(controlServer);
+    return attempts[calls - 1](controlServer);
+  }
 }
 
 class _FakeControlApi extends ControlApi {

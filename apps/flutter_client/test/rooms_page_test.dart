@@ -25,6 +25,8 @@ import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 
+import 'ui06b_screenshot_helper.dart';
+
 final _token =
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'member'})))}.b';
 
@@ -417,6 +419,7 @@ DiagnosticsSnapshot _trafficSnapshot({
 }
 
 void main() {
+  setUpAll(prepareUi06bScreenshotFonts);
   Finder detailsSurface() => find
       .ancestor(
         of: find.byKey(const Key('nodes-detail-close')),
@@ -454,6 +457,7 @@ void main() {
     double textScale = 1,
     bool disableAnimations = false,
     TargetPlatform? platform,
+    ThemeData? theme,
     String languageCode = 'zh-CN',
     String? initialRoomId,
     String? initialDeviceId,
@@ -532,7 +536,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(platform: platform),
+        theme: theme ?? ThemeData(platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(textScale),
@@ -3987,6 +3991,47 @@ void main() {
       expect(find.byKey(const ValueKey('retry-room-catalog')), findsNothing);
       expect(find.text('重新登录'), findsOneWidget);
       expect(api.listCalls, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'UI06B room member confirm keeps keyboard focus, cancels on Escape, and captures synthetic screenshot',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = await pump(
+        tester,
+        theme: ThemeData(
+          platform: TargetPlatform.macOS,
+          fontFamily: 'Noto Sans SC',
+        ),
+      );
+      await tester.tap(find.text('房间设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('成员管理 ·'));
+      await tester.pumpAndSettle();
+      final manage = find.byTooltip('管理成员 阿明');
+      expect(manage, findsOneWidget);
+      await tester.tap(manage);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除成员'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text('移除成员'), findsWidgets);
+      expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+      await saveUi06bScreenshot(tester, 'room-member-confirm-dialog');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        api.calls.where((call) => call.startsWith('DELETE')),
+        isEmpty,
+        reason: 'Escape must cancel without removing the member',
+      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

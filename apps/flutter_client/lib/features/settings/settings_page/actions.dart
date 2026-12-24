@@ -415,10 +415,15 @@ extension _SettingsPageActions on _SettingsPageState {
       _uploadingLogs = true;
       _logUploadError = null;
     });
+    final uploadSessionRevision = widget.statusStore.sessionRevision;
+    bool uploadOwnerCurrent() =>
+        mounted &&
+        uploadSessionRevision == widget.statusStore.sessionRevision &&
+        widget.settingsStore.settings.authToken == settings.authToken &&
+        widget.settingsStore.settings.controlServer == settings.controlServer;
     try {
       final parallel = widget.statusStore.parallelRooms;
       final activeRoomProfileIds = parallel.supportLogProfileCandidates;
-      final uploadSessionRevision = widget.statusStore.sessionRevision;
       final observedBuild =
           widget.statusStore.daemonController.lastDaemonBuildInfo;
       final dynamicSummaries = parallel.exportStatusSummaries(
@@ -437,20 +442,14 @@ extension _SettingsPageActions on _SettingsPageState {
                 'build_id': observedBuild.buildId,
               },
       );
-      if (!mounted ||
-          uploadSessionRevision != widget.statusStore.sessionRevision ||
-          widget.settingsStore.settings.authToken != settings.authToken) {
-        return;
-      }
-      final bundle = await CurrentSessionLogBundle.collectCurrentStartup(
-        activeRoomProfileIds: activeRoomProfileIds,
-        dynamicSummaries: dynamicSummaries,
-      );
-      if (!mounted ||
-          uploadSessionRevision != widget.statusStore.sessionRevision ||
-          widget.settingsStore.settings.authToken != settings.authToken) {
-        return;
-      }
+      if (!uploadOwnerCurrent()) return;
+      final bundle =
+          await (widget.sessionLogBundleLoader?.call() ??
+              CurrentSessionLogBundle.collectCurrentStartup(
+                activeRoomProfileIds: activeRoomProfileIds,
+                dynamicSummaries: dynamicSummaries,
+              ));
+      if (!uploadOwnerCurrent()) return;
       final result = await _controlApi.uploadSupportLogs(
         controlServer: settings.controlServer,
         authToken: authToken,
@@ -461,22 +460,20 @@ extension _SettingsPageActions on _SettingsPageState {
         mainStatusSummary: mainStatusSummary,
         omittedRoomProfileIds: bundle.omittedRoomProfileIds,
       );
-      if (mounted) {
+      if (uploadOwnerCurrent()) {
         _showSnackBar(
           strings.logsUploadedWithInstances(result.uploadId, result.instances),
         );
       }
     } catch (error) {
-      if (mounted) {
-        final rawError = error is ControlApiException
-            ? error.message
-            : error is FormatException
-            ? error.message
-            : error.toString();
-        _updateState(
-          () => _logUploadError = strings.localizeRuntimeError(rawError),
+      if (uploadOwnerCurrent()) {
+        final currentStrings = AppStrings.fromCode(
+          widget.settingsStore.settings.languageCode,
         );
-        _showSnackBar(strings.logsUploadFailed);
+        _updateState(
+          () => _logUploadError = localizeLogUploadError(currentStrings, error),
+        );
+        _showSnackBar(currentStrings.logsUploadFailed);
       }
     } finally {
       if (mounted) _updateState(() => _uploadingLogs = false);

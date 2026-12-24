@@ -490,6 +490,9 @@ const Map<String, String> appStringsKo = {
   'loginErrorAccountExistsBody': '이미 등록된 이메일입니다. 대신 로그인하세요.',
   'loginErrorRegistrationFailedBody': '가입에 실패했습니다. 다시 시도해 주세요.',
   'loginErrorRateLimitedBody': '시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'loginErrorTlsTitle': '보안 연결 실패',
+  'loginErrorTlsBody':
+      '컨트롤 서버와 신뢰할 수 있는 HTTPS 연결을 설정하지 못했습니다. 서버 인증서와 기기 시간을 확인한 후 다시 시도하세요.',
   'loginErrorNetworkTitle': '컨트롤 서버에 연결할 수 없음',
   'loginErrorNetworkBody': '네트워크 또는 자체 호스팅 서버 주소를 확인하세요.',
   'loginErrorTimeoutBody': '컨트롤 서버 연결 시간이 초과되었습니다. 다시 시도하세요.',

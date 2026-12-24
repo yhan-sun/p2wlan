@@ -14,6 +14,7 @@ import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/api/control_api.dart';
+import '../../shared/control_error_copy.dart';
 import '../../core/api/diagnostics_api.dart';
 import '../../core/build_info.dart';
 import '../../core/capabilities/platform_capabilities.dart';
@@ -86,6 +87,7 @@ class SettingsPage extends StatefulWidget {
     required this.statusStore,
     this.capabilities,
     this.controlApi,
+    this.sessionLogBundleLoader,
     this.updateService,
     this.onLogout,
     this.onOpenTroubleshooting,
@@ -109,6 +111,10 @@ class SettingsPage extends StatefulWidget {
   /// Optional auth client override used by tests and embedded shells. When
   /// omitted, the page owns a client for account profiles and support logs.
   final ControlApi? controlApi;
+
+  /// Test seam: replaces the on-disk log bundle read while preserving upload
+  /// confirmation, upload API redaction and error handling.
+  final Future<CurrentSessionLogBundle> Function()? sessionLogBundleLoader;
 
   /// Optional update service override used by tests. Production callers can
   /// omit it to use the fixed GitHub Releases client.

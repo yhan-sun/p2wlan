@@ -491,6 +491,9 @@ const Map<String, String> appStringsJa = {
   'loginErrorAccountExistsBody': 'このメールアドレスは既に登録されています。サインインしてください。',
   'loginErrorRegistrationFailedBody': '登録に失敗しました。しばらくしてから再試行してください。',
   'loginErrorRateLimitedBody': '試行回数が多すぎます。しばらくしてから再試行してください。',
+  'loginErrorTlsTitle': '安全な接続に失敗しました',
+  'loginErrorTlsBody':
+      'コントロールサーバーとの信頼できる HTTPS 接続を確立できませんでした。サーバー証明書と端末の時刻を確認して再試行してください。',
   'loginErrorNetworkTitle': 'コントロールサーバーに到達できません',
   'loginErrorNetworkBody': 'ネットワークまたはセルフホストサーバーのアドレスを確認してください。',
   'loginErrorTimeoutBody': 'コントロールサーバーへの接続がタイムアウトしました。再試行してください。',

@@ -583,6 +583,15 @@ class AppStrings {
   String get loginErrorRegistrationFailedBody =>
       _t('loginErrorRegistrationFailedBody');
   String get loginErrorRateLimitedBody => _t('loginErrorRateLimitedBody');
+  String get loginErrorTlsTitle => _t('loginErrorTlsTitle');
+  String get loginErrorTlsBody => _t('loginErrorTlsBody');
+  String get runtimeControlPermissionDenied =>
+      _t('runtimeControlPermissionDenied');
+  String get runtimeLogUploadUnauthorized => _t('runtimeLogUploadUnauthorized');
+  String get runtimeLogUploadForbidden => _t('runtimeLogUploadForbidden');
+  String get runtimeLogUploadTooLarge => _t('runtimeLogUploadTooLarge');
+  String get runtimeControlUnsupported => _t('runtimeControlUnsupported');
+  String get runtimeControlBadResponse => _t('runtimeControlBadResponse');
   String get loginErrorNetworkTitle => _t('loginErrorNetworkTitle');
   String get loginErrorNetworkBody => _t('loginErrorNetworkBody');
   String get loginErrorTimeoutBody => _t('loginErrorTimeoutBody');
