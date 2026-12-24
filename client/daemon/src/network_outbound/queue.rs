@@ -55,13 +55,12 @@ impl QueueLossReason {
     /// a UDP application or poison a concurrent transport's error state.
     fn emits_unreachable(self) -> bool {
         match self {
-            Self::QueueFull | Self::QosExpired | Self::BackpressureExpired => false,
-            Self::GenerationChanged
-            | Self::WorkerStopped
-            | Self::DirectOnly
-            | Self::StartupExpired
-            | Self::Offline
-            | Self::DeliveryExpired => true,
+            Self::QueueFull
+            | Self::QosExpired
+            | Self::BackpressureExpired
+            | Self::GenerationChanged
+            | Self::DeliveryExpired => false,
+            Self::WorkerStopped | Self::DirectOnly | Self::StartupExpired | Self::Offline => true,
         }
     }
 }
