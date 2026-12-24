@@ -4,7 +4,7 @@ impl RelaySupervisor {
     pub(crate) async fn run(self) {
         let mut retry_delay = Duration::from_millis(100);
         let max_retry_delay = Duration::from_secs(30);
-        let mut standby = None;
+        let mut standby: Option<(u64, RelayReadSelectionOutcome<OriginalRelayDelivery>)> = None;
         let mut cooldowns: HashMap<String, Instant> = HashMap::new();
         // Desktop route confirmation state is preserved across short retry
         // waits so sub-confirm-window retries can still wake on a real route
@@ -13,6 +13,7 @@ impl RelaySupervisor {
         loop {
             let now = Instant::now();
             cooldowns.retain(|_, until| *until > now);
+            let selection_generation = self.peers.current_network_generation_sync();
 
             self.timeline.emit(
                 "relay_selection_started",
@@ -21,11 +22,27 @@ impl RelaySupervisor {
                 Some(format!("candidates={}", self.relay_candidates.len())),
             );
 
+            let prepared = standby.take().filter(|(generation, prepared)| {
+                if relay_selection_generation_current(*generation, &self.peers) {
+                    true
+                } else {
+                    if let Some(relay) = prepared.transport.as_ref() {
+                        relay.abort_writer();
+                    }
+                    info!(
+                        event = "relay_standby_generation_superseded",
+                        selection_generation = *generation,
+                        current_generation = self.peers.current_network_generation_sync(),
+                        "discarded prepared relay standby after network generation changed"
+                    );
+                    false
+                }
+            });
             let RelayReadSelectionOutcome {
                 transport,
                 relay_rx,
                 diagnostics,
-            } = if let Some(prepared) = standby.take() {
+            } = if let Some((_generation, prepared)) = prepared {
                 prepared
             } else {
                 select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
@@ -42,6 +59,33 @@ impl RelaySupervisor {
                 )
                 .await
             };
+            if transport.is_some()
+                && !relay_selection_generation_current(selection_generation, &self.peers)
+            {
+                if let Some(relay) = transport.as_ref() {
+                    relay.abort_writer();
+                }
+                drop(relay_rx);
+                drop(transport);
+                retry_delay = Duration::from_millis(100);
+                retry_routes.reset();
+                let current_generation = self.peers.current_network_generation_sync();
+                info!(
+                    event = "relay_selection_generation_superseded",
+                    selection_generation,
+                    current_generation,
+                    "discarded relay selection completed after network generation changed"
+                );
+                self.timeline.emit(
+                    "relay_selection_generation_superseded",
+                    Some("relay"),
+                    None,
+                    Some(format!(
+                        "selection_generation={selection_generation} current_generation={current_generation}"
+                    )),
+                );
+                continue;
+            }
             let permanent_auth = diagnostics
                 .candidates
                 .iter()
@@ -231,11 +275,14 @@ impl RelaySupervisor {
                                 None,
                                 Some(transport.endpoint().to_owned()),
                             );
-                            standby = Some(RelayReadSelectionOutcome {
-                                transport: Some(transport),
-                                relay_rx: Some(rx),
-                                diagnostics,
-                            });
+                            standby = Some((
+                                self.peers.current_network_generation_sync(),
+                                RelayReadSelectionOutcome {
+                                    transport: Some(transport),
+                                    relay_rx: Some(rx),
+                                    diagnostics,
+                                },
+                            ));
                             continue;
                         }
                     }
@@ -325,6 +372,13 @@ pub(super) fn relay_failure_summary(diagnostics: &RelaySelectionDiagnostics) -> 
 
 pub(super) fn duration_millis(duration: Duration) -> u64 {
     duration.as_millis().min(u64::MAX as u128) as u64
+}
+
+/// Relay connection/standby results are asynchronous and may only be
+/// installed into the current network epoch. Generation advance while a
+/// selection is awaiting must discard the old result instead of publishing it.
+fn relay_selection_generation_current(expected_generation: u64, peers: &PeerManager) -> bool {
+    peers.current_network_generation_sync() == expected_generation
 }
 
 fn route_backoff_should_wake(
@@ -442,6 +496,8 @@ async fn wait_backoff_or_network_change(
 #[cfg(test)]
 mod backoff_route_tests {
     use super::route_backoff_should_wake;
+    use crate::PeerManager;
+    use std::sync::Arc;
     use std::time::Duration;
 
     #[test]
@@ -591,5 +647,23 @@ mod backoff_route_tests {
         assert!(!routes.observe(hotspot.clone()));
         assert!(!routes.pending_confirm());
         assert!(!routes.observe(hotspot));
+    }
+
+    #[tokio::test]
+    async fn relay_selection_generation_fence_rejects_result_after_generation_advance() {
+        let peers = Arc::new(PeerManager::new(
+            crate::Config::generate_default("https://ctrl.test", "net1").expect("test config"),
+        ));
+        let selected = peers.current_network_generation_sync();
+        assert!(super::relay_selection_generation_current(selected, &peers));
+        let advanced = peers
+            .advance_network_generation("relay selection generation fence test")
+            .await;
+        assert!(advanced > selected);
+        assert!(
+            !super::relay_selection_generation_current(selected, &peers),
+            "an async relay selection started before network generation advance must not commit"
+        );
+        assert!(super::relay_selection_generation_current(advanced, &peers));
     }
 }
