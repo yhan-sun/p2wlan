@@ -1,6 +1,9 @@
 pub(super) struct UdpCandidateRefreshContext {
     pub(super) udp: UdpTransport,
     pub(super) stun_servers: Vec<SocketAddr>,
+    pub(super) stun_server_specs: Vec<String>,
+    pub(super) udp_observer_specs: Vec<String>,
+    pub(super) runtime_stun_servers: Arc<RwLock<Vec<SocketAddr>>>,
     pub(super) stun_timeout: Duration,
     pub(super) udp_advertise: Option<String>,
     pub(super) upnp_enabled: bool,
@@ -163,10 +166,42 @@ struct VolatileCandidatePublish {
     network_generation: u64,
 }
 
+/// Resolve raw STUN/observer source specifications for an empty refresh
+/// context. The startup resolution is intentionally bounded and may produce
+/// an empty list when the network/DNS is not ready yet; the refresh worker
+/// retries the original configured specs on later periodic ticks so a
+/// temporarily empty STUN list does not permanently freeze Direct discovery.
+async fn resolve_stun_sources(
+    stun_server_specs: &[String],
+    udp_observer_specs: &[String],
+    stun_timeout: Duration,
+) -> Vec<SocketAddr> {
+    let (resolved_stun, resolved_observers) = tokio::join!(
+        crate::parse_stun_servers(stun_server_specs, stun_timeout),
+        async {
+            if udp_observer_specs.is_empty() {
+                Ok(Vec::new())
+            } else {
+                crate::parse_stun_servers(udp_observer_specs, stun_timeout).await
+            }
+        },
+    );
+    let mut resolved = resolved_stun.unwrap_or_default();
+    for observer in resolved_observers.unwrap_or_default() {
+        if !resolved.contains(&observer) {
+            resolved.push(observer);
+        }
+    }
+    resolved
+}
+
 pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContext) {
     let UdpCandidateRefreshContext {
         udp,
-        stun_servers,
+        mut stun_servers,
+        stun_server_specs,
+        udp_observer_specs,
+        runtime_stun_servers,
         stun_timeout,
         udp_advertise,
         upnp_enabled,
@@ -313,6 +348,27 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 "volatile candidate publication completed without a full gather"
             );
             continue;
+        }
+
+        if stun_servers.is_empty() {
+            let publication_owner = udp.inbound_publication_owner();
+            let network_generation = peers.current_network_generation_sync();
+            let recovered =
+                resolve_stun_sources(&stun_server_specs, &udp_observer_specs, stun_timeout).await;
+            if !recovered.is_empty()
+                && udp.inbound_publication_owner() == publication_owner
+                && peers.current_network_generation_sync() == network_generation
+            {
+                *runtime_stun_servers.write().await = recovered.clone();
+                stun_servers = recovered;
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "stun_sources_recovered",
+                    count = stun_servers.len(),
+                    network_generation,
+                    "Recovered previously empty STUN/observer sources inside candidate refresh"
+                );
+            }
         }
 
         let gather_fence = {
@@ -1011,5 +1067,47 @@ pub(super) async fn publish_local_candidates_to_known_peers(
         if let Err(error) = result {
             debug!(?error, "background candidate fan-out worker stopped");
         }
+    }
+}
+
+#[cfg(test)]
+mod refresh_stun_recovery_tests {
+    use super::resolve_stun_sources;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    fn addr(value: &str) -> SocketAddr {
+        value.parse().expect("socket addr")
+    }
+
+    #[tokio::test]
+    async fn empty_stun_refresh_recovers_configured_loopback_sources() {
+        let stun = vec!["127.0.0.1:3478".to_string()];
+        let observers = vec!["127.0.0.1:3479".to_string(), "127.0.0.1:3478".to_string()];
+        let resolved = resolve_stun_sources(&stun, &observers, Duration::from_millis(50)).await;
+        assert_eq!(
+            resolved,
+            vec![addr("127.0.0.1:3478"), addr("127.0.0.1:3479")]
+        );
+    }
+
+    #[tokio::test]
+    async fn disabled_or_clear_stun_sources_stay_empty() {
+        for spec in ["off", "none", "false", "disabled"] {
+            let resolved = resolve_stun_sources(
+                &[spec.to_string()],
+                &["127.0.0.1:3479".to_string()],
+                Duration::from_millis(50),
+            )
+            .await;
+            assert_eq!(
+                resolved,
+                vec![addr("127.0.0.1:3479")],
+                "stun spec {spec} is disabled but configured observer remains usable"
+            );
+        }
+        let resolved =
+            resolve_stun_sources(&["off".to_string()], &[], Duration::from_millis(50)).await;
+        assert!(resolved.is_empty());
     }
 }
