@@ -105,17 +105,85 @@ extension _SettingsPageActions on _SettingsPageState {
     }
   }
 
+  void _reloadDraftsFromSettings() {
+    final settings = widget.settingsStore.settings;
+    _reloadingDrafts = true;
+    try {
+      _diagnosticsUrlController.text = settings.diagnosticsUrl;
+      _controlServerController.text = settings.controlServer;
+      _authTokenController.clear();
+      _networkIdController.text = settings.networkId;
+      _virtualIpController.text = settings.virtualIp;
+      _deviceNameController.text = settings.deviceName;
+      _overlayCidrController.text = settings.overlayCidr;
+      _tunInterfaceController.text = settings.effectiveTunInterface;
+      _mtuController.text = settings.mtu.toString();
+      _udpBindController.text = settings.udpBind;
+      _udpAdvertiseController.text = settings.udpAdvertise;
+      _relayServersController.text = settings.relayServers;
+      _socketPool = normalizeSocketPool(settings.socketPool);
+      _desktopTransportOverrides = settings.desktopTransportOverrides;
+      _closeBehavior = normalizeCloseBehavior(settings.closeBehavior);
+    } finally {
+      _reloadingDrafts = false;
+    }
+    _showTokenField = false;
+    _diagnosticsError = null;
+    _formError = null;
+    _formErrorCategory = null;
+    _fieldErrors.clear();
+  }
+
   /// Saves only the selected category's drafts on top of the currently
   /// persisted values. Other categories' drafts stay untouched in their
   /// controllers, so a General save can never be blocked by a pending
   /// Diagnostics URL edit or clobber another category's in-progress changes.
   Future<void> _saveCategory(SettingsCategory category) async {
     if (_saving) return;
-    final strings = AppStrings.fromCode(
-      widget.settingsStore.settings.languageCode,
-    );
+    final settingsStore = widget.settingsStore;
+    final statusStore = widget.statusStore;
+    final current = settingsStore.settings;
+    final strings = AppStrings.fromCode(current.languageCode);
     if (!_validateCategory(category, strings)) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    final saveRun = ++_saveRun;
+    final sessionRevision = statusStore.sessionRevision;
+    final daemonWasRunning = statusStore.daemonReachable;
+    final processId = statusStore.snapshot?.processId;
+    final runtimeIncarnation = statusStore.snapshot?.runtimeIncarnation;
+    bool sameUiOwner() =>
+        mounted &&
+        identical(widget.settingsStore, settingsStore) &&
+        identical(widget.statusStore, statusStore) &&
+        saveRun == _saveRun;
+    bool sameErrorOwner() {
+      if (!sameUiOwner()) return false;
+      final live = settingsStore.settings;
+      if (normalizeControlServer(live.controlServer) !=
+              normalizeControlServer(current.controlServer) ||
+          normalizeDiagnosticsUrl(live.diagnosticsUrl) !=
+              normalizeDiagnosticsUrl(current.diagnosticsUrl) ||
+          (live.networkId.trim().isEmpty
+                  ? defaultNetworkId
+                  : live.networkId.trim()) !=
+              (current.networkId.trim().isEmpty
+                  ? defaultNetworkId
+                  : current.networkId.trim()) ||
+          live.authToken != current.authToken) {
+        return false;
+      }
+      if (processId != null || runtimeIncarnation != null) {
+        if ((
+              statusStore.snapshot?.processId,
+              statusStore.snapshot?.runtimeIncarnation,
+            ) !=
+            (processId, runtimeIncarnation)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     _updateState(() {
       _saving = true;
       _savingCategory = category;
@@ -131,9 +199,6 @@ extension _SettingsPageActions on _SettingsPageState {
       }
     });
     try {
-      final current = widget.settingsStore.settings;
-      final daemonWasRunning = widget.statusStore.daemonReachable;
-
       var diagnosticsUrl = current.diagnosticsUrl;
       var controlServer = current.controlServer;
       var authToken = current.authToken;
@@ -192,7 +257,49 @@ extension _SettingsPageActions on _SettingsPageState {
         throw FormatException(strings.stopDaemonBeforeDiagnosticsUrl);
       }
 
-      await widget.settingsStore.updateConnectionSettings(
+      final normalizedControl = normalizeControlServer(controlServer);
+      final normalizedDiagnostics = normalizeDiagnosticsUrl(diagnosticsUrl);
+      final normalizedNetworkId = networkId.trim().isEmpty
+          ? defaultNetworkId
+          : networkId.trim();
+      final intendedToken = authToken.trim().isNotEmpty
+          ? authToken.trim()
+          : current.authToken;
+      final ownerTransition =
+          normalizedControl != normalizeControlServer(current.controlServer) ||
+          normalizedDiagnostics !=
+              normalizeDiagnosticsUrl(current.diagnosticsUrl) ||
+          intendedToken != current.authToken;
+
+      bool sameDataOwner() {
+        if (!sameUiOwner()) return false;
+        final live = settingsStore.settings;
+        if (normalizeControlServer(live.controlServer) != normalizedControl ||
+            normalizeDiagnosticsUrl(live.diagnosticsUrl) !=
+                normalizedDiagnostics ||
+            (live.networkId.trim().isEmpty
+                    ? defaultNetworkId
+                    : live.networkId.trim()) !=
+                normalizedNetworkId ||
+            live.authToken != intendedToken) {
+          return false;
+        }
+        if (!ownerTransition) {
+          if (statusStore.sessionRevision != sessionRevision) return false;
+          if (processId != null || runtimeIncarnation != null) {
+            if ((
+                  statusStore.snapshot?.processId,
+                  statusStore.snapshot?.runtimeIncarnation,
+                ) !=
+                (processId, runtimeIncarnation)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      await settingsStore.updateConnectionSettings(
         diagnosticsUrl: diagnosticsUrl,
         controlServer: controlServer,
         authToken: authToken,
@@ -213,8 +320,10 @@ extension _SettingsPageActions on _SettingsPageState {
             : null,
         closeBehavior: closeBehavior,
       );
-      await widget.statusStore.refresh();
-      if (mounted) {
+      if (!sameDataOwner()) return;
+      await statusStore.refresh();
+      if (!sameDataOwner()) return;
+      if (sameUiOwner()) {
         _updateState(() {
           // Clear this category's errors on successful save.
           if (category == SettingsCategory.developer) {
@@ -225,14 +334,15 @@ extension _SettingsPageActions on _SettingsPageState {
             _formErrorCategory = null;
           }
         });
+        _resetCategory(category, afterSave: true);
+        _showSnackBar(
+          statusStore.primaryConfigurationPending
+              ? strings.settingsSavedRestartRequired
+              : strings.diagnosticsUrlSaved,
+        );
       }
-      if (mounted) _resetCategory(category, afterSave: true);
-      _showSnackBar(
-        widget.statusStore.primaryConfigurationPending
-            ? strings.settingsSavedRestartRequired
-            : strings.diagnosticsUrlSaved,
-      );
     } on FormatException catch (error) {
+      if (!sameErrorOwner()) return;
       final message = error.message;
       _updateState(() {
         if (message.startsWith('Diagnostics URL')) {
@@ -243,18 +353,20 @@ extension _SettingsPageActions on _SettingsPageState {
         }
       });
     } on SettingsCredentialRestoreException {
+      if (!sameErrorOwner()) return;
       final message = strings.credentialSaveRestoreFailed;
       _updateState(() {
         _formError = message;
         _formErrorCategory = category;
       });
     } catch (error) {
+      if (!sameErrorOwner()) return;
       _updateState(() {
         _formError = strings.settingsSaveFailed;
         _formErrorCategory = category;
       });
     } finally {
-      if (mounted) {
+      if (mounted && saveRun == _saveRun) {
         _updateState(() {
           _saving = false;
           _savingCategory = null;

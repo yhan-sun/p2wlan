@@ -188,6 +188,8 @@ class _SettingsPageState extends State<SettingsPage> {
   SettingsCategory? _formErrorCategory;
   var _saving = false;
   SettingsCategory? _savingCategory;
+  var _saveRun = 0;
+  var _reloadingDrafts = false;
   var _restartPhase = LocalConnectionRestartPhase.idle;
   (int, String, String)? _restartOwner;
   LocalConnectionRestartPhase get _currentRestartPhase =>
@@ -338,14 +340,22 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.statusStore != widget.statusStore ||
-        oldWidget.settingsStore != widget.settingsStore) {
-      if (_restartPhase == LocalConnectionRestartPhase.stopping ||
-          _restartPhase == LocalConnectionRestartPhase.starting) {
-        _saving = false;
-      }
+    final settingsOwnerChanged =
+        oldWidget.settingsStore != widget.settingsStore;
+    if (oldWidget.statusStore != widget.statusStore || settingsOwnerChanged) {
+      // Any in-flight save belongs to the previous owner. Invalidate its
+      // completion receipt and release the replacement UI immediately.
+      _saveRun += 1;
+      _saving = false;
+      _savingCategory = null;
       _restartPhase = LocalConnectionRestartPhase.idle;
       _restartOwner = null;
+      if (settingsOwnerChanged) {
+        _reloadDraftsFromSettings();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _notifyDirty();
+        });
+      }
     }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?._detach(_handleBackRequest);
@@ -386,7 +396,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onDraftChanged() {
-    if (!mounted) return;
+    if (!mounted || _reloadingDrafts) return;
     _notifyDirty();
     _updateState(() {});
   }
