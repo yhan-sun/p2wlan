@@ -3,7 +3,11 @@ name: CI Full Verification
 on:
   pull_request:
     branches: [main]
-    types: [labeled, unlabeled, synchronize, reopened]
+    # Explicit request only: adding the ci:full label. Persistent labels do
+    # not rerun full matrices on later synchronize/reopened events. Removing
+    # the label shares the active concurrency group to cancel a superseded
+    # in-flight full run.
+    types: [labeled, unlabeled]
 
 permissions:
   contents: read
@@ -12,38 +16,68 @@ permissions:
 
 concurrency:
   # Unrelated labels use a unique group so they never cancel an active full
-  # verification.  Adding ci:full, pushing while it exists, or removing it all
-  # share the active group; removing the label cancels superseded full runs.
+  # verification.  Adding ci:full or removing it share the active group.
   group: ci-full-${{ github.event.pull_request.number }}-${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'ci:full') && github.run_id || 'active' }}
   cancel-in-progress: true
 
 jobs:
+  request-guard:
+    name: Guard full request for SHA
+    if: github.event.action == 'labeled' && github.event.label.name == 'ci:full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.guard.outputs.proceed }}
+      reason: ${{ steps.guard.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check for an existing complete full matrix for this SHA
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          python3 scripts/quality/full_matrix_request.py \
+            --repo "$GITHUB_REPOSITORY" \
+            --sha "$HEAD_SHA" \
+            --exclude-run-id "$CURRENT_RUN_ID" \
+            --github-output "$GITHUB_OUTPUT"
+
   business-mtu:
-    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || ((github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    if: ${{ needs.request-guard.outputs.proceed == 'true' && github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+    needs: request-guard
     uses: ./.github/workflows/business-mtu-budget-required.yml
     with:
       full_matrix: true
 
   dplpmtud:
-    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || ((github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    if: ${{ needs.request-guard.outputs.proceed == 'true' && github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+    needs: request-guard
     uses: ./.github/workflows/dplpmtud-required.yml
     with:
       full_matrix: true
 
   nat-topology:
-    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || ((github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    if: ${{ needs.request-guard.outputs.proceed == 'true' && github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+    needs: request-guard
     uses: ./.github/workflows/nat-topology-gate.yml
     with:
       full_matrix: true
 
   openwrt-full:
-    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || ((github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    if: ${{ needs.request-guard.outputs.proceed == 'true' && github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+    needs: request-guard
     uses: ./.github/workflows/openwrt.yml
     with:
       full_matrix: true
 
   rekey:
-    if: ${{ (github.event.action == 'labeled' && github.event.label.name == 'ci:full') || ((github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+    if: ${{ needs.request-guard.outputs.proceed == 'true' && github.event.action == 'labeled' && github.event.label.name == 'ci:full' }}
+    needs: request-guard
     uses: ./.github/workflows/rekey-reliability.yml
     with:
       full_matrix: true

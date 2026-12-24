@@ -253,6 +253,158 @@ class PlanCliTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("PASS required gates", out)
 
+    def _valid_full_run(self, *, run_id=10, head=SHA, created="2026-01-01T00:02:00Z"):
+        base = self._full_entry_run()
+        return gates.WorkflowRun(
+            run_id=run_id, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=head, status="completed", conclusion="success", run_attempt=1,
+            created_at=created, jobs=base.jobs,
+        )
+
+    def test_if_requested_plan_without_full_run_stays_normal_plan(self):
+        client = Mock()
+        client.runs_for.return_value = []
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+            "--satisfied-check", "policy", "--plan-full-matrix-if-requested",
+            "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertIn("PASS required gates", out)
+        self.assertNotIn("openwrt", out)
+        client.runs_for.assert_called_once_with(SHA, required_workflows=frozenset({gates.FULL_ENTRY_WORKFLOW}))
+
+    def test_if_requested_plan_uses_same_sha_real_full_and_ignores_noise(self):
+        valid = self._valid_full_run(run_id=10)
+        noise = self._skipped_entry_run(run_id=20, created="2026-01-01T00:03:00Z")
+        client = Mock()
+        client.runs_for.return_value = [noise, valid]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+            "--satisfied-check", "policy", "--plan-full-matrix-if-requested",
+            "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertIn("openwrt: pass (full-entry", out)
+        self.assertIn("ignored all-skipped non-entry runs: run 20", out)
+        self.assertEqual(
+            client.runs_for.call_args.kwargs["required_workflows"],
+            frozenset({gates.FULL_ENTRY_WORKFLOW}),
+        )
+
+    def test_if_requested_plan_does_not_reuse_old_sha_full_evidence(self):
+        old = self._valid_full_run(run_id=10, head="d" * 40)
+        # API leaking an old-SHA run must not satisfy the new SHA or trigger
+        # full-matrix requirements for the new commit.
+        client = Mock()
+        client.runs_for.return_value = [old]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+            "--satisfied-check", "policy", "--plan-full-matrix-if-requested",
+            "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("full-entry", out)
+        self.assertNotIn("openwrt", out)
+        self.assertEqual(gates._detect_full_request([old], SHA)[0], "none")
+
+    def test_if_requested_old_full_evidence_cannot_satisfy_new_sha_normal_check(self):
+        old = self._valid_full_run(run_id=10, head="d" * 40)
+        client = Mock()
+        client.runs_for.return_value = [old]
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix-if-requested", "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 1, err)
+        self.assertIn("missing", err)
+
+    def test_if_requested_pending_inflight_without_jobs_waits_bounded(self):
+        pending = gates.WorkflowRun(
+            run_id=50, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=SHA, status="in_progress", conclusion=None, run_attempt=1,
+            created_at="2026-01-01T00:02:00Z", jobs=(),
+        )
+        client = Mock()
+        client.runs_for.return_value = [pending]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+            "--satisfied-check", "policy", "--plan-full-matrix-if-requested",
+            "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 1)
+        self.assertIn("full request detection pending", out)
+        self.assertIn("timed out", err)
+
+    def test_ready_missing_planned_check_fails_fast_without_waiting(self):
+        client = Mock()
+        client.runs_for.return_value = []
+        code, _out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix-if-requested", "--timeout-seconds", "60", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 1, err)
+        self.assertIn("missing", err)
+        self.assertNotIn("timed out", err)
+        self.assertEqual(client.runs_for.call_count, 1)
+
+    def test_normal_multiple_pushes_do_not_request_or_reuse_full_matrix(self):
+        old = self._valid_full_run(run_id=10, head="d" * 40)
+        for index, sha in enumerate(("1" * 40, "2" * 40, "3" * 40)):
+            with self.subTest(push=index, sha=sha):
+                client = Mock()
+                client.runs_for.return_value = [old]
+                code, out, err, _ = self._main([
+                    "--sha", sha, "--plan-checks", "policy", "--plan-fallback", "false",
+                    "--satisfied-check", "policy", "--plan-full-matrix-if-requested",
+                    "--timeout-seconds", "0", "--poll-seconds", "1",
+                ], client)
+                self.assertEqual(code, 0, err)
+                self.assertNotIn("full-entry", out)
+                self.assertNotIn("openwrt", out)
+
+    def test_ready_enforces_normal_planned_check_without_full_request(self):
+        owner = gates.CHECK_GATES["openwrt"][0]
+        normal = run(owner, [job("OpenWrt 25.12 x64"), job("OpenWrt Packages Required")])
+        client = Mock()
+        client.runs_for.return_value = [normal]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix-if-requested", "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertIn("openwrt", out)
+        self.assertNotIn("full-entry", out)
+
+    def test_real_full_entry_failure_is_not_swallowed_by_noise_policy(self):
+        base = self._full_entry_run()
+        valid = self._valid_full_run(run_id=10)
+        failed = gates.WorkflowRun(
+            run_id=30, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=SHA, status="completed", conclusion="failure", run_attempt=1,
+            created_at="2026-01-01T00:04:00Z",
+            jobs=tuple(
+                gates.JobResult(item.name, "completed", "failure")
+                if item.name == "openwrt-full / OpenWrt 25.12 x64"
+                else item for item in base.jobs
+            ),
+        )
+        finding = gates.classify_check("openwrt", [valid, failed], head_sha=SHA, full_matrix=True)
+        self.assertIs(finding.state, gates.GateState.FAIL, finding)
+
+    def test_explicit_full_matrix_adds_all_heavy_checks(self):
+        client = Mock()
+        client.runs_for.return_value = [self._valid_full_run()]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "policy", "--plan-fallback", "false",
+            "--satisfied-check", "policy", "--plan-full-matrix",
+            "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        for check in gates.FULL_ENTRY_CHECKS:
+            self.assertIn(check, out)
+        self.assertIn("full-entry", out)
+
     def test_fallback_plan_requires_every_check_owner(self):
         client = Mock()
         client.runs_for.side_effect = gates.GateRequestError("stop after scope check")
@@ -296,20 +448,27 @@ class RepositoryPolicyWorkflowTests(unittest.TestCase):
         self.assertIn("check_required_gates.py", required)
         self.assertIn("github.event.pull_request.head.sha", required)
 
-    def test_repository_policy_reconciles_ci_full_label(self):
+    def test_repository_policy_reconciles_explicit_full_and_ready(self):
         text = workflow("repository-policy.yml")
         trigger = text.split("  pull_request:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
-        self.assertIn("labeled", trigger)
-        self.assertIn("unlabeled", trigger)
-        self.assertIn("CI_FULL:", text)
+        for event_type in ("labeled", "unlabeled", "ready_for_review"):
+            self.assertIn(event_type, trigger)
+        self.assertIn("FULL_REQUEST_EXPLICIT:", text)
+        self.assertIn("--plan-full-matrix-if-requested", text)
         self.assertIn("--plan-full-matrix", text)
-        for check in gates.FULL_ENTRY_CHECKS:
-            self.assertIn(check, text)
+        self.assertNotIn("CI_FULL:", text)
+        self.assertNotIn("contains(github.event.pull_request.labels", text)
         self.assertIn("FULL_MATRIX:", text)
-        self.assertIn("--plan-full-matrix", text.split("Enforce planned component gates", 1)[1])
-        # Transitional base gate selection must not pass the new flag to an old
-        # base script that only supports --plan-checks.
-        self.assertIn('grep -q -- "--plan-full-matrix"', text)
+        enforce = text.split("Enforce planned component gates", 1)[1]
+        self.assertIn("--plan-full-matrix", enforce)
+        self.assertIn("--plan-full-matrix-if-requested", enforce)
+        # Draft runs only the lightweight preflight; Ready enforces the plan.
+        self.assertIn("if: github.event_name == 'pull_request' && github.event.pull_request.draft", text)
+        self.assertIn("Lightweight Draft preflight", text)
+        self.assertIn("if: github.event_name == 'pull_request' && !github.event.pull_request.draft", text)
+        # Transitional base gate selection requires all new flags/controls.
+        for flag in ("--plan-full-matrix", "--plan-full-matrix-if-requested", "--max-transient-errors"):
+            self.assertIn(f'grep -q -- "{flag}"', text)
 
     def test_policy_job_retains_agents_basic_checks(self):
         policy = workflow("repository-policy.yml").split("  policy:\n", 1)[1].split("  required:\n", 1)[0]

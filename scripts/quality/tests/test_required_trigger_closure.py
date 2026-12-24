@@ -255,7 +255,7 @@ def _workflow_triggered_by(text, paths, event="pull_request"):
         return None
     # The controlled full-verification entry is event/label-gated, not a
     # path-triggered check owner; tests exercise it explicitly.
-    if "github.event.label.name == 'ci:full'" in text:
+    if "name: CI Full Verification" in text:
         return False
     trigger = _event(text, event)
     return any(_triggers(trigger, path) for path in paths)
@@ -545,18 +545,25 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         trigger = _event(entry, "pull_request")
         self.assertIsNone(trigger["paths"])
         self.assertIsNone(trigger["paths-ignore"])
-        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled", "synchronize", "reopened"})
+        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled"})
+        self.assertNotIn("synchronize", trigger["types"])
+        self.assertNotIn("reopened", trigger["types"])
         self.assertIn("cancel-in-progress: true", entry)
         self.assertIn("github.event.label.name != 'ci:full'", entry)
         self.assertIn("&& github.run_id || 'active'", entry)
+        self.assertIn("github.event.action == 'labeled'", entry)
         self.assertIn("github.event.label.name == 'ci:full'", entry)
-        self.assertIn("github.event.action == 'reopened'", entry)
-        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
+        self.assertNotIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
+        self.assertIn("request-guard:", entry)
+        self.assertIn("scripts/quality/full_matrix_request.py", entry)
+        self.assertIn("needs.request-guard.outputs.proceed == 'true'", entry)
         for caller in gates.FULL_ENTRY_CALLS:
             section = entry.split(f"  {caller}:\n", 1)[1].split("\n\n", 1)[0]
             self.assertIn("full_matrix: true", section)
-            self.assertIn("github.event.action == 'reopened'", section)
-            self.assertIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", section)
+            self.assertIn("needs: request-guard", section)
+            self.assertIn("needs.request-guard.outputs.proceed == 'true'", section)
+            self.assertIn("github.event.action == 'labeled'", section)
+            self.assertIn("github.event.label.name == 'ci:full'", section)
         self.assertIn("./.github/workflows/business-mtu-budget-required.yml", entry)
         self.assertIn("./.github/workflows/dplpmtud-required.yml", entry)
         self.assertIn("./.github/workflows/nat-topology-gate.yml", entry)
@@ -580,14 +587,18 @@ class RequiredTriggerClosureTests(unittest.TestCase):
             for name in ("Business MTU Budget Required", "DPLPMTUD Required",
                          "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability"):
                 self.assertFalse(_workflow_triggered_by(workflows[name]["text"], [path]), (name, path))
-        # Repository Policy subscribes label changes and reconciles full matrices.
+        # Repository Policy subscribes explicit request/Ready and reconciles
+        # SHA-bound full evidence without persistent-label requirements.
         policy_text = workflows["Repository Policy"]["text"]
         policy_trigger = _event(policy_text, "pull_request")
         self.assertIn("labeled", policy_trigger["types"] or ())
         self.assertIn("unlabeled", policy_trigger["types"] or ())
-        self.assertIn("CI_FULL:", policy_text)
+        self.assertIn("ready_for_review", policy_trigger["types"] or ())
+        self.assertIn("FULL_REQUEST_EXPLICIT:", policy_text)
         self.assertIn("--plan-full-matrix", policy_text)
-        self.assertIn("business_mtu", policy_text)
+        self.assertIn("--plan-full-matrix-if-requested", policy_text)
+        self.assertNotIn("CI_FULL:", policy_text)
+        self.assertNotIn("contains(github.event.pull_request.labels", policy_text)
 
     def test_ci_full_plan_matrix_gate_requires_full_entry(self):
         entry_jobs = []

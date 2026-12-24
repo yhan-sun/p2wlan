@@ -540,6 +540,62 @@ def _full_entry_is_skipped_non_entry_noise(run: WorkflowRun, workflow_name: str)
     return True
 
 
+def _full_entry_run_has_called_jobs(run: WorkflowRun) -> bool:
+    prefixes = tuple(f"{caller} / " for caller in FULL_ENTRY_CALLS)
+    return any(job.name.startswith(prefixes) for job in run.jobs)
+
+
+def _full_entry_run_is_noise(run: WorkflowRun) -> bool:
+    owners = set(FULL_ENTRY_CALLS.values())
+    return all(
+        _full_entry_is_skipped_non_entry_noise(run, owner) for owner in owners
+    )
+
+
+def _detect_full_request(runs: Sequence[WorkflowRun], head_sha: str | None) -> tuple[str, str]:
+    """Detect SHA-bound explicit full-request evidence from controlled entry runs.
+
+    Returns (state, detail):
+    - requested: a non-noise CI Full Verification run exists for this exact SHA
+      (completed non-skipped/noise or in-flight with called jobs);
+    - pending: an in-flight entry run exists but has not published called jobs
+      yet, so request/noise cannot be distinguished safely;
+    - none: no entry run for this SHA, or only all-skipped non-entry noise.
+    Old-SHA runs never match because head_sha is filtered exactly.
+    """
+    eligible = [
+        run for run in runs
+        if run.workflow_name == FULL_ENTRY_WORKFLOW
+        and run.event == "pull_request"
+        and (head_sha is None or run.head_sha == head_sha)
+    ]
+    if not eligible:
+        return "none", f"no {FULL_ENTRY_WORKFLOW!r} request run at {head_sha}"
+    requested: list[WorkflowRun] = []
+    unknown: list[WorkflowRun] = []
+    for run in eligible:
+        if run.status == "completed":
+            if not _full_entry_run_is_noise(run):
+                requested.append(run)
+        elif _full_entry_run_has_called_jobs(run):
+            requested.append(run)
+        else:
+            unknown.append(run)
+    if requested:
+        run = requested[0]
+        return "requested", (
+            f"full request evidence at {head_sha}: run {run.run_id} "
+            f"{run.status}/{run.conclusion or 'pending'}"
+        )
+    if unknown:
+        run = unknown[0]
+        return "pending", (
+            f"full request detection pending at {head_sha}: run {run.run_id} "
+            f"is {run.status} without called jobs yet"
+        )
+    return "none", f"no explicit full request evidence at {head_sha}"
+
+
 def _full_entry_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
     resolved = _full_entry_required_names(workflow_name)
     if resolved is None:
@@ -811,6 +867,16 @@ def classify_full_entry_matrix(
         reverse=True,
     )
     finding = _aggregate_run_states(check_name, owner_workflow, evaluated, "full-entry")
+    if ignored:
+        shown = ", ".join(f"run {run.run_id}" for run in ignored[:4])
+        if len(ignored) > 4:
+            shown += f", +{len(ignored) - 4} more"
+        finding = GateFinding(
+            finding.job_name,
+            finding.workflow_name,
+            finding.state,
+            f"{finding.detail}; ignored all-skipped non-entry runs: {shown}",
+        )
     return finding
 
 
@@ -1056,7 +1122,13 @@ class GitHubClient:
                     run.run_id, final=run.status == "completed", run_attempt=run.run_attempt
                 ))
                 if wanted is None
-                or (run.workflow_name in wanted and run.status == "completed")
+                or (
+                    run.workflow_name in wanted
+                    and (
+                        run.status == "completed"
+                        or run.workflow_name == FULL_ENTRY_WORKFLOW
+                    )
+                )
                 else run
                 for run in runs
             ]
@@ -1087,8 +1159,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="planned check satisfied by the caller workflow itself")
     parser.add_argument("--plan-full-matrix", action="store_true",
                         help="require controlled full-verification evidence for ci:full matrix checks")
-    parser.add_argument("--timeout-seconds", type=int, default=3900)
+    parser.add_argument("--plan-full-matrix-if-requested", action="store_true",
+                        help="require full-matrix evidence only when a SHA-bound explicit request run exists")
+    parser.add_argument("--timeout-seconds", type=int, default=1800)
     parser.add_argument("--poll-seconds", type=int, default=20)
+    parser.add_argument("--max-transient-errors", type=int, default=3)
     args = parser.parse_args(argv)
 
     if not args.sha:
@@ -1106,6 +1181,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if args.plan_full_matrix and not plan_mode:
         print("FAIL required gates: --plan-full-matrix requires --plan-checks plan mode", file=sys.stderr)
+        return 2
+    if args.plan_full_matrix_if_requested and not plan_mode:
+        print("FAIL required gates: --plan-full-matrix-if-requested requires --plan-checks plan mode", file=sys.stderr)
+        return 2
+    if args.plan_full_matrix and args.plan_full_matrix_if_requested:
+        print("FAIL required gates: --plan-full-matrix cannot combine with --plan-full-matrix-if-requested", file=sys.stderr)
+        return 2
+    if args.max_transient_errors < 0:
+        print("FAIL required gates: --max-transient-errors must be non-negative", file=sys.stderr)
         return 2
     if not args.release and not args.require and not plan_mode:
         print("FAIL required gates: no --require gate, --plan-checks or --release mode was provided", file=sys.stderr)
@@ -1143,6 +1227,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 return 2
             satisfied.append(GateFinding(name, CHECK_GATES[name][0], GateState.PASS, "satisfied by caller workflow"))
+        if args.plan_full_matrix:
+            plan_checks = sorted(set(plan_checks) | FULL_ENTRY_CHECKS)
         external_checks = [name for name in plan_checks if name not in set(args.satisfied_check)]
     else:
         external_checks = []
@@ -1152,11 +1238,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         required_workflows = frozenset(GATE_WORKFLOWS[name] for name in args.require)
     else:
         owner_workflows = {CHECK_GATES[name][0] for name in external_checks}
-        if args.plan_full_matrix:
+        if args.plan_full_matrix or args.plan_full_matrix_if_requested:
             owner_workflows.add(FULL_ENTRY_WORKFLOW)
         required_workflows = frozenset(owner_workflows)
 
-    if plan_mode and not external_checks:
+    if (plan_mode and not external_checks
+            and not args.plan_full_matrix and not args.plan_full_matrix_if_requested):
         print(f"PASS planned gates for {args.sha}: " + ", ".join(finding.job_name for finding in satisfied))
         return 0
 
@@ -1191,24 +1278,55 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     deadline = time.monotonic() + args.timeout_seconds
     last_line = ""
+    transient_errors = 0
     while True:
         try:
             runs = client.runs_for(args.sha, required_workflows=required_workflows)
+            transient_errors = 0
             if plan_mode:
-                findings = [
-                    classify_check(
-                        name, runs, head_sha=args.sha,
-                        full_matrix=args.plan_full_matrix,
-                    )
-                    for name in external_checks
-                ] + satisfied
+                request_state = "none"
+                request_detail = ""
+                if args.plan_full_matrix:
+                    request_state = "requested"
+                elif args.plan_full_matrix_if_requested:
+                    request_state, request_detail = _detect_full_request(runs, args.sha)
+                if args.plan_full_matrix or (
+                    args.plan_full_matrix_if_requested and request_state in ("requested", "pending")
+                ):
+                    checks_to_eval = sorted(set(external_checks) | FULL_ENTRY_CHECKS)
+                else:
+                    checks_to_eval = list(external_checks)
+                findings = []
+                for name in checks_to_eval:
+                    if (args.plan_full_matrix_if_requested and request_state == "pending"
+                            and name in FULL_ENTRY_CHECKS):
+                        findings.append(
+                            GateFinding(name, CHECK_GATES[name][0], GateState.PENDING, request_detail)
+                        )
+                    else:
+                        findings.append(classify_check(
+                            name, runs, head_sha=args.sha,
+                            full_matrix=(
+                                args.plan_full_matrix
+                                or (args.plan_full_matrix_if_requested and request_state == "requested")
+                            ),
+                        ))
+                findings += satisfied
             else:
                 findings = evaluate(args.require, runs, head_sha=args.sha)
         except (GateVisibilityError, GateTransientRequestError) as error:
-            # No previous finding is reused. Await a complete fresh snapshot
-            # within the same deadline. Authentication, malformed data and
-            # permanent query errors still fail below; no producer is rerun.
+            # No previous finding is reused. Bounded fresh metadata attempts;
+            # persistent API/visibility failures terminate explicitly rather
+            # than polling until the full deadline or rerunning any producer.
+            transient_errors += 1
             print(f"required gate metadata pending for {args.sha}: {error}")
+            if transient_errors > args.max_transient_errors:
+                print(
+                    f"FAIL required gates for {args.sha}: api_error: {error} "
+                    f"(transient metadata errors exceeded {args.max_transient_errors})",
+                    file=sys.stderr,
+                )
+                return 1
             if time.monotonic() >= deadline:
                 print(f"FAIL required gates for {args.sha}: api_error: {error}", file=sys.stderr)
                 return 1

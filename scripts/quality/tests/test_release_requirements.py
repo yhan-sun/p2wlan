@@ -259,12 +259,16 @@ class WorkflowChangeValidationTests(unittest.TestCase):
         self.assertIn("scripts/security/workflow_permissions.py", text)
         self.assertIn("scripts/security/credential_scan.py", text)
 
-    def test_repository_policy_polling_optimizes_inflight_api_usage(self):
+    def test_repository_policy_polling_is_bounded_and_optimizes_inflight_api_usage(self):
         text = (ROOT / ".github/workflows/repository-policy.yml").read_text(encoding="utf-8")
-        self.assertIn("--timeout-seconds 5400", text)
-        self.assertIn("--poll-seconds 30", text)
+        self.assertIn("--timeout-seconds 1800", text)
+        self.assertIn("--timeout-seconds 3600", text)
+        self.assertIn("--poll-seconds 20", text)
+        self.assertIn("--max-transient-errors 3", text)
+        self.assertNotIn("--timeout-seconds 5400", text)
         gate_text = (ROOT / "scripts/quality/check_required_gates.py").read_text(encoding="utf-8")
-        self.assertIn('run.workflow_name in wanted and run.status == "completed"', gate_text)
+        self.assertIn('run.workflow_name == FULL_ENTRY_WORKFLOW', gate_text)
+        self.assertIn("--max-transient-errors", gate_text)
 
     def test_ci_non_pr_events_force_full_validation(self):
         text = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -302,10 +306,13 @@ class WorkflowChangeValidationTests(unittest.TestCase):
         trigger = triggers._event(entry, "pull_request")
         self.assertIsNone(trigger["paths"])
         self.assertIsNone(trigger["paths-ignore"])
-        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled", "synchronize", "reopened"})
+        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled"})
         self.assertIn("github.event.label.name == 'ci:full'", entry)
-        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
-        self.assertIn("github.event.action == 'reopened'", entry)
+        self.assertIn("github.event.action == 'labeled'", entry)
+        self.assertNotIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
+        self.assertIn("request-guard:", entry)
+        self.assertIn("scripts/quality/full_matrix_request.py", entry)
+        self.assertIn("needs.request-guard.outputs.proceed == 'true'", entry)
         self.assertIn("cancel-in-progress: true", entry)
         self.assertIn("&& github.run_id || 'active'", entry)
         for name in (
@@ -335,10 +342,13 @@ class WorkflowChangeValidationTests(unittest.TestCase):
         policy_trigger = triggers._event(policy, "pull_request")
         self.assertIn("labeled", policy_trigger["types"] or ())
         self.assertIn("unlabeled", policy_trigger["types"] or ())
-        self.assertIn("CI_FULL:", policy)
+        self.assertIn("ready_for_review", policy_trigger["types"] or ())
+        self.assertIn("FULL_REQUEST_EXPLICIT:", policy)
         self.assertIn("--plan-full-matrix", policy)
-        for check in gates.FULL_ENTRY_CHECKS:
-            self.assertIn(check, policy)
+        self.assertIn("--plan-full-matrix-if-requested", policy)
+        self.assertNotIn("CI_FULL:", policy)
+        self.assertIn("Lightweight Draft preflight", policy)
+        self.assertIn("github.event.pull_request.draft", policy)
         # Unrelated labels use a unique concurrency group; removing ci:full
         # shares the active group and cancels superseded full runs.
         self.assertIn("github.event.label.name != 'ci:full'", entry)

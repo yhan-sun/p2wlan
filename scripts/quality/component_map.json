@@ -878,7 +878,9 @@
         "scripts/quality/cancel_stale_pr_runs.py",
         "scripts/quality/tests/test_cancel_stale_pr_runs.py",
         "scripts/quality/preflight.py",
-        "scripts/quality/tests/test_preflight.py"
+        "scripts/quality/tests/test_preflight.py",
+        "scripts/quality/full_matrix_request.py",
+        "scripts/quality/tests/test_full_matrix_request.py"
       ],
       "components": [
         "full_required"
