@@ -10,41 +10,44 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_model.dart';
 
-DiagnosticsSnapshot _snapshot({int latency = 12, int bytes = 1024}) =>
-    DiagnosticsSnapshot.fromJson({
-      'network_id': 'net-ui06',
-      'node_id': 'local-ui06',
-      'virtual_ip': '10.30.0.2',
-      'process_id': 77,
-      'runtime_incarnation': 1,
-      'network_generation': 1,
-      'revision': 4,
-      'captured_revision': 4,
-      'uptime_ms': 5000,
-      'health': {
-        'status': 'healthy',
-        'control_connected': true,
-        'device_lease_healthy': true,
-      },
-      'stats': {
-        'total_peers': 1,
-        'total_bytes_sent': bytes,
-        'total_bytes_received': bytes * 2,
-      },
-      'peers': [
-        {
-          'node_id': 'peer-ui06',
-          'device_name': 'UI06 peer',
-          'virtual_ip': '10.30.0.3',
-          'online': true,
-          'bytes_sent': bytes,
-          'bytes_received': bytes * 2,
-          'state': 'direct',
-          'active_path': 'direct',
-          'direct': {'latency_ms': latency, 'last_success_age_ms': 0},
-        },
-      ],
-    });
+DiagnosticsSnapshot _snapshot({
+  int latency = 12,
+  int bytes = 1024,
+  int uptimeMs = 5000,
+}) => DiagnosticsSnapshot.fromJson({
+  'network_id': 'net-ui06',
+  'node_id': 'local-ui06',
+  'virtual_ip': '10.30.0.2',
+  'process_id': 77,
+  'runtime_incarnation': 1,
+  'network_generation': 1,
+  'revision': 4,
+  'captured_revision': 4,
+  'uptime_ms': uptimeMs,
+  'health': {
+    'status': 'healthy',
+    'control_connected': true,
+    'device_lease_healthy': true,
+  },
+  'stats': {
+    'total_peers': 1,
+    'total_bytes_sent': bytes,
+    'total_bytes_received': bytes * 2,
+  },
+  'peers': [
+    {
+      'node_id': 'peer-ui06',
+      'device_name': 'UI06 peer',
+      'virtual_ip': '10.30.0.3',
+      'online': true,
+      'bytes_sent': bytes,
+      'bytes_received': bytes * 2,
+      'state': 'direct',
+      'active_path': 'direct',
+      'direct': {'latency_ms': latency, 'last_success_age_ms': 0},
+    },
+  ],
+});
 
 class _Api extends DiagnosticsApi {
   _Api(this.snapshot);
@@ -117,12 +120,18 @@ void main() {
       expect(activityNotifications, 2, reason: 'visible on then off');
       expect(store.refreshActivityVisible, isFalse);
 
-      // Same snapshot object: explicit refresh finishes with no data change.
-      final before = dataNotifications;
+      // The next sample publishes the first zero-traffic rate interval.
       await store.refresh();
       expect(api.statusCalls, 2);
+      expect(dataNotifications, 2);
+
+      // Same content on subsequent refreshes: activity only, no data notify.
+      final before = dataNotifications;
+      final activityBefore = activityNotifications;
+      await store.refresh();
+      expect(api.statusCalls, 3);
       expect(dataNotifications, before);
-      expect(activityNotifications, 4);
+      expect(activityNotifications, activityBefore + 2);
 
       // A changed snapshot (new latency/bytes) still notifies data listeners.
       api.snapshot = _snapshot(latency: 35, bytes: 4096);
@@ -164,46 +173,60 @@ void main() {
     expect(dataNotifications, 0);
   });
 
-  test(
-    'automatic status polling pauses only while a speed test runs',
-    () async {
-      final api = _Api(_snapshot());
-      final store = _store(
-        api,
-        autoRefreshInterval: const Duration(milliseconds: 20),
-      );
-      addTearDown(store.dispose);
-      store.setAutoRefresh(enabled: true);
-      final initial = api.statusCalls;
-      await _waitFor(() => api.statusCalls >= initial + 2);
-      expect(api.statusCalls, greaterThanOrEqualTo(initial + 2));
+  test('automatic status polling continues while a speed test runs', () async {
+    final api = _Api(_snapshot());
+    final store = _store(
+      api,
+      autoRefreshInterval: const Duration(milliseconds: 20),
+    );
+    addTearDown(store.dispose);
+    store.setAutoRefresh(enabled: true);
+    final initial = api.statusCalls;
+    await _waitFor(() => api.statusCalls >= initial + 2);
+    expect(api.statusCalls, greaterThanOrEqualTo(initial + 2));
 
-      api.speedCompleter = Completer<SpeedTestResult>();
-      final running = store.runSpeedTest(store.snapshot!.peers.first);
-      await Future<void>.delayed(const Duration(milliseconds: 15));
-      final pausedAt = api.statusCalls;
-      await Future<void>.delayed(const Duration(milliseconds: 90));
-      expect(
-        api.statusCalls,
-        pausedAt,
-        reason: 'auto refresh pauses during speed test',
-      );
+    api.speedCompleter = Completer<SpeedTestResult>();
+    final running = store.runSpeedTest(store.snapshot!.peers.first);
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    final runningAt = api.statusCalls;
+    await Future<void>.delayed(const Duration(milliseconds: 90));
+    expect(
+      api.statusCalls,
+      greaterThan(runningAt),
+      reason: 'critical status polling must not freeze during a speed test',
+    );
 
-      api.speedCompleter!.complete(
-        SpeedTestResult(
-          peerVirtualIp: '10.30.0.3',
-          durationMs: 1000,
-          downloadMbps: 20,
-          uploadMbps: 10,
-          downloadBytes: 1000,
-          uploadBytes: 500,
-        ),
-      );
-      await running;
-      await _waitFor(() => api.statusCalls > pausedAt);
-      expect(api.statusCalls, greaterThan(pausedAt), reason: 'polling resumes');
-    },
-  );
+    api.snapshot = _snapshot(latency: 55, bytes: 4096);
+    await _waitFor(() => store.snapshot?.peers.first.latencyMs == 55);
+    expect(store.speedTestRunning, isTrue);
+
+    api.speedCompleter!.complete(
+      SpeedTestResult(
+        peerVirtualIp: '10.30.0.3',
+        durationMs: 10000,
+        downloadMbps: 20,
+        uploadMbps: 10,
+        downloadBytes: 1000,
+        uploadBytes: 500,
+      ),
+    );
+    await running;
+    expect(store.speedTestRunning, isFalse);
+  });
+
+  test('uptime-only heartbeat updates the snapshot without notifying data listeners', () async {
+    final api = _Api(_snapshot());
+    final store = _store(api);
+    addTearDown(store.dispose);
+    await store.refresh();
+    await store.refresh();
+    var dataNotifications = 0;
+    store.addListener(() => dataNotifications++);
+    api.snapshot = _snapshot(uptimeMs: 6000);
+    await store.refresh();
+    expect(store.snapshot!.uptimeMs, 6000);
+    expect(dataNotifications, 0);
+  });
 
   test(
     'NetworkOverview projection is memoized and invalidated on data change',
@@ -216,6 +239,10 @@ void main() {
       final second = NetworkOverview.read(store);
       expect(identical(first, second), isTrue);
       expect(first.scopes.single.peers.length, 1);
+
+      // Unrelated listener notifications do not invalidate the projection.
+      store.notifyListeners();
+      expect(identical(NetworkOverview.read(store), first), isTrue);
 
       api.snapshot = _snapshot(latency: 44, bytes: 2048);
       await store.refresh();
