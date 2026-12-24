@@ -2,6 +2,9 @@
    Feature styles are loaded afterwards and own only their scoped layouts. */
 :root {
   color-scheme: light;
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
   --console-bg: #f4f7f7;
   --console-surface: #fff;
   --console-surface-solid: #fff;
@@ -15,15 +18,15 @@
   --console-text-muted: #5a7071;
   --console-border: #dce6e4;
   --console-border-strong: #c4d2d0;
-  --console-accent: #086961;
-  --console-accent-hover: #095950;
-  --console-accent-soft: #e4f3ef;
-  --console-success: #147452;
-  --console-success-soft: #eaf7f0;
-  --console-warning: #925b0b;
-  --console-warning-soft: #fff6e5;
-  --console-danger: #b43644;
-  --console-danger-soft: #fff0f1;
+  --console-accent: #196c57;
+  --console-accent-hover: #145848;
+  --console-accent-soft: #e4f1ec;
+  --console-success: #21644e;
+  --console-success-soft: #e9f4ee;
+  --console-warning: #81531e;
+  --console-warning-soft: #faf1e4;
+  --console-danger: #9a3c31;
+  --console-danger-soft: #f9ede9;
   --console-radius-sm: 6px;
   --console-radius: 6px;
   --console-radius-lg: 10px;
@@ -41,12 +44,29 @@
   --radius: 8px;
   --shadow: var(--console-shadow);
   --shadow-overlay: var(--console-shadow-lg);
-  --success-border: #bce1cd;
-  --warning-border: #efdab5;
-  --danger-border: #efc6cc;
+  --success-border: #c8dfd2;
+  --warning-border: #e6d6bc;
+  --danger-border: #eaccc4;
   --info-text: var(--console-accent);
   --info-soft: var(--console-accent-soft);
-  --info-border: #bbdad5;
+  --info-border: #bfd9d1;
+
+  /* Topology-specific geometry and edge tokens. Layout stays with the graph. */
+  --topology-node-radius: 12px;
+  --topology-node-shadow: 0 5px 18px rgb(15 23 42 / 5.5%);
+  --topology-node-shadow-focus: 0 10px 28px rgb(15 23 42 / 9%);
+  --topology-node-transition: opacity 150ms ease, box-shadow 150ms ease;
+  --topology-node-surface: #ffffff;
+  --topology-node-text: #0f172a;
+  --topology-neutral-border: #cfd6de;
+  --topology-flow-surface: #f8fafc;
+  --topology-grid: #d8dee8;
+  --topology-edge-signal: #d97706;
+  --topology-edge-neutral: #64748b;
+  --topology-edge-label: #92400e;
+  --topology-edge-label-bg: #fffbeb;
+  --topology-node-muted: #94a3b8;
+  --topology-neutral-node: #cbd5e1;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
@@ -63,21 +83,37 @@
   --console-text-muted: #99b1ae;
   --console-border: #2c3b3c;
   --console-border-strong: #435859;
-  --console-accent: #78d7c4;
-  --console-accent-hover: #9be9d9;
-  --console-accent-soft: #1d3a36;
-  --console-success: #80d6af;
-  --console-success-soft: #193d33;
-  --console-warning: #efc17b;
-  --console-warning-soft: #42331e;
-  --console-danger: #ffa5ae;
-  --console-danger-soft: #472a34;
+  --console-accent: #65c5a6;
+  --console-accent-hover: #86d9be;
+  --console-accent-soft: #1d3a32;
+  --console-success: #81d7b8;
+  --console-success-soft: #213731;
+  --console-warning: #f0c180;
+  --console-warning-soft: #372d20;
+  --console-danger: #f0a399;
+  --console-danger-soft: #392825;
   --console-shadow: none;
   --console-shadow-lg: 0 16px 48px rgb(0 0 0 / 30%);
-  --success-border: #376451;
-  --warning-border: #725733;
-  --danger-border: #7b4550;
+  --success-border: #395a4d;
+  --warning-border: #5e4d35;
+  --danger-border: #63413b;
   --info-border: #365b54;
+
+  --topology-node-radius: 12px;
+  --topology-node-shadow: 0 8px 24px rgb(0 0 0 / 28%);
+  --topology-node-shadow-focus: 0 10px 28px rgb(0 0 0 / 36%);
+  --topology-node-transition: opacity 150ms ease, box-shadow 150ms ease;
+  --topology-node-surface: var(--console-surface-solid);
+  --topology-node-text: var(--console-text);
+  --topology-neutral-border: var(--console-border-strong);
+  --topology-flow-surface: var(--console-bg);
+  --topology-grid: var(--console-border);
+  --topology-edge-signal: #f0c180;
+  --topology-edge-neutral: #99b1ae;
+  --topology-edge-label: #f0c180;
+  --topology-edge-label-bg: var(--console-surface-solid);
+  --topology-node-muted: #768783;
+  --topology-neutral-node: #435859;
 }
 :root[data-density='compact'] {
   --table-row-height: 46px;
@@ -230,6 +266,12 @@ h2, h3, p { overflow-wrap: anywhere; }
 .account-mark { width: 36px; height: 36px; border-radius: 8px; }
 .account-mark.small { width: 30px; height: 30px; }
 .account-mark.large { width: 56px; height: 56px; border-radius: 10px; }
+/* Decorative account colors stay for marks; text/icon labels derive a
+   theme-aware ink so all 24 colors keep AA contrast on both consoles. */
+.account-mark, .account-color-label, .account-identity-code {
+  --account-ink: color-mix(in srgb, var(--account-mark-color, var(--console-text)) 45%, var(--console-text));
+}
+.account-mark, .account-color-label, .account-identity-code { color: var(--account-ink); }
 .truth-notice { gap: 9px; padding: 12px 16px; font-size: 12px; line-height: 1.65; color: var(--text-3); background: var(--surface-subtle); border-color: var(--border); }
 .query-status { gap: 7px; min-height: 34px; padding: 0; color: var(--text-3); font-size: 12px; }
 .query-status .button { min-height: 30px; padding-inline: 9px; background: transparent; border-color: transparent; color: var(--text-3); }
