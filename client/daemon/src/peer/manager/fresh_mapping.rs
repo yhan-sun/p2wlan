@@ -190,6 +190,24 @@ pub(crate) struct PendingFreshApply {
     pub(crate) previous: FreshApplyPreviousState,
 }
 
+pub(crate) struct FreshMappingCommitGuard<'a> {
+    mappings: tokio::sync::RwLockWriteGuard<'a, HashMap<String, LocalFreshMapping>>,
+}
+
+impl FreshMappingCommitGuard<'_> {
+    pub(crate) fn commit(mut self, peer_id: &str, mapping: LocalFreshMapping) -> bool {
+        if self
+            .mappings
+            .get(peer_id)
+            .is_some_and(|existing| existing.punch_generation > mapping.punch_generation)
+        {
+            return false;
+        }
+        self.mappings.insert(peer_id.to_string(), mapping);
+        true
+    }
+}
+
 impl PeerManager {
     /// Whether the NAT-sim harness allows loopback endpoints in the
     /// fresh-mapping flow.
@@ -295,9 +313,16 @@ impl PeerManager {
         .await;
     }
 
+    pub(crate) async fn lock_fresh_mapping_for_commit(&self) -> FreshMappingCommitGuard<'_> {
+        FreshMappingCommitGuard {
+            mappings: self.local_fresh_mappings.write().await,
+        }
+    }
+
     /// Record a fresh mapping together with the dynamic socket that owns it.
     /// The compatibility wrapper above is retained for focused manager tests
     /// and older callers that only model endpoint state.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn record_fresh_mapping_with_socket(
         &self,

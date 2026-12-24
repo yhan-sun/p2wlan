@@ -1503,6 +1503,9 @@ impl UdpTransport {
                     DaemonError::Network(error.to_string()),
                 )
             })
+        } else if self.probe_publication_fence.is_some() {
+            self.send_publication_scoped_probe_datagram(&socket, &bytes, peer_addr)
+                .await
         } else {
             self.send_probe_datagram(&socket, &bytes, peer_addr, probe_send_fence.as_ref())
                 .await
@@ -1598,6 +1601,7 @@ impl UdpTransport {
         let mut physical_bytes_sent = primary_bytes_sent;
         let mut physical_send_errors = 0u8;
         let mut physical_send_error_bytes = 0u64;
+        let mut publication_rejected = false;
         if let Some(legacy_probe) = compat_legacy_probe.clone() {
             #[cfg(not(test))]
             let compatibility_addr = peer_addr;
@@ -1618,15 +1622,41 @@ impl UdpTransport {
                     },
                 )
             });
-            match self
-                .send_probe_datagram(
-                    &socket,
-                    &legacy_probe,
-                    compatibility_addr,
-                    probe_send_fence.as_ref(),
-                )
-                .await
-            {
+            let compatibility_result: std::result::Result<usize, ProbeSendFailure> =
+                if self.probe_publication_fence.is_some() {
+                    self.send_publication_scoped_probe_datagram(
+                        &socket,
+                        &legacy_probe,
+                        compatibility_addr,
+                    )
+                    .await
+                } else {
+                    self.send_probe_datagram(
+                        &socket,
+                        &legacy_probe,
+                        compatibility_addr,
+                        probe_send_fence.as_ref(),
+                    )
+                    .await
+                    .map_err(|error| {
+                        if stopped_before_probe_write(&error) {
+                            ProbeSendFailure::new(
+                                ProbeSendFailureKind::ProbeRegistrationFailed,
+                                DaemonError::Network(
+                                    "probe send intent revoked or contended before handoff".into(),
+                                ),
+                            )
+                        } else {
+                            ProbeSendFailure::with_physical_send_error(
+                                DaemonError::Network(format!(
+                                    "UDP probe send to {peer_addr} failed: {error}"
+                                )),
+                                legacy_probe.len(),
+                            )
+                        }
+                    })
+                };
+            match compatibility_result {
                 Ok(accepted) => {
                     if let Some(operation) = ordinary_compatibility.as_mut() {
                         operation.complete(Some(accepted), monotonic_millis());
@@ -1675,24 +1705,25 @@ impl UdpTransport {
                         );
                     }
                 }
-                Err(err) => {
-                    let not_handed = stopped_before_probe_write(&err);
-                    if !not_handed {
+                Err(failure) => {
+                    if failure.kind == ProbeSendFailureKind::PhysicalSend {
                         if let Some(operation) = ordinary_compatibility.as_mut() {
                             operation.complete(None, monotonic_millis());
                         }
-                    }
-                    drop(ordinary_compatibility);
-                    if not_handed {
-                        should_retransmit = false;
-                    } else {
                         physical_send_errors = physical_send_errors.saturating_add(1);
                         physical_send_error_bytes =
                             physical_send_error_bytes.saturating_add(legacy_probe.len() as u64);
                         if let Some(recorder) = live_recorder.as_ref() {
                             recorder.record_compatibility_error(legacy_probe.len());
                         }
+                    } else if self.probe_publication_fence.is_some() {
+                        // An old publication cannot send its compatibility copy
+                        // or start another burst, and is not a physical IO error.
+                        publication_rejected = true;
+                    } else {
+                        should_retransmit = false;
                     }
+                    drop(ordinary_compatibility);
                     #[cfg(test)]
                     if let Some(call) = ordinary_call.as_ref().filter(|_| !hh2) {
                         call.owner
@@ -1703,13 +1734,13 @@ impl UdpTransport {
                         "Failed to send compatibility legacy UDP punch probe to peer {} at {}: {}",
                         peer_id.unwrap_or("unknown"),
                         peer_addr,
-                        err
+                        failure.error
                     );
                 }
             }
         }
 
-        if should_retransmit {
+        if should_retransmit && !publication_rejected {
             self.retransmit_probe_burst(
                 socket,
                 socket_index,
@@ -1840,10 +1871,23 @@ impl UdpTransport {
         let handle = tokio::spawn(async move {
             for delay_ms in PUNCH_PROBE_RETRANSMIT_DELAYS_MS {
                 sleep(Duration::from_millis(delay_ms)).await;
-                match transport
-                    .send_probe_datagram(&socket, &probe, peer_addr, fence.as_ref())
-                    .await
+                let result: std::result::Result<usize, DaemonError> = if transport
+                    .probe_publication_fence
+                    .is_some()
                 {
+                    transport
+                        .send_publication_scoped_probe_datagram(&socket, &probe, peer_addr)
+                        .await
+                        .map_err(|failure| failure.error)
+                } else {
+                    transport
+                        .send_probe_datagram(&socket, &probe, peer_addr, fence.as_ref())
+                        .await
+                        .map_err(|error| {
+                            DaemonError::Network(format!("UDP probe retransmit failed: {error}"))
+                        })
+                };
+                match result {
                     Ok(_) => {
                         if let Some(metrics) = diagnostics.lock().await.get_mut(socket_index) {
                             metrics.probe_retransmissions_sent += 1;

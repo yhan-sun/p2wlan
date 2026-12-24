@@ -1163,6 +1163,12 @@ impl CandidatePublicationFence {
         })
     }
 
+    pub(crate) fn endpoint_publication_identity(&self) -> Option<(u64, u64)> {
+        self.endpoint
+            .as_ref()
+            .map(|endpoint| (endpoint.owner, endpoint.generation))
+    }
+
     pub(crate) fn lifecycle_is_current(&self) -> bool {
         self.endpoint
             .as_ref()
