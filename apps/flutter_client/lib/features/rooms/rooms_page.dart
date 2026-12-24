@@ -19,6 +19,7 @@ import '../../core/presentation/network_overview.dart';
 import '../../core/presentation/traffic_statistics.dart';
 import '../../app/app_strings.dart';
 import '../../app/p2wlan_colors.dart';
+import '../../app/app_theme.dart';
 import '../../app/app_tokens.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
@@ -1488,31 +1489,19 @@ class RoomsPageState extends State<RoomsPage> {
         : () => disconnect ? _disconnectRoom(room) : _connect(room);
     if (card && _isDesktop(context)) {
       final text = Text(label, textAlign: TextAlign.center);
-      const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 4);
-      const minimumSize = Size(0, AppTokens.desktopControlHeight);
-      final shape = RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-      );
       return disconnect
           ? OutlinedButton(
               key: key,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: palette.textPrimary,
+              style: AppButtonStyles.compactOutlined(
+                context,
                 side: BorderSide(color: DesktopCard.borderOf(context)),
-                padding: padding,
-                minimumSize: minimumSize,
-                shape: shape,
               ),
               onPressed: onPressed,
               child: text,
             )
           : FilledButton(
               key: key,
-              style: FilledButton.styleFrom(
-                padding: padding,
-                minimumSize: minimumSize,
-                shape: shape,
-              ),
+              style: AppButtonStyles.compactFilled(context),
               onPressed: onPressed,
               child: text,
             );
@@ -1698,7 +1687,7 @@ class RoomsPageState extends State<RoomsPage> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            if (constraints.maxWidth >= 748 &&
+            if (constraints.maxWidth >= 748 * _roomColumnScale(context) &&
                 MediaQuery.textScalerOf(context).scale(14) < 20)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
@@ -1709,8 +1698,14 @@ class RoomsPageState extends State<RoomsPage> {
                     children: [
                       Expanded(child: Text(_s("设备"))),
                       const SizedBox(width: 16),
-                      SizedBox(width: 156, child: Text(_s("虚拟 IP"))),
-                      SizedBox(width: 140, child: Text(_s("连接"))),
+                      SizedBox(
+                        width: 156 * _roomColumnScale(context),
+                        child: Text(_s("虚拟 IP")),
+                      ),
+                      SizedBox(
+                        width: 140 * _roomColumnScale(context),
+                        child: Text(_s("连接")),
+                      ),
                       const SizedBox(width: 66),
                     ],
                   ),
@@ -2238,7 +2233,9 @@ class RoomsPageState extends State<RoomsPage> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final largeText = MediaQuery.textScalerOf(context).scale(14) >= 20;
-            final wide = constraints.maxWidth >= 720 && !largeText;
+            final columnScale = _roomColumnScale(context);
+            final wide =
+                constraints.maxWidth >= 720 * columnScale && !largeText;
             final name = Text(
               '${device['device_name'] ?? _s("设备")}${local ? _s("（本机）") : ''}',
               style: Theme.of(context).textTheme.titleSmall
@@ -2323,8 +2320,8 @@ class RoomsPageState extends State<RoomsPage> {
                     children: [
                       Expanded(child: header),
                       const SizedBox(width: 16),
-                      SizedBox(width: 156, child: ipWidget),
-                      SizedBox(width: 140, child: quality),
+                      SizedBox(width: 156 * columnScale, child: ipWidget),
+                      SizedBox(width: 140 * columnScale, child: quality),
                       SizedBox(width: 48, child: management),
                       if (interactive)
                         const Icon(Icons.chevron_right_rounded, size: 18),
@@ -3938,3 +3935,6 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
     ),
   );
 }
+
+double _roomColumnScale(BuildContext context) =>
+    (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 1.35);

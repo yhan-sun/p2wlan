@@ -36,7 +36,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
     setState(() => _copiedKey = key);
     showAppNotice(context, content: Text(stringsOf(context).copied));
     _copyFeedbackTimer?.cancel();
-    _copyFeedbackTimer = Timer(const Duration(milliseconds: 1400), () {
+    _copyFeedbackTimer = Timer(AppTokens.durationCopyFeedback, () {
       if (mounted && _copiedKey == key) setState(() => _copiedKey = null);
     });
   }
@@ -119,10 +119,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
             child: Text(strings.cancel),
           ),
           FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: P2WlanColors.of(context).dangerText,
-              foregroundColor: P2WlanColors.of(context).dangerSurface,
-            ),
+            style: AppButtonStyles.dangerFilled(context),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             icon: const Icon(Icons.delete_outline_rounded, size: 17),
             label: Text(strings.removeDevice),

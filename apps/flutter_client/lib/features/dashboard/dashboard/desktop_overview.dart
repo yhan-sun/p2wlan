@@ -761,7 +761,7 @@ class _ConnectedPulse extends StatefulWidget {
 
 class _ConnectedPulseState extends State<_ConnectedPulse>
     with SingleTickerProviderStateMixin {
-  static const _sweep = Duration(milliseconds: 650);
+  static const _sweep = AppTokens.durationConnectedPulse;
   late final AnimationController _halo = AnimationController(
     vsync: this,
     duration: _sweep,

@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 
-/// The desktop surface used for lists, metrics and other grouped content.
+/// Bare framed desktop surface for custom lists and dense layouts.
+///
+/// Owns only background, border, radius and padding; callers provide their own
+/// heading/layout. Use [AppPanel] when a titled section with standard padding
+/// is enough; do not nest cards for the same section.
 class DesktopCard extends StatelessWidget {
   const DesktopCard({
     super.key,

@@ -3,7 +3,12 @@ import 'package:flutter/material.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../app/app_tokens.dart';
 
-/// Clean native surface panel (replaces generic bloated Cards).
+/// Section container with a title row and optional trailing action.
+///
+/// Use for grouped page content that needs a heading and consistent padding.
+/// For a bare framed surface (custom list/metric layout) use [DesktopCard];
+/// [MetricTile] is the compact numeric summary, and [InfoCard] remains the
+/// compatibility alias for [AppPanel].
 class AppPanel extends StatelessWidget {
   const AppPanel({
     super.key,
@@ -111,7 +116,7 @@ class _PanelHeader extends StatelessWidget {
   }
 }
 
-/// Backwards compatible alias for InfoCard using AppPanel.
+/// Compatibility alias for [AppPanel]. New code should use [AppPanel] directly.
 class InfoCard extends StatelessWidget {
   const InfoCard({
     super.key,
@@ -130,7 +135,10 @@ class InfoCard extends StatelessWidget {
   }
 }
 
-/// Compact metric row/tile with tabular numbers to prevent jumpiness on refresh.
+/// Compact label/value summary with tabular figures.
+///
+/// Use inside overview rows or panels for one measured fact. It does not draw
+/// a card border or a heading; compose with [AppPanel] or [DesktopCard].
 class MetricTile extends StatelessWidget {
   const MetricTile({
     super.key,

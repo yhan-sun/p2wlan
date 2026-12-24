@@ -521,7 +521,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
     if (!mounted || revision != _copyRevision) return;
     _resetCopy?.cancel();
     setState(() => _copied = true);
-    _resetCopy = Timer(const Duration(milliseconds: 1600), () {
+    _resetCopy = Timer(AppTokens.durationCopyFeedback, () {
       if (mounted) setState(() => _copied = false);
     });
   }
