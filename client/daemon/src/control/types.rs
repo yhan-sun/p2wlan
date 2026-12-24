@@ -1020,6 +1020,14 @@ impl EndpointPublicationFence {
         }
     }
 
+    pub(crate) fn owner(&self) -> u64 {
+        self.owner
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub(crate) fn is_current(&self) -> bool {
         let (Some(owner), Some(peers)) = (self.publication_owner.upgrade(), self.peers.upgrade())
         else {

@@ -379,6 +379,7 @@ fn peer_reflexive_work_is_newest_wins_and_owner_scoped() {
             from_node_id: peer_id.to_string(),
             observed_endpoint: endpoint.to_string(),
             punch_at_ms: None,
+            endpoint_fence: None,
             peer_session_generation: None,
             delivery_receipt: None,
         }

@@ -962,14 +962,33 @@ impl PeerManager {
     /// Record how close the actually used peer-reflexive port was to the
     /// model prediction.  This feeds the time-limited NAT fingerprint used to
     /// tune the next generation's window.
+    #[cfg(test)]
     pub(crate) async fn record_fresh_mapping_prediction_result(
         &self,
         peer_id: &str,
         actual_endpoint: SocketAddr,
     ) {
+        self.record_fresh_mapping_prediction_result_fenced(peer_id, actual_endpoint, None)
+            .await;
+    }
+
+    pub(crate) async fn record_fresh_mapping_prediction_result_fenced(
+        &self,
+        peer_id: &str,
+        actual_endpoint: SocketAddr,
+        publication_fence: Option<&crate::control::CandidatePublicationFence>,
+    ) {
+        if publication_fence.is_some_and(|fence| !fence.lifecycle_is_current()) {
+            return;
+        }
         let Some(state) = self.fresh_mapping_for_peer(peer_id).await else {
             return;
         };
+        if publication_fence.is_some_and(|fence| {
+            !fence.lifecycle_is_current() || fence.lifecycle().0 != state.network_generation
+        }) {
+            return;
+        }
         let predicted_top = state.predicted_ports.first().copied();
         let actual_port = actual_endpoint.port();
         let error = match predicted_top {
@@ -1022,6 +1041,23 @@ impl PeerManager {
                 .fresh_mapping_history
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Try-only after the history writer: never wait on epoch while
+            // holding local state. The existing epoch owner cannot advance
+            // or clear mappings in the middle of this synchronous commit.
+            let epoch_gate = self.network_epoch_gate();
+            let _epoch = if publication_fence.is_some() {
+                match epoch_gate.try_lock() {
+                    Ok(epoch) => Some(epoch),
+                    Err(_) => return,
+                }
+            } else {
+                None
+            };
+            if publication_fence.is_some_and(|fence| {
+                !fence.lifecycle_is_current() || fence.lifecycle().0 != state.network_generation
+            }) {
+                return;
+            }
             let entry = history.entry(peer_id.to_string()).or_default();
             if entry.iter().any(|recorded| {
                 recorded.punch_generation == result.punch_generation

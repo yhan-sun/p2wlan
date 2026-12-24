@@ -1,3 +1,5 @@
+use crate::control::EndpointPublicationFence;
+
 impl Daemon {
     /// Build the optional signaling context for fresh-mapping punch
     /// generations.  Present whenever the UDP transport, control plane and
@@ -94,7 +96,8 @@ impl Daemon {
         self.wait_for_local_candidate_set().await
     }
 
-    async fn add_local_peer_reflexive_candidate(&self, observed_endpoint: &str) -> bool {
+    #[cfg(test)]
+    async fn add_local_peer_reflexive_candidate_unfenced(&self, observed_endpoint: &str) -> bool {
         let _refresh_guard = self.candidate_refresh_lock.lock().await;
         let current = self.cached_candidate_snapshot().await;
         let mut candidates = current
@@ -141,6 +144,63 @@ impl Daemon {
                 false
             }
         }
+    }
+
+    /// Bounded, fenced peer-reflexive candidate mutation. Writer acquisition
+    /// has a fixed deadline and all identity gates are tried only after local
+    /// writers; mutation is synchronous and raw policy stays in the one
+    /// authoritative snapshot store.
+    async fn add_local_peer_reflexive_candidate(
+        &self,
+        work: &PendingPeerReflexive,
+    ) -> Option<(bool, CandidateSignalSet)> {
+        const PUBLICATION_FENCE_ENFORCED: bool = true;
+        let endpoint_fence = work.endpoint_fence.as_ref()?;
+        let peer_session = work.peer_session_generation?;
+        let prepared = tokio::time::timeout(Duration::from_millis(100), async {
+            let refresh = self.candidate_refresh_lock.lock().await;
+            let snapshot = self.candidate_snapshot.write().await;
+            let candidates = self.local_candidates.write().await;
+            let sources = self.local_candidate_sources.write().await;
+            (refresh, snapshot, candidates, sources)
+        })
+        .await
+        .ok()?;
+        let (_refresh, mut snapshot, mut candidates_mirror, mut sources_mirror) = prepared;
+        let epoch_gate = self.peers.network_epoch_gate();
+        let _epoch = epoch_gate.try_lock().ok()?;
+        let publication = self.udp_transport_publication.inner.state.try_lock().ok()?;
+        if PUBLICATION_FENCE_ENFORCED
+            && (!endpoint_fence.is_current()
+                || publication.current_owner != Some(UdpTransportOwner(endpoint_fence.owner()))
+                || !self
+                    .peers
+                    .peer_session_is_current_sync(&work.from_node_id, peer_session))
+        {
+            return None;
+        }
+        let current = snapshot.as_mut()?;
+        let changed = match add_peer_reflexive_candidate_to_set(
+            &work.observed_endpoint,
+            &mut current.candidates,
+            &mut current.candidate_sources,
+        ) {
+            Ok(changed) => changed,
+            Err(err) => {
+                warn!("Ignoring invalid relay-assisted peer-reflexive endpoint: {err}");
+                return None;
+            }
+        };
+        if changed {
+            current.version = current.version.saturating_add(1);
+            current.hash = candidate_set_hash(&current.candidates, &current.candidate_sources);
+            *candidates_mirror = current.candidates.clone();
+            *sources_mirror = current.candidate_sources.clone();
+        }
+        Some((
+            changed,
+            CandidateSignalSet::from_snapshot(current.clone(), endpoint_fence.clone()),
+        ))
     }
 
     async fn publish_current_candidates_to_peer(
@@ -587,8 +647,30 @@ impl Daemon {
                 fresh_prediction,
                 frozen_targets,
                 false,
+                None,
             )
             .await;
+    }
+
+    async fn start_hole_punch_at_with_publication_fence(
+        &self,
+        node_id: &str,
+        punch_at_ms: Option<u64>,
+        fresh_prediction: Option<FreshPredictionId>,
+        frozen_targets: Option<Vec<SocketAddr>>,
+        invocation_shutdown_rx: watch::Receiver<bool>,
+        publication_fence: Option<Arc<control::CandidatePublicationFence>>,
+    ) -> HolePunchStartOutcome {
+        let _ = invocation_shutdown_rx;
+        self.start_hole_punch_at_with_lock_policy(
+            node_id,
+            punch_at_ms,
+            fresh_prediction,
+            frozen_targets,
+            false,
+            publication_fence,
+        )
+        .await
     }
 
     /// Candidate work is polled cooperatively by the control-event loop. It
@@ -607,6 +689,7 @@ impl Daemon {
             fresh_prediction,
             frozen_targets,
             true,
+            None,
         )
         .await
     }
@@ -618,6 +701,7 @@ impl Daemon {
         fresh_prediction: Option<FreshPredictionId>,
         frozen_targets: Option<Vec<SocketAddr>>,
         non_queuing_peer_commit: bool,
+        publication_fence: Option<Arc<control::CandidatePublicationFence>>,
     ) -> HolePunchStartOutcome {
         let Some(udp) = self.udp_transport.read().await.clone() else {
             debug!("UDP transport is not ready; skipping hole punch for {node_id}");
@@ -730,7 +814,7 @@ impl Daemon {
             .recommended_punch_attempts(self.config.network.punch_attempts)
             .await;
         let signal = self.hole_punch_signal_context().await;
-        spawn_hole_punch_task(
+        spawn_hole_punch_task_with_lifecycle(
             udp,
             peers,
             self.punch_attempts.clone(),
@@ -741,6 +825,8 @@ impl Daemon {
             signal,
             fresh_prediction,
             frozen_targets,
+            None,
+            publication_fence,
         )
         .await;
         HolePunchStartOutcome::Started
@@ -768,3 +854,6 @@ pub(crate) fn relay_first_candidate_shortcut(
         None
     }
 }
+
+#[cfg(test)]
+include!("candidate_signal_handover_tests.rs");
