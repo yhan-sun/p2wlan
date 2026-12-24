@@ -107,6 +107,19 @@ class PublishedReleaseAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             MODULE.load_json(self.manifest_path)
 
+    def test_invalid_utf8_json_fails_with_filename_without_content(self) -> None:
+        original = self.manifest_path.read_bytes()
+        try:
+            self.manifest_path.write_bytes(b"\xff\xfe" + original)
+            with self.assertRaises(ValueError) as caught:
+                MODULE.load_json(self.manifest_path)
+            message = str(caught.exception)
+            self.assertIn(str(self.manifest_path), message)
+            self.assertNotIn("codec", message)
+            self.assertNotIn("\xff", message)
+        finally:
+            self.manifest_path.write_bytes(original)
+
     def test_manifest_schema_one_is_rejected(self) -> None:
         self.manifest["schema_version"] = 1
         self._write_manifest()

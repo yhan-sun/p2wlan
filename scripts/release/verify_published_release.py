@@ -33,11 +33,16 @@ def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def load_json(path: Path) -> dict[str, Any]:
     try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ValueError(f"invalid JSON {path}") from exc
+    try:
         value = json.loads(
-            path.read_text(encoding="utf-8"),
+            text,
             object_pairs_hook=reject_duplicate_json_keys,
         )
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"invalid JSON {path}: {exc}") from exc
     if not isinstance(value, dict):
         raise ValueError(f"JSON root is not an object: {path}")
