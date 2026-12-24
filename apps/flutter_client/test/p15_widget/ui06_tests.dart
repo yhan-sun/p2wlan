@@ -527,4 +527,70 @@ void _registerUi06Tests() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets(
+    'diagnostic option signature follows roster labels not endpoint-only noise',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 860);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final raw = _ui06CacheRaw(base);
+      final stores = await _ui06CacheStores(tester, raw);
+      final api = stores.statusStore.diagnosticsApi as _FakeDiagnosticsApi;
+      await tester.pumpWidget(
+        _Ui06CacheHost(
+          child: DashboardPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.runAsync(stores.statusStore.refresh);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      Map<String, int> measure() {
+        final rebuilds = <String, int>{};
+        debugOnRebuildDirtyWidget = (element, builtOnce) {
+          final name = element.widget.runtimeType.toString();
+          rebuilds[name] = (rebuilds[name] ?? 0) + 1;
+        };
+        return rebuilds;
+      }
+
+      final endpointOnly = jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+      final peer9 =
+          (endpointOnly['peers'] as List<dynamic>)[9] as Map<String, dynamic>;
+      peer9['endpoint'] = '198.51.100.200:61111';
+      endpointOnly['revision'] = 11;
+      endpointOnly['captured_revision'] = 11;
+      api.snapshot = DiagnosticsSnapshot.fromJson(endpointOnly);
+      final first = measure();
+      await tester.runAsync(stores.statusStore.refresh);
+      await tester.pump();
+      debugOnRebuildDirtyWidget = null;
+      expect(first['_DesktopHomeDiagnostics'], isNull);
+
+      final renamed =
+          jsonDecode(jsonEncode(endpointOnly)) as Map<String, dynamic>;
+      final renamedPeer =
+          (renamed['peers'] as List<dynamic>)[9] as Map<String, dynamic>;
+      renamedPeer['device_name'] = 'Renamed offscreen peer';
+      renamed['revision'] = 12;
+      renamed['captured_revision'] = 12;
+      api.snapshot = DiagnosticsSnapshot.fromJson(renamed);
+      final second = measure();
+      await tester.runAsync(stores.statusStore.refresh);
+      await tester.pump();
+      debugOnRebuildDirtyWidget = null;
+      expect(second['_DesktopHomeDiagnostics'], isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
