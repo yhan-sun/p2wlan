@@ -1157,7 +1157,7 @@ class _ShellRefresh extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: statusStore,
+    listenable: statusStore.refreshActivity,
     builder: (context, _) {
       final colors = P2WlanColors.of(context);
       final refreshing = forRooms

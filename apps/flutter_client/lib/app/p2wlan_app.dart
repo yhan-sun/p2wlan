@@ -129,6 +129,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         widget.trafficHistoryStore ?? TrafficHistoryStore(persistent: false);
     _statusStore.addListener(_recordTraffic);
     _statusStore.addListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.addListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.addListener(_recordTraffic);
     _statusStore.parallelRooms.addListener(_maybePrepareClientUpdate);
     _settingsStore.addListener(_recordTraffic);
@@ -484,6 +485,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     _desktopWindowStatusController?.dispose();
     _statusStore.removeListener(_recordTraffic);
     _statusStore.removeListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.removeListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.removeListener(_recordTraffic);
     _statusStore.parallelRooms.removeListener(_maybePrepareClientUpdate);
     _settingsStore.removeListener(_recordTraffic);

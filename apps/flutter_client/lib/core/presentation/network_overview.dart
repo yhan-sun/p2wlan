@@ -22,7 +22,56 @@ enum NetworkDisplayState {
 class NetworkOverview {
   NetworkOverview._(this.scopes);
 
+  static final Expando<({Object key, NetworkOverview value})> _cache = Expando(
+    'network-overview',
+  );
+
+  static String _roomSignature(ParallelRooms rooms) {
+    final buffer = StringBuffer();
+    for (final entry in rooms.sessions.values) {
+      buffer
+        ..write(entry.plan.room.id)
+        ..write('|')
+        ..write(entry.plan.room.name)
+        ..write('|')
+        ..write(entry.plan.profileId)
+        ..write('|')
+        ..write(entry.plan.room.cidr)
+        ..write('|')
+        ..write(entry.revision)
+        ..write('|')
+        ..write(entry.phase)
+        ..write('|')
+        ..write(identityHashCode(entry.snapshot))
+        ..write('|')
+        ..write(entry.message)
+        ..write('|')
+        ..write(accountSessionKey(entry.plan.settings))
+        ..write(';');
+    }
+    return buffer.toString();
+  }
+
   factory NetworkOverview.read(StatusStore store) {
+    final key = (
+      store.overviewRevision,
+      store.snapshot,
+      store.healthReachable,
+      store.snapshotStale,
+      store.statusSnapshotTimedOut,
+      store.primaryNetworkId,
+      store.primaryStartingNetworkId,
+      store.settingsStore.settings,
+      _roomSignature(store.parallelRooms),
+    );
+    final cached = _cache[store];
+    if (cached != null && cached.key == key) return cached.value;
+    final overview = _build(store);
+    _cache[store] = (key: key, value: overview);
+    return overview;
+  }
+
+  static NetworkOverview _build(StatusStore store) {
     final settings = store.settingsStore.settings;
     final primary = store.snapshot;
     final primaryStale =

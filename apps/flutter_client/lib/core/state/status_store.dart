@@ -65,6 +65,44 @@ class StatusStore extends ChangeNotifier {
     settingsStore.addListener(_handleSettingsChanged);
   }
 
+  void _invalidateNetworkOverview() {
+    _overviewRevision += 1;
+  }
+
+  @override
+  void notifyListeners() {
+    _overviewRevision += 1;
+    super.notifyListeners();
+  }
+
+  /// Monotonic revision for the cached [NetworkOverview] projection.
+  int get overviewRevision => _overviewRevision;
+
+  /// Explicit/visible refresh activity (drives refresh buttons/tooltips).
+  ValueListenable<bool> get refreshActivity => _refreshActivityNotifier;
+
+  /// Silent/active refresh state (initial probe helpers).
+  ValueListenable<bool> get refreshingListenable => _refreshingNotifier;
+
+  /// Speed-test lifecycle/progress signals kept separate from snapshot data.
+  ValueListenable<int> get speedTestActivity => _speedTestActivity;
+
+  void _setRefreshing(bool value) {
+    if (_disposed) return;
+    if (_refreshingNotifier.value != value) _refreshingNotifier.value = value;
+  }
+
+  void _setRefreshActivityVisible(bool value) {
+    if (_disposed) return;
+    if (_refreshActivityNotifier.value != value) {
+      _refreshActivityNotifier.value = value;
+    }
+  }
+
+  void _notifySpeedTestChanged() {
+    if (!_disposed) _speedTestActivity.value += 1;
+  }
+
   static const defaultActivePollingInterval = Duration(seconds: 1);
   static const defaultBackgroundPollingInterval = Duration(seconds: 10);
   static const defaultMetricsUpdateInterval = Duration(seconds: 1);
@@ -107,8 +145,10 @@ class StatusStore extends ChangeNotifier {
   DiagnosticsSnapshot? _snapshot;
   var _healthReachable = false;
   var _routeHealthy = false;
-  var _refreshing = false;
-  var _showRefreshActivity = false;
+  final _refreshingNotifier = ValueNotifier<bool>(false);
+  final _refreshActivityNotifier = ValueNotifier<bool>(false);
+  final _speedTestActivity = ValueNotifier<int>(0);
+  int _overviewRevision = 0;
   var _daemonBusy = false;
   var _daemonStarting = false;
   ({int revision, String networkId})? _primaryLaunchIntent;
@@ -189,8 +229,8 @@ class StatusStore extends ChangeNotifier {
   bool get routeHealthy => _routeHealthy;
   bool get online => _healthReachable && _snapshot != null;
   bool get statusReachable => _snapshot != null;
-  bool get refreshing => _refreshing;
-  bool get refreshActivityVisible => _refreshing && _showRefreshActivity;
+  bool get refreshing => _refreshingNotifier.value;
+  bool get refreshActivityVisible => _refreshActivityNotifier.value;
   bool get daemonBusy => _daemonBusy;
   bool get daemonStarting => _daemonStarting;
 
@@ -547,7 +587,7 @@ class StatusStore extends ChangeNotifier {
       final remaining = interval - DateTime.now().difference(last);
       if (remaining > Duration.zero) await Future<void>.delayed(remaining);
     }
-    if (_disposed || !_autoRefreshEnabled) return;
+    if (_disposed || !_autoRefreshEnabled || _speedTestRunning) return;
     _lastAutomaticRefreshAt = DateTime.now();
     await refresh(silent: true);
   }
@@ -590,14 +630,11 @@ class StatusStore extends ChangeNotifier {
     if (activeRefresh != null) {
       if (!silent) {
         _explicitRefreshGeneration = _refreshGeneration;
-        if (!_showRefreshActivity) {
-          _showRefreshActivity = true;
-          notifyListeners();
-        }
+        _setRefreshActivityVisible(true);
       }
       return activeRefresh;
     }
-    _showRefreshActivity = !silent;
+    _setRefreshActivityVisible(!silent);
     _explicitRefreshGeneration = silent ? null : _refreshGeneration;
     final completer = Completer<void>();
     _refreshFuture = completer.future;
@@ -606,8 +643,8 @@ class StatusStore extends ChangeNotifier {
   }
 
   Future<void> _runRefreshLoop(Completer<void> completer) async {
-    _refreshing = true;
-    if (!_disposed) notifyListeners();
+    _setRefreshing(true);
+    var dataChanged = false;
     try {
       do {
         _refreshPending = false;
@@ -615,31 +652,50 @@ class StatusStore extends ChangeNotifier {
         final url = settingsStore.settings.diagnosticsUrl;
         final allowDuringRestart =
             !_canControlLocalDaemon ||
-            (_showRefreshActivity && _explicitRefreshGeneration == generation);
+            (refreshActivityVisible &&
+                _explicitRefreshGeneration == generation);
+        final before = _refreshDataState();
         await _refreshOnce(
           url,
           generation,
-          throttleMetrics: !_showRefreshActivity,
+          throttleMetrics: !refreshActivityVisible,
           allowDuringRestart: allowDuringRestart,
         );
+        if (!before.sameAs(_refreshDataState())) dataChanged = true;
       } while (_refreshPending &&
           !_disposed &&
           !_sessionChanging &&
           (!_accountRequiresRestart ||
               !_canControlLocalDaemon ||
-              (_showRefreshActivity &&
+              (refreshActivityVisible &&
                   _explicitRefreshGeneration == _refreshGeneration)));
       completer.complete();
     } catch (error, stackTrace) {
       completer.completeError(error, stackTrace);
     } finally {
       if (identical(_refreshFuture, completer.future)) _refreshFuture = null;
-      _refreshing = false;
-      _showRefreshActivity = false;
+      _setRefreshing(false);
+      _setRefreshActivityVisible(false);
       _explicitRefreshGeneration = null;
-      if (!_disposed) notifyListeners();
+      if (dataChanged && !_disposed) notifyListeners();
     }
   }
+
+  _RefreshDataState _refreshDataState() => _RefreshDataState(
+    snapshot: _snapshot,
+    healthReachable: _healthReachable,
+    snapshotStale: _snapshotStale,
+    statusSnapshotTimedOut: _statusSnapshotTimedOut,
+    routeHealthy: _routeHealthy,
+    lastError: _lastError,
+    lastHealthError: _lastHealthError,
+    lastStatusError: _lastStatusError,
+    consecutiveHealthFailures: _consecutiveHealthFailures,
+    rates: Map<String, int>.of(_peerTransferRatesBytesPerSecond),
+    directionalRates: Map<String, PeerTransferRate>.of(
+      _peerDirectionalTransferRates,
+    ),
+  );
 
   bool _primaryRoomPolicyChecking = false;
   DateTime? _lastPrimaryRoomPolicyCheck;
@@ -815,7 +871,13 @@ class StatusStore extends ChangeNotifier {
             if (_snapshot != null) cancelSpeedTest();
           }
         }
-        _updatePeerTrafficRates(snapshot, fetchedAt, throttle: throttleMetrics);
+        if (!_sameSnapshotData(snapshot, _snapshot)) {
+          _updatePeerTrafficRates(
+            snapshot,
+            fetchedAt,
+            throttle: throttleMetrics,
+          );
+        }
         _accountRequiresRestart = false;
         _clearRetiredSessionIdentity();
         _snapshot = snapshot;
@@ -1289,7 +1351,7 @@ class StatusStore extends ChangeNotifier {
       ..start();
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
-    notifyListeners();
+    _notifySpeedTestChanged();
     bool acceptsSession() =>
         !_disposed &&
         runId == _speedTestRunId &&
@@ -1322,7 +1384,7 @@ class StatusStore extends ChangeNotifier {
         _speedTestClock.stop();
         _speedTestRunning = false;
         _speedTestStartedAt = null;
-        notifyListeners();
+        _notifySpeedTestChanged();
       }
     }
   }
@@ -1340,7 +1402,7 @@ class StatusStore extends ChangeNotifier {
     _speedTestStartedAt = null;
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
-    if (changed && !_disposed) notifyListeners();
+    if (changed) _notifySpeedTestChanged();
   }
 
   Future<PeerSnapshot?> fetchSpeedTestPeerSnapshot(PeerSnapshot peer) async {
@@ -1484,6 +1546,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _handleSettingsChanged() {
+    _invalidateNetworkOverview();
     final nextSettings = settingsStore.settings;
     final nextSession = accountSessionKey(nextSettings);
     final accountChanged = nextSession != _lastAccountSession;
@@ -1548,8 +1611,123 @@ class StatusStore extends ChangeNotifier {
     if (settingsStore.applySessionChange == _applyAccountChange) {
       settingsStore.applySessionChange = null;
     }
+    _refreshingNotifier.dispose();
+    _refreshActivityNotifier.dispose();
+    _speedTestActivity.dispose();
     diagnosticsApi.close();
     super.dispose();
+  }
+}
+
+bool _sameSnapshotData(DiagnosticsSnapshot? a, DiagnosticsSnapshot? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (a.processId != b.processId ||
+      a.runtimeIncarnation != b.runtimeIncarnation ||
+      a.version != b.version ||
+      a.nodeId != b.nodeId ||
+      a.virtualIp != b.virtualIp ||
+      a.networkId != b.networkId ||
+      a.revision != b.revision ||
+      a.capturedRevision != b.capturedRevision ||
+      a.peerSnapshotStale != b.peerSnapshotStale ||
+      a.networkGeneration != b.networkGeneration ||
+      a.uptimeMs != b.uptimeMs ||
+      a.readyPhase != b.readyPhase ||
+      a.relayConnected != b.relayConnected ||
+      a.stats.totalPeers != b.stats.totalPeers ||
+      a.stats.directConnections != b.stats.directConnections ||
+      a.stats.relayConnections != b.stats.relayConnections ||
+      a.stats.totalBytesSent != b.stats.totalBytesSent ||
+      a.stats.totalBytesReceived != b.stats.totalBytesReceived) {
+    return false;
+  }
+  final ah = a.health;
+  final bh = b.health;
+  if (ah.status != bh.status ||
+      ah.reason != bh.reason ||
+      ah.controlConnected != bh.controlConnected ||
+      ah.controlApiReachable != bh.controlApiReachable ||
+      ah.deviceLeaseHealthy != bh.deviceLeaseHealthy ||
+      ah.reauthRequired != bh.reauthRequired ||
+      ah.criticalTasks.length != bh.criticalTasks.length) {
+    return false;
+  }
+  if (a.peers.length != b.peers.length) return false;
+  for (var i = 0; i < a.peers.length; i++) {
+    final ap = a.peers[i];
+    final bp = b.peers[i];
+    if (ap.nodeId != bp.nodeId ||
+        ap.virtualIp != bp.virtualIp ||
+        ap.online != bp.online ||
+        ap.path != bp.path ||
+        ap.latencyMs != bp.latencyMs ||
+        ap.jitterMs != bp.jitterMs ||
+        ap.reportedBytesSent != bp.reportedBytesSent ||
+        ap.reportedBytesReceived != bp.reportedBytesReceived ||
+        ap.lastError != bp.lastError ||
+        ap.isDirectVerified != bp.isDirectVerified ||
+        ap.isRelayVerified != bp.isRelayVerified) {
+      return false;
+    }
+  }
+  return true;
+}
+
+class _RefreshDataState {
+  const _RefreshDataState({
+    required this.snapshot,
+    required this.healthReachable,
+    required this.snapshotStale,
+    required this.statusSnapshotTimedOut,
+    required this.routeHealthy,
+    required this.lastError,
+    required this.lastHealthError,
+    required this.lastStatusError,
+    required this.consecutiveHealthFailures,
+    required this.rates,
+    required this.directionalRates,
+  });
+
+  final DiagnosticsSnapshot? snapshot;
+  final bool healthReachable;
+  final bool snapshotStale;
+  final bool statusSnapshotTimedOut;
+  final bool routeHealthy;
+  final String? lastError;
+  final String? lastHealthError;
+  final String? lastStatusError;
+  final int consecutiveHealthFailures;
+  final Map<String, int> rates;
+  final Map<String, PeerTransferRate> directionalRates;
+
+  bool sameAs(_RefreshDataState other) {
+    if (!_sameSnapshotData(snapshot, other.snapshot) ||
+        healthReachable != other.healthReachable ||
+        snapshotStale != other.snapshotStale ||
+        statusSnapshotTimedOut != other.statusSnapshotTimedOut ||
+        routeHealthy != other.routeHealthy ||
+        lastError != other.lastError ||
+        lastHealthError != other.lastHealthError ||
+        lastStatusError != other.lastStatusError ||
+        consecutiveHealthFailures != other.consecutiveHealthFailures ||
+        rates.length != other.rates.length ||
+        directionalRates.length != other.directionalRates.length) {
+      return false;
+    }
+    for (final entry in rates.entries) {
+      if (other.rates[entry.key] != entry.value) return false;
+    }
+    for (final entry in directionalRates.entries) {
+      final otherRate = other.directionalRates[entry.key];
+      if (otherRate == null ||
+          otherRate.uploadBytesPerSecond != entry.value.uploadBytesPerSecond ||
+          otherRate.downloadBytesPerSecond !=
+              entry.value.downloadBytesPerSecond) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 
