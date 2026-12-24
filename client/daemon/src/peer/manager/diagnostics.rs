@@ -631,8 +631,8 @@ mod diagnostics_tests {
                 "diagnostic must not block packet or terminal-report handoff",
             ));
             assert!(futures_util::poll!(event.as_mut()).is_ready(), "{stage}");
-            let mut socket_event =
-                std::pin::pin!(manager.record_direct_event_for_generation_with_socket(
+            let mut socket_event = std::pin::pin!(manager
+                .record_direct_event_for_generation_with_socket(
                     "peer-hard-lock",
                     manager.current_network_generation_sync(),
                     stage,
