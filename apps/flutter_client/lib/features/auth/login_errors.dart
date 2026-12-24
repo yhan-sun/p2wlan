@@ -36,6 +36,24 @@ enum LoginErrorKind {
   unknown,
 }
 
+/// Where a failure is presented so the same error is announced once:
+/// - [field]: local field validation rendered by the TextField error slot;
+/// - [form]: credential/registration rejection rendered inline beside the form;
+/// - [global]: network/service failures rendered after the form's actions.
+enum LoginErrorScope { field, form, global }
+
+LoginErrorScope loginErrorScopeOf(LoginErrorKind kind) => switch (kind) {
+  LoginErrorKind.validation => LoginErrorScope.form,
+  LoginErrorKind.authentication ||
+  LoginErrorKind.accountExists ||
+  LoginErrorKind.registrationFailed => LoginErrorScope.form,
+  LoginErrorKind.network ||
+  LoginErrorKind.timeout ||
+  LoginErrorKind.server ||
+  LoginErrorKind.rateLimited ||
+  LoginErrorKind.unknown => LoginErrorScope.global,
+};
+
 class LoginValidationException implements Exception {
   const LoginValidationException(this.message);
 

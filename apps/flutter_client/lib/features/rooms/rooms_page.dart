@@ -3530,6 +3530,11 @@ class RoomsPageState extends State<RoomsPage> {
                           )
                         : null,
                   ),
+                  // Same-region issue priority is explicit: authentication
+                  // blocks the whole catalog; a dismissible operation failure
+                  // sits above a persistent catalog/roster load failure; a
+                  // selected room's roster failure replaces the catalog prompt
+                  // so the same outage is not shown twice.
                   if (_authenticationError != null)
                     _authenticationIssue()
                   else if (_selectedId == null)

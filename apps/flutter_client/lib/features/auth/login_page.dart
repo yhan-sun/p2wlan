@@ -185,7 +185,7 @@ class _LoginPageState extends State<LoginPage> {
           ? strings.loginErrorPasswordTooShort
           : null;
       final activeBanner = _submissionError?.resolve(strings);
-      final credentialFailure = _submissionError?.isCredentialFailure == true;
+      final formFailure = _submissionError?.isFormFailure == true;
 
       return PopScope(
         canPop: !_submitting,
@@ -418,7 +418,7 @@ class _LoginPageState extends State<LoginPage> {
                                         onSubmitted: (_) =>
                                             _submitting ? null : _submit(),
                                       ),
-                                      if (credentialFailure) ...[
+                                      if (formFailure) ...[
                                         const SizedBox(
                                           height: AppTokens.space8,
                                         ),
@@ -519,16 +519,16 @@ class _LoginPageState extends State<LoginPage> {
                           ),
                           const SizedBox(height: AppTokens.space12),
                           ConstrainedBox(
-                            key: credentialFailure ? null : _submissionErrorKey,
+                            key: formFailure ? null : _submissionErrorKey,
                             constraints: const BoxConstraints(minHeight: 64),
                             child: AppEntrance(
                               identity: (
                                 activeBanner?.title,
                                 activeBanner?.body,
-                                credentialFailure,
+                                formFailure,
                               ),
                               travel: 0,
-                              child: activeBanner == null || credentialFailure
+                              child: activeBanner == null || formFailure
                                   ? const SizedBox.shrink()
                                   : Semantics(
                                       liveRegion: true,
@@ -912,6 +912,10 @@ class _SubmissionFailure {
   bool get isCredentialFailure =>
       kind == null && loginErrorKindOf(error!) == LoginErrorKind.authentication;
 
+  bool get isFormFailure =>
+      kind == null &&
+      loginErrorScopeOf(loginErrorKindOf(error!)) == LoginErrorScope.form;
+
   _LoginError resolve(AppStrings strings) {
     return switch (kind) {
       _LoginBannerKind.networkBusy => _LoginError(
@@ -995,6 +999,7 @@ class _LoginErrorBanner extends StatelessWidget {
     final c = P2WlanColors.of(context);
     final text = c.dangerText;
     return Row(
+      key: const Key('login-error-banner'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Icon(Icons.error_outline_rounded, size: 18, color: text),
