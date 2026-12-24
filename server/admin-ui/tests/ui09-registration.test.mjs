@@ -175,6 +175,32 @@ test('UI09 registration review and account management synthetic acceptance', { t
     await evaluate(`document.querySelector('.registration-review details').open = true; true`)
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
+  const rejectRefState = () => evaluate(`(() => {
+    const root = document.querySelector('.registration-review')
+    if (!root) return null
+    const key = Object.keys(root).find((name) => name.startsWith('__reactFiber$'))
+    if (!key) return null
+    let fiber = root[key]
+    while (fiber) {
+      let hook = fiber.memoizedState
+      let guard = 0
+      while (hook && guard++ < 80) {
+        const value = hook.memoizedState && typeof hook.memoizedState === 'object' ? hook.memoizedState.current : undefined
+        const isButton = (item) => typeof HTMLButtonElement !== 'undefined' && item instanceof HTMLButtonElement
+        if (value instanceof Map) {
+          const entries = [...value.entries()]
+          if (entries.every(([k, v]) => typeof k === 'string' && (v === null || isButton(v)))) return { kind: 'map', keys: entries.map(([k]) => k).sort() }
+        }
+        if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+          const entries = Object.entries(value)
+          if (entries.some(([k]) => k.startsWith('req-')) && entries.every(([k, v]) => typeof k === 'string' && (v === null || isButton(v)))) return { kind: 'object', keys: entries.map(([k]) => k).sort() }
+        }
+        hook = hook.next
+      }
+      fiber = fiber.return
+    }
+    return null
+  })()`)
   const capture = async (name, width, height) => {
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
     const buffer = Buffer.from(shot.data, 'base64')
@@ -348,4 +374,121 @@ test('UI09 registration review and account management synthetic acceptance', { t
   }
   await reload()
   await evaluate(`window.__ui09.setLocale('zh-CN'); true`)
+
+  // UI10: reject trigger refs stay bounded across row replacement, lock, and reopen; focus follows current rows.
+  await reload()
+  await openQueue()
+  let refs = await rejectRefState()
+  assert.deepEqual(refs?.keys, ['req-pending-1', 'req-pending-2'])
+  await evaluate(`window.__ui09.state.pending = [
+    { id: 'req-next-1', email: 'next.one@example.test', expires_at: 1800004000 },
+    { id: 'req-next-2', email: 'next.two@example.test', expires_at: 1800005000 },
+  ]; true`)
+  await click('.registration-review .registration-actions button', 0)
+  await waitFor(() => evaluate(`document.querySelector('.registration-list')?.textContent.includes('req-next-1')`), 5000)
+  refs = await rejectRefState()
+  assert.deepEqual(refs?.keys, ['req-next-1', 'req-next-2'], 'detached rows must not accumulate in reject refs')
+  await click('.registration-list > li:nth-child(2) form.registration-actions button[type="button"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-list > li:nth-child(2) div.registration-actions'))`), 5000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:nth-child(2) div.registration-actions'))`), true, 'focus moves to replacement-row confirmation')
+  await pressKey('Escape', 'Escape', 27)
+  await waitFor(() => evaluate(`!document.querySelector('.registration-list > li:nth-child(2) div.registration-actions')`), 5000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:nth-child(2) form.registration-actions'))`), true, 'focus returns to current replacement-row trigger')
+  await click('.registration-review .registration-actions button', 1)
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), 5000)
+  refs = await rejectRefState()
+  assert.deepEqual(refs?.keys, [], 'lock must release all reject trigger refs')
+  await evaluate(`window.__ui09.state.pending = [{ id: 'req-third-1', email: 'third@example.test', expires_at: 1800006000 }]; true`)
+  await openQueue()
+  refs = await rejectRefState()
+  assert.deepEqual(refs?.keys, ['req-third-1'])
+  await click('.registration-list > li:first-child form.registration-actions button[type="button"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-list > li:first-child div.registration-actions'))`), 5000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:first-child div.registration-actions'))`), true)
+  await pressKey('Escape', 'Escape', 27)
+  await waitFor(() => evaluate(`!document.querySelector('.registration-list > li:first-child div.registration-actions')`), 5000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:first-child form.registration-actions'))`), true)
+
+  // Refresh while a rejection confirmation is open clears the stale confirmation without submitting.
+  await reload()
+  await openQueue()
+  await click('.registration-list > li:first-child form.registration-actions button[type="button"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-list > li:first-child div.registration-actions'))`), 5000)
+  await click('.registration-review .registration-actions button', 0)
+  await waitFor(() => evaluate(`!document.querySelector('.registration-list > li:first-child div.registration-actions')`), 5000)
+  assert.equal(await evaluate(`window.__ui09.calls.decisions.length`), 0)
+
+  // POST success followed by queue GET failure must state that the decision was saved and not prompt blind retry.
+  await reload()
+  await openQueue()
+  await evaluate(`window.__ui09.state.queueMode = 'serverError'; true`)
+  await evaluate(`document.querySelector('.registration-list > li:first-child form input[name="code"]').focus(); true`)
+  await cdp.send('Input.insertText', { text: 'code-saved' })
+  await click('.registration-list > li:first-child form.registration-actions button[type="submit"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), 5000)
+  const savedAlert = await evaluate(`document.querySelector('.registration-review [role="alert"]').textContent`)
+  assert.match(savedAlert, /审批结果已保存/)
+  assert.match(savedAlert, /不要重复提交/)
+  assert.doesNotMatch(savedAlert, /未能确认结果/)
+  assert.doesNotMatch(await evaluate(`document.body.innerText`), /secret\.example\.test|super-secret|upstream/)
+  assert.equal(await evaluate(`window.__ui09.state.pending.length`), 1)
+  assert.equal(await evaluate(`window.__ui09.calls.decisions.length`), 1)
+  await evaluate(`window.__ui09.setLocale('en-US'); true`)
+  await waitFor(() => evaluate(`document.querySelector('.registration-review [role="alert"]')?.textContent.includes('Decision saved')`), 5000)
+  assert.match(await evaluate(`document.querySelector('.registration-review [role="alert"]').textContent`), /do not submit/i)
+  await evaluate(`window.__ui09.setLocale('zh-CN'); true`)
+  await evaluate(`window.__ui09.state.queueMode = 'ok'; true`)
+  await click('.registration-review .registration-actions button', 0)
+  await waitFor(() => evaluate(`document.querySelector('.registration-list')?.textContent.includes('req-pending-2')`), 5000)
+  assert.equal(await evaluate(`window.__ui09.calls.decisions.length`), 1, 'manual refresh must not resend the decision POST')
+  assert.match(await evaluate(`document.querySelector('.registration-review').innerText`), /审批结果已保存/)
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), false)
+
+  // POST success followed by queue GET 401 locks, but still reports that the decision was saved.
+  await reload()
+  await openQueue()
+  await evaluate(`window.__ui09.state.queueMode = 'unauthorized'; true`)
+  await evaluate(`document.querySelector('.registration-list > li:first-child form input[name="code"]').focus(); true`)
+  await cdp.send('Input.insertText', { text: 'code-saved-401' })
+  await click('.registration-list > li:first-child form.registration-actions button[type="submit"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]')) && Boolean(document.querySelector('.registration-review [role="alert"]'))`), 5000)
+  const savedLocked = await evaluate(`document.querySelector('.registration-review [role="alert"]').textContent`)
+  assert.match(savedLocked, /审批结果已保存/)
+  assert.match(savedLocked, /不要重复提交/)
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review .registration-list'))`), false)
+  assert.equal(await evaluate(`window.__ui09.state.pending.length`), 1)
+
+  // 409 expired/no-code error and POST 401 lock paths stay explicit and never mutate the queue as success.
+  await reload()
+  await openQueue()
+  await evaluate(`window.__ui09.state.decisionMode = 'expired'; true`)
+  await evaluate(`document.querySelector('.registration-list > li:first-child form input[name="code"]').focus(); true`)
+  await cdp.send('Input.insertText', { text: 'code-expired' })
+  await click('.registration-list > li:first-child form.registration-actions button[type="submit"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), 5000)
+  assert.match(await evaluate(`document.querySelector('.registration-review [role="alert"]').textContent`), /申请已过期、已处理，或账号已存在/)
+  assert.equal(await evaluate(`window.__ui09.state.pending.length`), 2)
+  assert.equal(await evaluate(`document.querySelector('.registration-list')?.textContent.includes('applicant.one@example.test')`), true)
+  await evaluate(`window.__ui09.state.decisionMode = 'unauthorized'; true`)
+  await evaluate(`document.querySelector('.registration-list > li:first-child form input[name="code"]').focus(); true`)
+  await cdp.send('Input.insertText', { text: 'code-unauthorized' })
+  await click('.registration-list > li:first-child form.registration-actions button[type="submit"]')
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]')) && Boolean(document.querySelector('.registration-review [role="alert"]'))`), 5000)
+  assert.match(await evaluate(`document.querySelector('.registration-review [role="alert"]').textContent`), /审批令牌无效/)
+  assert.equal(await evaluate(`window.__ui09.state.pending.length`), 2)
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review .registration-list'))`), false)
+
+  // A late queue GET resolving after lock must not reopen the locked panel.
+  await reload()
+  await openQueue()
+  await evaluate(`window.__ui09.state.holdQueue = true; true`)
+  await click('.registration-review .registration-actions button', 0)
+  await waitFor(() => evaluate(`window.__ui09.pendingQueueDeferred() === 1`), 5000)
+  await click('.registration-review .registration-actions button', 1)
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), 5000)
+  await evaluate(`window.__ui09.finishQueue('ok'); true`)
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review .registration-list'))`), false, 'late GET must not reopen locked queue')
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), false)
+  assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), true)
 })

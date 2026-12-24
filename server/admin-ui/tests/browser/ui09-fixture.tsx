@@ -23,6 +23,8 @@ const state = {
   reviewerToken: 'reviewer-fixture-token',
   holdDecision: false,
   decisionMode: 'ok' as DecisionMode,
+  queueMode: 'ok' as 'ok' | 'serverError' | 'unauthorized',
+  holdQueue: false,
   pending: [
     { id: 'req-pending-1', email: 'applicant.one@example.test', expires_at: 1800000000 },
     { id: 'req-pending-2', email: 'applicant.two@example.test', expires_at: 1800003600 },
@@ -38,9 +40,16 @@ const calls = {
   queueGets: 0,
 }
 const deferredResolvers: Array<(mode: DecisionMode) => void> = []
+const queueResolvers: Array<(mode: 'ok' | 'serverError' | 'unauthorized') => void> = []
 
 function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function queueResponse(mode: 'ok' | 'serverError' | 'unauthorized' = 'ok'): Response {
+  if (mode === 'unauthorized') return json({ error: 'registration reviewer authentication required' }, 401)
+  if (mode === 'serverError') return json({ error: 'queue https://secret.example.test token=super-secret' }, 500)
+  return json({ pending: state.pending.map((item) => ({ ...item })), decisions: state.decisions.map((item) => ({ ...item })) })
 }
 
 function decisionResponse(id: string, body: { decision?: string; code?: string }, mode: DecisionMode): Response {
@@ -95,7 +104,12 @@ async function syntheticFetch(input: RequestInfo | URL, init: RequestInit = {}):
       return json({ error: 'registration reviewer authentication required' }, 401)
     }
     calls.queueGets += 1
-    return json({ pending: state.pending.map((item) => ({ ...item })), decisions: state.decisions.map((item) => ({ ...item })) })
+    if (state.holdQueue) {
+      return new Promise<Response>((resolve) => {
+        queueResolvers.push((mode) => resolve(queueResponse(mode)))
+      })
+    }
+    return queueResponse(state.queueMode)
   }
   const decision = path.match(/^\/admin\/api\/v1\/registration-applications\/([^/]+)$/)
   if (decision && method === 'POST') {
@@ -123,6 +137,8 @@ declare global {
       setLocale: (locale: 'zh-CN' | 'en-US') => void
       finishDecision: (mode?: DecisionMode) => boolean
       pendingDeferred: () => number
+      finishQueue: (mode?: 'ok' | 'serverError' | 'unauthorized') => boolean
+      pendingQueueDeferred: () => number
     }
   }
 }
@@ -141,6 +157,13 @@ window.__ui09 = {
     return true
   },
   pendingDeferred: () => deferredResolvers.length,
+  finishQueue(mode = 'ok') {
+    const resolve = queueResolvers.shift()
+    if (!resolve) return false
+    resolve(mode)
+    return true
+  },
+  pendingQueueDeferred: () => queueResolvers.length,
 }
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })

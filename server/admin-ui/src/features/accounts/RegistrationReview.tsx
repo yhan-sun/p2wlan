@@ -19,6 +19,7 @@ const cn = {
   cancel: '取消', emptyHistory: '暂无审批记录', history: '最近审批操作', approved: '已批准', rejected: '已拒绝',
   expired: '申请已过期、已处理，或账号已存在。请刷新列表。', wrongCode: '审批码不匹配。请向申请人核对。',
   denied: '审批令牌无效。', unavailable: '未能确认结果。请先刷新，再决定是否重试。', done: '审批结果已保存。',
+  savedRefreshFailed: '审批结果已保存，但刷新待审列表失败。请点击“刷新”或重新打开令牌确认结果，不要重复提交。',
   expires: '到期时间', loading: '读取中…',
 }
 const en: typeof cn = {
@@ -28,9 +29,10 @@ const en: typeof cn = {
   cancel: 'Cancel', emptyHistory: 'No review activity yet', history: 'Recent decisions', approved: 'Approved', rejected: 'Rejected',
   expired: 'Application expired, was already reviewed, or the account exists. Refresh the queue.', wrongCode: 'The code does not match. Check with the applicant.',
   denied: 'Invalid reviewer token.', unavailable: 'Could not confirm the result. Refresh before retrying.', done: 'Decision saved.',
+  savedRefreshFailed: 'Decision saved, but the queue could not be refreshed. Use Refresh or reopen the reviewer token to confirm; do not submit the decision again.',
   expires: 'Expires', loading: 'Loading…',
 }
-type Feedback = { kind: 'expired' | 'wrongCode' | 'denied' | 'unavailable' | 'done'; failed: boolean }
+type Feedback = { kind: 'expired' | 'wrongCode' | 'denied' | 'unavailable' | 'done' | 'savedRefreshFailed'; failed: boolean }
 
 export function RegistrationReview() {
   const options = useQuery({
@@ -50,9 +52,10 @@ function ReviewPanel() {
   const [feedback, setFeedback] = useState<Feedback>()
   const token = useRef('')
   const request = useRef<AbortController | null>(null)
-  const rejectTriggers = useRef<Record<string, HTMLButtonElement | null>>({})
+  const rejectTriggers = useRef(new Map<string, HTMLButtonElement>())
   const confirmReject = useRef<HTMLButtonElement>(null)
   const returnFocusId = useRef<string | null>(null)
+  const savedPending = useRef(false)
   useEffect(() => () => {
     request.current?.abort()
     token.current = ''
@@ -65,7 +68,7 @@ function ReviewPanel() {
     }
     const id = returnFocusId.current
     returnFocusId.current = null
-    if (id) rejectTriggers.current[id]?.focus()
+    if (id) rejectTriggers.current.get(id)?.focus()
   }, [confirm])
 
   function openConfirm(id: string) {
@@ -83,6 +86,8 @@ function ReviewPanel() {
     request.current = null
     token.current = ''
     returnFocusId.current = null
+    savedPending.current = false
+    rejectTriggers.current.clear()
     setDraft('')
     setQueue(null)
     setConfirm('')
@@ -96,6 +101,10 @@ function ReviewPanel() {
     request.current = current
     setBusy(true)
     setFeedback(undefined)
+    if (!decision) {
+      returnFocusId.current = null
+      setConfirm('')
+    }
     const headers = { Authorization: 'Bearer ' + bearer, Accept: 'application/json' }
     try {
       if (decision) {
@@ -119,25 +128,31 @@ function ReviewPanel() {
         }
         if (!result.ok) throw new Error('review failed')
         returnFocusId.current = null
+        savedPending.current = true
         setConfirm('')
         setQueue(null)
       }
       const response = await fetch(root, { headers, cache: 'no-store', credentials: 'omit', redirect: 'error', signal: current.signal })
       if (request.current !== current) return
       if (response.status === 401) {
+        const decisionSaved = savedPending.current
         lock()
-        setFeedback({ kind: 'denied', failed: true })
+        setFeedback({ kind: decisionSaved ? 'savedRefreshFailed' : 'denied', failed: true })
         return
       }
       const data = response.ok ? await response.json() as ReviewQueue : null
       if (request.current !== current) return
       if (!data) throw new Error('queue unavailable')
+      const decisionSaved = savedPending.current
+      savedPending.current = false
       setQueue(data)
       token.current = bearer
       setDraft('')
-      if (decision) setFeedback({ kind: 'done', failed: false })
+      if (decision || decisionSaved) setFeedback({ kind: 'done', failed: false })
     } catch {
-      if (request.current === current) setFeedback({ kind: 'unavailable', failed: true })
+      if (request.current === current) {
+        setFeedback({ kind: savedPending.current ? 'savedRefreshFailed' : 'unavailable', failed: true })
+      }
     } finally {
       if (request.current === current) {
         request.current = null
@@ -177,7 +192,7 @@ function ReviewPanel() {
           <form className="registration-actions" onSubmit={(event) => approve(event, item.id)}>
             <input type="text" name="code" aria-label={words.code} placeholder={words.code} autoComplete="off" maxLength={64} required />
             <button type="submit" className="button primary" disabled={busy || confirm === item.id}>{words.approve}</button>
-            <button ref={(node) => { rejectTriggers.current[item.id] = node }} type="button" className="button secondary" disabled={busy} onClick={() => openConfirm(item.id)}>{words.reject}</button>
+            <button ref={(node) => { if (node) rejectTriggers.current.set(item.id, node); else rejectTriggers.current.delete(item.id) }} type="button" className="button secondary" disabled={busy} onClick={() => openConfirm(item.id)}>{words.reject}</button>
           </form>
           {confirm === item.id && <div className="registration-actions" role="group" aria-label={words.confirm} onKeyDown={(event) => {
             if (event.key === 'Escape' && !busy) {
