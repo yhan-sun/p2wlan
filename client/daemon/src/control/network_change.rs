@@ -16,8 +16,14 @@ enum NetworkEdgeOrigin {
 /// whose HTTP pool was already replaced before notification.
 #[derive(Debug, Clone)]
 pub(super) struct ControlNetworkEdge {
+    /// Android contract: the Kotlin hint's opaque identity hash. Desktop
+    /// confirmed-route edges leave this empty; raw route signatures never
+    /// enter the published edge or its diagnostics.
     pub(super) network_identity_hash: String,
+    /// Android contract only. Desktop edges keep this zero and use
+    /// `route_generation` instead of mislabeling it as Kotlin generation.
     pub(super) kotlin_network_generation: u64,
+    route_generation: u64,
     origin: NetworkEdgeOrigin,
 }
 
@@ -26,20 +32,26 @@ impl ControlNetworkEdge {
         Self {
             network_identity_hash: hint.network_identity_hash,
             kotlin_network_generation: hint.kotlin_network_generation,
+            route_generation: 0,
             origin: NetworkEdgeOrigin::Android,
         }
     }
 
-    fn confirmed_route(signature: Vec<String>, generation: u64) -> Self {
+    fn confirmed_route(generation: u64) -> Self {
         Self {
-            network_identity_hash: format!("route:{}", signature.join("|")),
-            kotlin_network_generation: generation,
+            network_identity_hash: String::new(),
+            kotlin_network_generation: 0,
+            route_generation: generation,
             origin: NetworkEdgeOrigin::ConfirmedRoute,
         }
     }
 
     pub(super) fn requires_http_rebuild(&self) -> bool {
         self.origin == NetworkEdgeOrigin::Android
+    }
+
+    pub(super) fn route_generation(&self) -> u64 {
+        self.route_generation
     }
 
     #[cfg(test)]
@@ -84,8 +96,32 @@ struct NetworkEdgeState {
     latest: NetworkEdgeSnapshot,
     consumed: NetworkEdgeSnapshot,
     wake_queued: bool,
-    last_confirmed_route: Option<Vec<String>>,
+    /// Only an opaque fingerprint of the last confirmed route is retained for
+    /// dedupe. Raw route signatures (interfaces/gateways/prefixes) are dropped
+    /// immediately after fingerprinting and never propagated to edges/logs.
+    last_confirmed_route: Option<(bool, u64)>,
     confirmed_route_generation: u64,
+}
+
+fn route_signature_fingerprint(signature: &[String]) -> (bool, u64) {
+    // Deterministic FNV-1a over length-prefixed entries; process-local dedupe
+    // only, never logged or used as a secret identity.
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    for byte in (signature.len() as u64).to_le_bytes() {
+        digest ^= u64::from(byte);
+        digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    for entry in signature {
+        for byte in (entry.len() as u64).to_le_bytes() {
+            digest ^= u64::from(byte);
+            digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        for &byte in entry.as_bytes() {
+            digest ^= u64::from(byte);
+            digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    (signature.is_empty(), digest)
 }
 
 #[derive(Default)]
@@ -115,23 +151,22 @@ impl ControlNetworkChanges {
     /// confirmed changes and each yields one edge. No wait or I/O is performed
     /// under the state mutex.
     pub(super) fn observe_confirmed_route(&self, signature: Vec<String>) -> bool {
+        let key = route_signature_fingerprint(&signature);
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-        if state.last_confirmed_route.is_none() && signature.is_empty() {
+        if state.last_confirmed_route.is_none() && key.0 {
             // The first observation with no physical route is the baseline,
             // not an effective handover. Record it so the first real route or a
             // later disconnect/recovery remains observable.
-            state.last_confirmed_route = Some(Vec::new());
+            state.last_confirmed_route = Some(key);
             return false;
         }
-        if state.last_confirmed_route.as_deref() == Some(signature.as_slice()) {
+        if state.last_confirmed_route == Some(key) {
             return false;
         }
-        state.last_confirmed_route = Some(signature.clone());
+        state.last_confirmed_route = Some(key);
         state.confirmed_route_generation = state.confirmed_route_generation.saturating_add(1);
         let generation = state.confirmed_route_generation;
-        state.latest = Some(Arc::new(ControlNetworkEdge::confirmed_route(
-            signature, generation,
-        )));
+        state.latest = Some(Arc::new(ControlNetworkEdge::confirmed_route(generation)));
         let enqueue = !state.wake_queued;
         state.wake_queued = true;
         drop(state);

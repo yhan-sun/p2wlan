@@ -110,11 +110,20 @@ async fn handle_control_command(
             if let Some(task) = signal_ws_task {
                 task.abort();
             }
-            info!(
-                kotlin_network_generation = edge.kotlin_network_generation,
-                network_identity_hash = %edge.network_identity_hash,
-                "Physical network changed; restarting control registration and signaling transports"
-            );
+            if edge.requires_http_rebuild() {
+                info!(
+                    network_source = "android",
+                    kotlin_network_generation = edge.kotlin_network_generation,
+                    network_identity_hash = %edge.network_identity_hash,
+                    "Android physical network changed; restarting control registration and signaling transports"
+                );
+            } else {
+                info!(
+                    network_source = "confirmed_route",
+                    route_generation = edge.route_generation(),
+                    "Desktop network route changed; restarting control registration and signaling transports"
+                );
+            }
             ControlCommandDisposition::Reregister
         }
         ControlCommand::CreateTunnel {

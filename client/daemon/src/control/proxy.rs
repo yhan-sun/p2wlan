@@ -567,10 +567,7 @@ where
                     if let Some(reason) = &replacement.unavailable_reason {
                         warn!("Control-plane HTTP pools forced to rebuild after Android network change; {reason}");
                     } else {
-                        info!(
-                            "Rebuilt control-plane HTTP pools after Android physical network change; outbound_interface={:?}",
-                            observed.outbound_interface
-                        );
+                        info!("Rebuilt control-plane HTTP pools after Android physical network change");
                     }
                     active_binding = observed;
                     pending = None;
@@ -592,10 +589,7 @@ where
                     if let Some(reason) = &replacement.unavailable_reason {
                         warn!("Control-plane route changed; {reason}");
                     } else {
-                        info!(
-                            "Rebuilt control-plane HTTP pools after network route change; outbound_interface={:?}",
-                            binding.outbound_interface
-                        );
+                        info!("Rebuilt control-plane HTTP pools after network route change");
                     }
                     active_binding = binding.clone();
                     pending = None;

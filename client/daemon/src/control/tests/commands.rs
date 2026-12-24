@@ -1099,3 +1099,102 @@ async fn cancelled_queued_critical_endpoint_publication_does_not_start_http() {
     assert!(harness.device_lease_healthy().await);
     assert!(harness.events().is_empty());
 }
+
+struct CaptureLogs(Arc<std::sync::Mutex<Vec<String>>>);
+
+struct CaptureFields {
+    fields: Vec<String>,
+}
+
+impl tracing::field::Visit for CaptureFields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.fields.push(format!("{}={:?}", field.name(), value));
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.fields.push(format!("{}={:?}", field.name(), value));
+    }
+}
+
+impl tracing::Subscriber for CaptureLogs {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = CaptureFields { fields: Vec::new() };
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(format!(
+            "{} {} {}",
+            event.metadata().level(),
+            event.metadata().target(),
+            fields.fields.join(" ")
+        ));
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn confirmed_route_logs_never_include_raw_signature_or_kotlin_label() {
+    let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _guard = tracing::subscriber::set_default(CaptureLogs(logs.clone()));
+    let changes = Arc::new(ControlNetworkChanges::default());
+    let signature = vec![
+        "default:SENTINEL_IFACE:SENTINEL_GATEWAY".to_string(),
+        "address:SENTINEL_IFACE:SENTINEL_PREFIX".to_string(),
+    ];
+    assert!(changes.observe_confirmed_route(signature));
+    let edge_debug = format!("{:?}", changes.snapshot().expect("route edge"));
+    assert!(
+        !edge_debug.contains("SENTINEL"),
+        "published edge must not retain the raw route signature: {edge_debug}"
+    );
+    let mut harness = CommandHarness::new("http://127.0.0.1:9");
+    assert_eq!(
+        harness
+            .invoke(ControlCommand::NetworkChanged(changes.clone()), None)
+            .await,
+        ControlCommandDisposition::Reregister
+    );
+    // A second invoke exercises the absorbed-edge debug path too.
+    assert_eq!(
+        harness
+            .invoke(ControlCommand::NetworkChanged(changes), None)
+            .await,
+        ControlCommandDisposition::Continue
+    );
+    let traces = logs.lock().unwrap().clone();
+    let joined = traces.join("\n");
+    assert!(
+        joined.contains("DEBUG"),
+        "expected the absorbed-edge debug trace to be captured: {joined}"
+    );
+    assert!(
+        !joined.contains("SENTINEL"),
+        "raw desktop route signature leaked into logs: {joined}"
+    );
+    assert!(
+        !joined.to_ascii_lowercase().contains("kotlin"),
+        "desktop route generation must not be labeled kotlin: {joined}"
+    );
+    assert!(
+        joined.contains("network_source=\"confirmed_route\"")
+            || joined.contains("network_source=confirmed_route"),
+        "expected non-sensitive route source log: {joined}"
+    );
+    assert!(
+        joined.contains("route_generation=1"),
+        "expected non-sensitive route generation log: {joined}"
+    );
+}
