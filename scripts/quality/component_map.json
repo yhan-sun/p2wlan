@@ -874,7 +874,11 @@
         "scripts/quality/tests/test_required_gates_plan.py",
         "scripts/quality/tests/test_gate_contract.py",
         "scripts/quality/tests/test_release_requirements.py",
-        "scripts/quality/render_pr_triggers.py"
+        "scripts/quality/render_pr_triggers.py",
+        "scripts/quality/cancel_stale_pr_runs.py",
+        "scripts/quality/tests/test_cancel_stale_pr_runs.py",
+        "scripts/quality/preflight.py",
+        "scripts/quality/tests/test_preflight.py"
       ],
       "components": [
         "full_required"

@@ -28,7 +28,9 @@ SCOPED_WRITE_ALLOWLIST = {
     (".github/workflows/build-server.yml", "job:image", "packages"):
         "publish the server image bound to an immutable server-v* tag and source SHA",
     DISTRIBUTION_WRITE_SCOPE:
-        "upload verified distribution-index-v1 assets only from the gated main-branch publish job"
+        "upload verified distribution-index-v1 assets only from the gated main-branch publish job",
+    (".github/workflows/stale-run-cleanup.yml", "job:cleanup", "actions"):
+        "cancel superseded same-PR pull_request runs for older head SHA only from the trusted default-branch scheduled/dispatched workflow; no run deletion and no other PR/main/release/schedule cancellation",
 }
 PRODUCTION_SECRET_NAMES = {
     "P2WLAN_CLIENT_UPDATE_PRIVATE_KEY",
