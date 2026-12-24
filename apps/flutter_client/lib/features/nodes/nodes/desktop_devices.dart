@@ -115,6 +115,9 @@ class _DesktopDevices extends StatelessWidget {
         const SizedBox(height: AppTokens.space12),
       ],
     );
+    // Empty-state actions keep distinct meanings: no devices at all points to
+    // rooms/pairing; an empty search clears the query; an empty filter clears
+    // the filter. Only the filtered variants share a compact notice component.
     final Widget? emptyState = allPeers.isEmpty
         ? _EmptyNetworkDevices(
             scopes: scopes,

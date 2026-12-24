@@ -406,7 +406,7 @@ void _registerSettingsTests() {
     await _tapSave(tester);
 
     expect(find.text('Diagnostics URL must use http or https'), findsOneWidget);
-    expect(find.text('Diagnostics URL was not saved'), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('Settings keeps network fields usable on narrow screens', (

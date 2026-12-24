@@ -242,24 +242,17 @@ extension _SettingsPageActions on _SettingsPageState {
           _formErrorCategory = category;
         }
       });
-      _showSnackBar(
-        message.startsWith('Diagnostics URL')
-            ? strings.diagnosticsUrlNotSaved
-            : strings.failedToSaveLocalSettings,
-      );
     } on SettingsCredentialRestoreException {
       final message = strings.credentialSaveRestoreFailed;
       _updateState(() {
         _formError = message;
         _formErrorCategory = category;
       });
-      _showSnackBar(message);
     } catch (error) {
       _updateState(() {
         _formError = strings.settingsSaveFailed;
         _formErrorCategory = category;
       });
-      _showSnackBar(strings.failedToSaveLocalSettings);
     } finally {
       if (mounted) {
         _updateState(() {

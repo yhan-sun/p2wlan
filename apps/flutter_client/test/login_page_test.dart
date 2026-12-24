@@ -1347,6 +1347,148 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('login keeps field validation out of the form banner', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    await _pumpLogin(
+      tester,
+      stores,
+      controlServer: 'https://control.example.com',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-identifier')),
+      'demo@example.com',
+    );
+    await tester.enterText(find.byKey(const ValueKey('login-password')), '123');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    final strings = AppStrings.fromCode('en');
+    expect(find.text(strings.loginErrorPasswordTooShort), findsOneWidget);
+    expect(find.byKey(const Key('login-error-banner')), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const ValueKey('login-password')))
+          .decoration
+          ?.errorText,
+      strings.loginErrorPasswordTooShort,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (name, error, bodyOf) in [
+    (
+      'form rejection (account exists)',
+      const ControlApiException('账号已存在'),
+      (AppStrings s) => s.loginErrorAccountExistsBody,
+    ),
+    (
+      'credential rejection',
+      const ControlApiException(
+        'fixture rejection',
+        code: ControlApiErrorCode.authentication,
+      ),
+      (AppStrings s) => s.loginErrorAuthenticationBody,
+    ),
+  ]) {
+    testWidgets('login shows one inline live-region banner for $name', (
+      tester,
+    ) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(error: error);
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        platform: TargetPlatform.macOS,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'secret123',
+      );
+      await tester.tap(find.text('Sign in'));
+      await _waitFor(tester, () => api.authenticateCalls == 1);
+      await tester.pumpAndSettle();
+      final banner = find.byKey(const Key('login-error-banner'));
+      expect(banner, findsOneWidget);
+      final strings = AppStrings.fromCode('en');
+      expect(find.text(bodyOf(strings)), findsOneWidget);
+      expect(
+        tester
+            .getSemantics(banner)
+            .getSemanticsData()
+            .flagsCollection
+            .isLiveRegion,
+        isTrue,
+      );
+      for (final key in ['login-identifier', 'login-password']) {
+        expect(
+          tester
+              .widget<TextField>(find.byKey(ValueKey(key)))
+              .decoration
+              ?.errorText,
+          isNull,
+          reason: '$key must not repeat the banner error',
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('login shows one global live-region banner for network failure', (
+    tester,
+  ) async {
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    final api = _FakeControlApi(
+      error: const ControlApiException('无法连接控制服务器：无法连接'),
+    );
+    await _pumpLogin(
+      tester,
+      stores,
+      controlApi: api,
+      controlServer: 'https://control.example.com',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-identifier')),
+      'demo@example.com',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('login-password')),
+      'secret123',
+    );
+    final signIn = find.text('Sign in');
+    await tester.ensureVisible(signIn);
+    await tester.pumpAndSettle();
+    await tester.tap(signIn);
+    await _waitFor(tester, () => api.authenticateCalls == 1);
+    await tester.pumpAndSettle();
+    final strings = AppStrings.fromCode('en');
+    final banner = find.byKey(const Key('login-error-banner'));
+    expect(banner, findsOneWidget);
+    expect(find.text(strings.loginErrorNetworkBody), findsOneWidget);
+    expect(
+      tester
+          .getSemantics(banner)
+          .getSemanticsData()
+          .flagsCollection
+          .isLiveRegion,
+      isTrue,
+    );
+    expect(
+      tester.getTopLeft(banner).dy,
+      greaterThan(tester.getBottomLeft(signIn).dy),
+      reason: 'global failures stay below the form actions',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _pumpLogin(

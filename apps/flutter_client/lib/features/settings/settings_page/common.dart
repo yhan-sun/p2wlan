@@ -692,7 +692,7 @@ class _SaveBar extends StatelessWidget {
 /// Restrained error surface shown near the top of a category detail when a
 /// save fails validation. Not a giant red banner.
 class _SettingsErrorNotice extends StatelessWidget {
-  const _SettingsErrorNotice({required this.message});
+  const _SettingsErrorNotice({super.key, required this.message});
 
   final String message;
 

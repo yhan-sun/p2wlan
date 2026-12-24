@@ -66,6 +66,7 @@ part 'p15_widget/final_regression_tests.dart';
 part 'p15_widget/phase7_tests.dart';
 part 'p15_widget/update_checker_tests.dart';
 part 'p15_widget/ui03_tests.dart';
+part 'p15_widget/ui04_tests.dart';
 part 'p15_widget/helpers.dart';
 
 void main() {
@@ -89,4 +90,5 @@ void main() {
   _registerPhase7Tests();
   _registerUpdateCheckerTests();
   _registerUi03Tests();
+  _registerUi04Tests();
 }
