@@ -34,12 +34,17 @@ const Map<String, String> wakeStringsKo = {
   'disabled': '이 대상은 비활성화되어 있습니다.',
   'removeNamed': '‘{0}’을(를) 제거할까요?',
   'availOnline': '기기가 온라인 상태입니다.',
-  'availReady': '원격 깨우기 준비됨',
+  'availReady': '깨우기 요청을 보낼 수 있음',
   'availMissingMac':
       '기기가 오프라인이며 유선 어댑터가 등록되어 있지 않습니다. 먼저 대상 기기에서 원격 깨우기를 활성화하세요.',
   'availMissingAgent': '기기가 오프라인이며 사용 가능한 LAN 에이전트가 없습니다.',
   'jobQueued': 'LAN 에이전트 대기 중…',
   'jobClaimed': '에이전트가 깨우기 패킷을 보내는 중…',
+  'errPermissionDenied': '이 네트워크의 깨우기 설정을 관리할 권한이 없습니다.',
+  'errAgentUnavailable':
+      '선택한 LAN 에이전트를 사용할 수 없습니다. 새로 고쳐 사용 가능한 에이전트를 확인한 뒤 다시 시도하세요.',
+  'errContextChanged': '활성 네트워크 또는 방이 변경되었습니다. 이 대화 상자를 닫고 원격 깨우기를 다시 여세요.',
+  'powerUnknownHint': '대상의 현재 전원 상태는 알 수 없습니다. Windows는 S3 절전 및 명시적 S4 최대 절전 모드에서의 깨우기를 지원하며, S5 종료 상태에서의 깨우기는 하드웨어와 펌웨어에 따라 달라집니다.',
   'errAuthExpired': '계속하려면 다시 로그인하세요.',
   'errHttpsRequired': '원격 깨우기는 HTTPS 컨트롤 서버가 필요합니다.',
   'errUnsupported': '이 컨트롤 서버는 원격 깨우기를 지원하지 않습니다.',
