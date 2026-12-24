@@ -191,6 +191,8 @@ class _SettingsPageState extends State<SettingsPage> {
   var _saveRun = 0;
   var _reloadingDrafts = false;
   String? _observedAccountSession;
+  String? _activeSaveTargetAccountSession;
+  int? _activeSaveRun;
   var _restartPhase = LocalConnectionRestartPhase.idle;
   (int, String, String)? _restartOwner;
   LocalConnectionRestartPhase get _currentRestartPhase =>
@@ -278,6 +280,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _controlApi = widget.controlApi ?? ControlApi();
     _updateService = widget.updateService ?? UpdateService();
     _statusViewNotifier = ValueNotifier(_statusProjection(widget.statusStore));
+    widget.settingsStore.addListener(_onSettingsChanged);
     widget.statusStore.addListener(_onStatusChanged);
     widget.statusStore.refreshActivity.addListener(_onStatusChanged);
     final settings = widget.settingsStore.settings;
@@ -350,6 +353,8 @@ class _SettingsPageState extends State<SettingsPage> {
       _saveRun += 1;
       _saving = false;
       _savingCategory = null;
+      _activeSaveTargetAccountSession = null;
+      _activeSaveRun = null;
       _restartPhase = LocalConnectionRestartPhase.idle;
       _restartOwner = null;
       if (settingsOwnerChanged) {
@@ -362,6 +367,10 @@ class _SettingsPageState extends State<SettingsPage> {
         });
       }
     }
+    if (settingsOwnerChanged) {
+      oldWidget.settingsStore.removeListener(_onSettingsChanged);
+      widget.settingsStore.addListener(_onSettingsChanged);
+    }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?._detach(_handleBackRequest);
       widget.controller?._attach(_handleBackRequest);
@@ -372,22 +381,47 @@ class _SettingsPageState extends State<SettingsPage> {
       widget.statusStore.addListener(_onStatusChanged);
       widget.statusStore.refreshActivity.addListener(_onStatusChanged);
       _statusViewNotifier.value = _statusProjection(widget.statusStore);
+      if (!settingsOwnerChanged) _syncAccountSession();
     }
   }
 
+  void _onSettingsChanged() {
+    _syncAccountSession();
+  }
+
   void _onStatusChanged() {
-    final accountSession = accountSessionKey(widget.settingsStore.settings);
-    if (accountSession != _observedAccountSession) {
-      _observedAccountSession = accountSession;
-      _reloadDraftsFromSettings();
-      if (mounted) {
-        _detailViewNotifier.value += 1;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _notifyDirty();
-        });
-      }
-    }
+    _syncAccountSession();
     _statusViewNotifier.value = _statusProjection(widget.statusStore);
+  }
+
+  void _syncAccountSession() {
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    if (accountSession == _observedAccountSession) return;
+    _observedAccountSession = accountSession;
+    if (_saving &&
+        _activeSaveRun == _saveRun &&
+        _activeSaveTargetAccountSession == accountSession) {
+      // This page's own Account & Connection save transitioned the session.
+      // Its completion resets only that category and keeps other drafts.
+      return;
+    }
+    _saveRun += 1;
+    _saving = false;
+    _savingCategory = null;
+    _activeSaveTargetAccountSession = null;
+    _activeSaveRun = null;
+    _restartPhase = LocalConnectionRestartPhase.idle;
+    _restartOwner = null;
+    _immediateSaved = null;
+    _immediateError = null;
+    _failedPreference = null;
+    _reloadDraftsFromSettings();
+    if (mounted) {
+      _detailViewNotifier.value += 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notifyDirty();
+      });
+    }
   }
 
   _SettingsStatusProjection _statusProjection(StatusStore store) {
@@ -443,6 +477,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     widget.controller?._detach(_handleBackRequest);
+    widget.settingsStore.removeListener(_onSettingsChanged);
     widget.statusStore.removeListener(_onStatusChanged);
     widget.statusStore.refreshActivity.removeListener(_onStatusChanged);
     if (_ownsControlApi) _controlApi.close();

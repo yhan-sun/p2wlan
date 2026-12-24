@@ -270,6 +270,13 @@ extension _SettingsPageActions on _SettingsPageState {
           normalizedDiagnostics !=
               normalizeDiagnosticsUrl(current.diagnosticsUrl) ||
           intendedToken != current.authToken;
+      _activeSaveTargetAccountSession = accountSessionKey(
+        current.copyWith(
+          controlServer: normalizedControl,
+          authToken: intendedToken,
+        ),
+      );
+      _activeSaveRun = saveRun;
 
       bool sameDataOwner() {
         if (!sameUiOwner()) return false;
@@ -367,6 +374,10 @@ extension _SettingsPageActions on _SettingsPageState {
       });
     } finally {
       if (mounted && saveRun == _saveRun) {
+        if (_activeSaveRun == saveRun) {
+          _activeSaveTargetAccountSession = null;
+          _activeSaveRun = null;
+        }
         _updateState(() {
           _saving = false;
           _savingCategory = null;
@@ -384,9 +395,13 @@ extension _SettingsPageActions on _SettingsPageState {
     final sessionRevision = statusStore.sessionRevision;
     final diagnosticsUrl = settingsStore.settings.diagnosticsUrl;
     final networkId = settingsStore.settings.networkId;
+    final restartRun = ++_saveRun;
+    _activeSaveTargetAccountSession = null;
+    _activeSaveRun = null;
     bool acceptsOwner() =>
         identical(widget.statusStore, statusStore) &&
         identical(widget.settingsStore, settingsStore) &&
+        restartRun == _saveRun &&
         sessionRevision == statusStore.sessionRevision &&
         diagnosticsUrl == settingsStore.settings.diagnosticsUrl &&
         networkId == settingsStore.settings.networkId;
@@ -445,7 +460,9 @@ extension _SettingsPageActions on _SettingsPageState {
         );
       }
     } finally {
-      if (ownsUi()) _updateState(() => _saving = false);
+      if (ownsUi() && restartRun == _saveRun) {
+        _updateState(() => _saving = false);
+      }
     }
   }
 
