@@ -3,7 +3,6 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'server/**'
       - 'deploy/selfhost/**'
       - 'scripts/selfhost/**'
       - 'scripts/p2wlan-server'
@@ -16,6 +15,18 @@ on:
       - "deploy/**"
       - "scripts/quality/**"
       - "scripts/staging/**"
+      - "server/*.go"
+      - "server/api/**"
+      - "server/auth/**"
+      - "server/cmd/**"
+      - "server/database/**"
+      - "server/internal/**"
+      - "server/relay/**"
+      - "server/signaling/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "server/.dockerignore"
+      - "server/Dockerfile"
   push:
     branches: [main]
     paths:

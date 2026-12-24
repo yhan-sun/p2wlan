@@ -401,6 +401,17 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         for check in ("flutter_analyze", "flutter_android", "flutter_ios", "flutter_macos", "flutter_linux", "flutter_windows"):
             self.assertIn(f"',{check},'", flutter)
 
+    def test_admin_ui_triggers_policy_and_ci_within_target(self):
+        workflows = _workflows()
+        triggered = sorted(
+            name for name, item in workflows.items()
+            if _workflow_triggered_by(item["text"], ["server/admin-ui/src/App.tsx"]) is True
+        )
+        self.assertEqual(triggered, ["CI", "Repository Policy"])
+        job_count = sum(len(_job_definitions(workflows[name]["text"])) for name in triggered)
+        self.assertLessEqual(job_count, 10)
+        self.assertGreaterEqual(job_count, 4)
+
     def test_go_api_triggers_only_go_owners_within_target(self):
         workflows = _workflows()
         triggered = sorted(

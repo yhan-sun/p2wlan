@@ -13,7 +13,6 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/windows-server-bundle.yml'
-      - 'server/**'
       - 'scripts/selfhost/package_windows_server.py'
       - 'scripts/selfhost/test_windows_server_package.py'
       - 'LICENSE'
@@ -22,6 +21,18 @@ on:
       - "scripts/quality/**"
       - "scripts/selfhost/**"
       - "contracts/**"
+      - "server/*.go"
+      - "server/api/**"
+      - "server/auth/**"
+      - "server/cmd/**"
+      - "server/database/**"
+      - "server/internal/**"
+      - "server/relay/**"
+      - "server/signaling/**"
+      - "server/go.mod"
+      - "server/go.sum"
+      - "server/.dockerignore"
+      - "server/Dockerfile"
 
 permissions:
   contents: read
