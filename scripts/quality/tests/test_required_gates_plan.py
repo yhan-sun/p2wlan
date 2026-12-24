@@ -191,6 +191,68 @@ class PlanCliTests(unittest.TestCase):
         ], client)
         self.assertEqual(code, 0, err)
 
+    def _skipped_entry_run(self, run_id=2, created="2026-01-01T00:00:00Z"):
+        # A labeled/unlabeled/synchronize event without ci:full runs the entry
+        # workflow but all caller jobs skip; no reusable called jobs exist.
+        skipped = [
+            job(f"{caller}", conclusion="skipped") for caller in gates.FULL_ENTRY_CALLS
+        ]
+        return gates.WorkflowRun(
+            run_id=run_id, workflow_name=gates.FULL_ENTRY_WORKFLOW,
+            event="pull_request", head_sha=SHA, status="completed",
+            conclusion="skipped", run_attempt=1, created_at=created,
+            jobs=tuple(skipped),
+        )
+
+    def test_all_skipped_full_entry_noise_does_not_pollute_valid_matrix(self):
+        base = self._full_entry_run()
+        valid = gates.WorkflowRun(
+            run_id=10, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=SHA, status="completed", conclusion="success", run_attempt=1,
+            created_at="2026-01-01T00:02:00Z", jobs=base.jobs,
+        )
+        older_noise = self._skipped_entry_run(run_id=2, created="2026-01-01T00:01:00Z")
+        newer_noise = self._skipped_entry_run(run_id=20, created="2026-01-01T00:03:00Z")
+        # Unrelated label / unlabeled synchronize noise both before and after
+        # the valid full run must be ignored, not turn the result PENDING.
+        for runs in ([older_noise, valid], [valid, newer_noise], [older_noise, valid, newer_noise]):
+            with self.subTest(run_ids=[item.run_id for item in runs]):
+                finding = gates.classify_check("openwrt", list(runs), head_sha=SHA, full_matrix=True)
+                self.assertIs(finding.state, gates.GateState.PASS, finding)
+        only_noise = gates.classify_check("openwrt", [newer_noise, older_noise], head_sha=SHA, full_matrix=True)
+        self.assertIs(only_noise.state, gates.GateState.MISSING, only_noise)
+        # A real full-entry run with skipped required matrix jobs still blocks.
+        skipped_required = gates.WorkflowRun(
+            run_id=30, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=SHA, status="completed", conclusion="skipped", run_attempt=1,
+            created_at="2026-01-01T00:04:00Z",
+            jobs=tuple(
+                gates.JobResult(item.name, "completed", "skipped")
+                for item in base.jobs
+            ),
+        )
+        blocked = gates.classify_check("openwrt", [valid, skipped_required], head_sha=SHA, full_matrix=True)
+        self.assertIs(blocked.state, gates.GateState.SKIPPED, blocked)
+
+    def test_plan_full_matrix_ignores_same_sha_skipped_entry_noise(self):
+        base = self._full_entry_run()
+        valid = gates.WorkflowRun(
+            run_id=10, workflow_name=gates.FULL_ENTRY_WORKFLOW, event="pull_request",
+            head_sha=SHA, status="completed", conclusion="success", run_attempt=1,
+            created_at="2026-01-01T00:02:00Z", jobs=base.jobs,
+        )
+        client = Mock()
+        client.runs_for.return_value = [
+            valid,
+            self._skipped_entry_run(run_id=20, created="2026-01-01T00:03:00Z"),
+        ]
+        code, out, err, _ = self._main([
+            "--sha", SHA, "--plan-checks", "openwrt", "--plan-fallback", "false",
+            "--plan-full-matrix", "--timeout-seconds", "0", "--poll-seconds", "1",
+        ], client)
+        self.assertEqual(code, 0, err)
+        self.assertIn("PASS required gates", out)
+
     def test_fallback_plan_requires_every_check_owner(self):
         client = Mock()
         client.runs_for.side_effect = gates.GateRequestError("stop after scope check")

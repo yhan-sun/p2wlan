@@ -448,6 +448,8 @@ def _required_jobs_run_state(
             if any(_job_state(job) is GateState.FAIL for job in by_name.get(name, ())):
                 return GateState.FAIL, f"{attempt} was cancelled after {context} required job {name!r} failed"
         return GateState.CANCELLED, f"{attempt} was cancelled"
+    if run.conclusion == "skipped":
+        return GateState.SKIPPED, f"{attempt} workflow conclusion skipped"
     if run.conclusion in TERMINAL_FAILURES:
         return GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion}"
     if run.conclusion != "success":
@@ -498,18 +500,51 @@ def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[G
     )
 
 
-def _full_entry_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+def _full_entry_required_names(workflow_name: str) -> tuple[str, tuple[str, ...]] | None:
     caller = next(
         (job_id for job_id, owner in FULL_ENTRY_CALLS.items() if owner == workflow_name),
         None,
     )
     if caller is None:
-        return GateState.API_ERROR, f"{workflow_name!r} has no controlled full verification entry job"
+        return None
     required = tuple(
         f"{caller} / {name}" for name in RELEASE_REQUIRED_JOBS.get(workflow_name, ())
     )
     if not required:
-        return GateState.API_ERROR, f"{workflow_name!r} has no concrete matrix requirement"
+        return None
+    return caller, required
+
+
+def _full_entry_is_skipped_non_entry_noise(run: WorkflowRun, workflow_name: str) -> bool:
+    """Ignore an all-skipped workflow run that never invoked the reusable workflows.
+
+    ``ci-full.yml`` triggers on labeled/unlabeled/synchronize/reopened even when
+    ``ci:full`` is absent or unchanged; all caller jobs then skip and GitHub
+    reports a completed ``skipped`` run with only caller jobs (or no jobs).
+    Those runs are event noise, not full-matrix evidence, and must neither block
+    nor turn a valid same-SHA full-entry run into PENDING. If the reusable
+    workflow actually ran, its ``<caller> / <job>`` names exist (even skipped)
+    and the run remains fail-closed evidence.
+    """
+    if run.status != "completed" or run.conclusion != "skipped":
+        return False
+    resolved = _full_entry_required_names(workflow_name)
+    if resolved is None:
+        return False
+    caller, required = resolved
+    required_set = set(required)
+    prefix = f"{caller} / "
+    for job in run.jobs:
+        if job.name in required_set or job.name.startswith(prefix):
+            return False
+    return True
+
+
+def _full_entry_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+    resolved = _full_entry_required_names(workflow_name)
+    if resolved is None:
+        return GateState.API_ERROR, f"{workflow_name!r} has no controlled full verification entry job"
+    _caller, required = resolved
     return _required_jobs_run_state(
         run, required, context=f"full verification {workflow_name!r}"
     )
@@ -749,19 +784,27 @@ def classify_full_entry_matrix(
     head_sha: str | None = None,
 ) -> GateFinding:
     """Classify a full-matrix check from the controlled ci:full entry run."""
-    candidates = [
+    eligible = [
         run for run in runs
         if run.workflow_name == FULL_ENTRY_WORKFLOW
         and run.event == "pull_request"
         and (head_sha is None or run.head_sha == head_sha)
     ]
+    ignored = [
+        run for run in eligible
+        if _full_entry_is_skipped_non_entry_noise(run, owner_workflow)
+    ]
+    candidates = [
+        run for run in eligible
+        if not _full_entry_is_skipped_non_entry_noise(run, owner_workflow)
+    ]
     if not candidates:
-        return GateFinding(
-            check_name,
-            owner_workflow,
-            GateState.MISSING,
-            f"no authoritative pull_request {FULL_ENTRY_WORKFLOW!r} run observed for {head_sha}",
-        )
+        detail = f"no authoritative pull_request {FULL_ENTRY_WORKFLOW!r} run observed for {head_sha}"
+        if ignored:
+            detail += f"; ignored {len(ignored)} all-skipped non-entry run(s): " + ", ".join(
+                f"run {run.run_id}" for run in ignored[:4]
+            )
+        return GateFinding(check_name, owner_workflow, GateState.MISSING, detail)
     evaluated = sorted(
         ((*_full_entry_run_state(run, owner_workflow), run) for run in candidates),
         key=lambda item: item[2].sort_key(),

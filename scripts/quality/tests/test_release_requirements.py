@@ -302,9 +302,10 @@ class WorkflowChangeValidationTests(unittest.TestCase):
         trigger = triggers._event(entry, "pull_request")
         self.assertIsNone(trigger["paths"])
         self.assertIsNone(trigger["paths-ignore"])
-        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled", "synchronize"})
+        self.assertEqual(set(trigger["types"]), {"labeled", "unlabeled", "synchronize", "reopened"})
         self.assertIn("github.event.label.name == 'ci:full'", entry)
         self.assertIn("contains(github.event.pull_request.labels.*.name, 'ci:full')", entry)
+        self.assertIn("github.event.action == 'reopened'", entry)
         self.assertIn("cancel-in-progress: true", entry)
         self.assertIn("&& github.run_id || 'active'", entry)
         for name in (
