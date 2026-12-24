@@ -1157,6 +1157,34 @@ FIXTURE
         self.assertNotIn('--http1.1', calls[0])
         self.assertIn('--http1.1', calls[1])
 
+    def test_http11_and_next_page_share_the_remaining_discovery_deadline(self):
+        # Bash SECONDS is the production deadline clock. Advance it only in
+        # the fixture so a 45-second boundary test needs no real sleep.
+        self.releases([self.release('v1', published='2026-11-01T00:00:00Z')] * 10)
+        init = self.path / 'discovery-clock'
+        init.write_text("""function curl() {
+  if [[ "$*" == *api.github.com* && "$*" != *--http1.1* ]]; then
+    SECONDS=$((SECONDS+42))
+    return 92
+  fi
+  if [[ "$*" == *api.github.com* ]]; then
+    SECONDS=$((SECONDS+4))
+  fi
+  command curl "$@"
+}
+""")
+        self.env['BASH_ENV'] = str(init)
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('discovery deadline reached', result.stderr)
+        calls = self.json_lines(self.path / 'api-args.jsonl')
+        self.assertEqual(len(calls), 1)
+        call = calls[0]
+        self.assertIn('--http1.1', call)
+        effective = [int(call[i+1]) for i, opt in enumerate(call) if opt == '--max-time'][-1]
+        self.assertTrue(0 < effective <= 3)
+        self.assert_installer_not_run()
+
     def test_tls_validation_fails_without_protocol_retry(self):
         self.env['BOOTSTRAP_SIM_API_CODE'] = '60'
         result = self.run_bootstrap('--dry-run', version=None)
