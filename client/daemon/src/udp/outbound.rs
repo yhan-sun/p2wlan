@@ -521,6 +521,25 @@ impl UdpTransport {
         .await
     }
 
+    /// Test-only entry to inspect the generic scheduler's candidate order for
+    /// the relay-backoff heartbeat policy. The production heartbeat uses its
+    /// dedicated one-target path; this keeps the shared policy branch covered.
+    #[cfg(test)]
+    pub(crate) async fn punch_candidates_relay_backoff_policy_for_test(
+        &self,
+        peer_id: &str,
+        candidates: Vec<SocketAddr>,
+    ) -> Result<PunchSendReport> {
+        self.punch_candidates_with_socket_policy(
+            peer_id,
+            candidates,
+            Duration::ZERO,
+            1,
+            PunchSocketPolicy::RelayBackoffHeartbeat,
+        )
+        .await
+    }
+
     /// The shared punch core with a per-probe Direct gate.
     ///
     /// `direct_gate` is re-evaluated before every probe emission so a session
@@ -622,17 +641,12 @@ impl UdpTransport {
                     let mut order = Vec::with_capacity(round.endpoints.len() * socket_count);
                     for &candidate in &round.endpoints {
                         for socket_index in 0..socket_count {
-                            // Ordinary IPv6 probes all resolve to the one
-                            // native IPv6 socket, never an IPv4 pool member.
-                            // Fan-out would spend quota repeating the same pair.
-                            if candidate.is_ipv6()
-                                && socket_index != 0
-                                && matches!(
-                                    socket_policy,
-                                    PunchSocketPolicy::ActivePool
-                                        | PunchSocketPolicy::FastPrefixPool
-                                )
-                            {
+                            // Every IPv6 probe resolves to the one native
+                            // IPv6 socket, never an IPv4 pool member. This is
+                            // true for all socket policies (including
+                            // RelayBackoffHeartbeat); fan-out would spend
+                            // quota repeating the same pair.
+                            if candidate.is_ipv6() && socket_index != 0 {
                                 continue;
                             }
                             order.push((socket_index, candidate));
