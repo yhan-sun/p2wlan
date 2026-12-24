@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
+import 'package:p2wlan_flutter_client/app/app_tokens.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
@@ -34,8 +35,10 @@ import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
 import 'package:p2wlan_flutter_client/features/onboarding/onboarding_page.dart';
 import 'package:p2wlan_flutter_client/features/settings/settings_page.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/info_card.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_section.dart';
@@ -62,6 +65,7 @@ part 'p15_widget/localization_tests.dart';
 part 'p15_widget/final_regression_tests.dart';
 part 'p15_widget/phase7_tests.dart';
 part 'p15_widget/update_checker_tests.dart';
+part 'p15_widget/ui03_tests.dart';
 part 'p15_widget/helpers.dart';
 
 void main() {
@@ -84,4 +88,5 @@ void main() {
   _registerFinalRegressionTests();
   _registerPhase7Tests();
   _registerUpdateCheckerTests();
+  _registerUi03Tests();
 }

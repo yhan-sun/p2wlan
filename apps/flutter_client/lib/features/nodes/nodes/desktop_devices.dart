@@ -398,12 +398,10 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
                       onPressed: onCopy,
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(
-                        width: 24,
-                        height: 24,
+                        width: 32,
+                        height: 32,
                       ),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
+                      style: AppButtonStyles.compactIcon(context),
                       icon: const DesktopIcon('copy', size: 14),
                     ),
                 ],
@@ -417,15 +415,10 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
     final edit = OutlinedButton.icon(
       key: const Key('nodes-edit-local'),
       onPressed: onEdit,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: colors.textPrimary,
+      style: AppButtonStyles.compactOutlined(
+        context,
+        minWidth: 104,
         side: BorderSide(color: DesktopCard.borderOf(context)),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        ),
-        minimumSize: const Size(104, AppTokens.desktopControlHeight),
-        padding: const EdgeInsets.symmetric(horizontal: AppTokens.space12),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       icon: const DesktopIcon('pencil', size: 14),
       label: Text(strings.editDeviceButton),

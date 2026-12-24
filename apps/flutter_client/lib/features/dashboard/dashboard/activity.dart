@@ -94,7 +94,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
     super.didChangeDependencies();
     _motion.duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 260);
+        : AppTokens.durationChartWindow;
     if (_motion.duration == Duration.zero) _motion.value = 1;
   }
 

@@ -11,8 +11,8 @@ import 'desktop_icon.dart';
 class SidebarHoverIntent extends ValueNotifier<bool> {
   SidebarHoverIntent() : super(false);
 
-  static const _enterDelay = Duration(milliseconds: 60);
-  static const _exitDelay = Duration(milliseconds: 36);
+  static const _enterDelay = AppTokens.durationHoverEnter;
+  static const _exitDelay = AppTokens.durationHoverExit;
 
   Timer? _pending;
   bool _inside = false;
@@ -49,7 +49,7 @@ class SidebarItem extends StatefulWidget {
     this.desktopIcon,
   });
 
-  static const tooltipDelay = Duration(milliseconds: 500);
+  static const tooltipDelay = AppTokens.durationTooltipWait;
 
   final IconData icon;
   final String label;
