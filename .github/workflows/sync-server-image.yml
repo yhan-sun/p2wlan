@@ -41,17 +41,20 @@ jobs:
           directory = pathlib.Path(sys.argv[1])
           release = json.loads((directory / 'release.json').read_text())
           version = os.environ['RELEASE_VERSION']
-          assert release == {'tagName': version, 'isDraft': False, 'isPrerelease': False}
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+          require(release == {'tagName': version, 'isDraft': False, 'isPrerelease': False}, 'not the selected stable release')
           raw = (directory / 'SERVER-IMAGE.json').read_bytes()
-          assert (directory / 'SERVER-IMAGE.json.sha256').read_text().strip() == hashlib.sha256(raw).hexdigest() + '  SERVER-IMAGE.json'
+          require((directory / 'SERVER-IMAGE.json.sha256').read_text().strip() == hashlib.sha256(raw).hexdigest() + '  SERVER-IMAGE.json', 'manifest SHA mismatch')
           manifest = json.loads(raw)
-          assert manifest['schema_version'] == 1 and manifest['version'] == version
-          assert re.fullmatch('[a-f0-9]{40}', manifest['source_sha'])
+          require(manifest['schema_version'] == 1 and manifest['version'] == version, 'manifest identity mismatch')
+          require(re.fullmatch('[a-f0-9]{40}', manifest['source_sha']), 'missing source identity')
           origin = 'ghcr.io/' + os.environ['GITHUB_REPOSITORY'].lower() + '/server'
-          assert re.fullmatch(re.escape(origin) + '@sha256:[a-f0-9]{64}', manifest['image'])
-          assert manifest.get('digest') == manifest['image'].split('@', 1)[1]
-          assert set(manifest.get('platforms', [])) == {'linux/amd64', 'linux/arm64'}
-          assert os.environ['MIRROR_REPOSITORY'] != origin
+          require(re.fullmatch(re.escape(origin) + '@sha256:[a-f0-9]{64}', manifest['image']), 'not pinned to the canonical repository')
+          require(manifest.get('digest') == manifest['image'].split('@', 1)[1], 'manifest digest mismatch')
+          require(set(manifest.get('platforms', [])) == {'linux/amd64', 'linux/arm64'}, 'unexpected platform list')
+          require(os.environ['MIRROR_REPOSITORY'] != origin, 'mirror must not write to origin')
           with open(os.environ['GITHUB_ENV'], 'a') as out:
               out.write('SOURCE_IMAGE=' + manifest['image'] + '\n')
           PY
