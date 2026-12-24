@@ -1,5 +1,11 @@
+import contextlib
+import errno
 import importlib.util
+import io
+import os
+import sys
 import tempfile
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -53,3 +59,76 @@ class FnosVolumeTests(unittest.TestCase):
                 fnos_volume.deployment_path(
                     volume, "p2wlan", {volume: "ext4", volume / "p2wlan": "btrfs"}
                 )
+
+    def test_spaces_and_chinese_volume_paths_are_supported(self):
+        mountinfo = r"40 25 0:40 / /storage/我的\040数据\134区 rw - btrfs fixture rw" + "\n"
+        self.assertEqual(
+            fnos_volume.mount_points(mountinfo),
+            {Path("/storage/我的 数据\\区"): "btrfs"},
+        )
+        with tempfile.TemporaryDirectory(prefix="fnos 卷 中文 ") as temp:
+            volume = Path(temp).resolve()
+            self.assertIn(" ", str(volume))
+            self.assertIn("中文", str(volume))
+            result = fnos_volume.deployment_path(volume, "p2wlan", {volume: "btrfs"})
+            self.assertEqual(result, volume / "p2wlan")
+            self.assertFalse(result.exists())
+
+    def test_rejects_spaces_or_chinese_directory_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            volume = Path(temp).resolve()
+            for invalid in ("含 空格", "中文目录"):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "single directory"):
+                    fnos_volume.deployment_path(volume, invalid, {volume: "ext4"})
+
+    def _main_result(self, argv, read_text):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+             mock.patch.object(fnos_volume.Path, "read_text", **read_text), \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = fnos_volume.main()
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_cli_accepts_space_and_chinese_volume_from_mountinfo(self):
+        with tempfile.TemporaryDirectory(prefix="fnos 卷 中文 ") as temp:
+            volume = Path(temp).resolve()
+            escaped = str(volume).replace("\\", r"\134").replace(" ", r"\040")
+            line = f"41 25 0:41 / {escaped} rw - btrfs fixture rw\n"
+            code, out, err = self._main_result(
+                ["check-volume.py", str(volume)], {"return_value": line}
+            )
+            self.assertEqual((code, out, err), (0, f"{volume / 'p2wlan'}\n", ""))
+            self.assertFalse((volume / "p2wlan").exists())
+
+    def test_missing_corrupt_or_permission_mountinfo_fail_cleanly(self):
+        errors = (
+            FileNotFoundError(errno.ENOENT, "No such file or directory"),
+            PermissionError(errno.EACCES, "Permission denied"),
+            ValueError("invalid mountinfo"),
+        )
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                code, out, err = self._main_result(
+                    ["check-volume.py", "/vol1"], {"side_effect": error}
+                )
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertIn("fnOS volume check failed", err)
+                self.assertNotIn("Traceback", err)
+        code, out, err = self._main_result(
+            ["check-volume.py", "/vol1"], {"return_value": "corrupt line without fields\n"}
+        )
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("fnOS volume check failed", err)
+        self.assertNotIn("Traceback", err)
+
+    @unittest.skipIf(os.name == "nt", "POSIX directory permission semantics")
+    def test_permission_denied_volume_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            volume = Path(temp).resolve()
+            volume.chmod(0o000)
+            try:
+                with self.assertRaises(OSError):
+                    fnos_volume.deployment_path(volume, "p2wlan", {volume: "btrfs"})
+            finally:
+                volume.chmod(0o755)
