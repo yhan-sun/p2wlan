@@ -537,6 +537,164 @@ void main() {
     },
   );
 
+  for (final runtime in <int?>[4, null]) {
+    test(
+      'late older same-identity snapshot cannot supply speed test peer (runtime=$runtime)',
+      () async {
+        final harness = await _Harness.create();
+        addTearDown(harness.dispose);
+        final raw = jsonDecode(
+          await File('test/fixtures/status_connected.json').readAsString(),
+        ) as Map<String, dynamic>;
+        raw['process_id'] = 4242;
+        raw['revision'] = 10;
+        raw['captured_revision'] = 10;
+        raw['uptime_ms'] = 5000;
+        raw['captured_at_ms'] = 5000;
+        raw['network_generation'] = 7;
+        raw['peer_snapshot_stale'] = false;
+        raw['peer_snapshot_age_ms'] = 0;
+        if (runtime == null) {
+          raw.remove('runtime_incarnation');
+        } else {
+          raw['runtime_incarnation'] = runtime;
+        }
+        final newer = DiagnosticsSnapshot.fromJson(raw);
+        harness.api.snapshot = newer;
+        await harness.store.refresh();
+        expect(harness.store.snapshot?.revision, 10);
+        final peer = harness.store.snapshot!.peers.first;
+        final running = harness.store.runSpeedTest(peer);
+        expect(harness.store.speedTestRunning, isTrue);
+
+        final lateRaw = jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+        lateRaw['revision'] = 9;
+        lateRaw['captured_revision'] = 9;
+        lateRaw['uptime_ms'] = 4000;
+        lateRaw['captured_at_ms'] = 4000;
+        final lateOlder = DiagnosticsSnapshot.fromJson(lateRaw);
+        harness.api.snapshot = lateOlder;
+
+        expect(await harness.store.fetchSpeedTestPeerSnapshot(peer), isNull);
+        harness.store.cancelSpeedTest();
+        final pending = harness.api.tests.single;
+        if (!pending.isCompleted) {
+          pending.complete(_result(peer.virtualIp));
+        }
+        await running;
+      },
+    );
+  }
+
+  test('speed test fetch rejects a delayed snapshot older than the live store snapshot', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.dispose);
+    final raw = jsonDecode(
+      await File('test/fixtures/status_connected.json').readAsString(),
+    ) as Map<String, dynamic>;
+    raw['process_id'] = 4242;
+    raw['runtime_incarnation'] = 4;
+    raw['revision'] = 10;
+    raw['captured_revision'] = 10;
+    raw['uptime_ms'] = 5000;
+    raw['captured_at_ms'] = 5000;
+    raw['network_generation'] = 7;
+    raw['peer_snapshot_stale'] = false;
+    raw['peer_snapshot_age_ms'] = 0;
+    raw['subnet_routing'] = {
+      'state': 'active',
+      'role': 'gateway',
+      'prefix': '192.168.50.0/24',
+      'remaining_seconds': 20,
+    };
+    final current = DiagnosticsSnapshot.fromJson(raw);
+    harness.api.snapshot = current;
+    await harness.store.refresh();
+    final peer = harness.store.snapshot!.peers.first;
+    final running = harness.store.runSpeedTest(peer);
+    expect(harness.store.speedTestRunning, isTrue);
+
+    final gate = Completer<DiagnosticsSnapshot>();
+    harness.api.statusGate = gate;
+    final pending = harness.store.fetchSpeedTestPeerSnapshot(peer);
+
+    final newerRaw = jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+    newerRaw['revision'] = 12;
+    newerRaw['captured_revision'] = 12;
+    newerRaw['uptime_ms'] = 6000;
+    newerRaw['captured_at_ms'] = 6000;
+    harness.api.snapshot = DiagnosticsSnapshot.fromJson(newerRaw);
+    harness.api.statusGate = null;
+    await harness.store.refresh();
+    expect(harness.store.snapshot?.revision, 12);
+
+    final delayedRaw = jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+    delayedRaw['revision'] = 11;
+    delayedRaw['captured_revision'] = 11;
+    delayedRaw['uptime_ms'] = 5500;
+    delayedRaw['captured_at_ms'] = 5500;
+    gate.complete(DiagnosticsSnapshot.fromJson(delayedRaw));
+
+    expect(await pending, isNull);
+    harness.store.cancelSpeedTest();
+    final testRequest = harness.api.tests.single;
+    if (!testRequest.isCompleted) {
+      testRequest.complete(_result(peer.virtualIp));
+    }
+    await running;
+  });
+
+  test('rejected late older snapshot does not roll back subnet or completed speed test result', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.dispose);
+    final raw = jsonDecode(
+      await File('test/fixtures/status_connected.json').readAsString(),
+    ) as Map<String, dynamic>;
+    raw['process_id'] = 4242;
+    raw['runtime_incarnation'] = 4;
+    raw['revision'] = 10;
+    raw['captured_revision'] = 10;
+    raw['uptime_ms'] = 5000;
+    raw['captured_at_ms'] = 5000;
+    raw['network_generation'] = 7;
+    raw['peer_snapshot_stale'] = false;
+    raw['peer_snapshot_age_ms'] = 0;
+    raw['subnet_routing'] = {
+      'state': 'active',
+      'role': 'gateway',
+      'prefix': '192.168.50.0/24',
+      'remaining_seconds': 20,
+    };
+    final newer = DiagnosticsSnapshot.fromJson(raw);
+    harness.api.snapshot = newer;
+    await harness.store.refresh();
+    final peer = harness.store.snapshot!.peers.first;
+    final completed = harness.store.runSpeedTest(peer);
+    harness.api.tests.single.complete(_result(peer.virtualIp));
+    await completed;
+    expect(harness.store.speedTestResultFor(peer), isNotNull);
+
+    final lateRaw = jsonDecode(jsonEncode(raw)) as Map<String, dynamic>;
+    lateRaw['revision'] = 9;
+    lateRaw['captured_revision'] = 9;
+    lateRaw['uptime_ms'] = 4000;
+    lateRaw['captured_at_ms'] = 4000;
+    lateRaw['subnet_routing'] = {
+      'state': 'stale',
+      'role': 'gateway',
+      'prefix': '192.168.50.0/24',
+      'remaining_seconds': 20,
+      'reason': 'gateway_offline',
+    };
+    final lateOlder = DiagnosticsSnapshot.fromJson(lateRaw);
+    harness.api.snapshot = lateOlder;
+    await harness.store.refresh();
+
+    expect(harness.store.snapshot?.revision, 10);
+    expect(harness.store.snapshot?.subnetRouting?.state.name, 'active');
+    expect(harness.store.speedTestResultFor(peer), isNotNull);
+  });
+
   test(
     'peer going offline during speed test cancels it and shows latest state',
     () async {

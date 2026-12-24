@@ -788,6 +788,478 @@ void main() {
     );
   });
 
+  test('same explicit identity rejects same-revision generation rollback even when uptime rises', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 4,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final lateOlder = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 4,
+      revision: 10,
+      uptimeMs: 7000,
+      networkGeneration: 6,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: current,
+      snapshots: [current, lateOlder],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.networkGeneration, 7);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+  });
+
+  test('runtime-absent desktop identity accepts a higher revision update even with lower uptime', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      processId: 42,
+      omitRuntime: true,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final newer = _identitySnapshot(
+      fixture,
+      processId: 42,
+      omitRuntime: true,
+      revision: 11,
+      uptimeMs: 100,
+      networkGeneration: 7,
+      subnetState: 'waiting',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: newer,
+      snapshots: [current, newer],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 11);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+  });
+
+  test('same explicit identity cannot use uptime drop to bypass lower revision for subnet rollback', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      processId: 1234,
+      runtimeIncarnation: 4,
+      revision: 10,
+      uptimeMs: 5000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final lateOlder = _identitySnapshot(
+      fixture,
+      processId: 1234,
+      runtimeIncarnation: 4,
+      revision: 9,
+      uptimeMs: 4000,
+      networkGeneration: 7,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: current,
+      snapshots: [current, lateOlder],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.processId, 1234);
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 4);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+  });
+
+  test('same-revision generation rollback with missing identity fields is rejected', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      omitRuntime: true,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final lateOlder = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      omitRuntime: true,
+      revision: 10,
+      uptimeMs: 5000,
+      networkGeneration: 6,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: current,
+      snapshots: [current, lateOlder],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.networkGeneration, 7);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+  });
+
+  test(
+    'same-revision older uptime with missing identity fields is rejected',
+    () async {
+      final fixture = await _loadFixture();
+      final current = _identitySnapshot(
+        fixture,
+        omitProcess: true,
+        omitRuntime: true,
+        revision: 10,
+        uptimeMs: 6000,
+        networkGeneration: 7,
+        subnetState: 'active',
+      );
+      final lateOlder = _identitySnapshot(
+        fixture,
+        omitProcess: true,
+        omitRuntime: true,
+        revision: 10,
+        uptimeMs: 5000,
+        networkGeneration: 7,
+        subnetState: 'waiting',
+      );
+      final api = _SwitchingDiagnosticsApi(
+        snapshot: current,
+        snapshots: [current, lateOlder],
+      );
+      final stores = await _makeStores(api);
+      addTearDown(stores.dispose);
+
+      await stores.statusStore.refresh();
+      await stores.statusStore.refresh();
+
+      expect(stores.statusStore.snapshot?.uptimeMs, 6000);
+      expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    },
+  );
+
+  test('runtime-absent desktop identity rejects older same-PID state but accepts PID replacement', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      processId: 42,
+      omitRuntime: true,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final lateOlder = _identitySnapshot(
+      fixture,
+      processId: 42,
+      omitRuntime: true,
+      revision: 9,
+      uptimeMs: 5000,
+      networkGeneration: 7,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final replacement = _identitySnapshot(
+      fixture,
+      processId: 43,
+      omitRuntime: true,
+      revision: 1,
+      uptimeMs: 100,
+      networkGeneration: 1,
+      subnetState: 'waiting',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: replacement,
+      snapshots: [current, lateOlder, replacement],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.processId, 42);
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.processId, 43);
+    expect(stores.statusStore.snapshot?.revision, 1);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+  });
+
+  test('legacy snapshots missing identity fields accept newer revision and reject older', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      omitRuntime: true,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final newer = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      omitRuntime: true,
+      revision: 11,
+      uptimeMs: 7000,
+      networkGeneration: 7,
+      subnetState: 'waiting',
+    );
+    final older = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      omitRuntime: true,
+      revision: 9,
+      uptimeMs: 5000,
+      networkGeneration: 7,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: newer,
+      snapshots: [current, newer, older],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 10);
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 11);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 11);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+  });
+
+  test('missing identity fields cannot replace a known runtime or process identity', () async {
+    final fixture = await _loadFixture();
+    final current = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 4,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'active',
+    );
+    final missingRuntime = _identitySnapshot(
+      fixture,
+      processId: 42,
+      omitRuntime: true,
+      revision: 11,
+      uptimeMs: 7000,
+      networkGeneration: 7,
+      subnetState: 'waiting',
+    );
+    final missingProcess = _identitySnapshot(
+      fixture,
+      omitProcess: true,
+      runtimeIncarnation: 4,
+      revision: 12,
+      uptimeMs: 8000,
+      networkGeneration: 7,
+      subnetState: 'waiting',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: current,
+      snapshots: [current, missingRuntime, missingProcess],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.processId, 42);
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 4);
+    expect(stores.statusStore.snapshot?.revision, 10);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+  });
+
+  test('new runtime incarnation and higher revision advance subnet state; old runtime stays rejected', () async {
+    final fixture = await _loadFixture();
+    final oldRuntime = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 4,
+      revision: 10,
+      uptimeMs: 6000,
+      networkGeneration: 7,
+      subnetState: 'waiting',
+    );
+    final newRuntime = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 5,
+      revision: 1,
+      uptimeMs: 100,
+      networkGeneration: 1,
+      subnetState: 'active',
+    );
+    final lateOldRuntime = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 4,
+      revision: 11,
+      uptimeMs: 9000,
+      networkGeneration: 7,
+      subnetState: 'stale',
+      subnetReason: 'gateway_offline',
+    );
+    final higherRevision = _identitySnapshot(
+      fixture,
+      processId: 42,
+      runtimeIncarnation: 5,
+      revision: 2,
+      uptimeMs: 1,
+      networkGeneration: 1,
+      subnetState: 'waiting',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: higherRevision,
+      snapshots: [oldRuntime, newRuntime, lateOldRuntime, higherRevision],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 4);
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 5);
+    expect(stores.statusStore.snapshot?.revision, 1);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 5);
+    expect(stores.statusStore.snapshot?.revision, 1);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.runtimeIncarnation, 5);
+    expect(stores.statusStore.snapshot?.revision, 2);
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+  });
+
+  test(
+    'late old runtime with a different PID still cannot roll back subnet state',
+    () async {
+      final fixture = await _loadFixture();
+      final current = _identitySnapshot(
+        fixture,
+        processId: 42,
+        runtimeIncarnation: 5,
+        revision: 1,
+        uptimeMs: 100,
+        networkGeneration: 1,
+        subnetState: 'active',
+      );
+      final lateOldRuntime = _identitySnapshot(
+        fixture,
+        processId: 43,
+        runtimeIncarnation: 4,
+        revision: 11,
+        uptimeMs: 9000,
+        networkGeneration: 7,
+        subnetState: 'waiting',
+      );
+      final api = _SwitchingDiagnosticsApi(
+        snapshot: current,
+        snapshots: [current, lateOldRuntime],
+      );
+      final stores = await _makeStores(api);
+      addTearDown(stores.dispose);
+
+      await stores.statusStore.refresh();
+      await stores.statusStore.refresh();
+      expect(stores.statusStore.snapshot?.processId, 42);
+      expect(stores.statusStore.snapshot?.runtimeIncarnation, 5);
+      expect(stores.statusStore.snapshot?.revision, 1);
+      expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    },
+  );
+
+  test(
+    'retired process late response cannot roll back active subnet state',
+    () async {
+      final fixture = await _loadFixture();
+      final oldProcess = _identitySnapshot(
+        fixture,
+        processId: 42,
+        omitRuntime: true,
+        revision: 10,
+        uptimeMs: 6000,
+        networkGeneration: 7,
+        subnetState: 'waiting',
+      );
+      final newProcess = _identitySnapshot(
+        fixture,
+        processId: 43,
+        omitRuntime: true,
+        revision: 1,
+        uptimeMs: 100,
+        networkGeneration: 1,
+        subnetState: 'active',
+      );
+      final lateOld = _identitySnapshot(
+        fixture,
+        processId: 42,
+        omitRuntime: true,
+        revision: 11,
+        uptimeMs: 9000,
+        networkGeneration: 7,
+        subnetState: 'stale',
+        subnetReason: 'gateway_offline',
+      );
+      final api = _SwitchingDiagnosticsApi(
+        snapshot: newProcess,
+        snapshots: [oldProcess, newProcess, lateOld],
+      );
+      final stores = await _makeStores(api);
+      addTearDown(stores.dispose);
+
+      await stores.statusStore.refresh();
+      await stores.statusStore.refresh();
+      expect(stores.statusStore.snapshot?.processId, 43);
+      expect(stores.statusStore.snapshot?.revision, 1);
+      expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+      await stores.statusStore.refresh();
+      expect(stores.statusStore.snapshot?.processId, 43);
+      expect(stores.statusStore.snapshot?.revision, 1);
+      expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    },
+  );
+
   test('disposed store cannot restart polling', () async {
     final fixture = await _loadFixture();
     final api = _SwitchingDiagnosticsApi(snapshot: fixture);
@@ -1064,4 +1536,47 @@ class _SwitchingDiagnosticsApi implements DiagnosticsApi {
 
   @override
   void close() {}
+}
+
+DiagnosticsSnapshot _identitySnapshot(
+  DiagnosticsSnapshot source, {
+  bool omitProcess = false,
+  int? processId,
+  bool omitRuntime = false,
+  int? runtimeIncarnation,
+  required int revision,
+  required int uptimeMs,
+  int? networkGeneration,
+  required String subnetState,
+  String? subnetReason,
+}) {
+  final raw = Map<String, dynamic>.from(source.raw)
+    ..['revision'] = revision
+    ..['captured_revision'] = revision
+    ..['captured_at_ms'] = uptimeMs
+    ..['uptime_ms'] = uptimeMs
+    ..['network_generation'] = networkGeneration ?? source.networkGeneration
+    ..['peer_snapshot_stale'] = false
+    ..['peer_snapshot_age_ms'] = 0;
+  if (omitProcess) {
+    raw.remove('process_id');
+  } else if (processId != null) {
+    raw['process_id'] = processId;
+  }
+  if (omitRuntime) {
+    raw.remove('runtime_incarnation');
+  } else if (runtimeIncarnation != null) {
+    raw['runtime_incarnation'] = runtimeIncarnation;
+  } else {
+    raw.remove('runtime_incarnation');
+  }
+  final subnet = <String, dynamic>{
+    'state': subnetState,
+    'role': 'gateway',
+    'prefix': '192.168.50.0/24',
+    'remaining_seconds': 20,
+  };
+  if (subnetReason != null) subnet['reason'] = subnetReason;
+  raw['subnet_routing'] = subnet;
+  return DiagnosticsSnapshot.fromJson(raw);
 }

@@ -1132,41 +1132,42 @@ class StatusStore extends ChangeNotifier {
     if (current == null) return true;
     final candidateProcess = candidate.processId;
     final currentProcess = current.processId;
-    if (candidateProcess != null &&
-        currentProcess != null &&
-        candidateProcess != currentProcess) {
-      return true;
-    }
     final candidateRuntime = candidate.runtimeIncarnation;
     final currentRuntime = current.runtimeIncarnation;
+
+    // runtime_incarnation is an explicit embedded-runtime generation when
+    // emitted (Android). Compare it before PID/uptime so a late old runtime
+    // cannot replace a newer host runtime, and a newer runtime can replace
+    // the same host PID with a reset revision/uptime.
     if (candidateRuntime != null && currentRuntime != null) {
       if (candidateRuntime > currentRuntime) return true;
       if (candidateRuntime < currentRuntime) return false;
-    } else if (currentRuntime != null && candidateRuntime == null) {
+    } else if (candidateRuntime == null && currentRuntime != null) {
+      return false;
+    } else if (candidateRuntime != null) {
+      return true;
+    }
+
+    // Desktop daemons omit runtime_incarnation (both null is normal); PID is
+    // the explicit process identity. A missing PID cannot erase a known one.
+    if (candidateProcess != null && currentProcess != null) {
+      if (candidateProcess != currentProcess) return true;
+    } else if (currentProcess != null && candidateProcess == null) {
       return false;
     }
-    final restarted =
+
+    // Same or unproven identity: ordering fields decide. Lower uptime is a
+    // late older response, never by itself proof of a restart (which would
+    // bypass revision/generation checks). Missing identity fields still use
+    // revision/network_generation/uptime ordering for legacy responses.
+    final olderUptime =
         candidate.uptimeMs > 0 &&
         current.uptimeMs > 0 &&
         candidate.uptimeMs < current.uptimeMs;
-    if (restarted) {
-      // The same process/runtime identity cannot restart with lower uptime:
-      // this is a late older response (subnet routing can change without
-      // bumping the daemon event revision), not a new daemon incarnation.
-      final sameIdentity =
-          candidateProcess != null &&
-          currentProcess != null &&
-          candidateProcess == currentProcess &&
-          candidateRuntime == currentRuntime;
-      if (sameIdentity && candidate.revision == current.revision) {
-        return false;
-      }
-      return true;
-    }
     if (candidate.revision < current.revision) return false;
-    if (candidate.revision == current.revision &&
-        candidate.networkGeneration < current.networkGeneration) {
-      return false;
+    if (candidate.revision == current.revision) {
+      if (candidate.networkGeneration < current.networkGeneration) return false;
+      if (olderUptime) return false;
     }
     return true;
   }
@@ -1628,22 +1629,29 @@ class StatusStore extends ChangeNotifier {
     final generation = _refreshGeneration;
     final runId = _speedTestRunId;
     final owner = _speedTestOwner;
-    final current = _snapshot;
-    if (owner == null || _snapshotStale || _statusSnapshotTimedOut) {
+    if (owner == null ||
+        _snapshot == null ||
+        _snapshotStale ||
+        _statusSnapshotTimedOut) {
       return null;
     }
     try {
       final snapshot = await diagnosticsApi.fetchStatus(
         settingsStore.settings.diagnosticsUrl,
       );
+      final latest = _snapshot;
       if (_disposed ||
           generation != _refreshGeneration ||
           runId != _speedTestRunId ||
+          latest == null ||
+          _snapshotStale ||
+          _statusSnapshotTimedOut ||
+          !_speedTestOwnerMatchesSnapshot(owner, latest) ||
           !_speedTestOwnerMatchesSnapshot(owner, snapshot) ||
           !snapshot.hasFreshPeerSnapshot ||
-          !_snapshotCanReplace(snapshot, current) ||
-          (current?.processId != null &&
-              snapshot.processId != current?.processId) ||
+          !_snapshotCanReplace(snapshot, latest) ||
+          (latest.processId != null &&
+              snapshot.processId != latest.processId) ||
           snapshot.peerSnapshotStale) {
         return null;
       }
