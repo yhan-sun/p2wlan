@@ -59,6 +59,14 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 预构建 Docker 模式支持 `--image-mirror REGISTRY/NAMESPACE/REPO`（可重复）与 `--offline-image`（本地须已有正确 RepoDigest）；能力取决于对应已发布包内安装器。后者不代表 nginx、证书申请等外部依赖离线，旧包不支持这些参数时会明确报错。国内 registry 须由维护者事先配置并同步对应多架构 digest；不修改 Docker 的 daemon.json。R2 上的 Docker 部署包仅含安装器与镜像清单，不是 OCI 镜像归档。
 
+验证国内部署时，先用已经从可信渠道核验过的 bootstrap 执行一次演练。以下三个变量分别是已上线对象镜像的 HTTPS 地址、独立获得的分发公钥，以及已同步同一 digest 的容器仓库；它们不是默认存在的服务：
+
+    bash bootstrap-server.sh --method docker --docker-mode image --dry-run \
+      --asset-mirror "$OBJECT_MIRROR_URL" --index-key "$TRUSTED_DISTRIBUTION_PUBLIC_KEY" \
+      --image-mirror "$SERVER_IMAGE_REPOSITORY"
+
+这里的演练验证发布包及安装器接口，不拉取镜像层；正式部署需可访问对应 registry，并在使用私有仓库时预先登录。手动分发流程和配置名称见[发布契约](../reference/release-contract.md)。
+
 直接安装示例：
 
     curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootstrap-server.sh | sudo bash -s -- \
