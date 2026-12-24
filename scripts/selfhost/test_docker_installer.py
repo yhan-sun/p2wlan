@@ -38,12 +38,48 @@ class DockerInstallerTests(unittest.TestCase):
         self.nginx_dir.mkdir()
         self.acme_webroot = self.path / 'acme-webroot'
         self.log = self.path / 'docker-calls.jsonl'
+        self.ss_log = self.path / 'ss-calls.log'
+        self.ss_listeners = self.path / 'ss-listeners.txt'
         self.script = self.path / 'install-server-docker.sh'
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DOCKER_FIXTURE_LOG=str(self.log), DOCKER_FIXTURE_IMAGE=IMAGE,
                         DOCKER_FIXTURE_ID=IMAGE_ID, DOCKER_FIXTURE_COMMIT=COMMIT,
+                        SS_FIXTURE_LOG=str(self.ss_log), SS_FIXTURE_LISTENERS=str(self.ss_listeners),
                         P2WLAN_NGINX_SITE_DIR=str(self.nginx_dir),
-                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot))
+                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot),
+                        PYTHONPATH=str(self.path))
+        self.executable(self.bin / 'ss', '#!' + sys.executable + '\n' + r'''
+import os, re, sys
+args = sys.argv[1:]
+with open(os.environ['SS_FIXTURE_LOG'], 'a') as log:
+    log.write(' '.join(args) + '\n')
+ports = set()
+for arg in args:
+    match = re.fullmatch(r'sport = :(\d+)', arg)
+    if match:
+        ports.add(int(match.group(1)))
+fixture = os.environ.get('SS_FIXTURE_LISTENERS')
+if not fixture or not os.path.isfile(fixture):
+    sys.exit(0)
+for raw in open(fixture):
+    raw = raw.strip()
+    if not raw:
+        continue
+    port_text, line = raw.split(None, 1)
+    if ports and int(port_text) not in ports:
+        continue
+    print(line)
+''')
+        # Never let privileged-port checks reach the host socket table or force a
+        # real bind attempt in tests: route 80/443 probes through the isolated ss.
+        (self.path / 'sitecustomize.py').write_text('''import errno, socket
+original_bind = socket.socket.bind
+def bind(sock, addr):
+    if isinstance(addr, tuple) and len(addr) > 1 and isinstance(addr[1], int) and 0 < addr[1] < 1024:
+        raise PermissionError(errno.EACCES, 'isolated privileged port check')
+    return original_bind(sock, addr)
+socket.socket.bind = bind
+''')
         self.executable(self.bin / 'docker', '#!' + sys.executable + '\n' + r'''
 import json, os, pathlib, sys, urllib.parse
 args = sys.argv[1:]
@@ -235,6 +271,15 @@ else:
             if status is None:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
+
+    def simulate_host_listener(self, port, line):
+        self.ss_listeners.write_text(f'{port} {line}\n')
+
+    def clear_host_listeners(self):
+        self.ss_listeners.unlink(missing_ok=True)
+
+    def host_ss_calls(self):
+        return self.ss_log.read_text().splitlines() if self.ss_log.exists() else []
 
     def assert_not_deployed(self):
         self.assertFalse(self.target.exists())
@@ -673,6 +718,27 @@ else:
         self.env['FIXTURE_WEB_CONTAINER'] = str(container)
         self.log.unlink(missing_ok=True)
         return container
+
+    def test_isolated_ss_fixture_handles_443_occupancy_and_keeps_port_conflict_protection(self):
+        self.existing_public_deployment()
+        before = (self.target / '.env').read_bytes()
+        self.log.unlink(missing_ok=True)
+        self.simulate_host_listener(443, 'LISTEN 0 4096 127.0.0.2:443 0.0.0.0:*')
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('主机 TCP 443 已被占用', result.stderr)
+        self.assertEqual(before, (self.target / '.env').read_bytes())
+        self.assertTrue(any('sport = :443' in call for call in self.host_ss_calls()))
+        calls = [call['args'] for call in self.calls()]
+        self.assertFalse(any(
+            args[:1] in (['stop'], ['pull'], ['run'])
+            or (args[:1] == ['compose'] and ('up' in args or 'build' in args) and '--help' not in args)
+            for args in calls
+        ))
+        self.clear_host_listeners()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['args'][:1] == ['stop'] for call in self.calls()))
 
     def test_unattended_relay_port_conflict_fails_before_building_with_a_new_port_hint(self):
         self.existing_public_deployment()
