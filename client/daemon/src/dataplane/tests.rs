@@ -273,7 +273,7 @@ async fn assert_feedback_cannot_cancel_consumed_fallback_packet(close_inbound: b
     let mut dataplane = dataplane.with_acl(acl.clone(), "local-node");
     let (feedback_tx, feedback_rx) = tokio::sync::broadcast::channel(1);
     dataplane.local_feedback_rx = Some(feedback_rx);
-    let mut pump = Box::pin(dataplane.run());
+    let mut pump = std::pin::pin!(dataplane.run());
     // With no TUN packet yet, a closed inbound channel is the only ready
     // branch. This poll enters the outbound-only fallback before the race.
     poll_packet_pump_once(pump.as_mut()).await;

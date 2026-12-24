@@ -102,7 +102,7 @@ async fn actual_preparation_live_owners_cancel_and_join_release_before_positive_
     let mut worker = tokio::spawn(async move {
         let udps = RwLock::new(None);
         let relays = RwLock::new(None);
-        let mut attempt = Box::pin(encrypt_then_send_with_deadline(
+        let mut attempt = std::pin::pin!(encrypt_then_send_with_deadline(
             packet(raw),
             &worker_transport,
             &worker_peers,

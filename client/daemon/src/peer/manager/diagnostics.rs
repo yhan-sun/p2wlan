@@ -497,7 +497,7 @@ mod diagnostics_tests {
         tracing::subscriber::with_default(subscriber, || {
             let mut context = std::task::Context::from_waker(futures_util::task::noop_waker_ref());
             for stage in stages {
-                let mut event = Box::pin(manager.record_direct_event_for_generation_with_socket(
+                let mut event = std::pin::pin!(manager.record_direct_event_for_generation_with_socket(
                     "peer-hard-info",
                     17,
                     stage,
@@ -622,7 +622,7 @@ mod diagnostics_tests {
             "hard_hard_winner_selected",
         ];
         for stage in stages {
-            let mut event = Box::pin(manager.record_direct_event(
+            let mut event = std::pin::pin!(manager.record_direct_event(
                 "peer-hard-lock",
                 stage,
                 None,
@@ -632,7 +632,7 @@ mod diagnostics_tests {
             ));
             assert!(futures_util::poll!(event.as_mut()).is_ready(), "{stage}");
             let mut socket_event =
-                Box::pin(manager.record_direct_event_for_generation_with_socket(
+                std::pin::pin!(manager.record_direct_event_for_generation_with_socket(
                     "peer-hard-lock",
                     manager.current_network_generation_sync(),
                     stage,
