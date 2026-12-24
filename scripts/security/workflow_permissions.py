@@ -23,9 +23,12 @@ WRITE_ALLOWLIST_REASONS = {
         "contents": "create and populate the GitHub Release for an immutable server-v* tag"
     }
 }
+DISTRIBUTION_WRITE_SCOPE = (".github/workflows/distribution-mirror.yml", "job:publish", "contents")
 SCOPED_WRITE_ALLOWLIST = {
     (".github/workflows/build-server.yml", "job:image", "packages"):
-        "publish the server image bound to an immutable server-v* tag and source SHA"
+        "publish the server image bound to an immutable server-v* tag and source SHA",
+    DISTRIBUTION_WRITE_SCOPE:
+        "upload verified distribution-index-v1 assets only from the gated main-branch publish job"
 }
 PRODUCTION_SECRET_NAMES = {
     "P2WLAN_CLIENT_UPDATE_PRIVATE_KEY",
@@ -164,6 +167,111 @@ def _has_release_only_trigger(text: str) -> bool:
         if in_push and indent == 4 and content.split(":", 1)[0] == "tags":
             return True
     return False
+
+
+def _plain_fields(
+    lines: list[tuple[int, int, str]], indent: int
+) -> dict[str, tuple[str, list[tuple[int, int, str]]]]:
+    """Recognize only the explicit block mapping used by the privileged job.
+
+    This is deliberately not a general YAML parser. Reject ambiguous keys,
+    duplicates, aliases and compact alternatives in inspected fields rather
+    than guessing their meaning without a YAML dependency.
+    """
+    result: dict[str, tuple[str, list[tuple[int, int, str]]]] = {}
+    key: str | None = None
+    for line in lines:
+        _number, level, content = line
+        if level < indent:
+            raise ValueError("unexpected mapping indentation")
+        if level == indent:
+            match = re.fullmatch(r"([A-Za-z0-9_-]+):\s*(.*)", content)
+            if not match or match[1] in result:
+                raise ValueError("ambiguous or duplicate mapping key")
+            key = match[1]
+            result[key] = (match[2], [])
+        elif key is None:
+            raise ValueError("mapping child has no parent")
+        else:
+            result[key][1].append(line)
+    return result
+
+
+def _block_fields(fields, key: str, indent: int):
+    value, children = fields[key]
+    if value or not children:
+        raise ValueError(f"{key} must be an explicit block mapping")
+    return _plain_fields(children, indent)
+
+
+def _plain_steps(lines: list[tuple[int, int, str]]):
+    groups: list[list[tuple[int, int, str]]] = []
+    for number, indent, content in lines:
+        if indent == 6 and content.startswith("- "):
+            groups.append([(number, 8, content[2:])])
+        elif indent < 8 or not groups:
+            raise ValueError("ambiguous publish step")
+        else:
+            groups[-1].append((number, indent, content))
+    return [_plain_fields(group, 8) for group in groups]
+
+
+def _distribution_write_boundary(text: str) -> str | None:
+    """The exceptional write token is tied to a reviewed publish boundary."""
+    expected_condition = (
+        "always() && !cancelled() && github.ref == 'refs/heads/main' && github.event.repository.private == false && "
+        "((github.event_name == 'workflow_dispatch' && inputs.publish && needs.prepare.result == 'success') || "
+        "(github.event_name == 'schedule' && vars.P2WLAN_DISTRIBUTION_REFRESH_ENABLED == 'true'))"
+    )
+    expected_environment = (
+        "${{ github.event_name == 'schedule' && 'distribution-index-refresh' || 'distribution-mirror' }}"
+    )
+    try:
+        top = _plain_fields(_meaningful_lines(text), 0)
+        events = _block_fields(top, "on", 2)
+        if set(events) != {"schedule", "workflow_dispatch"} or any(value for value, _ in events.values()):
+            return "only explicit schedule and workflow_dispatch triggers are permitted"
+        manual = _block_fields(events, "workflow_dispatch", 4)
+        inputs = _block_fields(manual, "inputs", 6)
+        publish_input = _block_fields(inputs, "publish", 8)
+        if publish_input.get("type") != ("boolean", []) or publish_input.get("default") != ("false", []):
+            return "manual publication must be an explicit boolean opt-in defaulting to false"
+        if _block_fields(top, "permissions", 2) != {"contents": ("read", [])}:
+            return "workflow-level permissions must remain contents: read"
+        jobs = _block_fields(top, "jobs", 2)
+        publish = _block_fields(jobs, "publish", 4)
+        if _block_fields(publish, "permissions", 6) != {"contents": ("write", [])}:
+            return "publish may request only contents: write"
+        condition, condition_lines = publish["if"]
+        if condition == ">-":
+            condition = " ".join(line[2] for line in condition_lines)
+        elif condition_lines:
+            return "publish condition is ambiguous"
+        if condition != expected_condition or publish.get("needs") != ("prepare", []):
+            return "publish must retain the exact main/public/manual-opt-in/prepare-success or scheduled-refresh guard"
+        if publish.get("environment") != (expected_environment, []):
+            return "publish must use the dedicated manual and scheduled deployment environments"
+        value, step_lines = publish["steps"]
+        if value:
+            return "publish steps must use an explicit list"
+        steps = _plain_steps(step_lines)
+        # Require exactly one pinned checkout of the triggering source, without
+        # a ref/repository override or persisted write credentials.
+        checkout = [
+            step for step in steps
+            if step.get("uses", ("", []))[0].strip("'\"").lower().startswith("actions/checkout@")
+        ]
+        if (
+            len(checkout) != 1 or checkout[0] is not steps[0]
+            or set(checkout[0]) != {"uses", "with"}
+            or not re.fullmatch(r"actions/checkout@[0-9a-fA-F]{40}", checkout[0]["uses"][0])
+            or checkout[0]["uses"][1]
+            or _block_fields(checkout[0], "with", 10) != {"persist-credentials": ("false", [])}
+        ):
+            return "publish requires one pinned initial checkout with only persist-credentials: false"
+    except (KeyError, ValueError, IndexError):
+        return "distribution publish boundary is missing or ambiguous"
+    return None
 
 
 def audit_workflow(
@@ -310,6 +418,12 @@ def audit_workflow(
                         f"{name}: write is not allowed in {path.name}",
                     )
                 )
+            if (relative, block.scope, name) == DISTRIBUTION_WRITE_SCOPE:
+                boundary_error = _distribution_write_boundary(text)
+                if boundary_error:
+                    findings.append(Finding(
+                        relative, block.scope, "distribution_write_boundary_invalid", boundary_error
+                    ))
             if _top_level_event(text, "pull_request") or _top_level_event(
                 text, "pull_request_target"
             ):

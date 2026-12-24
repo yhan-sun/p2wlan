@@ -174,6 +174,77 @@ jobs:
             self.assertTrue(any(item["code"] == "write_permission_on_pr_event"
                                 and item["scope"] == "job:image" for item in evidence["findings"]))
 
+    def distribution_workflow(self) -> str:
+        # Exercise the actual workflow, not a simplified copy of its security guard.
+        return (SECURITY_DIR.parents[1] / ".github/workflows/distribution-mirror.yml").read_text()
+
+    def test_distribution_write_exception_requires_the_real_publish_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_workflow(root, "distribution-mirror.yml", self.distribution_workflow())
+            evidence = workflow_permissions.run(root)
+            self.assertEqual(evidence["result"], "pass", evidence["findings"])
+            exceptions = [entry for entry in evidence["allowlisted_exceptions"]
+                          if entry["path"] == ".github/workflows/distribution-mirror.yml"]
+            self.assertEqual(len(exceptions), 1)
+            self.assertEqual(exceptions[0]["scope"], "job:publish")
+            self.assertEqual(exceptions[0]["permission"], "contents")
+            self.assertNotIn("distribution-mirror.yml", evidence["write_allowlist"])
+
+    def test_distribution_write_exception_cannot_expand_to_other_scopes(self) -> None:
+        source = self.distribution_workflow()
+        cases = {
+            "workflow": ("distribution-mirror.yml", source.replace("  contents: read", "  contents: write", 1), "workflow"),
+            "other_job": ("distribution-mirror.yml", source + "\n  rogue:\n    permissions:\n      contents: write\n    runs-on: ubuntu-latest\n    steps: []\n", "job:rogue"),
+            "other_workflow": ("distribution-mirror.yaml", source, "job:publish"),
+            "other_permission": ("distribution-mirror.yml", source.replace("      contents: write", "      packages: write", 1), "job:publish"),
+        }
+        for label, (filename, text, scope) in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.write_workflow(root, filename, text)
+                evidence = workflow_permissions.run(root)
+                self.assertEqual(evidence["result"], "fail")
+                self.assertTrue(any(
+                    finding["code"] == "write_permission_not_allowlisted"
+                    and finding["scope"] == scope for finding in evidence["findings"]
+                ), evidence["findings"])
+
+    def test_distribution_write_exception_fails_if_protected_boundary_changes(self) -> None:
+        source = self.distribution_workflow()
+        before, publish = source.split("\n  publish:\n", 1)
+        prefix = before + "\n  publish:\n"
+        cases = {
+            "additional_push_trigger": source.replace("on:\n", "on:\n  push:\n", 1),
+            "added_pr_trigger": source.replace("on:\n", "on:\n  pull_request:\n", 1),
+            "added_pr_target": source.replace("on:\n", "on:\n  pull_request_target:\n", 1),
+            "manual_default_true": source.replace("default: false", "default: true", 1),
+            "different_main_ref": prefix + publish.replace("refs/heads/main", "refs/heads/dev", 1),
+            "public_repo_guard_removed": prefix + publish.replace(" && github.event.repository.private == false", "", 1),
+            "unconditional_publish": prefix + publish.replace("always() && !cancelled()", "always() || true", 1),
+            "manual_opt_in_removed": prefix + publish.replace(" && inputs.publish", "", 1),
+            "prepare_success_removed": prefix + publish.replace(" && needs.prepare.result == 'success'", "", 1),
+            "schedule_opt_in_removed": prefix + publish.replace(" && vars.P2WLAN_DISTRIBUTION_REFRESH_ENABLED == 'true'", "", 1),
+            "wrong_environment": prefix + publish.replace("'distribution-index-refresh'", "'unprotected'", 1),
+            "environment_removed": prefix + publish.replace("    environment:", "    ignored-environment:", 1),
+            "dependency_removed": prefix + publish.replace("    needs: prepare", "    needs: []", 1),
+            "checkout_credentials_persisted": prefix + publish.replace("persist-credentials: false", "persist-credentials: true", 1),
+            "checkout_credentials_default": prefix + publish.replace("          persist-credentials: false\n", "", 1),
+            "checkout_untrusted_ref": prefix + publish.replace("          persist-credentials: false", "          persist-credentials: false\n          ref: other-branch", 1),
+            "second_checkout": prefix + publish.replace("          persist-credentials: false", "          persist-credentials: false\n      - uses: Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with:\n          persist-credentials: false", 1),
+            "duplicate_condition": prefix + "    if: always()\n" + publish,
+        }
+        for label, text in cases.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                self.assertNotEqual(source, text)
+                root = Path(tmp)
+                self.write_workflow(root, "distribution-mirror.yml", text)
+                evidence = workflow_permissions.run(root)
+                self.assertEqual(evidence["result"], "fail")
+                self.assertTrue(any(item["code"] == "distribution_write_boundary_invalid"
+                                    and item["scope"] == "job:publish"
+                                    for item in evidence["findings"]), evidence["findings"])
+
     def test_pull_request_target_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
