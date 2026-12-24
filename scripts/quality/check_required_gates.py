@@ -552,6 +552,52 @@ def _full_entry_run_is_noise(run: WorkflowRun) -> bool:
     )
 
 
+FULL_ENTRY_GUARD_JOB_NAMES = frozenset({"Guard full request for SHA", "request-guard"})
+
+
+def _full_entry_run_complete_success(run: WorkflowRun) -> bool:
+    """True only when every concrete full-matrix owner requirement passes."""
+    if run.status != "completed" or run.conclusion != "success":
+        return False
+    owners = set(FULL_ENTRY_CALLS.values())
+    for owner in owners:
+        state, _detail = _full_entry_run_state(run, owner)
+        if state is not GateState.PASS:
+            return False
+    return True
+
+
+def _full_entry_run_is_verified_dedup_skip(run: WorkflowRun) -> bool:
+    """Prove the request guard intentionally skipped all heavy matrices.
+
+    Shape: completed workflow success with exactly the guard job successful,
+    every caller job present and skipped, and no ``<caller> / <job>`` called
+    reusable jobs (those would mean the matrix actually ran).  This proof is
+    only usable for reuse when a same-SHA complete successful matrix run also
+    exists; missing/failed/cancelled/actually-called-skipped runs stay blocking.
+    """
+    if run.status != "completed" or run.conclusion != "success":
+        return False
+    callers = set(FULL_ENTRY_CALLS)
+    seen_callers: set[str] = set()
+    guard_success = False
+    for job in run.jobs:
+        if job.name in FULL_ENTRY_GUARD_JOB_NAMES:
+            if job.status != "completed" or job.conclusion != "success" or guard_success:
+                return False
+            guard_success = True
+            continue
+        if job.name in callers:
+            if job.status != "completed" or job.conclusion != "skipped":
+                return False
+            seen_callers.add(job.name)
+            continue
+        # Any called reusable job (including skipped/failed) or unexpected job
+        # means this is not a pure dedup guard skip.
+        return False
+    return guard_success and seen_callers == callers
+
+
 def _detect_full_request(runs: Sequence[WorkflowRun], head_sha: str | None) -> tuple[str, str]:
     """Detect SHA-bound explicit full-request evidence from controlled entry runs.
 
@@ -846,19 +892,27 @@ def classify_full_entry_matrix(
         and run.event == "pull_request"
         and (head_sha is None or run.head_sha == head_sha)
     ]
-    ignored = [
-        run for run in eligible
-        if _full_entry_is_skipped_non_entry_noise(run, owner_workflow)
-    ]
-    candidates = [
-        run for run in eligible
-        if not _full_entry_is_skipped_non_entry_noise(run, owner_workflow)
-    ]
+    complete_success = [run for run in eligible if _full_entry_run_complete_success(run)]
+    ignored: list[WorkflowRun] = []
+    ignored_dedup: list[WorkflowRun] = []
+    candidates: list[WorkflowRun] = []
+    for run in eligible:
+        if _full_entry_is_skipped_non_entry_noise(run, owner_workflow):
+            ignored.append(run)
+            continue
+        if complete_success and _full_entry_run_is_verified_dedup_skip(run):
+            ignored_dedup.append(run)
+            continue
+        candidates.append(run)
     if not candidates:
         detail = f"no authoritative pull_request {FULL_ENTRY_WORKFLOW!r} run observed for {head_sha}"
         if ignored:
             detail += f"; ignored {len(ignored)} all-skipped non-entry run(s): " + ", ".join(
                 f"run {run.run_id}" for run in ignored[:4]
+            )
+        if ignored_dedup:
+            detail += f"; ignored {len(ignored_dedup)} verified dedup run(s): " + ", ".join(
+                f"run {run.run_id}" for run in ignored_dedup[:4]
             )
         return GateFinding(check_name, owner_workflow, GateState.MISSING, detail)
     evaluated = sorted(
@@ -867,15 +921,23 @@ def classify_full_entry_matrix(
         reverse=True,
     )
     finding = _aggregate_run_states(check_name, owner_workflow, evaluated, "full-entry")
-    if ignored:
-        shown = ", ".join(f"run {run.run_id}" for run in ignored[:4])
-        if len(ignored) > 4:
-            shown += f", +{len(ignored) - 4} more"
+    if ignored or ignored_dedup:
+        extra = []
+        if ignored:
+            shown = ", ".join(f"run {run.run_id}" for run in ignored[:4])
+            if len(ignored) > 4:
+                shown += f", +{len(ignored) - 4} more"
+            extra.append(f"ignored all-skipped non-entry runs: {shown}")
+        if ignored_dedup:
+            shown = ", ".join(f"run {run.run_id}" for run in ignored_dedup[:4])
+            if len(ignored_dedup) > 4:
+                shown += f", +{len(ignored_dedup) - 4} more"
+            extra.append(f"ignored verified dedup runs: {shown}")
         finding = GateFinding(
             finding.job_name,
             finding.workflow_name,
             finding.state,
-            f"{finding.detail}; ignored all-skipped non-entry runs: {shown}",
+            f"{finding.detail}; " + "; ".join(extra),
         )
     return finding
 

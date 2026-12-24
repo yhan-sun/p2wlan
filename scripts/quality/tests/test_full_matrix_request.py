@@ -104,6 +104,148 @@ class FullMatrixRequestGuardTests(unittest.TestCase):
             with self.assertRaises(request_guard.RequestGuardError):
                 request_guard.guard("owner/repo", SHA, "token")
 
+    def _dedup_jobs(self, *, guard_conclusion="success", caller_conclusion="skipped",
+                    omit_caller=None):
+        jobs = [{
+            "name": "Guard full request for SHA",
+            "status": "completed",
+            "conclusion": guard_conclusion,
+        }]
+        for caller in gates.FULL_ENTRY_CALLS:
+            if caller == omit_caller:
+                continue
+            jobs.append({
+                "name": caller,
+                "status": "completed",
+                "conclusion": caller_conclusion,
+            })
+        return jobs
+
+    def test_joint_dedup_guard_skip_reuses_only_with_complete_success(self):
+        complete = request_guard._run_from_api(raw_run(1), complete_jobs())
+        dedup = request_guard._run_from_api(
+            raw_run(2, conclusion="success"), self._dedup_jobs()
+        )
+        for check in sorted(gates.FULL_ENTRY_CHECKS):
+            owner = gates.CHECK_GATES[check][0]
+            with self.subTest(check=check):
+                finding = gates.classify_full_entry_matrix(
+                    check, owner, [complete, dedup], head_sha=SHA
+                )
+                self.assertIs(finding.state, gates.GateState.PASS, finding)
+                self.assertIn("verified dedup runs: run 2", finding.detail)
+        # Without the same-SHA complete success, the guard-skipped run cannot
+        # prove any matrix group and must not authorize a pass.
+        for check in sorted(gates.FULL_ENTRY_CHECKS):
+            owner = gates.CHECK_GATES[check][0]
+            with self.subTest(check=check, without_complete=True):
+                finding = gates.classify_full_entry_matrix(
+                    check, owner, [dedup], head_sha=SHA
+                )
+                self.assertIs(finding.state, gates.GateState.MISSING, finding)
+
+    def test_joint_real_missing_failure_cancel_and_called_skip_not_waived(self):
+        complete = request_guard._run_from_api(raw_run(1), complete_jobs())
+        # Missing one caller guard-skip job is real missing, not provable dedup.
+        missing = request_guard._run_from_api(
+            raw_run(2, conclusion="success"),
+            self._dedup_jobs(omit_caller="openwrt-full"),
+        )
+        # Guard failed: not a dedup skip.
+        guard_failed = request_guard._run_from_api(
+            raw_run(3, conclusion="failure"),
+            self._dedup_jobs(guard_conclusion="failure"),
+        )
+        # A caller job actually failed: not a dedup skip.
+        caller_failed = request_guard._run_from_api(
+            raw_run(4, conclusion="failure"),
+            self._dedup_jobs(caller_conclusion="failure"),
+        )
+        # Actual called reusable job skipped must still block.
+        run_with_called_skip = request_guard._run_from_api(
+            raw_run(5, conclusion="skipped"),
+            [
+                {"name": "Guard full request for SHA", "status": "completed", "conclusion": "success"},
+                {"name": "openwrt-full / OpenWrt 25.12 x64",
+                 "status": "completed", "conclusion": "skipped"},
+            ],
+        )
+        # Real failure must never be masked by the complete success or guard skip.
+        real_failure = request_guard._run_from_api(
+            raw_run(6, conclusion="failure"),
+            [
+                {"name": "openwrt-full / OpenWrt 25.12 x64",
+                 "status": "completed", "conclusion": "failure"},
+            ],
+        )
+        guard_cancelled = request_guard._run_from_api(
+            raw_run(7, conclusion="cancelled"),
+            self._dedup_jobs(guard_conclusion="cancelled"),
+        )
+        cases = [
+            ("missing", [complete, missing], gates.GateState.MISSING),
+            ("guard_failed", [complete, guard_failed], gates.GateState.FAIL),
+            ("caller_failed", [complete, caller_failed], gates.GateState.FAIL),
+            ("called_skip", [complete, run_with_called_skip], gates.GateState.SKIPPED),
+            ("real_failure", [complete, real_failure], gates.GateState.FAIL),
+        ]
+        for name, runs, expected in cases:
+            with self.subTest(case=name):
+                finding = gates.classify_full_entry_matrix(
+                    "openwrt", gates.CHECK_GATES["openwrt"][0], runs, head_sha=SHA
+                )
+                self.assertIs(finding.state, expected, finding)
+        # Without any complete same-SHA success, canceled/failure/missing/called
+        # skipped shapes never authorize a pass.
+        for name, bad in (
+            ("missing", missing), ("guard_cancelled", guard_cancelled),
+            ("guard_failed", guard_failed), ("called_skip", run_with_called_skip),
+            ("real_failure", real_failure),
+        ):
+            with self.subTest(case=name, without_complete=True):
+                finding = gates.classify_full_entry_matrix(
+                    "openwrt", gates.CHECK_GATES["openwrt"][0], [bad], head_sha=SHA
+                )
+                self.assertIsNot(finding.state, gates.GateState.PASS, finding)
+                self.assertFalse(gates.authorized([finding]))
+
+    def test_joint_real_failure_then_explicit_retry_and_old_cancel_new_success(self):
+        failed = request_guard._run_from_api(
+            raw_run(1, conclusion="failure"),
+            [{"name": "openwrt-full / OpenWrt 25.12 x64",
+              "status": "completed", "conclusion": "failure"}],
+        )
+        cancelled = request_guard._run_from_api(
+            raw_run(2, conclusion="cancelled"),
+            [{"name": "openwrt-full / OpenWrt 25.12 x64",
+              "status": "completed", "conclusion": "cancelled"}],
+        )
+        complete = request_guard._run_from_api(
+            raw_run(3, conclusion="success"), complete_jobs()
+        )
+        owner = gates.CHECK_GATES["openwrt"][0]
+        # Real failure never passes and is not waived by a later retry success;
+        # guard still permits the explicit retry to start.
+        request, _ = self._fake([raw_run(1, conclusion="failure")], {1: failed.jobs})
+        with patch.object(request_guard, "_request", side_effect=request):
+            guard_result = request_guard.guard("owner/repo", SHA, "token")
+        self.assertTrue(guard_result["proceed"])
+        failed_finding = gates.classify_full_entry_matrix(
+            "openwrt", owner, [failed, complete], head_sha=SHA
+        )
+        self.assertIs(failed_finding.state, gates.GateState.FAIL, failed_finding)
+        # Old cancelled evidence does not block a complete same-SHA success,
+        # and guard also permits explicit re-request after cancellation.
+        cancel_guard_request, _ = self._fake([raw_run(2, conclusion="cancelled")], {2: cancelled.jobs})
+        with patch.object(request_guard, "_request", side_effect=cancel_guard_request):
+            guard_result = request_guard.guard("owner/repo", SHA, "token")
+        self.assertTrue(guard_result["proceed"])
+        cancel_finding = gates.classify_full_entry_matrix(
+            "openwrt", owner, [cancelled, complete], head_sha=SHA
+        )
+        self.assertIs(cancel_finding.state, gates.GateState.PASS, cancel_finding)
+        self.assertIn("run 2", cancel_finding.detail)
+
     def test_cli_writes_github_output_and_never_deletes(self):
         runs = [raw_run(40)]
         request, calls = self._fake(runs, {40: complete_jobs()})

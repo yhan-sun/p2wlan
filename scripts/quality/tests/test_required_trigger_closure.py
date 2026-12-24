@@ -600,6 +600,40 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         self.assertNotIn("CI_FULL:", policy_text)
         self.assertNotIn("contains(github.event.pull_request.labels", policy_text)
 
+    def test_draft_still_triggers_all_path_matched_component_workflows(self):
+        workflows = _workflows()
+        owners = sorted({
+            metadata["workflow"]
+            for metadata in json.loads(
+                (ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8")
+            )["checks"].values()
+        })
+        heavy = ("Business MTU Budget Required", "DPLPMTUD Required",
+                 "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability")
+        for name in owners:
+            if name == "Repository Policy":
+                continue
+            text = workflows[name]["text"]
+            trigger = _event(text, "pull_request")
+            # Default pull_request activity types include opened/synchronize/
+            # reopened for Draft PRs as well; no owner workflow filters Draft.
+            self.assertIn(trigger["types"], (None, ()), name)
+            self.assertNotIn("github.event.pull_request.draft", text, name)
+        for name in heavy:
+            self.assertNotIn("github.event.pull_request.draft", workflows[name]["text"], name)
+        # Repository Policy only defers its external aggregate step for Draft;
+        # the policy job itself remains unconditional and runs all policy tests.
+        policy_text = workflows["Repository Policy"]["text"]
+        policy_job = policy_text.split("  policy:\n", 1)[1].split("  required:\n", 1)[0]
+        self.assertNotIn("github.event.pull_request.draft", policy_job)
+        required_job = policy_text.split("  required:\n", 1)[1]
+        self.assertIn("github.event.pull_request.draft", required_job)
+        # Representative heavy matrix jobs remain non-skipped on Draft when a
+        # matching path triggers the workflow (no draft job-level condition).
+        for name in ("Business MTU Budget Required", "DPLPMTUD Required",
+                     "NAT Topology Gate"):
+            self.assertIn("github.event_name == 'pull_request'", workflows[name]["text"])
+
     def test_ci_full_plan_matrix_gate_requires_full_entry(self):
         entry_jobs = []
         for caller, owner in gates.FULL_ENTRY_CALLS.items():
