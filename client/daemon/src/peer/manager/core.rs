@@ -570,12 +570,48 @@ impl PeerManager {
     /// heartbeats never call this method and therefore replay, rather than
     /// manufacture, the last observation sequence.
     pub async fn update_nat_profile(&self, profile: NatProfile) -> NatProfilePublication {
+        let (publication, capabilities_changed) = {
+            let mut current = self.local_nat_profile.write().await;
+            self.update_nat_profile_locked(&mut current, profile)
+        };
+        if capabilities_changed {
+            self.clear_hard_hard_sessions(None).await;
+        }
+        publication
+    }
+
+    /// Commit a NAT profile only if the caller's authoritative publication
+    /// identity is still current **after** this method has acquired the
+    /// profile writer.  The caller keeps the candidate snapshot and mirror
+    /// writers held across this call, so no failed fence can leave a partial
+    /// candidate/profile transaction behind.
+    pub(crate) async fn update_nat_profile_fenced<F>(
+        &self,
+        profile: NatProfile,
+        expected_network_generation: u64,
+        still_current: F,
+    ) -> Option<(NatProfilePublication, bool)>
+    where
+        F: FnOnce() -> bool,
+    {
+        let mut current = self.local_nat_profile.write().await;
+        if self.current_network_generation_sync() != expected_network_generation || !still_current()
+        {
+            return None;
+        }
+        Some(self.update_nat_profile_locked(&mut current, profile))
+    }
+
+    fn update_nat_profile_locked(
+        &self,
+        current: &mut Option<NatProfile>,
+        profile: NatProfile,
+    ) -> (NatProfilePublication, bool) {
         let live_observation = profile
             .observations
             .iter()
             .any(|observation| observation.mapped_address.is_some());
         let (profile_generation, capabilities_changed, observation) = {
-            let mut current = self.local_nat_profile.write().await;
             let substantive_same = current.as_ref().is_some_and(|curr| {
                 curr.local_addr == profile.local_addr
                     && curr.udp_blocked == profile.udp_blocked
@@ -637,14 +673,14 @@ impl PeerManager {
             prediction_window = capabilities.prediction_window,
             "updated local NAT capability evidence"
         );
-        if capabilities_changed {
-            self.clear_hard_hard_sessions(None).await;
-        }
-        NatProfilePublication {
-            generation: profile_generation,
-            observation,
-            observation_advanced: observation.is_some(),
-        }
+        (
+            NatProfilePublication {
+                generation: profile_generation,
+                observation,
+                observation_advanced: observation.is_some(),
+            },
+            capabilities_changed,
+        )
     }
 
     pub(crate) fn current_local_profile_generation_sync(&self) -> u64 {

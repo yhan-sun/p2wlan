@@ -412,7 +412,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         };
         // Full discovery deliberately leaves this scheduling policy untouched
         // until its originating snapshot has passed the commit fence.
-        udp.apply_candidate_report_socket_pool_policy(&report);
         let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
         debug!(
             target: "p2wlan_daemon::candidate_refresh",
@@ -425,20 +424,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             candidate_count = candidates.len(),
             "UDP candidate refresh gather completed"
         );
-        // A periodic gather is the only path that creates new `o=` NAT
-        // evidence. Its returned version must travel with this exact report;
-        // the endpoint heartbeat later reuses the committed label unchanged.
-        let nat_publication = peers.update_nat_profile(report.nat_profile.clone()).await;
-        let profile_changed = {
-            let mut current_profile = nat_profile.write().await;
-            if current_profile.as_ref() == Some(&report.nat_profile) {
-                false
-            } else {
-                *current_profile = Some(report.nat_profile.clone());
-                true
-            }
-        };
-
         let include_host_candidate = peers.gather_host_candidates().await;
         let advertised_endpoint = udp.local_addr().ok().and_then(|local_addr| {
             advertised_udp_endpoint(
@@ -506,6 +491,80 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             }
         }
 
+        let previous_snapshot = candidate_snapshot.read().await.clone();
+        let previous_candidates = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.candidates.clone())
+            .unwrap_or_default();
+        let previous_candidate_sources = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.candidate_sources.clone())
+            .unwrap_or_default();
+        let next_network_identity = prepare_signal_candidates_and_network_identity(
+            &previous_candidates,
+            &previous_candidate_sources,
+            &mut candidates,
+            &mut candidate_sources,
+        );
+        let previous_network_identity = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.network_identity.clone())
+            .unwrap_or_default();
+        let should_advance_generation =
+            network_identity_changed(&previous_network_identity, &next_network_identity);
+        let public_candidate_readiness_changed = public_candidate_readiness_changed(
+            &previous_candidates,
+            &previous_candidate_sources,
+            &candidates,
+            &candidate_sources,
+        );
+
+        let change_reason = candidate_set_change_reason(
+            &previous_candidates,
+            &candidates,
+            &previous_candidate_sources,
+            &candidate_sources,
+        );
+        let old_hash = candidate_set_hash(&previous_candidates, &previous_candidate_sources);
+        let new_hash = candidate_set_hash(&candidates, &candidate_sources);
+        let old_candidate_count = previous_candidates.len();
+        let new_candidate_count = candidates.len();
+        let real_change = change_reason != "no_change" && change_reason != "order_only";
+        let requires_commit =
+            candidate_refresh_requires_commit(real_change, should_advance_generation);
+        let snapshot_update = requires_commit.then(|| {
+            (
+                candidates.clone(),
+                candidate_sources.clone(),
+                next_network_identity.clone(),
+            )
+        });
+        let Some(commit) = commit_candidate_gather(
+            &gather_fence,
+            &refresh_guard,
+            &udp,
+            &peers,
+            &candidate_snapshot,
+            &nat_profile,
+            &local_candidates,
+            &local_candidate_sources,
+            &local_network_identity,
+            report.nat_profile.clone(),
+            snapshot_update,
+            should_advance_generation.then_some("UDP network identity changed"),
+        )
+        .await
+        else {
+            debug!(
+                target: "p2wlan_daemon::candidate_refresh",
+                event = "candidate_gather_commit_discarded",
+                "Discarding discovery after its candidate/transport/publication identity changed while waiting to commit"
+            );
+            continue;
+        };
+        udp.apply_candidate_report_socket_pool_policy(&report);
+        let nat_publication = commit.nat_publication;
+        let profile_changed = commit.profile_changed;
         // The Gather cadence is a state machine, not a one-shot startup
         // smoothing.  An intermittent UDP blackhole can flip the profile to
         // `UdpBlocked` (or lose the public mapping) after startup already
@@ -566,46 +625,8 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 );
             }
         }
-        let previous_snapshot = candidate_snapshot.read().await.clone();
-        let previous_candidates = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.candidates.clone())
-            .unwrap_or_default();
-        let previous_candidate_sources = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.candidate_sources.clone())
-            .unwrap_or_default();
-        let next_network_identity = prepare_signal_candidates_and_network_identity(
-            &previous_candidates,
-            &previous_candidate_sources,
-            &mut candidates,
-            &mut candidate_sources,
-        );
-        let previous_network_identity = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.network_identity.clone())
-            .unwrap_or_default();
-        let should_advance_generation =
-            network_identity_changed(&previous_network_identity, &next_network_identity);
-        let public_candidate_readiness_changed = public_candidate_readiness_changed(
-            &previous_candidates,
-            &previous_candidate_sources,
-            &candidates,
-            &candidate_sources,
-        );
-
-        let change_reason = candidate_set_change_reason(
-            &previous_candidates,
-            &candidates,
-            &previous_candidate_sources,
-            &candidate_sources,
-        );
-        let old_hash = candidate_set_hash(&previous_candidates, &previous_candidate_sources);
-        let new_hash = candidate_set_hash(&candidates, &candidate_sources);
-        let old_candidate_count = previous_candidates.len();
-        let new_candidate_count = candidates.len();
-        let real_change = change_reason != "no_change" && change_reason != "order_only";
         if !candidate_refresh_requires_commit(real_change, should_advance_generation) {
+            drop(refresh_guard);
             if profile_changed || nat_publication.observation_advanced {
                 debug!(
                     "Publishing refreshed UDP NAT evidence without advertised candidate endpoint changes: mapping={:?} public={:?} observation={:?}",
@@ -646,20 +667,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             continue;
         }
 
-        publish_candidate_snapshot_to_store(
-            &candidate_snapshot,
-            candidates.clone(),
-            candidate_sources.clone(),
-            next_network_identity.clone(),
-        )
-        .await;
-        // These mirrors remain for legacy diagnostics and readiness checks;
-        // all coherent candidate/source/identity reads use the committed
-        // snapshot above.
-        *local_candidates.write().await = candidates.clone();
-        *local_candidate_sources.write().await = candidate_sources.clone();
-        *local_network_identity.write().await = next_network_identity.clone();
-
         info!(
             "UDP candidates changed after network update; refreshed {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
             candidates.len(),
@@ -676,17 +683,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         )
         .or(advertised_endpoint)
         .unwrap_or_default();
-        if should_advance_generation {
-            peers
-                // `network_identity_changed` only becomes true when an
-                // existing physical/public identity was replaced.  That is
-                // a real handover, not ordinary candidate churn: carrying a
-                // confirmed Direct pair into the new generation would make
-                // the fan-out below skip the offer/punch that must rebuild
-                // the path on the new network.
-                .advance_network_generation("UDP network identity changed")
-                .await;
-        }
         let publication_generation = peers.current_network_generation_sync();
         drop(refresh_guard);
 

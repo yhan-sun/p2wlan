@@ -135,3 +135,63 @@ async fn uncommitted_full_discovery_does_not_disable_an_active_socket_pool() {
         "accepted reports still apply the policy"
     );
 }
+
+#[tokio::test]
+async fn candidate_gather_commit_blocks_on_nat_writer_and_rejects_stale_generation() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let old_endpoint = "198.51.100.9:40000";
+    let old_profile = report.nat_profile;
+    let held_nat_writer = nat_store.write().await;
+    let mut future = Box::pin(commit_candidate_gather(
+        &fence,
+        &refresh_guard,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        old_profile,
+        Some((
+            vec![old_endpoint.to_string()],
+            HashMap::from([(old_endpoint.to_string(), "stun_observed".to_string())]),
+            vec!["public-ip:198.51.100.9".to_string()],
+        )),
+        Some("test stale gather commit"),
+    ));
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(&waker);
+    assert!(
+        std::future::Future::poll(future.as_mut(), &mut context).is_pending(),
+        "commit must be blocked on the held nat_profile writer"
+    );
+    let accepted_generation = peers.advance_network_generation("test new handover").await;
+    assert!(udp.clear_inbound_publication_owner_if_matches(1));
+    drop(held_nat_writer);
+    let outcome = future.await;
+    assert!(
+        outcome.is_none(),
+        "stale gather must be rejected at the commit writer barrier"
+    );
+    assert_eq!(peers.current_network_generation_sync(), accepted_generation);
+    assert!(nat_store.read().await.is_none());
+    assert!(snapshots.read().await.is_none());
+    assert!(local_candidates.read().await.is_empty());
+    assert!(local_sources.read().await.is_empty());
+    assert!(local_identity.read().await.is_empty());
+    assert_eq!(peers.current_local_profile_generation_sync(), 0);
+}

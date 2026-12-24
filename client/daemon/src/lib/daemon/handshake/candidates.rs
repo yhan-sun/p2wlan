@@ -387,6 +387,13 @@ impl Daemon {
                 return Some(leased);
             }
         }
+        let gather_fence = crate::candidate_refresh::CandidateGatherFence::capture(
+            &_refresh_guard,
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+        )
+        .await;
         let stun_servers = self.runtime_stun_servers.read().await.clone();
         if stun_servers.is_empty() {
             return None;
@@ -402,11 +409,6 @@ impl Daemon {
                 return None;
             }
         };
-
-        self.peers
-            .update_nat_profile(report.nat_profile.clone())
-            .await;
-        *self.nat_profile.write().await = Some(report.nat_profile.clone());
 
         let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
         let include_host_candidate = self.peers.gather_host_candidates().await;
@@ -477,52 +479,44 @@ impl Daemon {
         let new_hash = candidate_set_hash(&candidates, &candidate_sources);
         let old_candidate_count = previous_candidates.len();
         let new_candidate_count = candidates.len();
-        let real_change = change_reason != "no_change" && change_reason != "order_only";
-
-        if candidate_refresh_requires_commit(real_change, should_advance_generation) {
-            // The committed set becomes the shared snapshot lease: every
-            // signaling path for the next TTL reuses it without a live gather.
-            self.publish_candidate_snapshot(
+        // The committed set becomes the shared snapshot lease only through
+        // the same fenced transaction as the periodic refresh. A stale
+        // pre-signal gather must never overwrite a newer snapshot/profile or
+        // advance the generation after its transport/owner was replaced.
+        let Some(_commit) = crate::candidate_refresh::commit_candidate_gather(
+            &gather_fence,
+            &_refresh_guard,
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+            &self.nat_profile,
+            &self.local_candidates,
+            &self.local_candidate_sources,
+            &self.local_network_identity,
+            report.nat_profile.clone(),
+            Some((
                 candidates.clone(),
                 candidate_sources.clone(),
                 next_network_identity.clone(),
-            )
-            .await;
-            *self.local_candidates.write().await = candidates.clone();
-            *self.local_candidate_sources.write().await = candidate_sources.clone();
-            *self.local_network_identity.write().await = next_network_identity.clone();
-            if should_advance_generation {
-                self.peers
-                    // A replaced physical/public identity is a true network
-                    // handover.  Fully invalidate the old Direct proof so
-                    // the imminent signal cannot be suppressed as an
-                    // already-healthy Direct path.
-                    .advance_network_generation("pre-signal UDP network identity changed")
-                    .await;
-            }
-            info!(
-                "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
-                candidates.len(),
-                report.nat_profile.mapping_behavior,
-                report.nat_profile.public_endpoint
-            );
+            )),
+            should_advance_generation.then_some("pre-signal UDP network identity changed"),
+        )
+        .await
+        else {
             debug!(
-                "Pre-signal UDP candidate set diff for {reason}: changed_reason={change_reason} old_candidates={previous_candidates:?} new_candidates={candidates:?}"
+                "Pre-signal UDP candidate refresh discarded after publication fence changed for {reason}"
             );
-        } else {
-            debug!(
-                "Pre-signal UDP candidate refresh for {reason} kept the existing {} candidates (old_hash={old_hash} new_hash={new_hash} changed_reason={change_reason})",
-                candidates.len()
-            );
-            // Even an unchanged gather refreshes the lease so later signals
-            // reuse this snapshot instead of gathering again.
-            self.publish_candidate_snapshot(
-                candidates.clone(),
-                candidate_sources.clone(),
-                next_network_identity,
-            )
-            .await;
-        }
+            return None;
+        };
+        info!(
+            "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
+            candidates.len(),
+            report.nat_profile.mapping_behavior,
+            report.nat_profile.public_endpoint
+        );
+        debug!(
+            "Pre-signal UDP candidate set diff for {reason}: changed_reason={change_reason} old_candidates={previous_candidates:?} new_candidates={candidates:?}"
+        );
 
         Some((candidates, candidate_sources))
     }

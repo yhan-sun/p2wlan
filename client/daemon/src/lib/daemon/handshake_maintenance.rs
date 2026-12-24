@@ -708,6 +708,13 @@ async fn refresh_candidate_cache_for_maintenance_signal(
 ) -> Option<(Vec<String>, HashMap<String, String>)> {
     let refresh_guard = candidate_refresh_lock.lock().await;
     let udp = udp_transport.read().await.clone()?;
+    let gather_fence = crate::candidate_refresh::CandidateGatherFence::capture(
+        &refresh_guard,
+        &udp,
+        peers,
+        candidate_snapshot,
+    )
+    .await;
     let stun_servers = runtime_stun_servers.read().await.clone();
     if stun_servers.is_empty() {
         return None;
@@ -723,9 +730,6 @@ async fn refresh_candidate_cache_for_maintenance_signal(
             return None;
         }
     };
-
-    let nat_publication = peers.update_nat_profile(report.nat_profile.clone()).await;
-    *nat_profile.write().await = Some(report.nat_profile.clone());
 
     let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
     let include_host_candidate = peers.gather_host_candidates().await;
@@ -779,22 +783,35 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         || previous_candidate_sources != candidate_sources
         || previous_network_identity != next_network_identity;
 
+    let Some(commit) = crate::candidate_refresh::commit_candidate_gather(
+        &gather_fence,
+        &refresh_guard,
+        &udp,
+        peers,
+        candidate_snapshot,
+        nat_profile,
+        local_candidates,
+        local_candidate_sources,
+        local_network_identity,
+        report.nat_profile.clone(),
+        changed.then(|| {
+            (
+                candidates.clone(),
+                candidate_sources.clone(),
+                next_network_identity.clone(),
+            )
+        }),
+        should_advance_generation.then_some("pre-signal UDP network identity changed"),
+    )
+    .await
+    else {
+        debug!(
+            "Pre-signal UDP candidate refresh discarded after publication fence changed for {reason}"
+        );
+        return None;
+    };
+    let nat_publication = commit.nat_publication;
     if changed {
-        publish_candidate_snapshot_to_store(
-            candidate_snapshot,
-            candidates.clone(),
-            candidate_sources.clone(),
-            next_network_identity.clone(),
-        )
-        .await;
-        *local_candidates.write().await = candidates.clone();
-        *local_candidate_sources.write().await = candidate_sources.clone();
-        *local_network_identity.write().await = next_network_identity;
-        if should_advance_generation {
-            peers
-                .advance_network_generation("pre-signal UDP network identity changed")
-                .await;
-        }
         info!(
             "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?})",
             candidates.len(),
