@@ -777,7 +777,7 @@ class _PermissionSummary extends StatelessWidget {
       padding: const EdgeInsets.all(AppTokens.space12),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
       ),
       child: Column(

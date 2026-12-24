@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
+import '../../app/app_typography.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/presentation/network_overview.dart';
 import '../../features/wake/wake_strings.dart';
@@ -710,11 +711,7 @@ class _CatalogDeviceRow extends StatelessWidget {
       dash(peer.displayName),
       maxLines: largeText ? null : 2,
       overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium!.copyWith(
-        color: colors.textPrimary,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-      ),
+      style: AppTypography.rowTitle(context),
     );
     final address = Tooltip(
       message: dash(peer.virtualIp),
@@ -803,9 +800,7 @@ class _CatalogDeviceRow extends StatelessWidget {
                           caption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            color: colors.textMuted,
-                          ),
+                          style: AppTypography.caption(context),
                         ),
                       if (wide && !ownStatus) status,
                       if (!wide)

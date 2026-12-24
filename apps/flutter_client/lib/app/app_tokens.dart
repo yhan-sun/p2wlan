@@ -73,12 +73,29 @@ abstract final class AppTokens {
   static const elevationMenu = 4.0;
   static const elevationDialog = 8.0;
   static const shadowBorder = <BoxShadow>[];
+  static const shadowMenu = <BoxShadow>[
+    BoxShadow(color: Color(0x1F0F172A), blurRadius: 16, offset: Offset(0, 4)),
+  ];
+  static const shadowDialog = <BoxShadow>[
+    BoxShadow(color: Color(0x290F172A), blurRadius: 28, offset: Offset(0, 10)),
+  ];
+  static const shadowOverlay = <BoxShadow>[
+    BoxShadow(color: Color(0x33000000), blurRadius: 28, offset: Offset(0, -8)),
+  ];
 
   // --- Radius & Spacing ---
   static const radiusXs = 4.0;
   static const radiusSm = 8.0;
   static const radiusMd = 10.0;
   static const radiusLg = 10.0;
+
+  /// Semantic radius roles. Prefer these in new UI:
+  /// controls/inputs → [radiusControl]; panels/cards → [radiusPanel];
+  /// dialogs/sheets/popovers → [radiusOverlay]; inner chips → [radiusChip].
+  static const radiusControl = radiusSm;
+  static const radiusPanel = radiusMd;
+  static const radiusOverlay = 12.0;
+  static const radiusChip = radiusXs;
 
   // --- Spacing scale (visual rhythm) ---
   // page/section/card rhythm uses these; per-row or painter-specific offsets

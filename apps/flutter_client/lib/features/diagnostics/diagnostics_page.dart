@@ -24,6 +24,7 @@ import '../../shared/permission_copy.dart';
 import '../../shared/log_tail.dart';
 import '../../shared/log_presentation.dart';
 import '../../shared/network_overview_presentation.dart';
+import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_scaffold.dart';

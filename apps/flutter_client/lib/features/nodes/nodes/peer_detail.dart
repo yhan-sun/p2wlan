@@ -927,22 +927,14 @@ class _DetailIssueNoteState extends State<_DetailIssueNote> {
           ),
           _PeerDetailDisclosureMotion(
             child: _showTechnicalDetails
-                ? Container(
+                ? ConsoleSurface(
                     key: const Key('peer-detail-raw-error'),
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(AppTokens.space12),
-                    decoration: BoxDecoration(
-                      color: colors.consoleSurface,
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      border: Border.all(color: colors.consoleBorder),
-                    ),
                     child: SelectableText(
                       redactSensitive(widget.message),
-                      style: TextStyle(
-                        color: colors.consoleText,
+                      style: ConsoleSurface.textStyle(
+                        context,
                         fontSize: 11.5,
                         height: 1.45,
-                        fontFamily: 'monospace',
                       ),
                     ),
                   )

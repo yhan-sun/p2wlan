@@ -1140,7 +1140,7 @@ class RoomsPageState extends State<RoomsPage> {
       margin: const EdgeInsets.only(bottom: 8),
       color: selected ? colors.selectedSurface : colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
         side: BorderSide(color: selected ? colors.borderStrong : colors.border),
       ),
       clipBehavior: Clip.antiAlias,

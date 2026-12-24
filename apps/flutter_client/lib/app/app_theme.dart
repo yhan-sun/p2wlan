@@ -72,7 +72,7 @@ abstract final class AppTheme {
       surfaceContainerLow: canvas,
       surfaceContainerLowest: canvas,
     );
-    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    final radius = BorderRadius.circular(AppTokens.radiusControl);
     final shape = RoundedRectangleBorder(borderRadius: radius);
     final controlHeight = desktop
         ? AppTokens.desktopControlHeight
@@ -275,6 +275,7 @@ abstract final class AppTheme {
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(colors.surfaceElevated),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: WidgetStatePropertyAll(AppTokens.shadowMenu.first.color),
           elevation: const WidgetStatePropertyAll(AppTokens.elevationMenu),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.all(AppTokens.space4),
@@ -321,17 +322,19 @@ abstract final class AppTheme {
         ),
         backgroundColor: colors.surfaceElevated,
         surfaceTintColor: Colors.transparent,
+        shadowColor: AppTokens.shadowDialog.first.color,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
           side: BorderSide(color: colors.border),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: colors.surfaceElevated,
         elevation: AppTokens.elevationMenu,
+        shadowColor: AppTokens.shadowMenu.first.color,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: radius,
+          borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
           side: BorderSide(color: colors.border),
         ),
       ),

@@ -37,6 +37,7 @@ import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/device_type_icon.dart';
+import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/page_heading.dart';
 import '../../shared/widgets/page_scaffold.dart';
