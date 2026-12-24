@@ -4,8 +4,11 @@
 Ordinary pull requests run a small representative matrix; full matrices run on
 main pushes, nightly schedules, workflow dispatch, ``release`` candidates, or
 when the PR carries the controlled ``ci:full`` label. Related high-risk paths
-(MTU/DPLPMTUD/NAT definitions) also require the full matrix. Missing/invalid
-event or git state falls back to the full matrix conservatively.
+(MTU/DPLPMTUD/NAT definitions) also require the full matrix. NAT topology is
+special: PR mode still runs all five relay-blackhole replicas because its
+select/aggregate evidence contract requires the complete direct plus five
+relay evidence set and fails closed when any replica is missing. Missing or
+invalid event/git state falls back to the full matrix conservatively.
 """
 
 from __future__ import annotations
@@ -64,7 +67,9 @@ PROFILES: Mapping[str, Mapping[str, object]] = {
     },
     "nat-topology": {
         "full": {"run": [1, 2, 3, 4, 5]},
-        "pr": {"run": [1]},
+        # The required aggregate consumes direct plus all five relay replicas;
+        # a representative one-replica PR matrix would fail closed.
+        "pr": {"run": [1, 2, 3, 4, 5]},
         "high_risk": (
             "client/nat/**",
             "scripts/nat-sim/**",
