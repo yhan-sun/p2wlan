@@ -44,7 +44,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 直接安装将 `--method docker` 换为 `--method native`。Docker 的 `--docker-mode build` 是默认值，无额外选择菜单；只有所选版本另有镜像资产时，才可显式加 `--docker-mode image` 使用预构建镜像。
 
-自动发现最多读取 5 页、每页 100 条 Release，并直接选择最新完整发布。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
+自动发现按 GitHub 返回的顺序每页查 10 条（最多 500 条），在首个含匹配发布的页面内按发布时间选最新的完整包，不再等待后续页。传输中断或 HTTP/2 错误时会尝试 HTTP/1.1，证书校验保持启用。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
 
     curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootstrap-server.sh | sudo bash -s -- \
       --method docker --docker-mode build --version server-vX.Y.Z --non-interactive --install-deps \
@@ -72,7 +72,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 1. **选择安装方式。** 首屏 `1` 是直接安装到系统、`2` 是 Docker 部署（默认）、`0` 退出。选择发生在依赖安装之前。
 2. **检查对应环境。** 识别系统与架构，检查该方式所需工具。缺少依赖时选 `1` 安装或 `0` 退出，默认 `1`；已有可用环境会直接复用。原生分支使用 systemd，Docker 分支检查 Engine / Compose。
-3. **获取最新发布版本。** 脚本自动选择符合该方式资产要求的发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
+3. **获取最新发布版本。** 脚本在首个符合要求的页面选择发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
 6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。

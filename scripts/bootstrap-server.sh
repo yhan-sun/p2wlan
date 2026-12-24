@@ -345,41 +345,30 @@ def required_assets(method, arch):
 def tag(value):
     return isinstance(value, str) and re.fullmatch(r'server-v[A-Za-z0-9._-]+', value)
 
-def select(paths, method, arch):
+def page_candidates(releases, method, arch):
     eligible = []
     required = required_assets(method, arch)
-    for path in paths:
-        releases = json.loads(Path(path).read_text())
-        if not isinstance(releases, list):
-            raise ValueError('release API did not return a release list')
-        for release in releases:
-            if not isinstance(release, dict) or release.get('draft') is not False or release.get('prerelease') is not False or not tag(release.get('tag_name')):
-                continue
-            assets = release.get('assets', [])
-            names = collections.Counter(asset.get('name') for asset in assets if isinstance(asset, dict))
-            uploaded = {asset.get('name') for asset in assets if isinstance(asset, dict) and asset.get('state') == 'uploaded'}
-            if not required.issubset(uploaded) or any(names[name] != 1 for name in required):
-                continue
-            published = release.get('published_at')
-            if not isinstance(published, str):
-                continue
-            try:
-                stamp = datetime.datetime.fromisoformat(published.replace('Z', '+00:00'))
-            except ValueError:
-                continue
-            if stamp.tzinfo is None:
-                continue
-            eligible.append((stamp, release['tag_name']))
-    if not eligible:
-        raise ValueError(f'no stable server release with complete {method} deployment assets was found; publish a compatible server release or pass a fixed --version')
-    # Release tags are unique; deduplicate pages in case publication moved
-    # pagination while the bounded catalog was being downloaded.
-    ordered, seen = [], set()
-    for stamp, version in sorted(eligible, reverse=True):
-        if version not in seen:
-            ordered.append({'version': version, 'published_at': stamp.isoformat()})
-            seen.add(version)
-    return ordered[:15]
+    if not isinstance(releases, list):
+        raise ValueError('release API did not return a release list')
+    for release in releases:
+        if not isinstance(release, dict) or release.get('draft') is not False or release.get('prerelease') is not False or not tag(release.get('tag_name')):
+            continue
+        assets = release.get('assets', [])
+        names = collections.Counter(asset.get('name') for asset in assets if isinstance(asset, dict))
+        uploaded = {asset.get('name') for asset in assets if isinstance(asset, dict) and asset.get('state') == 'uploaded'}
+        if not required.issubset(uploaded) or any(names[name] != 1 for name in required):
+            continue
+        published = release.get('published_at')
+        if not isinstance(published, str):
+            continue
+        try:
+            stamp = datetime.datetime.fromisoformat(published.replace('Z', '+00:00'))
+        except ValueError:
+            continue
+        if stamp.tzinfo is None:
+            continue
+        eligible.append((stamp, release['tag_name']))
+    return max(eligible)[1] if eligible else ''
 
 def hash_stream(stream):
     digest = hashlib.sha256()
@@ -551,13 +540,11 @@ def verify(archive, output, requested, method, arch):
     print('Verified ' + requested + ' source=' + metadata['source_sha'] + ' image=' + image)
 
 try:
-    if sys.argv[1] == 'count':
-        data = json.loads(Path(sys.argv[2]).read_text())
-        if not isinstance(data, list):
-            raise ValueError('release API did not return a release list')
-        print(len(data))
-    elif sys.argv[1] == 'select':
-        print(select(sys.argv[4:], sys.argv[2], sys.argv[3])[0]['version'])
+    if sys.argv[1] == 'page':
+        path, method, arch = sys.argv[2:]
+        releases = json.loads(Path(path).read_text())
+        version = page_candidates(releases, method, arch)
+        print(f"{len(releases)}:{version}")
     elif sys.argv[1] == 'verify':
         verify(*sys.argv[2:])
     else:
@@ -565,6 +552,17 @@ try:
 except (OSError, ValueError, TypeError, AttributeError, tarfile.TarError, UnicodeError) as error:
     sys.exit('bootstrap-server: ' + str(error))
 PY
+
+  # Retry transport/protocol errors once with HTTP/1.1; do not retry an HTTP
+  # verdict, failed certificate validation or local write errors as a protocol issue.
+  fetch_https() {
+    local rc
+    if curl --proto '=https' --proto-redir '=https' "$@"; then return 0; else rc=$?; fi
+    case "$rc" in
+      16|18|28|92) curl --http1.1 --proto '=https' --proto-redir '=https' "$@" ;;
+      *) return "$rc" ;;
+    esac
+  }
 
   bundle_method=$BOOT_METHOD
   bundle_label="Linux $BOOT_ARCH 原生归档"
@@ -579,19 +577,19 @@ PY
   if [ -z "$BOOT_VERSION" ]; then
     ui_step "$ui_fd" '阶段三：获取最新正式版本'
     ui_wait "$ui_fd" "正在查找带完整${bundle_label}的最新正式版本…"
-    pages=()
-    for page in 1 2 3 4 5; do
-      result="$BOOT_TMP_DIR/releases-$page.json"
-      if ! curl -fsSL --retry 2 --connect-timeout 15 --max-time 60 --max-filesize 8388608 \
-          -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
-          "https://api.github.com/repos/$BOOT_REPO/releases?per_page=100&page=$page" -o "$result"; then
+    page_size=10
+    for ((page=1; page<=50; page++)); do
+      result="$BOOT_TMP_DIR/releases-page.json"
+      fetch_https -fsSL --connect-timeout 8 --max-time 20 --max-filesize 8388608 \
+        -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+        "https://api.github.com/repos/$BOOT_REPO/releases?per_page=$page_size&page=$page" -o "$result" ||
         die "failed to query GitHub releases for $BOOT_REPO; check network or pass --version server-vX.Y.Z"
-      fi
-      pages+=("$result")
-      count=$(python3 "$BOOT_TMP_DIR/verify.py" count "$result")
-      [ "$count" -ge 100 ] || break
+      selection=$(python3 "$BOOT_TMP_DIR/verify.py" page "$result" "$bundle_method" "$BOOT_ARCH")
+      BOOT_VERSION=${selection#*:}
+      [ -z "$BOOT_VERSION" ] || break
+      [ "${selection%%:*}" -ge "$page_size" ] || break
     done
-    BOOT_VERSION=$(python3 "$BOOT_TMP_DIR/verify.py" select "$bundle_method" "$BOOT_ARCH" "${pages[@]}")
+    [ -n "$BOOT_VERSION" ] || die "no stable server release with complete $bundle_method deployment assets was found; publish a compatible server release or pass a fixed --version"
     ui_ok "$ui_fd" "已选择最新正式版本：${BOOT_VERSION}"
   elif [ "$BOOT_INTERACTIVE" -eq 1 ]; then
     ui_step 3 "阶段三：使用指定服务端版本 ${BOOT_VERSION}"
@@ -611,7 +609,7 @@ PY
   fi
   base="https://github.com/$BOOT_REPO/releases/download/$BOOT_VERSION"
   for name in "$asset" "$asset.sha256"; do
-    if ! curl -fSL --progress-bar --retry 3 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
+    if ! fetch_https -fSL --progress-bar --retry 1 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
         "$base/$name" -o "$BOOT_TMP_DIR/$name"; then
       die "failed to download release asset $name for $BOOT_VERSION"
     fi

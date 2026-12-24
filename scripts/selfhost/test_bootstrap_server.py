@@ -118,6 +118,9 @@ with open(os.environ['BOOTSTRAP_CURL_LOG'], 'a') as log: log.write(json.dumps(ur
 parsed = urllib.parse.urlparse(url)
 fixture = pathlib.Path(os.environ['BOOTSTRAP_FIXTURE'])
 if parsed.netloc == 'api.github.com' and parsed.path == '/repos/yhan-sun/p2wlan/releases':
+    with open(fixture / 'api-args.jsonl','a') as log: log.write(json.dumps(args) + '\n')
+    code = os.getenv('BOOTSTRAP_SIM_API_CODE')
+    if code and '--http1.1' not in args: sys.exit(int(code))
     page = urllib.parse.parse_qs(parsed.query).get('page', ['1'])[0]
     source = fixture / ('releases-' + page + '.json')
     data = source.read_bytes() if source.exists() else b'[]'
@@ -980,6 +983,32 @@ FIXTURE
         self.assert_installer_not_run()
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
+    def test_discovery_stops_at_full_first_small_page(self):
+        self.releases([self.release(VERSION, published='2026-11-03T00:00:00Z')] +
+                      [self.release('v1', published='2026-11-01T00:00:00Z')] * 9)
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        api = [url for url in self.json_lines(self.curl_log) if 'api.github.com' in url]
+        self.assertEqual(len(api), 1)
+        self.assertIn('?per_page=10&page=1', api[0])
+
+    def test_http2_stream_failure_retries_same_url_over_http11(self):
+        self.releases([self.release(VERSION, published='2026-11-03T00:00:00Z')])
+        self.env['BOOTSTRAP_SIM_API_CODE'] = '92'
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.json_lines(self.path / 'api-args.jsonl')
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('--http1.1', calls[0])
+        self.assertIn('--http1.1', calls[1])
+
+    def test_tls_validation_fails_without_protocol_retry(self):
+        self.env['BOOTSTRAP_SIM_API_CODE'] = '60'
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.json_lines(self.path / 'api-args.jsonl')), 1)
+        self.assert_installer_not_run()
+
     def test_discovery_follows_bounded_release_pages_instead_of_client_latest(self):
         clients = [self.release(f'v99.0.{index}', published='2026-11-05T00:00:00Z') for index in range(100)]
         self.releases(clients)
