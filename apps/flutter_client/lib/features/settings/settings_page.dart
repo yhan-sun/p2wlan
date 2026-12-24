@@ -190,6 +190,7 @@ class _SettingsPageState extends State<SettingsPage> {
   SettingsCategory? _savingCategory;
   var _saveRun = 0;
   var _reloadingDrafts = false;
+  String? _observedAccountSession;
   var _restartPhase = LocalConnectionRestartPhase.idle;
   (int, String, String)? _restartOwner;
   LocalConnectionRestartPhase get _currentRestartPhase =>
@@ -280,6 +281,7 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.statusStore.addListener(_onStatusChanged);
     widget.statusStore.refreshActivity.addListener(_onStatusChanged);
     final settings = widget.settingsStore.settings;
+    _observedAccountSession = accountSessionKey(settings);
     _usernameController = UsernameSettingsController(
       username: settings.accountUsername,
     )..addListener(_notifyDirty);
@@ -351,6 +353,9 @@ class _SettingsPageState extends State<SettingsPage> {
       _restartPhase = LocalConnectionRestartPhase.idle;
       _restartOwner = null;
       if (settingsOwnerChanged) {
+        _observedAccountSession = accountSessionKey(
+          widget.settingsStore.settings,
+        );
         _reloadDraftsFromSettings();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _notifyDirty();
@@ -371,6 +376,17 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onStatusChanged() {
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    if (accountSession != _observedAccountSession) {
+      _observedAccountSession = accountSession;
+      _reloadDraftsFromSettings();
+      if (mounted) {
+        _detailViewNotifier.value += 1;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _notifyDirty();
+        });
+      }
+    }
     _statusViewNotifier.value = _statusProjection(widget.statusStore);
   }
 

@@ -1,0 +1,135 @@
+{
+  "contractVersion": 1,
+  "description": "Flutter desktop transport override launch arguments and the Rust daemon CLI/profile effective transport values. Consumed by Flutter test/ui17_transport_contract_test.dart and Rust client/daemon desktop_transport_contract_tests.rs.",
+  "generated_default": {
+    "fec": "auto",
+    "compression": "auto",
+    "qos": true,
+    "max_tx_mbps": null
+  },
+  "cases": [
+    {
+      "name": "all_inherit_preserves_profile_and_rate_limit",
+      "flutter": {"fec": "inherit", "compression": "inherit", "qos": "inherit"},
+      "args": [],
+      "profile": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25},
+      "effective": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25}
+    },
+    {
+      "name": "single_fec_off_preserves_other_profile_values_and_limit",
+      "flutter": {"fec": "off", "compression": "inherit", "qos": "inherit"},
+      "args": ["--fec-mode", "off"],
+      "profile": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25},
+      "effective": {"fec": "off", "compression": "off", "qos": false, "max_tx_mbps": 25}
+    },
+    {
+      "name": "single_fec_light_preserves_profile_values_without_limit",
+      "flutter": {"fec": "light", "compression": "inherit", "qos": "inherit"},
+      "args": ["--fec-mode", "light"],
+      "profile": {"fec": "auto", "compression": "off", "qos": true, "max_tx_mbps": null},
+      "effective": {"fec": "light", "compression": "off", "qos": true, "max_tx_mbps": null}
+    },
+    {
+      "name": "single_fec_strong_preserves_profile_values",
+      "flutter": {"fec": "strong", "compression": "inherit", "qos": "inherit"},
+      "args": ["--fec-mode", "strong"],
+      "profile": {"fec": "auto", "compression": "off", "qos": true, "max_tx_mbps": null},
+      "effective": {"fec": "strong", "compression": "off", "qos": true, "max_tx_mbps": null}
+    },
+    {
+      "name": "single_compression_auto_preserves_fec_qos_and_limit",
+      "flutter": {"fec": "inherit", "compression": "auto", "qos": "inherit"},
+      "args": ["--compression", "auto"],
+      "profile": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25},
+      "effective": {"fec": "strong", "compression": "auto", "qos": false, "max_tx_mbps": 25}
+    },
+    {
+      "name": "single_compression_off_preserves_fec_qos",
+      "flutter": {"fec": "inherit", "compression": "off", "qos": "inherit"},
+      "args": ["--compression", "off"],
+      "profile": {"fec": "strong", "compression": "auto", "qos": true, "max_tx_mbps": null},
+      "effective": {"fec": "strong", "compression": "off", "qos": true, "max_tx_mbps": null}
+    },
+    {
+      "name": "single_qos_true_preserves_fec_compression_and_limit",
+      "flutter": {"fec": "inherit", "compression": "inherit", "qos": "enabled"},
+      "args": ["--qos", "true"],
+      "profile": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25},
+      "effective": {"fec": "strong", "compression": "off", "qos": true, "max_tx_mbps": 25}
+    },
+    {
+      "name": "single_qos_false_preserves_fec_compression",
+      "flutter": {"fec": "inherit", "compression": "inherit", "qos": "disabled"},
+      "args": ["--qos", "false"],
+      "profile": {"fec": "strong", "compression": "auto", "qos": true, "max_tx_mbps": null},
+      "effective": {"fec": "strong", "compression": "auto", "qos": false, "max_tx_mbps": null}
+    },
+    {
+      "name": "explicit_auto_all_with_qos_true_preserves_limit",
+      "flutter": {"fec": "auto", "compression": "auto", "qos": "enabled"},
+      "args": ["--fec-mode", "auto", "--compression", "auto", "--qos", "true"],
+      "profile": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25},
+      "effective": {"fec": "auto", "compression": "auto", "qos": true, "max_tx_mbps": 25}
+    },
+    {
+      "name": "explicit_off_all_with_qos_false_preserves_limit",
+      "flutter": {"fec": "off", "compression": "off", "qos": "disabled"},
+      "args": ["--fec-mode", "off", "--compression", "off", "--qos", "false"],
+      "profile": {"fec": "light", "compression": "auto", "qos": true, "max_tx_mbps": 40},
+      "effective": {"fec": "off", "compression": "off", "qos": false, "max_tx_mbps": 40}
+    }
+  ],
+  "migrations": [
+    {
+      "name": "legacy_profile_without_transport_section",
+      "config": {
+        "node": {"node_id": "node-migration", "public_key": "pub", "private_key": "priv", "device_name": "Migration", "platform": "macos"},
+        "network": {"network_id": "net-migration", "virtual_ip": "10.20.0.1", "cidr": "10.20.0.0/16"},
+        "control": {"server_url": "https://control.example.com", "auth_token": ""},
+        "relay": {"servers": []}
+      },
+      "expected": {"fec": "auto", "compression": "auto", "qos": true, "max_tx_mbps": null}
+    },
+    {
+      "name": "partial_transport_section_uses_defaults_for_missing_fields",
+      "config": {
+        "node": {"node_id": "node-migration", "public_key": "pub", "private_key": "priv", "device_name": "Migration", "platform": "macos"},
+        "network": {"network_id": "net-migration", "virtual_ip": "10.20.0.1", "cidr": "10.20.0.0/16"},
+        "control": {"server_url": "https://control.example.com", "auth_token": ""},
+        "relay": {"servers": []},
+        "transport": {"fec_mode": "off"}
+      },
+      "expected": {"fec": "off", "compression": "auto", "qos": true, "max_tx_mbps": null}
+    },
+    {
+      "name": "legacy_explicit_transport_and_rate_limit",
+      "config": {
+        "node": {"node_id": "node-migration", "public_key": "pub", "private_key": "priv", "device_name": "Migration", "platform": "macos"},
+        "network": {"network_id": "net-migration", "virtual_ip": "10.20.0.1", "cidr": "10.20.0.0/16"},
+        "control": {"server_url": "https://control.example.com", "auth_token": ""},
+        "relay": {"servers": []},
+        "transport": {"fec_mode": "strong", "compression": "off", "enable_qos": false, "max_tx_mbps": 25}
+      },
+      "expected": {"fec": "strong", "compression": "off", "qos": false, "max_tx_mbps": 25}
+    }
+  ],
+  "invalid_args": [
+    ["--fec-mode", "medium"],
+    ["--fec-mode", ""],
+    ["--compression", "strong"],
+    ["--compression", "auto2"],
+    ["--qos", "1"],
+    ["--qos", "yes"],
+    ["--qos", "TRUE"],
+    ["--fec-mode"],
+    ["--init", "--qos", "false"],
+    ["--init", "--fec-mode", "auto"],
+    ["--init", "--compression", "off"]
+  ],
+  "retry": {
+    "profile": {"fec": "strong", "compression": "auto", "qos": true, "max_tx_mbps": 40},
+    "invalid_args": ["--fec-mode", "medium", "--qos", "maybe"],
+    "valid_args": ["--fec-mode", "light", "--compression", "off", "--qos", "false"],
+    "effective": {"fec": "light", "compression": "off", "qos": false, "max_tx_mbps": 40}
+  }
+}
