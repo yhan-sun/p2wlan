@@ -14,6 +14,9 @@ on:
       - 'docs/guides/self-hosting.md'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
+      - '.github/workflows/distribution-mirror.yml'
+      - '.github/workflows/sync-server-image.yml'
+      - 'scripts/release/*distribution*.py'
   push:
     branches: [main]
     paths:
@@ -27,6 +30,9 @@ on:
       - 'scripts/deploy-server.sh'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
+      - '.github/workflows/distribution-mirror.yml'
+      - '.github/workflows/sync-server-image.yml'
+      - 'scripts/release/*distribution*.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -92,6 +98,7 @@ jobs:
             bash -n "$script" || exit 1
           done
           python3 -m unittest discover -s scripts/selfhost -p 'test_*.py'
+          python3 -m unittest discover -s scripts/release -p 'test_*distribution*.py'
   docker:
     name: Docker selfhost and static server compatibility
     runs-on: ubuntu-22.04

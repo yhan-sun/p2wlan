@@ -40,3 +40,34 @@
 ## 发布后审计
 
 客户端 Release 创建后，`Release Post-publish Audit` 会从 GitHub API 独立拉取标签指向的 commit、公开资产列表、`RELEASE-MANIFEST.json` 与文件摘要，确认公开发布产物与源码 SHA 一一对应并生成 `audit-report.json`。
+
+## 可选分发镜像
+
+`Distribution Mirror` 是独立的手动工作流，不是正常发布的必需步骤。管理员需先准备仓库专用的 R2 桶及公开下载域名，创建受保护的 Actions 环境 `distribution-mirror`（限制 main 分支及审阅者），并配置：
+
+- 环境变量 `P2WLAN_R2_ACCOUNT_ID`、`P2WLAN_R2_BUCKET`；
+- 环境 Secrets `P2WLAN_R2_ACCESS_KEY_ID`、`P2WLAN_R2_SECRET_ACCESS_KEY`（仅授权该桶）。
+
+在仓库根目录，由管理员一次性创建专用索引 Release（不设置为 Latest）：
+
+```bash
+gh release create distribution-index-v1 --latest=false --title 'Distribution Index' --notes 'Canonical mirror digest index'
+```
+
+手动运行 Distribution Mirror，指定已经正式发布的固定版本（客户端或服务端）。默认只准备并核对发布产物，不上传；显式选择 publish 后才同步。每个被复制的资产都必须具有 GitHub API 原始 SHA-256 与准确字节数；已有同名包的校验文件也必须与包摘要一致。缺少校验元数据的安装方式不会加入镜像索引。同步过程不修改原发布包、原镜像摘要或客户端更新签名，不依赖镜像服务完成日常发版。
+
+可信索引由 GitHub 正式 Release 提供（`releases/download/distribution-index-v1/distribution-index.json`）。未经签名的 R2 `distribution-index.json` 仅供查阅，不是独立信任根。R2 资产相对路径为 `releases/download/<tag>/<name>`；索引也可能列出尚未同步的正常 GitHub 版本。客户端或部署者须从 GitHub 可信来源核对文件完整 SHA-256 后再使用镜像字节，镜像站不能同时提供数据和其唯一校验依据。镜像不会将现有未签名服务端归档转换为签名归档。
+
+索引的 `bootstrap` 记录固定 Git 源码提交、版本化 R2 对象路径、字节数和 SHA-256。若从镜像下载 bootstrap 脚本，请先从独立可信来源取得对应索引并核对文件摘要再运行，禁止未经验证直接以 root 执行镜像域名返回的脚本。
+
+
+### 独立分发索引签名
+
+需启用脱离 GitHub 获得可信索引时，可另外配置一对独立 Ed25519 密钥：
+
+- `distribution-mirror` 环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`：32 字节原始公钥，以单行标准 Base64 表示；
+- 同环境 Secret `P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY`：未加密 PKCS#8 PEM 私钥，以单行标准 Base64 表示。
+
+不得复用客户端更新密钥。选择 publish 和 sign_index 后，工作流用 OpenSSL 对索引原始字节签名、核对密钥匹配并验签，再将标准 Base64 的 64 字节签名写为 `distribution-index.json.sig`，与同一份索引分别发布到 R2 和 GitHub 专用索引 Release。索引 `generated_at` 为 UTC 时间，签名时拒绝超过 24 小时或超前 5 分钟的阶段索引。启用签名后，应持续刷新索引，不应以未签名版本替换；已配置公钥但未选择 sign_index 的发布会拒绝执行。独立公钥必须经可信渠道预先交付，不能用镜像传回的公钥自行建立信任。两个对象更新间可能短时不一致，验证不通过不能继续使用该索引。无密钥配置仍支持常规的 GitHub 原始索引发布。
+
+R2 自定义域名应对 `/distribution-index.json` 和 `/distribution-index.json.sig` 禁用边缘缓存；旧的有效签名在限定时效内仍可能重放。启用签名的部署者须在 24 小时有效期内重新发布索引，不能用过期索引或同镜像无签名清单续期。
