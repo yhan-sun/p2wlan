@@ -51,7 +51,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
       --dir /opt/p2wlan-docker --relay-endpoint tls://relay.example.com:18081 \
       --tls-cert /etc/ssl/p2wlan/fullchain.pem --tls-key /etc/ssl/p2wlan/privkey.pem
 
-**镜像与离线。** 默认不假定存在国内镜像，也不需要注册表帐号。若维护者已配置对象镜像，可用 `--asset-mirror HTTPS_BASE`（或 `P2WLAN_ASSET_MIRROR`）先从镜像取包；镜像超时、内容不符则回到同版本 GitHub 资产。无独立公钥时，版本和 SHA-256 只取自官方 GitHub 分发索引，或旧版的 GitHub Release 及其校验文件。不会相信镜像自己的 `.sha256`。只添加 `--use-index` 可试用轻量官方索引。未同步的版本仍可用原入口安装。
+**镜像与离线。** 默认不假定存在国内镜像，也不需要注册表帐号。官方 bootstrap 的对象域名、发行公钥和镜像仓库默认值当前留空；只有经确认的公共入口和公钥以源码更改发布后，原仓库的一行默认命令才会自动使用它们，其他仓库不会继承。若维护者已配置对象镜像，可用 `--asset-mirror HTTPS_BASE`（或 `P2WLAN_ASSET_MIRROR`）先从镜像取包；镜像超时、内容不符则回到同版本 GitHub 资产。无独立公钥时，版本和 SHA-256 只取自官方 GitHub 分发索引，或旧版的 GitHub Release 及其校验文件。不会相信镜像自己的 `.sha256`。只添加 `--use-index` 可试用轻量官方索引。未同步的版本仍可用原入口安装。
 
 若维护者在独立可信渠道提供了 **服务端分发公钥**，可再传 `--index-key BASE64`（或环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`）。此时可从镜像读取单个 `distribution-index.signed.json`（同时包含索引与签名），用预先信任的公钥验证索引原始字节，失败则重试同一签名策略的 GitHub 源，绝不改用无签名列表。需 Python 3、支持 Ed25519 的 OpenSSL 和正确系统时间。仅接受过去 24 小时内或至多超前 5 分钟签发的索引；该窗口内旧签名快照并不会自动失效。已知最近可信签发时间时可用 `--index-not-before UTC_EPOCH` 禁止更早快照；可复现部署应另行固定 tag。不要从提供 bootstrap 和二进制的同一不可信镜像临时抄取公钥或摘要。
 

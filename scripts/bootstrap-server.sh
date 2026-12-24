@@ -18,6 +18,9 @@ main() {
   BOOT_DOCKER_OPTIONS=0
   BOOT_NATIVE_OPTIONS=0
   BOOT_NO_START=0
+  # Reviewed public distribution profile. Leave blank until the official
+  # endpoint, key provenance and geographically independent downloads are verified.
+  local official_asset_mirror='' official_index_key='' official_image_repository=''
   BOOT_ASSET_MIRROR=${P2WLAN_ASSET_MIRROR:-}
   BOOT_INDEX=0
   BOOT_INDEX_KEY=${P2WLAN_DISTRIBUTION_PUBLIC_KEY:-}
@@ -157,6 +160,18 @@ HELP
   [[ "$BOOT_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'repo must be OWNER/REPO'
   BOOT_FORWARD[1]=$BOOT_REPO
   [ -z "$BOOT_VERSION" ] || valid_version "$BOOT_VERSION"
+  # An alternate --repo, an offline bundle or an explicitly pinned archive
+  # must not inherit trust/deployment choices for this upstream project.
+  if [ "$BOOT_REPO" = yhan-sun/p2wlan ] && [ -z "$BOOT_OFFLINE$BOOT_DIGEST" ]; then
+    BOOT_ASSET_MIRROR=${BOOT_ASSET_MIRROR:-$official_asset_mirror}
+    # A fixed legacy tag can use the canonical checksum even if it ages out
+    # of the recent catalog. Explicitly requested key validation always wins.
+    [ -n "$BOOT_VERSION" ] || BOOT_INDEX_KEY=${BOOT_INDEX_KEY:-$official_index_key}
+    if [ "$BOOT_DOCKER_MODE" = image ] && [ -n "$official_image_repository" ] &&
+       [ "${#BOOT_IMAGE_OPTIONS[@]}" -eq 0 ] && [ "$BOOT_METHOD" = docker ]; then
+      BOOT_IMAGE_OPTIONS+=(--image-mirror "$official_image_repository")
+    fi
+  fi
   if [ -n "$BOOT_ASSET_MIRROR" ]; then
     [[ "$BOOT_ASSET_MIRROR" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] ||
       die '--asset-mirror requires an HTTPS base URL without userinfo, query or fragment'
