@@ -775,6 +775,47 @@ void main() {
   );
 
   testWidgets(
+    'connected relay historical selection error is not the room issue reason',
+    (tester) async {
+      final harness = (await tester.runAsync(() => _harness(rooms: 1)))!;
+      addTearDown(harness.dispose);
+      final session = harness.store.parallelRooms.session(_roomOne)!;
+      final raw =
+          jsonDecode(jsonEncode(session.snapshot!.raw)) as Map<String, dynamic>;
+      raw['relay_connected'] = true;
+      raw['relay_selection'] = {
+        'selected_region': 'cn-east',
+        'selected_endpoint': '203.0.113.10:18081',
+        'selected_connect_latency_ms': 38,
+        'last_error': 'historical relay reconnect failure',
+      };
+      final health = Map<String, dynamic>.from(
+        raw['health'] as Map<String, dynamic>,
+      );
+      health['status'] = 'degraded';
+      raw['health'] = health;
+      session.snapshot = DiagnosticsSnapshot.fromJson(raw);
+
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+          ),
+        ),
+      );
+      final strings = AppStrings.fromCode('en');
+      expect(find.byKey(const Key('home-room-issue')), findsOneWidget);
+      expect(
+        find.textContaining(strings.issueServiceStatusDetail),
+        findsOneWidget,
+      );
+      expect(find.textContaining(strings.issueRelayDetail), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'connected rooms with no online peers invite devices and hide technical health reasons',
     (tester) async {
       final harness = (await tester.runAsync(_harness))!;

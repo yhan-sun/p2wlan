@@ -80,7 +80,11 @@ void main() {
     expect(relayPeer.path, 'relay');
     expect(relayPeer.connectionType, 'relay');
     expect(relayPeer.latencyMs, 43);
-    expect(relayPeer.lastError, 'direct probe timed out');
+    expect(
+      relayPeer.lastError,
+      isNull,
+      reason: 'direct fallback history is not a current relay-path error',
+    );
   });
 
   test('old health snapshots inherit the composite control state', () {
@@ -349,6 +353,124 @@ void main() {
 
     expect(peer.lastError, 'relay connection closed');
   });
+
+  test('active relay path ignores historical direct fallback error', () {
+    final peer = PeerSnapshot.fromJson({
+      'node_id': 'relay-peer',
+      'device_name': 'travel-mac',
+      'virtual_ip': '10.20.0.43',
+      'online': true,
+      'state': 'relay',
+      'active_path': 'relay',
+      'active_path_type': 'relay',
+      'direct_type': 'relay',
+      'is_relay': true,
+      'relay_confirmed_endpoint': 'relay.test:443',
+      'relay_confirmed_generation': 1,
+      'direct': {
+        'last_failure_age_ms': 1800,
+        'consecutive_failures': 2,
+        'last_error_code': 'direct_probe_failed',
+        'last_error': 'direct probe timed out',
+      },
+      'relay': {
+        'last_success_age_ms': 300,
+        'consecutive_failures': 0,
+        'latency_ms': 43,
+      },
+    });
+    expect(peer.path, 'relay');
+    expect(peer.lastError, isNull);
+    expect(peer.isRelayVerified, isTrue);
+  });
+
+  test(
+    'recovered direct ignores a last error older than its latest success',
+    () {
+      final peer = PeerSnapshot.fromJson({
+        'node_id': 'direct-peer',
+        'device_name': 'studio-mac',
+        'virtual_ip': '10.20.0.44',
+        'online': true,
+        'state': 'direct',
+        'active_path': 'direct',
+        'active_path_type': 'udp_direct',
+        'direct_type': 'public_udp',
+        'is_relay': false,
+        'direct': {
+          'last_success_age_ms': 100,
+          'last_failure_age_ms': 5000,
+          'consecutive_failures': 0,
+          'last_error_code': 'direct_probe_failed',
+          'last_error': 'direct probe timed out',
+          'latency_ms': 24,
+        },
+        'relay': <String, dynamic>{},
+      });
+      expect(peer.path, 'direct');
+      expect(peer.lastError, isNull);
+    },
+  );
+
+  test('explicit active_path_type null fails closed even with selector or relay confirmation', () {
+    final peer = PeerSnapshot.fromJson({
+      'node_id': 'ambiguous-peer',
+      'device_name': 'travel-mac',
+      'virtual_ip': '10.20.0.45',
+      'online': true,
+      'state': 'relay',
+      'active_path': null,
+      'active_path_type': null,
+      'direct_type': 'relay',
+      'is_relay': true,
+      'relay_confirmed_endpoint': 'relay.test:443',
+      'relay_confirmed_generation': 0,
+      'current_path_selection': {
+        'path': 'direct',
+        'reason_code': 'path_direct_confirmed',
+        'reason': 'confirmed local snapshot',
+        'direct_confirmed': true,
+        'relay_hedged': false,
+      },
+      'direct': {'latency_ms': 12},
+      'relay': {'latency_ms': 33},
+    });
+    expect(peer.path, 'probing');
+    expect(peer.isRelayVerified, isFalse);
+    expect(peer.isDirectVerified, isFalse);
+    expect(peer.latencyMs, isNull);
+  });
+
+  test(
+    'fallback_to_relay without confirmation or relay_connected stays probing',
+    () {
+      final peer = PeerSnapshot.fromJson({
+        'node_id': 'fallback-peer',
+        'device_name': 'remote-router',
+        'virtual_ip': '10.20.0.46',
+        'online': true,
+        'state': 'fallback_to_relay',
+        'active_path': null,
+        'active_path_type': null,
+        'direct_type': 'unknown',
+        'is_relay': false,
+        'relay_servers': ['relay.test:443'],
+        'current_path_selection': {
+          'path': 'relay',
+          'reason_code': 'path_direct_not_confirmed',
+          'reason': 'direct path unavailable',
+          'direct_confirmed': false,
+          'relay_hedged': false,
+        },
+        'direct': {'latency_ms': 8},
+        'relay': {'latency_ms': 33},
+      });
+      expect(peer.path, 'probing');
+      expect(peer.isRelayVerified, isFalse);
+      expect(peer.isDirectVerified, isFalse);
+      expect(peer.latencyMs, isNull);
+    },
+  );
 
   test('offline peers stay offline even when path selection says relay', () {
     final peer = PeerSnapshot.fromJson({
