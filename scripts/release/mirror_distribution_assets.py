@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create version-scoped R2 objects conditionally, never overwrite existing payloads."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import hashlib
 import json
@@ -9,7 +10,8 @@ from pathlib import Path
 import re
 import subprocess
 
-from prepare_distribution import MAX_ASSET, NAME, TAG
+from prepare_distribution import MAX_ASSET, NAME, SHA, TAG
+from sign_distribution_index import MAX_INDEX
 
 
 def hashes(path):
@@ -87,11 +89,51 @@ def upload(directory, account, bucket):
             target.create(key, path)
 
 
+
+def verify_index_objects(directory, target):
+    index = directory / "distribution-index.json"
+    if not index.is_file() or index.is_symlink() or not 0 < index.stat().st_size <= MAX_INDEX:
+        raise ValueError("invalid mirrored index")
+    listing = json.loads(index.read_bytes())
+    bootstrap = listing["bootstrap"]
+    commit = bootstrap["source_sha"]
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or bootstrap["path"] != f"bootstrap/{commit}/bootstrap-server.sh":
+        raise ValueError("invalid bootstrap index path")
+    objects = [(bootstrap["path"], bootstrap["size"], bootstrap["digest"])]
+    releases = listing["releases"]
+    if not 0 < len(releases) <= 25:
+        raise ValueError("mirror index retention exceeded")
+    for release in releases:
+        tag = release["tag_name"]
+        if not TAG.fullmatch(tag):
+            raise ValueError("invalid mirrored release tag")
+        for asset in release["assets"]:
+            name = asset["name"]
+            if not NAME.fullmatch(name):
+                raise ValueError("invalid mirrored asset name")
+            objects.append((f"releases/download/{tag}/{name}", asset["size"], asset["digest"]))
+    if len(objects) > 1601 or len({key for key, _, _ in objects}) != len(objects):
+        raise ValueError("too many or duplicate mirrored index objects")
+
+    def check(item):
+        key, size, digest = item
+        if type(size) is not int or not 0 < size <= MAX_ASSET or not SHA.fullmatch(digest):
+            raise ValueError("invalid mirrored object identity")
+        target.check(target.request("head-object", key), size, digest[7:])
+    # HEAD only, with bounded concurrency. Never fetch binary objects on refresh.
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        list(workers.map(check, objects))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--verify-index-only", action="store_true")
     args = parser.parse_args()
-    upload(args.directory, os.environ.get("R2_ACCOUNT", ""), os.environ.get("R2_BUCKET", ""))
+    account, bucket = os.environ.get("R2_ACCOUNT", ""), os.environ.get("R2_BUCKET", "")
+    if args.verify_index_only:
+        verify_index_objects(args.directory, Bucket(account, bucket))
+    else:
+        upload(args.directory, account, bucket)
 
 
 if __name__ == "__main__":

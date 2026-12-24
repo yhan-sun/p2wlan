@@ -1,10 +1,11 @@
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from mirror_distribution_assets import Bucket
+from mirror_distribution_assets import Bucket, verify_index_objects
 
 
 class MirrorTests(unittest.TestCase):
@@ -34,6 +35,22 @@ class MirrorTests(unittest.TestCase):
         self.assertEqual(args[0], "put-object")
         self.assertEqual(args[args.index("--if-none-match") + 1], "*")
         self.assertEqual(args[args.index("--metadata") + 1], "p2wlan-sha256=" + self.head["Metadata"]["p2wlan-sha256"])
+
+    def test_index_rechecks_retained_objects_by_head_only(self):
+        directory = self.path.parent
+        digest = "sha256:" + self.head["Metadata"]["p2wlan-sha256"]
+        bootstrap = "bootstrap/" + "a" * 40 + "/bootstrap-server.sh"
+        key = "releases/download/server-v1.2.3/asset"
+        (directory / "distribution-index.json").write_text(json.dumps({
+            "bootstrap": {"source_sha": "a" * 40, "path": bootstrap, "digest": digest, "size": 5},
+            "releases": [{"tag_name": "server-v1.2.3", "assets": [{"name": "asset", "digest": digest, "size": 5}]}],
+        }))
+        with patch.object(self.bucket, "request", return_value=self.head) as req:
+            verify_index_objects(directory, self.bucket)
+        self.assertEqual({call.args for call in req.call_args_list}, {("head-object", bootstrap), ("head-object", key)})
+        with patch.object(self.bucket, "request", return_value=None):
+            with self.assertRaisesRegex(ValueError, "refusing overwrite"):
+                verify_index_objects(directory, self.bucket)
 
     def test_race_or_unsupported_condition_cannot_force_overwrite(self):
         for head in (None, {"ContentLength": 5}):

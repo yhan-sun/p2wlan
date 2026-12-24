@@ -125,6 +125,7 @@ jobs:
             python3 scripts/release/mirror_distribution_assets.py --directory distribution
           fi
           if [[ "$ENABLE_SIGNING" == true ]]; then
+            python3 scripts/release/mirror_distribution_assets.py --directory distribution --verify-index-only
             aws s3 cp distribution/distribution-index.json.sig "s3://$R2_BUCKET/distribution-index.json.sig" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors
           fi
           aws s3 cp distribution/distribution-index.json "s3://$R2_BUCKET/distribution-index.json" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors

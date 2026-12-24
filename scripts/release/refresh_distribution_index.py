@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tempfile
 
-from prepare_distribution import TAG, api, catalog, normalize, run, verify_asset, verify_pairs
+from prepare_distribution import TAG, api, compact_catalog, normalize, run, verify_asset, verify_pairs
 from sign_distribution_index import ENVELOPE_NAME, MAX_ENVELOPE, PUBLIC, verify_envelope
 
 
@@ -48,10 +48,37 @@ def check_continuity(previous, fresh):
                 raise ValueError("retained release asset changed or disappeared: " + release["tag_name"] + "/" + name)
 
 
+
+def mirrored_catalog(repo, previous, selected):
+    """Carry forward only witnessed mirror assets, not GitHub-only discoveries."""
+    retained = {}
+    old = [] if previous is None else previous["releases"]
+    if not isinstance(old, list) or len(old) > 25:
+        raise ValueError("previous mirror catalog exceeds retention cap")
+    for release in old:
+        tag = release["tag_name"]
+        if not TAG.fullmatch(tag) or tag in retained:
+            raise ValueError("invalid or duplicate prior mirrored release")
+        # The selected tag was independently rechecked against staged bytes;
+        # all others use one bounded exact GitHub metadata request each.
+        current = selected if selected is not None and tag == selected["tag_name"] else normalize(api(repo, "/tags/" + tag))
+        if current is None or current["tag_name"] != tag:
+            raise ValueError("previous mirrored release unavailable: " + tag)
+        check_continuity({"releases": [release]}, {"releases": [current]})
+        # A new asset or variant on the same tag is not mirrored merely because
+        # GitHub now reports it. Preserve prior metadata until explicit sync.
+        retained[tag] = release
+    if selected is not None:
+        retained[selected["tag_name"]] = selected
+    if not retained:
+        raise ValueError("no verified mirrored releases; manually seed first")
+    return compact_catalog(repo, retained.values())
+
 def refresh(repo, directory, public, version=None):
     if not public:
         raise ValueError("trusted distribution public key required")
     previous = prior_index(repo, public, initial=version is not None)
+    selected = None
     if version:
         # The artifact preparation ran before protected-environment approval.
         # Revalidate the bytes against current GitHub origin before publishing.
@@ -76,11 +103,7 @@ def refresh(repo, directory, public, version=None):
         # A refresh must not advertise a bootstrap script that has never been mirrored.
         bootstrap = previous["bootstrap"]
         directory.mkdir()
-    fresh = catalog(repo)
-    if previous is not None:
-        check_continuity(previous, fresh)
-        if version:
-            check_continuity(previous, {"releases": [selected]})
+    fresh = mirrored_catalog(repo, previous, selected)
     fresh["bootstrap"] = bootstrap
     (directory / "distribution-index.json").write_text(json.dumps(fresh, separators=(",", ":")) + "\n")
 

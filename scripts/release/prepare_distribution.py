@@ -71,9 +71,13 @@ def catalog(repo):
                 entries.setdefault(item["tag_name"], item)
         if len(data) < 20:
             break
-    # Keep each product's ten newest entries, independently. Compare dates,
-    # not lexically ordered version numbers. An absent method falls back to origin.
-    ordered = sorted(entries.values(), key=lambda x: dt.datetime.fromisoformat(x["published_at"]),
+    return compact_catalog(repo, entries.values())
+
+
+def compact_catalog(repo, entries):
+    # Keep each product/method's five newest entries independently. Compare
+    # dates, not lexically ordered version numbers.
+    ordered = sorted(entries, key=lambda x: dt.datetime.fromisoformat(x["published_at"]),
                      reverse=True)
     server = [x for x in ordered if x["tag_name"].startswith("server-")]
     client = [x for x in ordered if not x["tag_name"].startswith("server-")]
