@@ -564,8 +564,8 @@ const Map<String, String> appStringsJa = {
   'subnetUnsupportedDetail': 'このデバイスではサブネットへのアクセスがサポートされていません。',
   'subnetDisabledDetail': 'このデバイスでは個人ネットワークのサブネットルートが無効です。',
   'subnetWaitingDetail': 'ルートの適用を待っています。ゲートウェイがオンラインで、このサブネットを共有しているか確認してください。',
-  'subnetClientDetail': 'ゲートウェイ：{0}。接続先の LAN 内の IP アドレスを使用できます。',
-  'subnetGatewayDetail': 'このデバイスがゲートウェイとして、同じアカウントのデバイスとサブネットを共有しています。',
+  'subnetClientDetail': 'ゲートウェイ：{0}。サブネットルートとリースは有効です。接続先の LAN IP を使用できます。エンドツーエンドの到達性は検証されておらず、ゲートウェイの LAN、ファイアウォール、対象サービスに依存します。',
+  'subnetGatewayDetail': 'このデバイスはゲートウェイです。ルートとリースは有効で、同じアカウントのデバイスに公開されています。エンドツーエンドの LAN 到達性は検証されておらず、このデバイスのファイアウォールとインターフェース設定に依存します。',
   'subnetConflictDetail': 'ネットワーク範囲が重複しています。別のサブネットを選択してください。',
   'subnetLocalConflictDetail':
       'ローカルネットワークと重複しています。ネットワークを切り替えるか、接続先のサブネットを変更してください。',
@@ -574,6 +574,26 @@ const Map<String, String> appStringsJa = {
       'ゲートウェイがオフラインです。ゲートウェイのネットワーク接続と P2WLAN の起動状態を確認してください。',
   'subnetStaleDetail': 'ルートが有効か確認できません。もう一度確認してください。',
   'subnetPermissionDetail': 'ルートを設定できません。ネットワークの管理権限を確認してください。',
+  'subnetUnavailable': 'ルート利用不可',
+  'subnetUnavailableOnlineDetail': 'ゲートウェイ：{0} はオンラインですが、このサブネットルートは利用できません。ゲートウェイでサブネットアクセスが有効か確認し、更新してください。',
+  'subnetUnavailableUnknownDetail': 'ゲートウェイまたはサブネットルートを確認できません。ゲートウェイがオフラインか、このサブネットを共有していない可能性があります。更新して再確認してください。',
+  'subnetGatewayUnavailableDetail': 'このデバイスはゲートウェイですが、Control が公開済みサブネットリースを確認できません。このデバイスのサインイン/ネットワークセッションを確認して更新してください。',
+  'subnetSessionWaitingDetail':
+      'このデバイスのネットワークセッションを待っています。このデバイスがサインインし、個人ネットワークに接続しているか確認してください。',
+  'subnetGatewayWaitingDetail':
+      'このサブネットの公開を待っています。このデバイスがサインインし、個人ネットワークに接続しているか確認してください。',
+  'subnetHttpsDetail': 'サブネットルーティングには HTTPS の Control 接続が必要です（平文 HTTP はループバックのみ許可）。Control サーバーの URL を確認してください。',
+  'subnetForbiddenDetail': 'サブネットルートには現在の個人ネットワークの有効なデバイスセッションが必要です。このデバイスまたはプラットフォームはサブネットルートを使用できません。',
+  'subnetSessionInvalidDetail':
+      'デバイスセッションが無効か変更されました。サインインして個人ネットワークに再接続してから再試行してください。',
+  'subnetLanInterfaceDetail': 'ゲートウェイの LAN インターフェースまたは転送が準備できていません。subnet.lan_interface とファイアウォール/転送設定を確認してください。',
+  'subnetInvalidGatewayDetail': 'サブネットゲートウェイのデバイス ID が無効です。このデバイスまたは仮想 IP ではなく別のデバイス ID を設定し、P2WLAN を再起動してください。',
+  'subnetInvalidPrefixDetail': 'サブネットプレフィックスが無効か、このデバイスの個人ネットワークと重複しています。個人オーバーレイ外の正規な RFC1918 IPv4 プレフィックスを使用し、P2WLAN を再起動してください。',
+  'subnetAccountConflictDetail': 'このサブネットは他の有効なサブネットルートと重複しているか、アカウントがサブネット数の上限に達しています。別のサブネットを選択するか、未使用のゲートウェイを無効にしてください。',
+  'subnetServerUnsupportedDetail':
+      'Control はサブネットルートのリースに対応していません。サーバーを更新するか、このデバイスのサブネットルーティングを無効にしてください。',
+  'subnetInvalidCatalogDetail':
+      'Control が無効なサブネットルートカタログを返しました。サーバーのバージョンと設定を確認して更新してください。',
   'routeInstalled': '適用済み',
   'routeConflict': '競合',
   'routeMissing': '未適用',

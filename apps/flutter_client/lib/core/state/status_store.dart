@@ -1149,7 +1149,20 @@ class StatusStore extends ChangeNotifier {
         candidate.uptimeMs > 0 &&
         current.uptimeMs > 0 &&
         candidate.uptimeMs < current.uptimeMs;
-    if (restarted) return true;
+    if (restarted) {
+      // The same process/runtime identity cannot restart with lower uptime:
+      // this is a late older response (subnet routing can change without
+      // bumping the daemon event revision), not a new daemon incarnation.
+      final sameIdentity =
+          candidateProcess != null &&
+          currentProcess != null &&
+          candidateProcess == currentProcess &&
+          candidateRuntime == currentRuntime;
+      if (sameIdentity && candidate.revision == current.revision) {
+        return false;
+      }
+      return true;
+    }
     if (candidate.revision < current.revision) return false;
     if (candidate.revision == current.revision &&
         candidate.networkGeneration < current.networkGeneration) {

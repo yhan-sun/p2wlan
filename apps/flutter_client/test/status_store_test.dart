@@ -696,6 +696,98 @@ void main() {
     },
   );
 
+  test('same-revision late older snapshot cannot replace newer subnet routing state', () async {
+    final fixture = await _loadFixture();
+    DiagnosticsSnapshot snapshotAt(
+      int uptimeMs, {
+      required String state,
+      String? reason,
+    }) {
+      final raw = Map<String, dynamic>.from(fixture.raw)
+        ..['process_id'] = 42
+        ..['revision'] = 10
+        ..['captured_revision'] = 10
+        ..['network_generation'] = 7
+        ..['captured_at_ms'] = uptimeMs
+        ..['uptime_ms'] = uptimeMs
+        ..['peer_snapshot_stale'] = false
+        ..['peer_snapshot_age_ms'] = 0
+        ..['subnet_routing'] = {
+          'state': state,
+          'role': 'client',
+          'prefix': '192.168.50.0/24',
+          'gateway_device_id': 'gw',
+          'remaining_seconds': 20,
+          'reason': ?reason,
+        };
+      return DiagnosticsSnapshot.fromJson(raw);
+    }
+
+    final newer = snapshotAt(11000, state: 'active');
+    final lateOlder = snapshotAt(
+      10000,
+      state: 'stale',
+      reason: 'gateway_offline',
+    );
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: newer,
+      snapshots: [newer, lateOlder],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'active');
+    await stores.statusStore.refresh();
+    expect(
+      stores.statusStore.snapshot?.subnetRouting?.state.name,
+      'active',
+      reason:
+          'late older response must not downgrade same-revision subnet state',
+    );
+  });
+
+  test('same-revision newer snapshot can update subnet routing without a revision bump', () async {
+    final fixture = await _loadFixture();
+    DiagnosticsSnapshot snapshotAt(int uptimeMs, String state) {
+      final raw = Map<String, dynamic>.from(fixture.raw)
+        ..['process_id'] = 42
+        ..['revision'] = 10
+        ..['captured_revision'] = 10
+        ..['network_generation'] = 7
+        ..['captured_at_ms'] = uptimeMs
+        ..['uptime_ms'] = uptimeMs
+        ..['peer_snapshot_stale'] = false
+        ..['peer_snapshot_age_ms'] = 0
+        ..['subnet_routing'] = {
+          'state': state,
+          'role': 'client',
+          'prefix': '192.168.50.0/24',
+          'gateway_device_id': 'gw',
+          'remaining_seconds': 20,
+        };
+      return DiagnosticsSnapshot.fromJson(raw);
+    }
+
+    final oldWaiting = snapshotAt(10000, 'waiting');
+    final newerActive = snapshotAt(11000, 'active');
+    final api = _SwitchingDiagnosticsApi(
+      snapshot: newerActive,
+      snapshots: [oldWaiting, newerActive],
+    );
+    final stores = await _makeStores(api);
+    addTearDown(stores.dispose);
+
+    await stores.statusStore.refresh();
+    expect(stores.statusStore.snapshot?.subnetRouting?.state.name, 'waiting');
+    await stores.statusStore.refresh();
+    expect(
+      stores.statusStore.snapshot?.subnetRouting?.state.name,
+      'active',
+      reason: 'newer same-revision response should advance subnet state',
+    );
+  });
+
   test('disposed store cannot restart polling', () async {
     final fixture = await _loadFixture();
     final api = _SwitchingDiagnosticsApi(snapshot: fixture);

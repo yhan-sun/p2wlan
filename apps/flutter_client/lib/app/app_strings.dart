@@ -682,6 +682,25 @@ class AppStrings {
   String get subnetOfflineDetail => _t('subnetOfflineDetail');
   String get subnetStaleDetail => _t('subnetStaleDetail');
   String get subnetPermissionDetail => _t('subnetPermissionDetail');
+  String get subnetUnavailable => _t('subnetUnavailable');
+  String subnetUnavailableOnlineDetail(String gateway) =>
+      _f('subnetUnavailableOnlineDetail', [gateway]);
+  String get subnetUnavailableUnknownDetail =>
+      _t('subnetUnavailableUnknownDetail');
+  String get subnetGatewayUnavailableDetail =>
+      _t('subnetGatewayUnavailableDetail');
+  String get subnetSessionWaitingDetail => _t('subnetSessionWaitingDetail');
+  String get subnetGatewayWaitingDetail => _t('subnetGatewayWaitingDetail');
+  String get subnetHttpsDetail => _t('subnetHttpsDetail');
+  String get subnetForbiddenDetail => _t('subnetForbiddenDetail');
+  String get subnetSessionInvalidDetail => _t('subnetSessionInvalidDetail');
+  String get subnetLanInterfaceDetail => _t('subnetLanInterfaceDetail');
+  String get subnetInvalidGatewayDetail => _t('subnetInvalidGatewayDetail');
+  String get subnetInvalidPrefixDetail => _t('subnetInvalidPrefixDetail');
+  String get subnetAccountConflictDetail => _t('subnetAccountConflictDetail');
+  String get subnetServerUnsupportedDetail =>
+      _t('subnetServerUnsupportedDetail');
+  String get subnetInvalidCatalogDetail => _t('subnetInvalidCatalogDetail');
   String get routeInstalled => _t('routeInstalled');
   String get routeConflict => _t('routeConflict');
   String get routeMissing => _t('routeMissing');

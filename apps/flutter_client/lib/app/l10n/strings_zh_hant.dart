@@ -549,14 +549,36 @@ const Map<String, String> appStringsZhHant = {
   'subnetUnsupportedDetail': '目前的裝置不支援子網路存取。',
   'subnetDisabledDetail': '本機未啟用個人網路的子網路路由。',
   'subnetWaitingDetail': '正在等候路由生效。請確認閘道已上線且已分享此網段。',
-  'subnetClientDetail': '閘道：{0}。可使用遠端裝置的區域網路 IP 存取。',
-  'subnetGatewayDetail': '本機是閘道，正在向同帳號裝置分享此網段。',
+  'subnetClientDetail':
+      '閘道：{0}。子網路路由與租約已生效，可使用遠端區域網路 IP 存取。端對端可達性未驗證，仍取決於閘道區域網路、防火牆與目標服務。',
+  'subnetGatewayDetail':
+      '本機是閘道，路由與租約已生效並已向同帳號裝置發布此網段。端對端區域網路可達性未驗證，仍取決於本機防火牆與介面設定。',
   'subnetConflictDetail': '網段重疊，無法套用路由。請選擇不衝突的網段。',
   'subnetLocalConflictDetail': '與本地區域網路重疊。請切換網路，或變更遠端網段。',
   'subnetVpnConflictDetail': '與其他 VPN 路由重疊。請檢查 VPN 的網段設定。',
   'subnetOfflineDetail': '子網路閘道已離線。請確認閘道裝置已連上網路且正在執行 P2WLAN。',
   'subnetStaleDetail': '暫時無法確認路由是否仍然有效。請重新檢查。',
   'subnetPermissionDetail': '無法設定子網路路由。請檢查系統的網路管理權限。',
+  'subnetUnavailable': '路由不可用',
+  'subnetUnavailableOnlineDetail': '閘道：{0} 已上線，但此子網路路由不可用。請確認閘道仍啟用子網路存取後重新整理。',
+  'subnetUnavailableUnknownDetail': '暫時無法確認閘道或其子網路路由。閘道可能離線或已停止分享此網段，請重新整理再檢查。',
+  'subnetGatewayUnavailableDetail':
+      '本機是閘道，但控制面未確認已發布的子網路租約。請檢查本機的登入/網路工作階段後重新整理。',
+  'subnetSessionWaitingDetail': '正在等候本機網路工作階段。請確認本機已登入並連線到個人網路。',
+  'subnetGatewayWaitingDetail': '正在等候發布此子網路。請確認本機已登入並連線到個人網路。',
+  'subnetHttpsDetail': '子網路路由要求使用 HTTPS 連線控制面（明文 HTTP 僅允許本機回環）。請檢查控制伺服器位址。',
+  'subnetForbiddenDetail': '子網路路由需要目前個人網路的有效裝置工作階段。此裝置或平台無權使用子網路路由。',
+  'subnetSessionInvalidDetail': '裝置工作階段無效或已變更。請重新登入並連線個人網路後再試。',
+  'subnetLanInterfaceDetail':
+      '閘道的區域網路介面或轉發尚未就緒。請檢查 subnet.lan_interface 與防火牆/轉發設定。',
+  'subnetInvalidGatewayDetail':
+      '子網路閘道裝置 ID 無效。請填寫另一台裝置的裝置 ID（不是本機或虛擬 IP），然後重新啟動 P2WLAN。',
+  'subnetInvalidPrefixDetail':
+      '子網路前綴無效，或與本機個人網路重疊。請使用個人覆蓋網之外的規範 RFC1918 IPv4 前綴，然後重新啟動 P2WLAN。',
+  'subnetAccountConflictDetail':
+      '此網段與其他活動子網路路由重疊，或帳號已達到子網路數量上限。請選擇不衝突的網段，或停用不再使用的閘道。',
+  'subnetServerUnsupportedDetail': '控制面不支援子網路路由租約。請升級伺服器，或關閉本機的子網路路由設定。',
+  'subnetInvalidCatalogDetail': '控制面傳回了無效的子網路路由目錄。請檢查伺服器版本與設定後重新整理。',
   'routeInstalled': '已安裝',
   'routeConflict': '衝突',
   'routeMissing': '缺失',
