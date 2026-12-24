@@ -168,11 +168,26 @@ async fn handle_control_command(
         ControlCommand::UpdateEndpoint {
             endpoint,
             nat_type,
+            publication_fence,
             response_tx,
         } => {
+            if response_tx.is_closed() {
+                return ControlCommandDisposition::Continue;
+            }
+            if !endpoint_publication_is_current(publication_fence.as_ref()) {
+                let _ = response_tx.send(Err(endpoint_publication_superseded()));
+                return ControlCommandDisposition::Continue;
+            }
             let relay_rtt_ms = current_relay_rtt_ms(relay_selection).await;
             let published_nat_type =
                 control_label_with_registration_seq(&nat_type, registration_seq);
+            if response_tx.is_closed() {
+                return ControlCommandDisposition::Continue;
+            }
+            if !endpoint_publication_is_current(publication_fence.as_ref()) {
+                let _ = response_tx.send(Err(endpoint_publication_superseded()));
+                return ControlCommandDisposition::Continue;
+            }
             let res = async {
                 let current_http = http.current()?;
                 update_endpoint(
@@ -188,12 +203,23 @@ async fn handle_control_command(
                 .await
             }
             .await;
+            // HTTP may already have reached the server. Only suppress this
+            // retired owner's local publication; remote g/o/l fencing remains
+            // authoritative for any request accepted before the handover.
+            if !endpoint_publication_is_current(publication_fence.as_ref()) {
+                let _ = response_tx.send(Err(endpoint_publication_superseded()));
+                return ControlCommandDisposition::Continue;
+            }
             match &res {
                 Ok(()) => {
-                    advertised_snapshot
-                        .lock()
-                        .unwrap()
-                        .update(endpoint.clone(), published_nat_type.clone());
+                    {
+                        let mut advertised = advertised_snapshot.lock().unwrap();
+                        if !endpoint_publication_is_current(publication_fence.as_ref()) {
+                            let _ = response_tx.send(Err(endpoint_publication_superseded()));
+                            return ControlCommandDisposition::Continue;
+                        }
+                        advertised.update(endpoint.clone(), published_nat_type.clone());
+                    }
                     debug!(
                         "Updated endpoint for {self_node_id}: {endpoint} ({published_nat_type})"
                     );

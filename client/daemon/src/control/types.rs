@@ -878,6 +878,7 @@ enum CriticalControlCommand {
     UpdateEndpoint {
         endpoint: String,
         nat_type: String,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
         response_tx: oneshot::Sender<Result<()>>,
     },
     /// Stop the worker during daemon shutdown.
@@ -939,6 +940,52 @@ struct CandidateOfferCommand {
     /// HH transcript commands use their separate registration/owner fences.
     publication_fence: Option<Arc<CandidatePublicationFence>>,
     response_tx: oneshot::Sender<PeerOfferSendOutcome>,
+}
+
+/// A snapshot of the existing UDP publication owner and network generation.
+/// Control queues carry it to their request/response boundaries; it owns no
+/// independently evolving state and cannot revoke an already-sent HTTP.
+#[derive(Clone, Debug)]
+pub(crate) struct EndpointPublicationFence {
+    publication_owner: std::sync::Weak<std::sync::atomic::AtomicU64>,
+    peers: std::sync::Weak<crate::peer::PeerManager>,
+    owner: u64,
+    generation: u64,
+}
+
+impl EndpointPublicationFence {
+    pub(crate) fn new(udp: &crate::UdpTransport, peers: &Arc<crate::peer::PeerManager>) -> Self {
+        Self::from_identity(
+            udp,
+            peers,
+            udp.inbound_publication_owner(),
+            peers.current_network_generation_sync(),
+        )
+    }
+
+    pub(crate) fn from_identity(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        owner: u64,
+        generation: u64,
+    ) -> Self {
+        Self {
+            publication_owner: udp.inbound_publication_owner_weak(),
+            peers: Arc::downgrade(peers),
+            owner,
+            generation,
+        }
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        let (Some(owner), Some(peers)) = (self.publication_owner.upgrade(), self.peers.upgrade())
+        else {
+            return false;
+        };
+        self.owner != 0
+            && owner.load(std::sync::atomic::Ordering::Acquire) == self.owner
+            && peers.current_network_generation_sync() == self.generation
+    }
 }
 
 pub(crate) struct CandidatePublicationFence {
@@ -1079,6 +1126,7 @@ enum ControlCommand {
     UpdateEndpoint {
         endpoint: String,
         nat_type: String,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
         response_tx: oneshot::Sender<Result<()>>,
     },
     /// Send a relay-assisted peer-reflexive observation.

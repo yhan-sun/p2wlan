@@ -565,6 +565,7 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         udp.apply_candidate_report_socket_pool_policy(&report);
         let nat_publication = commit.nat_publication;
         let profile_changed = commit.profile_changed;
+        let endpoint_fence = commit.endpoint_fence;
         // The Gather cadence is a state machine, not a one-shot startup
         // smoothing.  An intermittent UDP blackhole can flip the profile to
         // `UdpBlocked` (or lose the public mapping) after startup already
@@ -649,10 +650,12 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                     );
                 let publish_result = if allow_loopback_stun_endpoint {
                     control
-                        .update_endpoint_for_handshake(&endpoint, &nat_type)
+                        .update_endpoint_for_handshake_fenced(&endpoint, &nat_type, endpoint_fence)
                         .await
                 } else {
-                    control.update_endpoint(&endpoint, &nat_type).await
+                    control
+                        .update_endpoint_fenced(&endpoint, &nat_type, endpoint_fence)
+                        .await
                 };
                 if let Err(err) = publish_result {
                     warn!("Failed to publish refreshed UDP NAT profile '{endpoint}': {err}");
@@ -713,10 +716,12 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 );
             let publish_result = if allow_loopback_stun_endpoint {
                 control
-                    .update_endpoint_for_handshake(&endpoint, &nat_type)
+                    .update_endpoint_for_handshake_fenced(&endpoint, &nat_type, endpoint_fence)
                     .await
             } else {
-                control.update_endpoint(&endpoint, &nat_type).await
+                control
+                    .update_endpoint_fenced(&endpoint, &nat_type, endpoint_fence)
+                    .await
             };
             if let Err(err) = publish_result {
                 warn!("Failed to publish refreshed UDP endpoint '{endpoint}': {err}");

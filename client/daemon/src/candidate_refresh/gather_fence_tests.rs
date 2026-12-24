@@ -174,7 +174,7 @@ async fn candidate_gather_commit_blocks_on_nat_writer_and_rejects_stale_generati
         Some("test stale gather commit"),
     ));
     let waker = std::task::Waker::noop();
-    let mut context = std::task::Context::from_waker(&waker);
+    let mut context = std::task::Context::from_waker(waker);
     assert!(
         std::future::Future::poll(future.as_mut(), &mut context).is_pending(),
         "commit must be blocked on the held nat_profile writer"

@@ -50,6 +50,7 @@ async fn registration_backoff_keeps_network_hint_and_revokes_previous_auth() {
     let (response_tx, mut response_rx) = oneshot::channel();
     commands
         .send(ControlCommand::UpdateEndpoint {
+            publication_fence: None,
             endpoint: "192.0.2.1:41000".into(),
             nat_type: "unknown".into(),
             response_tx,

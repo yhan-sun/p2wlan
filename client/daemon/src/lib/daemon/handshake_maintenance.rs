@@ -820,6 +820,7 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         );
     }
 
+    let publication_fence = crate::control::EndpointPublicationFence::new(&udp, peers);
     if let Some(endpoint) = control_udp_endpoint_from_candidates(&candidates, &candidate_sources) {
         drop(refresh_guard);
         let nat_type = report
@@ -828,7 +829,10 @@ async fn refresh_candidate_cache_for_maintenance_signal(
                 nat_publication.generation,
                 nat_publication.observation,
             );
-        if let Err(err) = control.update_endpoint(&endpoint, &nat_type).await {
+        if let Err(err) = control
+            .update_endpoint_fenced(&endpoint, &nat_type, publication_fence)
+            .await
+        {
             warn!("Failed to publish pre-signal UDP endpoint '{endpoint}': {err}");
         }
     } else {

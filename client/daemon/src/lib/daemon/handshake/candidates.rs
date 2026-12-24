@@ -332,6 +332,7 @@ impl Daemon {
             }
         }
         let refreshed = self.refresh_local_candidates_core(udp, reason).await?;
+        let publication_fence = crate::control::EndpointPublicationFence::new(udp, &self.peers);
         if let Some(endpoint) = control_udp_endpoint_from_candidates(&refreshed.0, &refreshed.1) {
             let nat_type = self
                 .nat_profile
@@ -351,8 +352,11 @@ impl Daemon {
             // follows this refresh.
             match tokio::time::timeout(
                 Duration::from_millis(PRE_SIGNAL_ENDPOINT_PUBLISH_BUDGET_MS),
-                self.control
-                    .update_endpoint_for_handshake(&endpoint, &nat_type),
+                self.control.update_endpoint_for_handshake_fenced(
+                    &endpoint,
+                    &nat_type,
+                    publication_fence,
+                ),
             )
             .await
             {

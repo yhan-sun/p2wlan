@@ -84,10 +84,13 @@ impl CandidateGatherFence {
 
 use crate::peer::NatProfilePublication;
 
+type CandidateGatherSnapshotUpdate = (Vec<String>, HashMap<String, String>, Vec<String>);
+
 #[derive(Debug)]
 pub(super) struct CandidateGatherCommitOutcome {
     pub(super) nat_publication: NatProfilePublication,
     pub(super) profile_changed: bool,
+    pub(super) endpoint_fence: crate::control::EndpointPublicationFence,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -95,14 +98,14 @@ pub(super) async fn commit_candidate_gather(
     fence: &CandidateGatherFence,
     refresh_guard: &tokio::sync::MutexGuard<'_, ()>,
     udp: &UdpTransport,
-    peers: &PeerManager,
+    peers: &Arc<PeerManager>,
     candidate_snapshot: &Arc<RwLock<Option<CandidateSnapshotLease>>>,
     nat_profile_store: &Arc<RwLock<Option<NatProfile>>>,
     local_candidates: &Arc<RwLock<Vec<String>>>,
     local_candidate_sources: &Arc<RwLock<HashMap<String, String>>>,
     local_network_identity: &Arc<RwLock<Vec<String>>>,
     profile: NatProfile,
-    snapshot_update: Option<(Vec<String>, HashMap<String, String>, Vec<String>)>,
+    snapshot_update: Option<CandidateGatherSnapshotUpdate>,
     generation_reason: Option<&str>,
 ) -> Option<CandidateGatherCommitOutcome> {
     let _ = refresh_guard;
@@ -163,8 +166,10 @@ pub(super) async fn commit_candidate_gather(
             peers.advance_network_generation(reason).await;
         }
     }
+    let endpoint_fence = crate::control::EndpointPublicationFence::new(udp, peers);
     Some(CandidateGatherCommitOutcome {
         nat_publication,
         profile_changed,
+        endpoint_fence,
     })
 }
