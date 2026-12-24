@@ -160,6 +160,138 @@ RELEASE_WORKFLOWS: tuple[str, ...] = (
     "Rekey Reliability",
 )
 
+# Release candidates must prove the complete component/matrix set, not just an
+# aggregate PR gate.  Job names include GitHub's matrix expansion so a trimmed
+# PR run or a partially executed matrix cannot satisfy release evidence.
+# Auxiliary/conditional jobs (for example the NAT fail-closed schedule probe or
+# workflow plan jobs) are intentionally omitted; require workflow conclusion
+# success plus every concrete job listed here.
+RELEASE_REQUIRED_JOBS: Mapping[str, tuple[str, ...]] = {
+    "Repository Policy": (
+        "Repository Policy",
+        "Repository Policy Required",
+    ),
+    "CI": (
+        "Rust Check",
+        "Rust Check (Windows)",
+        "Go Check",
+        "Admin UI",
+        "CI Required",
+    ),
+    "Flutter Client": (
+        "Analyze and Test",
+        "Android arm64 CI test APK",
+        "Linux x64 Release Bundle",
+        "macOS Release Apps",
+        "Windows x64 Release Bundle",
+        "iOS Compile",
+    ),
+    "Package Test Builds": (
+        "macOS arm64 test DMG",
+        "Android arm64 test APK",
+    ),
+    "OpenWrt Packages": (
+        "OpenWrt 24.10 arm64",
+        "OpenWrt 24.10 x64",
+        "OpenWrt 25.12 arm64",
+        "OpenWrt 25.12 x64",
+        "OpenWrt Packages Required",
+    ),
+    "Windows Lifecycle": (
+        "Windows Lifecycle Required",
+    ),
+    "Mobile Lifecycle": (
+        "Flutter mobile lifecycle contracts",
+        "Android JVM mobile lifecycle contracts",
+        "Rust mobile lifecycle contracts",
+        "Android package contract",
+        "Mobile Lifecycle Required",
+    ),
+    "Self-hosted Server": (
+        "Native selfhost (ubuntu-22.04)",
+        "Native selfhost (windows-latest)",
+        "OCI mirror digest and native pull",
+        "Docker selfhost and static server compatibility",
+    ),
+    "Security Audit": (
+        "Workflow permissions and credential transport",
+        "Rust advisory license ban and source audit",
+        "Go vulnerability and module audit",
+        "Flutter dependency source and maintenance audit",
+        "Published release checksum and plaintext audit",
+        "Security Audit Required",
+    ),
+    "NAT Topology Gate": (
+        "macOS cross-process deadline controls",
+        "NAT simulator unit tests",
+        "Direct cold-start topology",
+        "Relay blackhole topology 1/5",
+        "Relay blackhole topology 2/5",
+        "Relay blackhole topology 3/5",
+        "Relay blackhole topology 4/5",
+        "Relay blackhole topology 5/5",
+        "NAT Topology Required",
+    ),
+    "Path State Machine": (
+        "Path state machine Windows tests",
+        "Path State Machine Required",
+    ),
+    "Path Observability": (
+        "Path observability Linux checks",
+        "Path observability Windows checks",
+        "Flutter CLI contracts",
+        "Path Observability Required",
+    ),
+    "DPLPMTUD Required": (
+        "DPLPMTUD contract and evidence tests",
+        "DPLPMTUD Linux checks",
+        "DPLPMTUD acceptance (blackhole)",
+        "DPLPMTUD acceptance (base-confirmation)",
+        "DPLPMTUD acceptance (downward-1392-to-1280)",
+        "DPLPMTUD acceptance (below-base-1392-to-1100)",
+        "DPLPMTUD acceptance (cancel-close-budget)",
+        "DPLPMTUD acceptance (budget-revision-aba)",
+        "DPLPMTUD acceptance (local-emsgsize)",
+        "DPLPMTUD acceptance (worker-leak)",
+        "DPLPMTUD live dataplane evidence",
+        "DPLPMTUD Windows tests",
+        "DPLPMTUD evidence aggregate",
+        "DPLPMTUD Required",
+    ),
+    "Business MTU Budget Required": (
+        "Business MTU Linux validation",
+        "Business MTU production path 1/5",
+        "Business MTU production path 2/5",
+        "Business MTU production path 3/5",
+        "Business MTU production path 4/5",
+        "Business MTU production path 5/5",
+        "Business MTU Windows validation",
+        "Business MTU Budget Required",
+    ),
+    "Friend Rooms": (
+        "Room server race and vet",
+    ),
+    "Parallel Rooms": (
+        "Parallel room lifecycle (ubuntu-latest)",
+        "Parallel room lifecycle (windows-latest)",
+        "Parallel room lifecycle (macos-latest)",
+        "Parallel rooms real TUN (Linux)",
+        "Parallel Rooms Required",
+    ),
+    "Room Connectivity": (
+        "Room ICMP firewall (Windows)",
+        "Room data and identity regressions",
+    ),
+    "Rekey Reliability": (
+        "Rekey Regression (ubuntu-latest)",
+        "Rekey Regression (macos-latest)",
+    ),
+}
+
+# Release evidence is accepted only from the main push validation event.
+RELEASE_AUTHORITATIVE_EVENTS: frozenset[str] = frozenset({"push"})
+RELEASE_TRUSTED_BRANCH = "main"
+
 # States that block regardless of any passing run for the same SHA.
 _BLOCKING_PRIORITY: tuple[GateState, ...] = (
     GateState.FAIL,
@@ -211,6 +343,7 @@ class WorkflowRun:
     run_attempt: int
     created_at: str
     jobs: tuple[JobResult, ...] = ()
+    head_branch: str | None = None
 
     @property
     def authoritative(self) -> bool:
@@ -275,8 +408,72 @@ def _run_state(run: WorkflowRun, job_name: str) -> tuple[GateState, str]:
     return state, job_detail
 
 
+def _release_workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
+    """Classify one run as complete release-candidate evidence.
+
+    Ordinary PR runs may legitimately skip components that the path classifier
+    did not select.  Release evidence must instead prove every concrete
+    component/matrix job in RELEASE_REQUIRED_JOBS executed successfully.  Other
+    auxiliary jobs may be skipped without blocking.
+    """
+    attempt = f"run {run.run_id} {run.event} attempt={run.run_attempt}"
+    required = RELEASE_REQUIRED_JOBS.get(workflow_name)
+    if required is None:
+        return GateState.API_ERROR, f"{workflow_name!r} has no release requirement definition"
+    jobs = list(run.jobs)
+    by_name: dict[str, list[JobResult]] = {}
+    for job in jobs:
+        by_name.setdefault(job.name, []).append(job)
+    if run.status != "completed":
+        # An already-failed required component cannot be recovered by waiting.
+        for name in required:
+            for job in by_name.get(name, ()):
+                if _job_state(job) is GateState.FAIL:
+                    return GateState.FAIL, f"{attempt} required job {name!r} already failed while in flight"
+        return GateState.PENDING, f"{attempt} is {run.status}"
+    if run.conclusion == "cancelled":
+        for name in required:
+            if any(_job_state(job) is GateState.FAIL for job in by_name.get(name, ())):
+                return GateState.FAIL, f"{attempt} was cancelled after required job {name!r} failed"
+        return GateState.CANCELLED, f"{attempt} was cancelled"
+    if run.conclusion in TERMINAL_FAILURES:
+        return GateState.FAIL, f"{attempt} workflow conclusion {run.conclusion}"
+    if run.conclusion != "success":
+        return GateState.PENDING, f"{attempt} workflow conclusion {run.conclusion or 'pending'}"
+    if not jobs:
+        return GateState.API_ERROR, f"{attempt} completed successfully but published no jobs"
+    if len({job.name for job in jobs}) != len(jobs):
+        return GateState.API_ERROR, f"{attempt} reports duplicate job names"
+    states: list[tuple[GateState, str]] = []
+    for name in required:
+        matches = by_name.get(name, [])
+        if not matches:
+            states.append((GateState.MISSING, f"{attempt} missing required job {name!r}"))
+            continue
+        job = matches[0]
+        state = _job_state(job)
+        detail = f"{attempt} required job {name!r} is {job.status}/{job.conclusion or 'pending'}"
+        if state is not GateState.PASS:
+            states.append((state, detail))
+    for severity in _BLOCKING_PRIORITY:
+        for state, detail in states:
+            if state is severity:
+                return severity, detail
+    for state, detail in states:
+        if state is GateState.PENDING:
+            return GateState.PENDING, detail
+        if state is not GateState.PASS:
+            return state, detail
+    return GateState.PASS, f"{attempt} workflow success and all {len(required)} release component/matrix job(s) passed"
+
+
 def _workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState, str]:
-    """Classify one run of a required workflow for the release gate."""
+    """Classify one run for ordinary PR/plan workflow checks.
+
+    Job-bound checks use their aggregate gate; un-bound workflow checks require
+    every published job in the run to pass.  Release validation uses
+    ``_release_workflow_run_state`` instead.
+    """
     attempt = f"run {run.run_id} attempt={run.run_attempt}"
     bound_gates = [gate for gate, owner in GATE_WORKFLOWS.items() if owner == workflow_name]
     if run.status != "completed":
@@ -323,7 +520,6 @@ def _workflow_run_state(run: WorkflowRun, workflow_name: str) -> tuple[GateState
         if state is not GateState.PASS:
             return state, f"{attempt} job {job.name!r} is {job.status}/{job.conclusion or 'pending'}"
     return GateState.PASS, f"{attempt} workflow success and all {len(jobs)} job(s) passed"
-
 
 def _aggregate_run_states(
     gate_name: str,
@@ -427,10 +623,10 @@ def _classify_job_gate(
     return _aggregate_run_states(job_name, workflow_name, evaluated, provenance)
 
 
-def classify_workflow_gate(
+def classify_workflow_check(
     workflow_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
 ) -> GateFinding:
-    """Release-style workflow gate: authoritative evidence and component gates."""
+    """Ordinary PR/plan workflow check (pull_request or push evidence)."""
     candidates = [
         run
         for run in runs
@@ -450,6 +646,39 @@ def classify_workflow_gate(
     return _aggregate_run_states(workflow_name, workflow_name, evaluated, "authoritative")
 
 
+def classify_workflow_gate(
+    workflow_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
+) -> GateFinding:
+    """Release-candidate workflow gate.
+
+    Only trusted main ``push`` runs at the exact SHA count, and every concrete
+    component/matrix job in RELEASE_REQUIRED_JOBS must have executed and passed.
+    Trimmed PR runs, manual/scheduled runs, partial matrices and stale/partial
+    success evidence can never satisfy release validation.
+    """
+    candidates = [
+        run
+        for run in runs
+        if run.workflow_name == workflow_name and (head_sha is None or run.head_sha == head_sha)
+    ]
+    authoritative = [
+        run for run in candidates
+        if run.event in RELEASE_AUTHORITATIVE_EVENTS
+        and (run.head_branch is None or run.head_branch == RELEASE_TRUSTED_BRANCH)
+    ]
+    if not authoritative:
+        detail = f"no authoritative push run from {RELEASE_TRUSTED_BRANCH} observed for {head_sha}"
+        if candidates:
+            detail += f" ({len(candidates)} non-authoritative or non-main run(s) ignored)"
+        return GateFinding(workflow_name, workflow_name, GateState.MISSING, detail)
+    evaluated = sorted(
+        ((*_release_workflow_run_state(run, workflow_name), run) for run in authoritative),
+        key=lambda item: item[2].sort_key(),
+        reverse=True,
+    )
+    return _aggregate_run_states(workflow_name, workflow_name, evaluated, "push-authoritative")
+
+
 def classify_check(
     check_name: str, runs: Sequence[WorkflowRun], *, head_sha: str | None = None
 ) -> GateFinding:
@@ -464,7 +693,7 @@ def classify_check(
     if job_name is not None:
         finding = _classify_job_gate(job_name, workflow_name, runs, head_sha=head_sha)
         return GateFinding(check_name, workflow_name, finding.state, finding.detail)
-    finding = classify_workflow_gate(workflow_name, runs, head_sha=head_sha)
+    finding = classify_workflow_check(workflow_name, runs, head_sha=head_sha)
     return GateFinding(check_name, workflow_name, finding.state, finding.detail)
 
 
@@ -620,6 +849,9 @@ class GitHubClient:
             conclusion = run.get("conclusion")
             if conclusion is not None and not isinstance(conclusion, str):
                 raise GateRequestError("run entry has invalid conclusion metadata")
+            head_branch = run.get("head_branch")
+            if head_branch is not None and not isinstance(head_branch, str):
+                raise GateRequestError("run entry has invalid head_branch metadata")
             runs.append(
                 WorkflowRun(
                     run_id=run_id,
@@ -630,6 +862,7 @@ class GitHubClient:
                     conclusion=conclusion,
                     run_attempt=run_attempt,
                     created_at=created_at,
+                    head_branch=head_branch,
                 )
             )
         return runs
@@ -664,12 +897,18 @@ class GitHubClient:
             else:
                 raise GateRequestError("no run metadata read was attempted")
             # Validate every head-filtered metadata page before omitting unrelated
-            # jobs. Compatibility callers without a scope still read all jobs.
+            # jobs. In-flight runs need no job list to classify as pending; waiting
+            # on their completed snapshot cuts polling from one jobs API request
+            # per workflow per poll to one metadata request per poll plus one
+            # cached job request per completed workflow. Compatibility callers
+            # without a scope still read all jobs.
             return [
                 replace(run, jobs=self.jobs(
                     run.run_id, final=run.status == "completed", run_attempt=run.run_attempt
                 ))
-                if wanted is None or run.workflow_name in wanted else run
+                if wanted is None
+                or (run.workflow_name in wanted and run.status == "completed")
+                else run
                 for run in runs
             ]
         except GateTransientRequestError:

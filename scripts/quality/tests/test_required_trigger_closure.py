@@ -58,7 +58,7 @@ def _event(text, event):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         field = re.fullmatch(r"    ([\w-]+):[ \t]*(.*)", line)
-        if field is None or field[1] not in {"branches", "paths", "paths-ignore"}:
+        if field is None or field[1] not in {"branches", "paths", "paths-ignore", "types"}:
             raise ValueError(f"unsupported {event} trigger line: {line!r}")
         key, inline = field.groups()
         if key in fields:
@@ -88,8 +88,17 @@ def _event(text, event):
         raise ValueError("a GitHub trigger cannot define both paths and paths-ignore")
     for key in ("paths", "paths-ignore"):
         for pattern in fields.get(key, ()):
-            _pattern(pattern)
-    return {"paths": fields.get("paths"), "paths-ignore": fields.get("paths-ignore")}
+            if pattern.startswith("!"):
+                if key == "paths":
+                    raise ValueError("paths entries may not negate")
+                _pattern(pattern[1:])
+            else:
+                _pattern(pattern)
+    return {
+        "paths": fields.get("paths"),
+        "paths-ignore": fields.get("paths-ignore"),
+        "types": fields.get("types"),
+    }
 
 
 def _pattern(pattern):
@@ -142,8 +151,18 @@ def _triggers(trigger, path):
     if trigger["paths"] is None and trigger["paths-ignore"] is None:
         return True
     if trigger["paths"] is not None:
-        return any(_matches(path, item) for item in trigger["paths"])
-    return not any(_matches(path, item) for item in trigger["paths-ignore"])
+        matched = False
+        for item in trigger["paths"]:
+            if _matches(path, item):
+                matched = True
+        return matched
+    ignored = False
+    for item in trigger["paths-ignore"]:
+        negated = item.startswith("!")
+        core = item[1:] if negated else item
+        if _matches(path, core):
+            ignored = not negated
+    return not ignored
 
 
 def _gate_owners():
@@ -300,8 +319,11 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         workflows = _workflows()
         mutated = copy.deepcopy(workflows)
         flutter = mutated["Flutter Client"]["text"]
-        mutated["Flutter Client"]["text"] = flutter.replace(
-            '      - "apps/flutter_client/**"\n', ""
+        start = flutter.index('    paths-ignore: [')
+        end = flutter.index('\n', start)
+        line = flutter[start:end]
+        mutated["Flutter Client"]["text"] = (
+            flutter[:end - 1] + ", 'apps/flutter_client/**']" + flutter[end:]
         )
         self.assertNotEqual(mutated["Flutter Client"]["text"], flutter)
         failures = _plan_closure_failures(
@@ -318,13 +340,15 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         self.assertTrue(_matches("client/relay/a/b/client.rs", "client/relay/**"))
 
     def test_unsupported_trigger_filters_fail_closed(self):
-        for pattern in ("!client/relay/**", "client/*/src/**", "client/relay?.rs", "[ab].rs"):
+        for pattern in ("client/*/src/**", "client/relay?.rs", "[ab].rs"):
             with self.subTest(pattern=pattern), self.assertRaises(ValueError):
                 _pattern(pattern)
         with self.assertRaises(ValueError):
             _event("on:\n  pull_request:\n    branches: [main]\n    paths: ['client/**']\n    paths-ignore: ['docs/**']\n", "pull_request")
-        with self.assertRaises(ValueError):
-            _event("on:\n  pull_request:\n    branches: [main]\n    paths-ignore:\n      - '!client/**'\n", "pull_request")
+        negated = _event("on:\n  pull_request:\n    branches: [main]\n    paths-ignore: ['docs/**', '!docs/reference/networking.md']\n", "pull_request")
+        self.assertFalse(_triggers(negated, "docs/guides/client.md"))
+        self.assertTrue(_triggers(negated, "docs/reference/networking.md"))
+        self.assertTrue(_triggers(negated, "new-unknown/a.rs"))
 
     def _owned_checks(self, workflow_name):
         mapping = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
@@ -452,6 +476,92 @@ class RequiredTriggerClosureTests(unittest.TestCase):
             "Repository Policy", "CI", "OpenWrt Packages",
             "Rekey Reliability", "Room Connectivity", "Security Audit",
         } <= triggered)
+
+    def test_fallback_paths_trigger_every_check_owner(self):
+        workflows = _workflows()
+        raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+        owners = sorted({metadata["workflow"] for metadata in raw["checks"].values()})
+        mapping = classifier.load_component_map(ROOT / "scripts/quality/component_map.json")
+        for path in (
+            "new-unknown/a.rs",
+            "new-unknown/nested/deeper/file.txt",
+            "unknown_root.txt",
+            "scripts/unknown.py",
+            "contracts/unknown.json",
+            "contracts/new-contract-dir/unknown.json",
+        ):
+            with self.subTest(path=path):
+                plan = classifier.classify_change_list(
+                    [classifier.Change("A", None, None, path)], mapping
+                )
+                self.assertTrue(plan["fallback"], path)
+                triggered = sorted(
+                    name for name in owners
+                    if _workflow_triggered_by(workflows[name]["text"], [path]) is True
+                )
+                self.assertEqual(triggered, owners, path)
+
+    def test_rename_delete_and_mixed_component_changes_trigger_planned_owners(self):
+        workflows = _workflows()
+        mapping = classifier.load_component_map(ROOT / "scripts/quality/component_map.json")
+        raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+        owners_by_check = {
+            check: metadata["workflow"] for check, metadata in raw["checks"].items()
+        }
+        objects = [
+            classifier.Change("R", "client/daemon/src/transport/session.rs", "server/api/room_handlers.go", None),
+            classifier.Change("D", None, None, "apps/flutter_client/lib/features/rooms/rooms_page.dart"),
+            classifier.Change("M", None, None, "server/admin-ui/src/App.tsx"),
+            classifier.Change("M", None, None, "contracts/dplpmtud_acceptance.json"),
+            classifier.Change("M", None, None, "docs/guides/client.md"),
+        ]
+        plan = classifier.classify_change_list(objects, mapping)
+        paths = [
+            path for change in objects for path in change.paths()
+        ]
+        self.assertIn("client/daemon/src/transport/session.rs", paths)
+        self.assertIn("server/api/room_handlers.go", paths)
+        for check in plan["checks"]:
+            owner = owners_by_check[check]
+            triggered = _workflow_triggered_by(workflows[owner]["text"], paths)
+            self.assertIs(triggered, True, (check, owner, paths))
+
+    def test_generated_pr_triggers_are_current(self):
+        sys.path.insert(0, str(ROOT / "scripts/quality"))
+        import render_pr_triggers
+        self.assertEqual(render_pr_triggers.render_all(check=True), [])
+
+    def test_ci_full_labeled_event_is_subscribed_and_paths_not_blocked(self):
+        workflows = _workflows()
+        raw = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
+        full_workflows = {
+            "Business MTU Budget Required": "client/daemon/src/transport/session.rs",
+            "DPLPMTUD Required": "client/daemon/src/transport/session.rs",
+            "NAT Topology Gate": "client/daemon/src/transport/session.rs",
+            "OpenWrt Packages": "deploy/openwrt/Makefile",
+            "Rekey Reliability": "client/daemon/src/transport/session.rs",
+        }
+        for name, sample in full_workflows.items():
+            with self.subTest(workflow=name, path=sample):
+                trigger = _event(workflows[name]["text"], "pull_request")
+                self.assertIn("labeled", trigger["types"] or ())
+                self.assertTrue(_triggers(trigger, sample))
+        # Matrix planner treats labeled pull_request events with ci:full as full.
+        import ci_matrix_plan
+        event = {"pull_request": {"labels": [{"name": "ci:full"}]}}
+        for profile in ("business-mtu", "dplpmtud", "nat-topology"):
+            matrix, mode, reason = ci_matrix_plan.choose_matrix(
+                profile, "pull_request", event, ROOT
+            )
+            self.assertEqual(mode, "full", profile)
+            self.assertEqual(reason, "label=ci:full", profile)
+            self.assertEqual(matrix, dict(ci_matrix_plan.PROFILES[profile]["full"]), profile)
+        # Inline openwrt/rekey expressions mention ci:full and labeled types.
+        for file_name in ("openwrt.yml", "rekey-reliability.yml"):
+            text = (ROOT / ".github/workflows" / file_name).read_text(encoding="utf-8")
+            self.assertIn("github.event.pull_request.labels.*.name", text)
+            self.assertIn("ci:full", text)
+            self.assertIn("labeled", _event(text, "pull_request")["types"] or ())
 
     def test_main_push_triggers_remain_unchanged_and_unfiltered_where_before(self):
         workflows, owners = _workflows(), _gate_owners()

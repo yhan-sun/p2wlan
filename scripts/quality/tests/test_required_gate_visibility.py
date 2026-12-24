@@ -75,8 +75,8 @@ class RunVisibilityTests(unittest.TestCase):
     def test_partial_list_recovery_keeps_other_gate_pending(self):
         ci, nat = metadata(), metadata(2, 'NAT Topology Gate')
         client = Client([[ci, nat], [metadata(complete=True)], [metadata(complete=True), nat]],
-                        {1: [[job()], [job(status='completed', conclusion='success')]],
-                         2: [[job('NAT Topology Required')], [job('NAT Topology Required')]]})
+                        {1: [[job(status='completed', conclusion='success')]],
+                         2: [[job('NAT Topology Required')]]})
         required = {'CI', 'NAT Topology Gate'}
         client.runs_for(SHA, required_workflows=required)
         findings = gates.evaluate(['CI Required', 'NAT Topology Required'],

@@ -871,7 +871,10 @@
         "scripts/quality/ci_matrix_plan.py",
         "scripts/quality/tests/test_ci_matrix_plan.py",
         "scripts/quality/tests/test_ci_workflow_layering.py",
-        "scripts/quality/tests/test_required_gates_plan.py"
+        "scripts/quality/tests/test_required_gates_plan.py",
+        "scripts/quality/tests/test_gate_contract.py",
+        "scripts/quality/tests/test_release_requirements.py",
+        "scripts/quality/render_pr_triggers.py"
       ],
       "components": [
         "full_required"

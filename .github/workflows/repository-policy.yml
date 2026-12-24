@@ -27,6 +27,13 @@ jobs:
           fetch-depth: 0
       - name: Test quality gates
         run: python3 -m unittest discover -s scripts/quality/tests -p 'test_*.py'
+      - name: Test workflow consumer contracts
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/dplpmtud -p 'test_*.py'
+          python3 -m unittest scripts.mobile_lifecycle.test_aggregate_evidence
+          python3 -m unittest scripts.windows_lifecycle.test_aggregate_evidence
+          python3 -m unittest scripts.selfhost.test_contract
       - name: Verify repository contracts
         env:
           P2WLAN_QUALITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

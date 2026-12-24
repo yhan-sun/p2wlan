@@ -42,6 +42,7 @@ def run(
     status="completed",
     conclusion="success",
     head_sha=SHA,
+    head_branch=None,
 ):
     return gates.WorkflowRun(
         run_id=run_id,
@@ -53,6 +54,7 @@ def run(
         run_attempt=attempt,
         created_at=created,
         jobs=tuple(jobs),
+        head_branch=head_branch,
     )
 
 
@@ -61,10 +63,7 @@ def bound_gate_names(workflow):
 
 
 def passing_jobs_for(workflow):
-    names = bound_gate_names(workflow)
-    if names:
-        return [job(name) for name in names]
-    return [job(f"{workflow} job")]
+    return [job(name) for name in gates.RELEASE_REQUIRED_JOBS[workflow]]
 
 
 def release_runs(overrides=None):
@@ -240,15 +239,19 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
                 self.assertFalse(gates.authorized([finding]))
 
     def test_authoritative_success_satisfies_release_gate(self):
-        runs = [run("CI", "push", [job("CI Required")])]
+        runs = [run("CI", "push", passing_jobs_for("CI"))]
         finding = gates.classify_workflow_gate("CI", runs, head_sha=SHA)
         self.assertIs(finding.state, gates.GateState.PASS)
         self.assertTrue(gates.authorized([finding]))
 
-    def test_pr_event_is_authoritative_for_release_workflow_gate(self):
-        runs = [run("CI", "pull_request", [job("CI Required")])]
+    def test_pr_event_is_not_release_evidence(self):
+        runs = [run("CI", "pull_request", passing_jobs_for("CI"))]
+        finding = gates.classify_workflow_gate("CI", runs, head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.MISSING)
+        self.assertIn("push", finding.detail)
+        # Ordinary PR/plan workflow checks still accept pull_request evidence.
         self.assertIs(
-            gates.classify_workflow_gate("CI", runs, head_sha=SHA).state,
+            gates.classify_workflow_check("CI", runs, head_sha=SHA).state,
             gates.GateState.PASS,
         )
 
@@ -273,19 +276,19 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
         finding = gates.classify_workflow_gate("CI", runs, head_sha=SHA)
         self.assertIs(finding.state, gates.GateState.FAIL)
 
-    def test_workflow_without_bound_gate_requires_every_job_success(self):
+    def test_workflow_without_bound_gate_requires_release_components(self):
         self.assertEqual(bound_gate_names("Self-hosted Server"), [])
-        ok = [job("Native selfhost (ubuntu-22.04)"), job("Native selfhost (windows-latest)"), job("Docker selfhost and static server compatibility")]
+        ok = passing_jobs_for("Self-hosted Server")
         self.assertIs(
             gates.classify_workflow_gate("Self-hosted Server", [run("Self-hosted Server", "push", ok)], head_sha=SHA).state,
             gates.GateState.PASS,
         )
-        skipped = [ok[0], job("Native selfhost (windows-latest)", conclusion="skipped"), ok[2]]
+        skipped = [ok[0], gates.JobResult(ok[1].name, "completed", "skipped"), *ok[2:]]
         self.assertIs(
             gates.classify_workflow_gate("Self-hosted Server", [run("Self-hosted Server", "push", skipped)], head_sha=SHA).state,
             gates.GateState.SKIPPED,
         )
-        failed = [ok[0], job("Native selfhost (windows-latest)", conclusion="failure"), ok[2]]
+        failed = [ok[0], gates.JobResult(ok[1].name, "completed", "failure"), *ok[2:]]
         self.assertIs(
             gates.classify_workflow_gate("Self-hosted Server", [run("Self-hosted Server", "push", failed)], head_sha=SHA).state,
             gates.GateState.FAIL,
@@ -303,7 +306,7 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
             conclusion="cancelled", run_id=1, created="2026-01-01T00:00:00Z",
         )
         passed = run(
-            "CI", "push", [job("CI Required")], run_id=2, created="2026-01-02T00:00:00Z",
+            "CI", "push", passing_jobs_for("CI"), run_id=2, created="2026-01-02T00:00:00Z",
         )
         finding = gates.classify_workflow_gate("CI", [cancelled, passed], head_sha=SHA)
         self.assertIs(finding.state, gates.GateState.PASS)
@@ -322,7 +325,7 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
         )
 
     def test_release_gate_requires_exact_sha(self):
-        runs = [run("CI", "push", [job("CI Required")], head_sha=OTHER)]
+        runs = [run("CI", "push", passing_jobs_for("CI"), head_sha=OTHER)]
         self.assertIs(
             gates.classify_workflow_gate("CI", runs, head_sha=SHA).state,
             gates.GateState.MISSING,
@@ -354,11 +357,12 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
         self.assertEqual(client.runs_for.call_args.kwargs["required_workflows"], frozenset(gates.RELEASE_WORKFLOWS))
 
         client = Mock()
+        flutter_jobs = passing_jobs_for("Flutter Client")
         overrides = {
             "Flutter Client": {
                 "jobs": [
                     gates.JobResult("Analyze and Test", "completed", "failure"),
-                    *[job(name) for name in bound_gate_names("Flutter Client")[1:]],
+                    *flutter_jobs[1:],
                 ]
             }
         }
@@ -396,6 +400,115 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
 
     def test_release_mode_rejects_require_combination(self):
         self.assertEqual(gates.main(["--release", "--require", "CI Required", "--sha", SHA]), 2)
+
+
+class ReleaseCandidateValidationTests(unittest.TestCase):
+    """P0 counterexamples: PR aggregates/skips cannot authorize a release."""
+
+    def _assert_blocked(self, workflow, runs, expected):
+        finding = gates.classify_workflow_gate(workflow, runs, head_sha=SHA)
+        self.assertIs(finding.state, expected, finding.detail)
+        self.assertFalse(gates.authorized([finding]))
+
+    def test_ci_skipped_components_with_passing_aggregate_block_pr_and_push(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                jobs = [
+                    job("CI Required"),
+                    gates.JobResult("Rust Check", "completed", "skipped"),
+                    gates.JobResult("Rust Check (Windows)", "completed", "skipped"),
+                    gates.JobResult("Go Check", "completed", "skipped"),
+                    gates.JobResult("Admin UI", "completed", "skipped"),
+                ]
+                expected = gates.GateState.SKIPPED if event == "push" else gates.GateState.MISSING
+                self._assert_blocked("CI", [run("CI", event, jobs)], expected)
+
+    def test_single_skipped_ci_component_blocks_release(self):
+        jobs = passing_jobs_for("CI")
+        jobs[1] = gates.JobResult(jobs[1].name, "completed", "skipped")
+        self._assert_blocked("CI", [run("CI", "push", jobs)], gates.GateState.SKIPPED)
+
+    def test_missing_component_blocks_release(self):
+        jobs = [item for item in passing_jobs_for("CI") if item.name != "Go Check"]
+        self._assert_blocked("CI", [run("CI", "push", jobs)], gates.GateState.MISSING)
+
+    def test_wrong_event_sources_cannot_satisfy_release(self):
+        for event in ("pull_request", "workflow_dispatch", "schedule", "repository_dispatch"):
+            with self.subTest(event=event):
+                self._assert_blocked(
+                    "CI", [run("CI", event, passing_jobs_for("CI"))], gates.GateState.MISSING,
+                )
+        self._assert_blocked(
+            "CI",
+            [run("CI", "push", passing_jobs_for("CI"), head_branch="codex/experiment")],
+            gates.GateState.MISSING,
+        )
+        self.assertIs(
+            gates.classify_workflow_gate(
+                "CI",
+                [run("CI", "push", passing_jobs_for("CI"), head_branch="main")],
+                head_sha=SHA,
+            ).state,
+            gates.GateState.PASS,
+        )
+
+    def test_partial_matrices_block_release(self):
+        cases = {
+            "Business MTU Budget Required": "Business MTU production path 5/5",
+            "DPLPMTUD Required": "DPLPMTUD acceptance (worker-leak)",
+            "NAT Topology Gate": "Relay blackhole topology 5/5",
+            "OpenWrt Packages": "OpenWrt 25.12 arm64",
+            "Parallel Rooms": "Parallel room lifecycle (macos-latest)",
+            "Rekey Reliability": "Rekey Regression (macos-latest)",
+            "Self-hosted Server": "Native selfhost (windows-latest)",
+        }
+        for workflow, missing in cases.items():
+            with self.subTest(workflow=workflow):
+                jobs = [item for item in passing_jobs_for(workflow) if item.name != missing]
+                self._assert_blocked(workflow, [run(workflow, "push", jobs)], gates.GateState.MISSING)
+
+    def test_stale_or_partial_newer_push_run_blocks_older_success(self):
+        passed = run(
+            "CI", "push", passing_jobs_for("CI"), run_id=1,
+            created="2026-01-01T00:00:00Z",
+        )
+        partial_jobs = [item for item in passing_jobs_for("CI") if item.name != "Rust Check"]
+        partial = run(
+            "CI", "push", partial_jobs, run_id=2, created="2026-01-02T00:00:00Z",
+        )
+        pending = run(
+            "CI", "push", [job("CI Required")], run_id=3,
+            created="2026-01-03T00:00:00Z", status="in_progress", conclusion=None,
+        )
+        failed = run(
+            "CI", "push", passing_jobs_for("CI"), run_id=4,
+            created="2026-01-04T00:00:00Z", conclusion="failure",
+        )
+        self._assert_blocked("CI", [passed, partial], gates.GateState.MISSING)
+        self._assert_blocked("CI", [passed, pending], gates.GateState.PENDING)
+        self._assert_blocked("CI", [passed, failed], gates.GateState.FAIL)
+
+    def test_legal_not_applicable_auxiliary_jobs_may_be_skipped(self):
+        jobs = passing_jobs_for("NAT Topology Gate") + [
+            gates.JobResult("Plan NAT topology matrix", "completed", "skipped"),
+            gates.JobResult("Observability fail-closed injection", "completed", "skipped"),
+        ]
+        finding = gates.classify_workflow_gate("NAT Topology Gate", [run("NAT Topology Gate", "push", jobs)], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.PASS, finding.detail)
+        ci_jobs = passing_jobs_for("CI") + [gates.JobResult("Classify changes", "completed", "skipped")]
+        finding = gates.classify_workflow_gate("CI", [run("CI", "push", ci_jobs)], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.PASS, finding.detail)
+
+    def test_duplicate_required_job_names_fail_closed(self):
+        jobs = passing_jobs_for("CI") + [job("Rust Check")]
+        self._assert_blocked("CI", [run("CI", "push", jobs)], gates.GateState.API_ERROR)
+
+    def test_every_release_workflow_has_concrete_required_jobs(self):
+        for workflow in gates.RELEASE_WORKFLOWS:
+            with self.subTest(workflow=workflow):
+                required = gates.RELEASE_REQUIRED_JOBS.get(workflow)
+                self.assertTrue(required)
+                self.assertEqual(len(required), len(set(required)))
 
 
 class ReleaseWorkflowContractTests(unittest.TestCase):
