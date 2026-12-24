@@ -111,6 +111,12 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
+      - name: Verify real loopback OCI mirror preserves both platforms and native pull
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y skopeo
+          python3 scripts/selfhost/smoke_oci_mirror.py
       - name: Generate private loopback-only test deployment
         run: |
           set -euo pipefail
