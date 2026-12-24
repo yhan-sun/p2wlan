@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -83,6 +84,16 @@ class SourcePackageTests(unittest.TestCase):
                              (hashlib.sha256(raw).hexdigest() + '  SERVER-SOURCE.json\n').encode())
             self.assertEqual(bundle.extractfile('server/go.mod').read(), b'committed server/go.mod\n')
             self.assertEqual(bundle.getmember('server/run.sh').mode, 0o755)
+        if os.name == 'posix':
+            spec = importlib.util.spec_from_file_location(
+                'verify_published_server_fixture',
+                Path(__file__).with_name('verify_published_server.py'),
+            )
+            verifier = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(verifier)
+            manifest_digest, file_count = verifier.verify_source_archive(archive, VERSION, self.source_sha)
+            self.assertEqual(len(manifest_digest), 64)
+            self.assertEqual(file_count, len(SOURCE_NAMES))
 
     def test_cli_and_repeat_builds_bind_the_same_commit_and_version(self):
         process = subprocess.run(

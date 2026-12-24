@@ -293,8 +293,11 @@ else:
         directory = self.path / name
         files = {
             'server/Dockerfile': (ROOT / 'server/Dockerfile').read_bytes(),
+            'server/.dockerignore': b'.git\n',
             'server/go.mod': b'module example.test/server\n',
             'server/go.sum': b'',
+            'server/admin-ui/package.json': b'{"name":"fixture"}\n',
+            'server/admin-ui/package-lock.json': b'{"lockfileVersion":3}\n',
             'server/main.go': b'package main\nfunc main() {}\n',
             'scripts/install-server-docker.sh': (ROOT / 'scripts/install-server-docker.sh').read_bytes(),
             'deploy/selfhost/compose.production.yml': (ROOT / 'deploy/selfhost/compose.production.yml').read_bytes(),
@@ -327,7 +330,9 @@ else:
     def manifest(self, *, commit=COMMIT, checksum=True):
         path = self.path / 'SERVER-IMAGE.json'
         path.write_text(json.dumps({'schema_version': 1, 'version': 'server-v9.9.9',
-                                    'source_sha': commit, 'image': IMAGE}))
+                                    'source_sha': commit, 'image': IMAGE,
+                                    'digest': IMAGE.split('@', 1)[1],
+                                    'platforms': ['linux/amd64', 'linux/arm64']}))
         digest = hashlib.sha256(path.read_bytes()).hexdigest() if checksum else '0' * 64
         (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{digest}  SERVER-IMAGE.json\n')
 
@@ -988,6 +993,76 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call['args'][:1] == ['run'] and '--output' in call['args'] for call in self.calls()))
         self.assertFalse((self.target / 'config/control.env').exists())
+
+    def test_adjacent_manifest_requires_digest_platforms_and_unique_keys_before_docker(self):
+        self.manifest()
+        path = self.path / 'SERVER-IMAGE.json'
+        original = json.loads(path.read_text())
+        cases = {
+            'missing_digest_platforms': {key: value for key, value in original.items() if key not in ('digest', 'platforms')},
+            'wrong_digest': {**original, 'digest': 'sha256:' + 'f' * 64},
+            'wrong_platforms': {**original, 'platforms': ['linux/arm64']},
+        }
+        for label, metadata in cases.items():
+            with self.subTest(label=label):
+                path.write_text(json.dumps(metadata))
+                checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--dev-localhost', '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.target.exists())
+        raw = '{"schema_version": 1, "version": "server-v8.8.8", ' + path.read_text().lstrip()[1:]
+        path.write_text(raw)
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+        result = self.run_installer('--dev-localhost', '--no-start', image=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_source_manifest_requires_official_build_files(self):
+        for relative in ('server/.dockerignore', 'server/admin-ui/package.json', 'server/admin-ui/package-lock.json'):
+            with self.subTest(relative=relative):
+                source = self.source_bundle(name='missing-' + relative.rsplit('/', 1)[-1])
+                (source / relative).unlink()
+                metadata = json.loads((source / 'SERVER-SOURCE.json').read_text())
+                metadata['files'].pop(relative)
+                self.write_source_manifest(source, metadata)
+                result = self.run_installer('--source', str(source), '--dev-localhost', '--dry-run', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_not_deployed()
+
+    def test_existing_deployment_release_evidence_failure_stops_before_service_change(self):
+        first = self.run_installer('--dev-localhost', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        environment = (self.target / '.env').read_bytes()
+        runtime = (self.target / 'compose.yml').read_bytes()
+        config = self.target / 'config'
+        files_before = {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()}
+        calls_before = len(self.calls())
+        path = self.path / 'SERVER-IMAGE.json'
+        self.manifest()
+        original = json.loads(path.read_text())
+        cases = {
+            'checksum': None,
+            'digest': json.dumps({**original, 'digest': 'sha256:' + 'f' * 64}),
+            'platforms': json.dumps({**original, 'platforms': ['linux/arm64']}),
+        }
+        for label, raw in cases.items():
+            with self.subTest(label=label):
+                if raw is None:
+                    path.write_text(json.dumps(original))
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{"0" * 64}  SERVER-IMAGE.json\n')
+                else:
+                    path.write_text(raw)
+                    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--manifest', str(path), '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls()[calls_before:], [])
+                self.assertEqual((self.target / '.env').read_bytes(), environment)
+                self.assertEqual((self.target / 'compose.yml').read_bytes(), runtime)
+                self.assertEqual(files_before, {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()})
 
     def test_fixed_version_downloads_only_its_checksum_bound_image_manifest(self):
         self.manifest()
