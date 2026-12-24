@@ -14,6 +14,9 @@ on:
       - 'docs/guides/self-hosting.md'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
+      - '.github/workflows/distribution-mirror.yml'
+      - '.github/workflows/sync-server-image.yml'
+      - 'scripts/release/*distribution*.py'
   push:
     branches: [main]
     paths:
@@ -27,6 +30,9 @@ on:
       - 'scripts/deploy-server.sh'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
+      - '.github/workflows/distribution-mirror.yml'
+      - '.github/workflows/sync-server-image.yml'
+      - 'scripts/release/*distribution*.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -92,6 +98,29 @@ jobs:
             bash -n "$script" || exit 1
           done
           python3 -m unittest discover -s scripts/selfhost -p 'test_*.py'
+          python3 -m unittest discover -s scripts/release -p 'test_*distribution*.py'
+  oci_mirror:
+    name: OCI mirror digest and native pull
+    # Ubuntu 22.04 packages Skopeo 1.4, without --preserve-digests.
+    # Match the supported toolchain of sync-server-image.yml; keep the
+    # existing Ubuntu 22.04 native/Docker compatibility jobs unchanged.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install digest-preserving registry copy tool
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y skopeo
+          skopeo --version
+          skopeo copy --help | grep -F -- '--preserve-digests'
+      - name: Verify real loopback OCI mirror preserves both platforms and native pull
+        timeout-minutes: 5
+        run: python3 scripts/selfhost/smoke_oci_mirror.py
   docker:
     name: Docker selfhost and static server compatibility
     runs-on: ubuntu-22.04
@@ -235,7 +264,9 @@ jobs:
         if: always()
         run: |
           status=0
-          docker compose --env-file deploy/selfhost/config/compose.env -f deploy/selfhost/compose.yml down --remove-orphans || status=1
+          if [ -f deploy/selfhost/config/compose.env ]; then
+            docker compose --env-file deploy/selfhost/config/compose.env -f deploy/selfhost/compose.yml down --remove-orphans || status=1
+          fi
           for deployment in "$RUNNER_TEMP/selfhost-installer" "$RUNNER_TEMP/selfhost-edge"; do
             if sudo test -f "$deployment/compose.yml"; then
               sudo docker compose --env-file "$deployment/.env" -f "$deployment/compose.yml" down --remove-orphans || status=1

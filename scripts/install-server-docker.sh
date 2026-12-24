@@ -38,6 +38,10 @@ source.add_argument('--source', help='verified SERVER-SOURCE.json bundle directo
 source.add_argument('--version', help='fixed server-vX.Y.Z release; downloads its image digest manifest')
 source.add_argument('--image', help='released image pinned as registry/repository@sha256:DIGEST')
 source.add_argument('--manifest', help='local checksum-verified SERVER-IMAGE.json from a fixed release bundle')
+parser.add_argument('--image-mirror', action='append', default=[], metavar='REGISTRY/REPOSITORY',
+                    help='try this repository first, preserving the independently selected digest; repeatable')
+parser.add_argument('--offline-image', action='store_true',
+                    help='use an already loaded exact server image digest; do not pull the server image')
 source.add_argument('--local-image', help='local sha256:IMAGE_ID; isolated --dev-localhost tests only')
 interaction = parser.add_mutually_exclusive_group()
 interaction.add_argument('--interactive', action='store_true')
@@ -1744,6 +1748,37 @@ def validate_reference(image, local=False):
     if not re.fullmatch(pattern, image or '') or '//' in image:
         fail('image must be pinned to an immutable SHA-256 digest')
 
+def mirror_reference(repository, original):
+    if (not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/[a-z0-9][a-z0-9._/-]*', repository)
+            or '//' in repository or repository.endswith('/') or any(
+                part in ('.', '..') for part in repository.split('/'))):
+        fail('image mirror must be a registry/repository without scheme, tag or digest')
+    return repository + '@' + original.rsplit('@', 1)[1]
+
+
+def select_released_image(image, expected):
+    candidates = list(dict.fromkeys([mirror_reference(repo, image) for repo in args.image_mirror] + [image]))
+    for ref in candidates:
+        try:
+            if not args.offline_image:
+                run_logged(['docker', 'pull', ref], '拉取服务端镜像', timeout=600 if ref == image else 180)
+            metadata = json.loads(run(['docker', 'image', 'inspect', ref, '--format', '{{json .}}']))
+            labels = metadata.get('Config', {}).get('Labels') or {}
+            version = labels.get('org.opencontainers.image.version', '')
+            commit = labels.get('org.opencontainers.image.revision', '')
+            if (ref not in metadata.get('RepoDigests', [])
+                    or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', version)
+                    or not re.fullmatch(r'[a-f0-9]{40}', commit)
+                    or (expected and (version != expected['version'] or commit != expected['source_sha']))):
+                fail('image identity does not match the selected digest and release labels')
+            return ref, metadata
+        except (InstallError, ValueError):
+            if ref == candidates[-1]:
+                raise
+            print('Image mirror unavailable or identity mismatch; trying next fixed-digest source.', file=sys.stderr)
+    fail('no verified server image available')
+
+
 def manifest(path, requested=None):
     checksum = path.with_name(path.name + '.sha256').read_text().strip()
     match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-IMAGE.json', checksum)
@@ -1936,6 +1971,15 @@ def install(resources):
         fail('--local-image is restricted to --dev-localhost tests')
     if args.dev_localhost and (args.tls_cert or args.tls_key):
         fail('choose supplied TLS files or --dev-localhost')
+    if len(args.image_mirror) > 4:
+        fail('at most four image mirrors are supported')
+    for repo in args.image_mirror:
+        mirror_reference(repo, 'placeholder@sha256:' + '0' * 64)
+    if args.image_mirror or args.offline_image:
+        if args.source or args.local_image:
+            fail('image mirror/offline-image requires a released image digest')
+        if args.offline_image and not (args.image or args.manifest):
+            fail('--offline-image requires a local --manifest or explicit --image digest')
     if args.image:
         validate_reference(args.image)
     if args.local_image:
@@ -2053,6 +2097,8 @@ def install(resources):
         args.version = prompt(terminal, '固定服务端版本（server-vX.Y.Z）')
         if not re.fullmatch(r'server-v[A-Za-z0-9._-]+', args.version):
             fail('version must be a fixed server-vX.Y.Z tag')
+    if source_bundle and (args.image_mirror or args.offline_image):
+        fail('image mirror/offline-image does not apply to local source builds')
     if not (source_bundle or args.version or args.image or args.local_image):
         fail('provide --source, --version or --image, or use --interactive')
     # Fetch metadata into an ephemeral directory so the complete plan can be
@@ -2345,10 +2391,13 @@ def install(resources):
                     print('  ✔ 复核已构建的镜像身份')
                 image = build_image
             elif not args.local_image:
-                try:
-                    run_logged(['docker', 'pull', image], '拉取服务端镜像', timeout=600)
-                except InstallError:
-                    fail('image pull failed; check registry access/network and docker login if the image is private')
+                if args.image_mirror or args.offline_image:
+                    image, metadata = select_released_image(image, expected)
+                else:
+                    try:
+                        run_logged(['docker', 'pull', image], '拉取服务端镜像', timeout=600)
+                    except InstallError:
+                        fail('image pull failed; check registry access/network and docker login if the image is private')
             if metadata is None:
                 metadata = json.loads(run(['docker', 'image', 'inspect', image, '--format', '{{json .}}']))
             labels = metadata.get('Config', {}).get('Labels') or {}
@@ -2371,6 +2420,8 @@ def install(resources):
                     fail('image identity does not match the release manifest')
             common = ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
                       '--security-opt', 'no-new-privileges=true']
+            if args.offline_image:
+                common += ['--pull', 'never']
             if not args.local_image:
                 for component in ('control', 'relay'):
                     identity = run(common + ['--entrypoint', f'/usr/local/bin/p2wlan-{component}', image, '--version'])

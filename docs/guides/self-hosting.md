@@ -44,12 +44,30 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 直接安装将 `--method docker` 换为 `--method native`。Docker 的 `--docker-mode build` 是默认值，无额外选择菜单；只有所选版本另有镜像资产时，才可显式加 `--docker-mode image` 使用预构建镜像。
 
-自动发现最多读取 5 页、每页 100 条 Release，并直接选择最新完整发布。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
+自动发现按 GitHub 返回的顺序每页查 10 条（最多 500 条；目录查询共享约 45 秒等待预算），在首个含匹配发布的页面内按发布时间选最新的完整包，不再等待后续页。传输中断或 HTTP/2 错误时会尝试 HTTP/1.1，证书校验保持启用。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
 
     curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootstrap-server.sh | sudo bash -s -- \
       --method docker --docker-mode build --version server-vX.Y.Z --non-interactive --install-deps \
       --dir /opt/p2wlan-docker --relay-endpoint tls://relay.example.com:18081 \
       --tls-cert /etc/ssl/p2wlan/fullchain.pem --tls-key /etc/ssl/p2wlan/privkey.pem
+
+**慢速下载。** 正式发布归档默认没有总下载时限；保持传输即可继续，连接超时为 15 秒，持续 90 秒低于 1 B/s 才判定传输停滞。网络中断后同一来源最多重试三次并尝试 HTTP Range 断点续传，不支持 Range 时最多从头重试一次。切换镜像与 GitHub 时丢弃旧来源的部分文件，完整包依旧必须通过原有 SHA-256 和包内校验。版本列表、签名索引及 checksum 仍使用较短时限。无人值守部署如需总时限，可传 `--download-timeout 3600`（0 表示默认无总时限，其他允许 300–21600 秒），也可设 `P2WLAN_DOWNLOAD_TIMEOUT`；该预算包含同一归档的所有来源与重试，不包含依赖安装或容器镜像拉取。原生安装器、管理器在线升级和 SSH 部署助手同样支持此归档参数，已发布旧版本的脚本需更新后才能使用。
+
+**镜像与离线。** 默认不假定存在国内镜像，也不需要注册表帐号。官方 bootstrap 的对象域名、发行公钥和镜像仓库默认值当前留空；只有经确认的公共入口和公钥以源码更改发布后，原仓库的一行默认命令才会自动使用它们，其他仓库不会继承。若维护者已配置对象镜像，可用 `--asset-mirror HTTPS_BASE`（或 `P2WLAN_ASSET_MIRROR`）先从镜像取包；镜像超时、内容不符则回到同版本 GitHub 资产。无独立公钥时，版本和 SHA-256 只取自官方 GitHub 分发索引，或旧版的 GitHub Release 及其校验文件。不会相信镜像自己的 `.sha256`。只添加 `--use-index` 可试用轻量官方索引。未同步的版本仍可用原入口安装。
+
+若维护者在独立可信渠道提供了 **服务端分发公钥**，可再传 `--index-key BASE64`（或环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`）。此时可从镜像读取单个 `distribution-index.signed.json`（同时包含索引与签名），用预先信任的公钥验证索引原始字节，失败则重试同一签名策略的 GitHub 源，绝不改用无签名列表。需 Python 3、支持 Ed25519 的 OpenSSL 和正确系统时间。仅接受过去 24 小时内或至多超前 5 分钟签发的索引；该窗口内旧签名快照并不会自动失效。已知最近可信签发时间时可用 `--index-not-before UTC_EPOCH` 禁止更早快照；可复现部署应另行固定 tag。不要从提供 bootstrap 和二进制的同一不可信镜像临时抄取公钥或摘要。
+
+原生离线安装：先在可信设备独立获得固定版本的 SHA-256 和已验证的 bootstrap，把该架构的归档放进本地目录。先执行 `bash bootstrap-server.sh --method native --version "$TAG" --offline-dir "$DIR" --bundle-sha256 "$TRUSTED_SHA256" --dry-run`，再在备好依赖的 Linux 主机上按需去掉 `--dry-run`。离线时不查询目录，也不安装缺失依赖；不会因无法联网而跳过校验。同一组参数也可离线验证 Docker 部署包，但不是离线构建镜像。只想避开 GitHub 又可访问 R2，可把 `--offline-dir` 换为 `--asset-mirror` 并保留独立 SHA。
+
+预构建 Docker 模式支持 `--image-mirror REGISTRY/NAMESPACE/REPO`（可重复）与 `--offline-image`（本地须已有正确 RepoDigest）；能力取决于对应已发布包内安装器。后者不代表 nginx、证书申请等外部依赖离线，旧包不支持这些参数时会明确报错。国内 registry 须由维护者事先配置并同步对应多架构 digest；不修改 Docker 的 daemon.json。R2 上的 Docker 部署包仅含安装器与镜像清单，不是 OCI 镜像归档。
+
+验证国内部署时，先用已经从可信渠道核验过的 bootstrap 执行一次演练。以下三个变量分别是已上线对象镜像的 HTTPS 地址、独立获得的分发公钥，以及已同步同一 digest 的容器仓库；它们不是默认存在的服务：
+
+    bash bootstrap-server.sh --method docker --docker-mode image --dry-run \
+      --asset-mirror "$OBJECT_MIRROR_URL" --index-key "$TRUSTED_DISTRIBUTION_PUBLIC_KEY" \
+      --image-mirror "$SERVER_IMAGE_REPOSITORY"
+
+这里的演练验证发布包及安装器接口，不拉取镜像层；正式部署需可访问对应 registry，并在使用私有仓库时预先登录。手动分发流程和配置名称见[发布契约](../reference/release-contract.md)。
 
 直接安装示例：
 
@@ -72,7 +90,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 1. **选择安装方式。** 首屏 `1` 是直接安装到系统、`2` 是 Docker 部署（默认）、`0` 退出。选择发生在依赖安装之前。
 2. **检查对应环境。** 识别系统与架构，检查该方式所需工具。缺少依赖时选 `1` 安装或 `0` 退出，默认 `1`；已有可用环境会直接复用。原生分支使用 systemd，Docker 分支检查 Engine / Compose。
-3. **获取最新发布版本。** 脚本自动选择符合该方式资产要求的发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
+3. **获取最新发布版本。** 脚本在首个符合要求的页面选择发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
 6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。

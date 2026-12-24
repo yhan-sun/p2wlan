@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -10,6 +11,7 @@ import unittest
 
 from test_support_log_storage import SupportLogStorageTests
 from test_service_activation import ServiceActivationTests
+from test_release_download import resume_fixture_curl
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -264,6 +266,24 @@ esac
         self.assertIn('install-launcher', calls)
         self.assertTrue(any(call.startswith('storage ') for call in calls))
         self.assertFalse(any(call.startswith('systemctl ') for call in calls), calls)
+
+    def test_manager_version_download_resumes_before_install(self):
+        log = self.root / 'download-calls'
+        self.env.update(FIXTURE_DOWNLOAD_ARCHIVE=str(self.archive), FIXTURE_DOWNLOAD_CALLS=str(log),
+                        P2WLAN_DOWNLOAD_TIMEOUT='0')
+        self.executable(self.bin / 'curl', resume_fixture_curl())
+        self.executable(self.bin / 'uname', '#!/bin/sh\necho x86_64\n')
+        self.manager_calls.write_text('')
+        result = subprocess.run(['bash', str(ROOT / 'scripts/p2wlan-server'), 'update',
+                                 '--version', self.version, '--no-restart'], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(row) for row in log.read_text().splitlines()]
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--max-time', calls[0])
+        self.assertNotIn('--max-time', calls[1])
+        self.assertIn('-C', calls[2])
+        self.assertEqual((self.root / 'current').resolve().name, self.version)
 
     def test_default_update_restarts_only_selected_services(self):
         for service, expected in (

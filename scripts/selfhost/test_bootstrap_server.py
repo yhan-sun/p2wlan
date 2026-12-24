@@ -1,5 +1,7 @@
 """Exercise remote bootstrap selection and verification without host changes."""
 import hashlib
+import base64
+import datetime
 import io
 import json
 import os
@@ -67,6 +69,7 @@ class BootstrapServerTests(unittest.TestCase):
             if executable:
                 (self.bin / name).symlink_to(executable)
         (self.bin / 'python3').symlink_to(sys.executable)
+        self.env.pop('P2WLAN_DOWNLOAD_TIMEOUT', None)
         self.env['BOOTSTRAP_REAL_MKTEMP'] = shutil.which('mktemp')
         (self.bin / 'mktemp').unlink()
         self.executable(self.bin / 'mktemp', '#!' + sys.executable + '\n' + r'''
@@ -118,9 +121,24 @@ with open(os.environ['BOOTSTRAP_CURL_LOG'], 'a') as log: log.write(json.dumps(ur
 parsed = urllib.parse.urlparse(url)
 fixture = pathlib.Path(os.environ['BOOTSTRAP_FIXTURE'])
 if parsed.netloc == 'api.github.com' and parsed.path == '/repos/yhan-sun/p2wlan/releases':
+    with open(fixture / 'api-args.jsonl','a') as log: log.write(json.dumps(args) + '\n')
+    code = os.getenv('BOOTSTRAP_SIM_API_CODE')
+    if code and '--http1.1' not in args: sys.exit(int(code))
     page = urllib.parse.parse_qs(parsed.query).get('page', ['1'])[0]
     source = fixture / ('releases-' + page + '.json')
     data = source.read_bytes() if source.exists() else b'[]'
+elif (parsed.netloc == 'github.com' and '/distribution-index-v1/' in parsed.path) or (
+        parsed.netloc == 'objects.example.test' and parsed.path.startswith('/distribution-index')):
+    envelope = parsed.path.endswith('.signed.json')
+    source = fixture / ('index-envelope.json' if envelope else 'index.json')
+    if not source.is_file(): sys.exit(22)
+    data = source.read_bytes()
+    if parsed.netloc == 'objects.example.test' and os.getenv('BOOTSTRAP_TAMPER_INDEX') and envelope:
+        obj = json.loads(data); obj['signature'] = 'A'*86 + '=='; data = json.dumps(obj).encode()
+elif parsed.netloc == 'objects.example.test':
+    if os.getenv('BOOTSTRAP_MIRROR_FAIL'): sys.exit(int(os.environ['BOOTSTRAP_MIRROR_FAIL']))
+    name = parsed.path.rsplit('/', 1)[-1]
+    data = b'wrong mirror bytes' if os.getenv('BOOTSTRAP_CORRUPT_MIRROR') else (pathlib.Path(os.environ['BOOTSTRAP_DOWNLOADS']) / name).read_bytes()
 elif parsed.netloc == 'github.com' and parsed.path.startswith('/yhan-sun/p2wlan/releases/download/' + os.environ.get('BOOTSTRAP_EXPECTED_VERSION', 'server-v9.9.9') + '/'):
     name = parsed.path.rsplit('/', 1)[-1]
     data = (pathlib.Path(os.environ['BOOTSTRAP_DOWNLOADS']) / name).read_bytes()
@@ -132,7 +150,35 @@ output = None
 for index, value in enumerate(args):
     if value in ('-o', '--output'): output = args[index + 1]
     elif value.startswith('--output='): output = value.split('=', 1)[1]
-if output: pathlib.Path(output).write_bytes(data)
+if output:
+    target = pathlib.Path(output)
+    existing = target.stat().st_size if target.exists() else 0
+    with open(fixture / 'transfer-args.jsonl', 'a') as log:
+        log.write(json.dumps(dict(url=url, args=args, existing=existing)) + '\n')
+    if parsed.path.endswith('.tar.gz'):
+        previous = [json.loads(row) for row in (fixture / 'transfer-args.jsonl').read_text().splitlines()]
+        attempt = sum(row['url'] == url for row in previous)
+        scenario = (os.getenv('BOOTSTRAP_MIRROR_PARTIAL') if parsed.netloc == 'objects.example.test'
+                    else os.getenv('BOOTSTRAP_ARCHIVE_SCENARIO'))
+        if scenario == 'slow' and '--max-time' in args:
+            if int(args[args.index('--max-time') + 1]) <= 300:
+                target.write_bytes(data[:len(data)//2]); sys.exit(28)
+        if scenario in ('tls', 'http', 'cancel'):
+            sys.exit({'tls':60, 'http':22, 'cancel':130}[scenario])
+        if scenario == 'partial_forever' or (scenario in ('partial','ignored_range','bad_tail') and attempt == 1):
+            if existing and '-C' in args:
+                with target.open('ab') as stream: stream.write(data[existing:existing+1])
+            else:
+                target.write_bytes(data[:len(data)//2])
+            sys.exit(18)
+        if scenario == 'ignored_range' and existing:
+            sys.exit(33)
+        if '-C' in args:
+            if args[args.index('-C')+1] != '-' or not existing: sys.exit(99)
+            tail = data[existing:] if scenario != 'bad_tail' else b'wrong'
+            with target.open('ab') as stream: stream.write(tail)
+            sys.exit(0)
+    target.write_bytes(data)
 else: sys.stdout.buffer.write(data)
 ''')
         docker = self.path / 'fixture-docker'
@@ -754,7 +800,7 @@ FIXTURE
         self.assertTrue(downloads)
         self.assertTrue(all(f'/releases/download/{VERSION}/' in url for url in downloads))
         self.assertFalse(any('/releases/latest' in url for url in urls))
-        self.assertIn('已选择最新正式版本：' + VERSION, output)
+        self.assertIn('已选择首个匹配页内最新正式版本：' + VERSION, output)
         self.assertNotIn('请选择版本编号', output)
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
@@ -916,7 +962,7 @@ FIXTURE
             '--config-dir', str(self.path / 'native-config'), '--data-dir', str(self.path / 'native-data'),
             '--no-start', method='native', steps=[])
         self.assertEqual(code, 0, output)
-        self.assertIn('已选择最新正式版本：' + VERSION, output)
+        self.assertIn('已选择首个匹配页内最新正式版本：' + VERSION, output)
         self.assertNotIn('server-v9.9.10', output)
         arguments = json.loads(self.installer_log.read_text())
         self.assertEqual(arguments[arguments.index('--version') + 1], VERSION)
@@ -980,6 +1026,283 @@ FIXTURE
         self.assert_installer_not_run()
 
     @unittest.skipUnless(os.name == 'posix', 'a real controlling terminal requires POSIX')
+    def mirror_index(self):
+        row = self.release(VERSION, published='2026-11-03T00:00:00Z')
+        for a in row['assets']:
+            if a['name'] == ARCHIVE:
+                a['digest'] = 'sha256:' + hashlib.sha256((self.downloads / ARCHIVE).read_bytes()).hexdigest()
+        (self.path / 'index.json').write_text(json.dumps({'schema': 1, 'repository': 'yhan-sun/p2wlan', 'releases': [row]}))
+
+    def sign_fixture_index(self, age=0):
+        self.mirror_index()
+        index = self.path/'index.json'
+        row = json.loads(index.read_bytes())
+        stamp = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age)
+        row['generated_at'] = stamp.strftime('%Y-%m-%dT%H:%M:%SZ')
+        index.write_text(json.dumps(row))
+        openssl = shutil.which('openssl')
+        key = self.path/'fixture-key.pem'
+        subprocess.run([openssl,'genpkey','-algorithm','ED25519','-out',str(key)], check=True, capture_output=True)
+        pub = subprocess.check_output([openssl,'pkey','-in',str(key),'-pubout','-outform','DER'])
+        sig = subprocess.check_output([openssl,'pkeyutl','-sign','-rawin','-inkey',str(key),'-in',str(index)])
+        (self.path/'index-envelope.json').write_text(json.dumps({'schema':1,'payload':base64.b64encode(index.read_bytes()).decode(),'signature':base64.b64encode(sig).decode()}))
+        return base64.b64encode(pub[-32:]).decode()
+
+    def test_signed_index_can_work_entirely_on_object_mirror(self):
+        public = self.sign_fixture_index()
+        result = self.run_bootstrap('--index-key', public, '--asset-mirror', 'https://objects.example.test',
+                                    '--dry-run', version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all('https://objects.example.test/' in url for url in self.json_lines(self.curl_log)))
+
+    def test_publisher_envelope_is_installable_through_the_bootstrap_entry_point(self):
+        public = self.sign_fixture_index()
+        path = self.path / 'index.json'
+        private = base64.b64encode((self.path / 'fixture-key.pem').read_bytes()).decode()
+        # Call the same producer entry the optional GitHub workflow uses, then
+        # pass its exact envelope through bash stdin like a real installation.
+        publish = subprocess.run([sys.executable, str(ROOT/'scripts/release/sign_distribution_index.py'),
+                                  '--index', str(path), '--repo', 'yhan-sun/p2wlan'],
+                                 env={**os.environ, 'P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY': private,
+                                      'P2WLAN_DISTRIBUTION_PUBLIC_KEY': public},
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(publish.returncode, 0, publish.stderr)
+        (self.path/'index-envelope.json').write_bytes((self.path/'distribution-index.signed.json').read_bytes())
+        result = self.run_bootstrap('--index-key',public,'--asset-mirror','https://objects.example.test',
+                                    '--dry-run',version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.json_lines(self.curl_log)), 2)
+        self.assertIn('Verified docker', result.stdout)
+
+    def test_tampered_envelope_retries_canonical_and_rejects_mismatched_payload(self):
+        self.env['BOOTSTRAP_TAMPER_INDEX'] = '1'
+        public = self.sign_fixture_index()
+        args = ('--index-key', public,'--asset-mirror','https://objects.example.test','--dry-run')
+        result = self.run_bootstrap(*args, version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(any(url.startswith('https://github.com/') and url.endswith('.signed.json')
+                            for url in self.json_lines(self.curl_log)))
+        env_path = self.path/'index-envelope.json'
+        env = json.loads(env_path.read_bytes())
+        env['payload'] = base64.b64encode(b'{}').decode()
+        env_path.write_text(json.dumps(env))
+        result = self.run_bootstrap(*args, version=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('refusing unsigned fallback', result.stderr)
+        self.assertFalse(any('api.github.com' in url for url in self.json_lines(self.curl_log)))
+
+    def test_signed_index_expiry_future_and_operator_rollback_floor(self):
+        for age, floor in [(86460,0),(-700,0),(30,int(time.time()))]:
+            with self.subTest(age=age,floor=floor):
+                public = self.sign_fixture_index(age)
+                result = self.run_bootstrap('--index-key',public,'--index-not-before',str(floor),
+                                            '--dry-run',version=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('freshness window', result.stderr)
+                self.assert_installer_not_run()
+
+    def test_object_mirror_selects_from_trusted_index_not_mirror_sidecar(self):
+        self.mirror_index()
+        args = ('--asset-mirror', 'https://objects.example.test', '--dry-run')
+        result = self.run_bootstrap(*args, version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.json_lines(self.curl_log)
+        self.assertEqual(len(calls), 2)
+        self.assertIn('github.com/yhan-sun/p2wlan/releases/download/distribution-index-v1/', calls[0])
+        self.assertEqual(calls[1], f'https://objects.example.test/releases/download/{VERSION}/{ARCHIVE}')
+        self.assert_installer_not_run()
+
+    def archive_transfers(self):
+        return [row for row in self.json_lines(self.path / 'transfer-args.jsonl')
+                if row['url'].endswith('.tar.gz')]
+
+    def test_active_slow_archive_has_no_default_total_deadline_for_any_install_mode(self):
+        self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = 'slow'
+        for args in (('--method','native'), ('--method','docker','--docker-mode','build'),
+                     ('--method','docker','--docker-mode','image')):
+            with self.subTest(args=args):
+                result = self.run_bootstrap(*args, '--dry-run', include_dir=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                tx = self.archive_transfers()[-1]
+                self.assertNotIn('--max-time', tx['args'])
+                for option, value in (('--connect-timeout','15'), ('--speed-limit','1'), ('--speed-time','90')):
+                    self.assertEqual(tx['args'][tx['args'].index(option)+1], value)
+        checksums = [row['args'] for row in self.json_lines(self.path / 'transfer-args.jsonl')
+                     if row['url'].endswith('.sha256')]
+        self.assertTrue(checksums)
+        self.assertTrue(all(int(args[args.index('--max-time')+1]) <= 30 for args in checksums))
+
+    def test_partial_archive_resumes_same_source_and_ignored_range_restarts_once(self):
+        for scenario in ('partial', 'ignored_range'):
+            with self.subTest(scenario=scenario):
+                log = self.path / 'transfer-args.jsonl'
+                if log.exists(): log.unlink()
+                self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = scenario
+                result = self.run_bootstrap('--dry-run')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.archive_transfers()
+                self.assertEqual(len(calls), 2 if scenario == 'partial' else 3)
+                self.assertEqual(len({row['url'] for row in calls}), 1)
+                self.assertEqual(calls[0]['existing'], 0)
+                self.assertEqual(calls[1]['existing'], (self.downloads / ARCHIVE).stat().st_size // 2)
+                self.assertIn('-C', calls[1]['args'])
+                if scenario == 'ignored_range':
+                    self.assertEqual(calls[2]['existing'], 0)
+                    self.assertNotIn('-C', calls[2]['args'])
+
+    def test_partial_mirror_is_discarded_before_canonical_origin(self):
+        self.mirror_index()
+        self.env['BOOTSTRAP_MIRROR_PARTIAL'] = 'partial_forever'
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test','--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.archive_transfers()
+        self.assertEqual(len(calls), 5)
+        self.assertTrue(all(row['url'].startswith('https://objects.example.test/') for row in calls[:4]))
+        self.assertEqual(calls[-1]['existing'], 0)
+        self.assertNotIn('-C', calls[-1]['args'])
+        self.assertTrue(calls[-1]['url'].startswith('https://github.com/'))
+
+    def test_archive_tls_http_cancel_and_bad_resumed_digest_fail_closed(self):
+        for scenario in ('tls','http','cancel','bad_tail'):
+            with self.subTest(scenario=scenario):
+                log = self.path / 'transfer-args.jsonl'
+                if log.exists(): log.unlink()
+                self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = scenario
+                result = self.run_bootstrap()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(len(self.archive_transfers()), 2 if scenario == 'bad_tail' else 1)
+                if scenario == 'bad_tail': self.assertIn('checksum mismatch', result.stderr)
+                self.assert_installer_not_run()
+        self.mirror_index()
+        self.env['BOOTSTRAP_MIRROR_PARTIAL'] = 'cancel'
+        (self.path / 'transfer-args.jsonl').unlink()
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test')
+        self.assertEqual(result.returncode, 130)
+        self.assertEqual(len(self.archive_transfers()), 1)
+
+    def test_optional_archive_deadline_is_shared_with_retry_and_invalid_values_fail_early(self):
+        self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = 'partial'
+        result = self.run_bootstrap('--download-timeout','300','--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limits = [int(row['args'][row['args'].index('--max-time')+1]) for row in self.archive_transfers()]
+        self.assertEqual(len(limits), 2)
+        self.assertTrue(0 < limits[1] < limits[0] <= 300, limits)
+        for value in ('-1','299','21601','0300','bad','999999999999'):
+            with self.subTest(value=value):
+                result = self.run_bootstrap('--download-timeout',value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('P2WLAN_DOWNLOAD_TIMEOUT', result.stderr)
+        self.assert_installer_not_run()
+
+    def test_object_corruption_and_timeout_fall_back_to_the_same_verified_release(self):
+        for name, value in [('BOOTSTRAP_CORRUPT_MIRROR','1'), ('BOOTSTRAP_MIRROR_FAIL','28')]:
+            with self.subTest(name=name):
+                self.mirror_index()
+                self.env[name] = value
+                result = self.run_bootstrap('--asset-mirror','https://objects.example.test','--dry-run')
+                self.env.pop(name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('trying the canonical release', result.stderr)
+                self.assertEqual(self.json_lines(self.curl_log)[-1], f'https://github.com/yhan-sun/p2wlan/releases/download/{VERSION}/{ARCHIVE}')
+                self.assert_installer_not_run()
+
+    def test_missing_index_uses_only_canonical_legacy_sidecar(self):
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test','--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.json_lines(self.curl_log)
+        self.assertTrue(calls[1].endswith('/' + ARCHIVE + '.sha256') and calls[1].startswith('https://github.com/'))
+        self.assertTrue(calls[2].startswith('https://objects.example.test/'))
+        self.assertEqual(len(calls), 3)
+
+    def test_image_options_require_compatible_verified_release(self):
+        legacy = self.run_bootstrap('--image-mirror', 'registry.example.test/repo/server', '--dry-run')
+        self.assertNotEqual(legacy.returncode, 0)
+        self.assertIn('this server release does not support --image-mirror', legacy.stderr)
+        self.members['install-server-docker.sh'] = self.members['install-server-docker.sh'].replace(
+            b'#!/bin/bash', b'#!/bin/bash\nif [ "${1:-}" = --help ]; then echo "--image-mirror --offline-image"; exit 0; fi')
+        self.pack()
+        result = self.run_bootstrap('--image-mirror','registry.example.test/repo/server','--offline-image')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = json.loads(self.installer_log.read_bytes())
+        self.assertEqual(args[args.index('--image-mirror') + 1], 'registry.example.test/repo/server')
+        self.assertIn('--offline-image', args)
+
+    def test_offline_archive_requires_independent_pin_and_never_fetches(self):
+        expected = hashlib.sha256((self.downloads / ARCHIVE).read_bytes()).hexdigest()
+        (self.bin / 'curl').unlink()
+        for digest, ok in [(expected, True), ('f' * 64, False), ('fake', False)]:
+            with self.subTest(digest=digest):
+                result = self.run_bootstrap('--offline-dir',str(self.downloads),'--bundle-sha256',digest,'--dry-run')
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+        self.assertFalse(self.curl_log.exists())
+        self.assert_installer_not_run()
+
+    def test_mirror_and_origin_both_fail_bound_digest_never_deploy(self):
+        self.env['BOOTSTRAP_CORRUPT_MIRROR'] = '1'
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test','--bundle-sha256','f'*64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('checksum mismatch', result.stderr)
+        self.assertFalse(any('index' in u or u.endswith('.sha256') for u in self.json_lines(self.curl_log)))
+        self.assert_installer_not_run()
+
+    def test_discovery_stops_at_full_first_small_page(self):
+        self.releases([self.release(VERSION, published='2026-11-03T00:00:00Z')] +
+                      [self.release('v1', published='2026-11-01T00:00:00Z')] * 9)
+        # Publication dates can be reordered across GitHub pages. Do not call
+        # the first complete page the globally latest by timestamp.
+        self.releases([self.release('server-v10.0.0', published='2026-12-20T00:00:00Z')], page=2)
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        api = [url for url in self.json_lines(self.curl_log) if 'api.github.com' in url]
+        self.assertEqual(len(api), 1)
+        self.assertIn('?per_page=10&page=1', api[0])
+        self.assertIn('已选择首个匹配页内最新正式版本：' + VERSION, result.stdout)
+
+    def test_http2_stream_failure_retries_same_url_over_http11(self):
+        self.releases([self.release(VERSION, published='2026-11-03T00:00:00Z')])
+        self.env['BOOTSTRAP_SIM_API_CODE'] = '92'
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.json_lines(self.path / 'api-args.jsonl')
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn('--http1.1', calls[0])
+        self.assertIn('--http1.1', calls[1])
+
+    def test_http11_and_next_page_share_the_remaining_discovery_deadline(self):
+        # Bash SECONDS is the production deadline clock. Advance it only in
+        # the fixture so a 45-second boundary test needs no real sleep.
+        self.releases([self.release('v1', published='2026-11-01T00:00:00Z')] * 10)
+        init = self.path / 'discovery-clock'
+        init.write_text("""function curl() {
+  if [[ "$*" == *api.github.com* && "$*" != *--http1.1* ]]; then
+    SECONDS=$((SECONDS+42))
+    return 92
+  fi
+  if [[ "$*" == *api.github.com* ]]; then
+    SECONDS=$((SECONDS+4))
+  fi
+  command curl "$@"
+}
+""")
+        self.env['BASH_ENV'] = str(init)
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('discovery deadline reached', result.stderr)
+        calls = self.json_lines(self.path / 'api-args.jsonl')
+        self.assertEqual(len(calls), 1)
+        call = calls[0]
+        self.assertIn('--http1.1', call)
+        effective = [int(call[i+1]) for i, opt in enumerate(call) if opt == '--max-time'][-1]
+        self.assertTrue(0 < effective <= 3)
+        self.assert_installer_not_run()
+
+    def test_tls_validation_fails_without_protocol_retry(self):
+        self.env['BOOTSTRAP_SIM_API_CODE'] = '60'
+        result = self.run_bootstrap('--dry-run', version=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(len(self.json_lines(self.path / 'api-args.jsonl')), 1)
+        self.assert_installer_not_run()
+
     def test_discovery_follows_bounded_release_pages_instead_of_client_latest(self):
         clients = [self.release(f'v99.0.{index}', published='2026-11-05T00:00:00Z') for index in range(100)]
         self.releases(clients)
