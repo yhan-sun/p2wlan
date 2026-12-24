@@ -54,6 +54,8 @@
 gh release create distribution-index-v1 --latest=false --title 'Distribution Index' --notes 'Canonical mirror digest index'
 ```
 
+每个新版本均须单独手动触发同步：对象资产使用 Distribution Mirror，预构建服务端镜像使用 Sync fixed server image。例行签名刷新不会复制新版本的二进制或镜像，原发布成功不等于国内镜像已同步。
+
 手动运行 Distribution Mirror，指定已经正式发布的固定版本（客户端或服务端）。默认只准备并核对发布产物，不上传；显式选择 publish 后才同步。每个被复制的资产都必须具有 GitHub API 原始 SHA-256 与准确字节数；已有同名包的校验文件也必须与包摘要一致。缺少校验元数据的安装方式不会加入镜像索引。同步过程不修改原发布包、原镜像摘要或客户端更新签名，不依赖镜像服务完成日常发版。
 
 可信索引由 GitHub 正式 Release 提供（`releases/download/distribution-index-v1/distribution-index.json`）。未经签名的 R2 `distribution-index.json` 仅供查阅，不是独立信任根。R2 资产相对路径为 `releases/download/<tag>/<name>`；索引也可能列出尚未同步的正常 GitHub 版本。客户端或部署者须从 GitHub 可信来源核对文件完整 SHA-256 后再使用镜像字节，镜像站不能同时提供数据和其唯一校验依据。镜像不会将现有未签名服务端归档转换为签名归档。
@@ -80,3 +82,5 @@ R2 自定义域名应对 `/distribution-index.json` 和 `/distribution-index.jso
 工作流每 6 小时刷新索引，仅从 GitHub 读取原发布资产元数据和小型历史签名索引，不重新下载、复制大型安装包，不更改已分发 bootstrap 的内容与版本。之前已签发的索引必须存在且通过固定公钥验签，即使它已经过期也仅能用于连续性核对（不能用于安装）；对于新旧索引同时保留的版本，同名旧资产的大小、摘要不得改变或消失。离开最近版本窗口的旧发布不永久阻塞刷新；这不是全历史不可变账本。
 
 更换签名密钥是独立的信任迁移：现有 envelope 不可直接用新公钥验证，自动刷新会停止。需在可信渠道留存并核验旧索引，独立向用户发布新公钥，明确迁移并重新人工签发初始可信索引，完成后才能重新启用刷新。不要简单删除旧 envelope 以掩盖同版本资产变化。
+
+版本化发布包和 bootstrap 对象通过 R2 S3 API 的 `If-None-Match: *` 原子条件创建，不进行覆盖式同步。重复同步时只接受长度和已记录 SHA-256 元数据完全一致的现有对象；冲突、缺少元数据、无法确认写入结果或客户端不支持条件请求时中止，保留旧对象。管理员仍能通过其他受授权工具修改对象，因此这不是存储级 WORM 保证；下载方始终核验独立可信索引的 SHA-256。

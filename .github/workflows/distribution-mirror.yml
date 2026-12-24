@@ -122,8 +122,7 @@ jobs:
           [[ "$R2_ACCOUNT" =~ ^[a-f0-9]{32}$ && "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]
           test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY"
           if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
-            aws s3 cp --recursive distribution/bootstrap/ "s3://$R2_BUCKET/bootstrap/" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --only-show-errors
-            aws s3 cp --recursive distribution/releases/ "s3://$R2_BUCKET/releases/" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --only-show-errors
+            python3 scripts/release/mirror_distribution_assets.py --directory distribution
           fi
           if [[ "$ENABLE_SIGNING" == true ]]; then
             aws s3 cp distribution/distribution-index.json.sig "s3://$R2_BUCKET/distribution-index.json.sig" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors
