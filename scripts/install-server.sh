@@ -29,6 +29,82 @@ METRICS_PORT_SET=0
 ADMIN_USER=
 
 die() { echo "install-server: $*" >&2; exit 1; }
+# Self-contained release download policy: keep this block identical in the
+# bootstrap, standalone installer, manager and both SSH deploy entry points.
+# Each caller verifies the complete archive against its existing checksum policy.
+archive_deadline() {
+  local timeout=${P2WLAN_DOWNLOAD_TIMEOUT:-0}
+  if [ "$timeout" = 0 ]; then printf '0\n'; return; fi
+  if ! [[ "$timeout" =~ ^[1-9][0-9]{2,4}$ ]] || [ "$timeout" -lt 300 ] || [ "$timeout" -gt 21600 ]; then
+    echo 'P2WLAN_DOWNLOAD_TIMEOUT must be 0 (no total deadline) or 300–21600 seconds' >&2
+    return 2
+  fi
+  printf '%s\n' "$((SECONDS+timeout))"
+}
+
+download_release_archive() {
+  local url=$1 target=$2 limit=$3 deadline=$4
+  local attempt rc remaining size resume restarted=0 http1=0 file_limit
+  local -a options
+  # A different origin always starts at byte zero, in the caller's private dir.
+  rm -f -- "$target" || return
+  for ((attempt=1; attempt<=4; attempt++)); do
+    options=(-q -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 90 --max-filesize "$limit")
+    # Canonical HTTPS and HTTPS mirrors may never downgrade. Only the manager
+    # can explicitly select a legacy custom (non-HTTPS) base URL.
+    [[ "$url" != https://* ]] || options+=(--proto '=https' --proto-redir '=https')
+    [ "$http1" = 0 ] || options+=(--http1.1)
+    if [ "$deadline" -gt 0 ]; then
+      remaining=$((deadline-SECONDS))
+      [ "$remaining" -gt 0 ] || { echo 'release archive download deadline reached' >&2; return 28; }
+      options+=(--max-time "$remaining")
+    fi
+    resume=0
+    if [ -s "$target" ]; then
+      resume=1
+      options+=(-C -)
+    fi
+    # Older curl versions enforce --max-filesize only with known response
+    # lengths. A per-process file limit also bounds chunked and resumed writes.
+    if (
+      file_limit=$(ulimit -S -f)
+      if [ "$file_limit" = unlimited ] || [ "$file_limit" -gt "$((limit/1024))" ]; then
+        ulimit -S -f "$((limit/1024))" || exit 23
+      fi
+      curl "${options[@]}" -o "$target" "$url"
+    ); then
+      [ -s "$target" ] || { echo 'empty release archive' >&2; return 18; }
+      size=$(wc -c < "$target") || return 23
+      [ "$size" -le "$limit" ] || { echo 'release archive exceeds size limit' >&2; return 63; }
+      return 0
+    else
+      rc=$?
+    fi
+    if [ "$deadline" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
+      echo 'release archive download deadline reached' >&2; return 28
+    fi
+    case "$rc" in
+      33|36)
+        # The server rejected Range, not an HTTP 4xx verdict. Start over at
+        # most once at this same URL; never append a full 200 response.
+        [ "$resume" = 1 ] && [ "$restarted" = 0 ] || return "$rc"
+        restarted=1
+        rm -f -- "$target" || return
+        ;;
+      16|18|28|52|55|56|92|5|6|7)
+        # Transport-only retry. The next attempt resumes from bytes already
+        # written; fall back to HTTP/1.1 after the first transport failure.
+        http1=1
+        ;;
+      *) return "$rc" ;; # TLS, HTTP status, cancellation, local/disk, size
+    esac
+    [ "$attempt" -lt 4 ] || return "$rc"
+    printf '\nRelease archive interrupted (curl %s); retry %s/3 at the same source.\n' "$rc" "$attempt" >&2
+    if [ "$deadline" = 0 ] || [ "$((deadline-SECONDS))" -gt 1 ]; then sleep 1 || return; fi
+  done
+}
+# End self-contained release download policy.
+
 usage() {
   cat <<'HELP'
 P2WLAN self-hosted server installer (Linux + systemd)
@@ -58,6 +134,7 @@ Options:
   --start / --no-start        enable/start and check, or only install
                               (guided default: start; automation default: no-start)
   --install-deps              install missing prerequisites with apt-get/dnf
+  --download-timeout SECONDS  optional total archive deadline (0 = no deadline)
   --root DIR --config-dir DIR --data-dir DIR
                               absolute, separate persistent installation paths
   --dry-run                   verify archive/metadata/checksums without installing
@@ -293,6 +370,7 @@ while [ "$#" -gt 0 ]; do
     --non-interactive) INTERACTIVE=0; shift ;;
     --role) value "$@"; ROLE=$2; shift 2 ;;
     --version) value "$@"; VERSION=$2; shift 2 ;;
+    --download-timeout) value "$@"; P2WLAN_DOWNLOAD_TIMEOUT=$2; shift 2 ;;
     --archive) value "$@"; ARCHIVE=$2; shift 2 ;;
     --repo) value "$@"; REPO=$2; shift 2 ;;
     --root) value "$@"; INSTALL_ROOT=$2; ROOT_SET=1; shift 2 ;;
@@ -312,6 +390,7 @@ while [ "$#" -gt 0 ]; do
     *) die "unknown option: $1" ;;
   esac
 done
+archive_deadline >/dev/null || die 'invalid archive download timeout'
 case "$ROLE" in control|relay|all) ;; *) die "role must be control, relay, or all" ;; esac
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "repo must be OWNER/REPO"
 if [ "$INTERACTIVE" -eq 0 ]; then validate_paths; fi
@@ -377,8 +456,9 @@ if [ -z "$ARCHIVE" ]; then
   ARCHIVE="$tmp_dir/p2wlan-server-linux-$arch.tar.gz"
   base="https://github.com/$REPO/releases/download/$VERSION"
   echo "[1/4] Downloading fixed release $VERSION ($arch)"
-  curl -fL --retry 3 --connect-timeout 15 --max-time 300 -o "$ARCHIVE" "$base/$(basename "$ARCHIVE")"
-  curl -fL --retry 3 --connect-timeout 15 --max-time 60 -o "$ARCHIVE.sha256" "$base/$(basename "$ARCHIVE").sha256"
+  curl -q -fSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 30 --max-filesize 1024 -o "$ARCHIVE.sha256" "$base/$(basename "$ARCHIVE").sha256"
+  deadline=$(archive_deadline) || die 'invalid archive download timeout'
+  download_release_archive "$base/$(basename "$ARCHIVE")" "$ARCHIVE" 268435456 "$deadline" || die "failed to download $VERSION archive"
 else
   [ -f "$ARCHIVE" ] || die "archive not found: $ARCHIVE"
   [ -f "$ARCHIVE.sha256" ] || die "missing checksum: $ARCHIVE.sha256"

@@ -69,6 +69,7 @@ class BootstrapServerTests(unittest.TestCase):
             if executable:
                 (self.bin / name).symlink_to(executable)
         (self.bin / 'python3').symlink_to(sys.executable)
+        self.env.pop('P2WLAN_DOWNLOAD_TIMEOUT', None)
         self.env['BOOTSTRAP_REAL_MKTEMP'] = shutil.which('mktemp')
         (self.bin / 'mktemp').unlink()
         self.executable(self.bin / 'mktemp', '#!' + sys.executable + '\n' + r'''
@@ -149,7 +150,35 @@ output = None
 for index, value in enumerate(args):
     if value in ('-o', '--output'): output = args[index + 1]
     elif value.startswith('--output='): output = value.split('=', 1)[1]
-if output: pathlib.Path(output).write_bytes(data)
+if output:
+    target = pathlib.Path(output)
+    existing = target.stat().st_size if target.exists() else 0
+    with open(fixture / 'transfer-args.jsonl', 'a') as log:
+        log.write(json.dumps(dict(url=url, args=args, existing=existing)) + '\n')
+    if parsed.path.endswith('.tar.gz'):
+        previous = [json.loads(row) for row in (fixture / 'transfer-args.jsonl').read_text().splitlines()]
+        attempt = sum(row['url'] == url for row in previous)
+        scenario = (os.getenv('BOOTSTRAP_MIRROR_PARTIAL') if parsed.netloc == 'objects.example.test'
+                    else os.getenv('BOOTSTRAP_ARCHIVE_SCENARIO'))
+        if scenario == 'slow' and '--max-time' in args:
+            if int(args[args.index('--max-time') + 1]) <= 300:
+                target.write_bytes(data[:len(data)//2]); sys.exit(28)
+        if scenario in ('tls', 'http', 'cancel'):
+            sys.exit({'tls':60, 'http':22, 'cancel':130}[scenario])
+        if scenario == 'partial_forever' or (scenario in ('partial','ignored_range','bad_tail') and attempt == 1):
+            if existing and '-C' in args:
+                with target.open('ab') as stream: stream.write(data[existing:existing+1])
+            else:
+                target.write_bytes(data[:len(data)//2])
+            sys.exit(18)
+        if scenario == 'ignored_range' and existing:
+            sys.exit(33)
+        if '-C' in args:
+            if args[args.index('-C')+1] != '-' or not existing: sys.exit(99)
+            tail = data[existing:] if scenario != 'bad_tail' else b'wrong'
+            with target.open('ab') as stream: stream.write(tail)
+            sys.exit(0)
+    target.write_bytes(data)
 else: sys.stdout.buffer.write(data)
 ''')
         docker = self.path / 'fixture-docker'
@@ -1081,6 +1110,88 @@ FIXTURE
         self.assertEqual(len(calls), 2)
         self.assertIn('github.com/yhan-sun/p2wlan/releases/download/distribution-index-v1/', calls[0])
         self.assertEqual(calls[1], f'https://objects.example.test/releases/download/{VERSION}/{ARCHIVE}')
+        self.assert_installer_not_run()
+
+    def archive_transfers(self):
+        return [row for row in self.json_lines(self.path / 'transfer-args.jsonl')
+                if row['url'].endswith('.tar.gz')]
+
+    def test_active_slow_archive_has_no_default_total_deadline_for_any_install_mode(self):
+        self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = 'slow'
+        for args in (('--method','native'), ('--method','docker','--docker-mode','build'),
+                     ('--method','docker','--docker-mode','image')):
+            with self.subTest(args=args):
+                result = self.run_bootstrap(*args, '--dry-run', include_dir=False)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                tx = self.archive_transfers()[-1]
+                self.assertNotIn('--max-time', tx['args'])
+                for option, value in (('--connect-timeout','15'), ('--speed-limit','1'), ('--speed-time','90')):
+                    self.assertEqual(tx['args'][tx['args'].index(option)+1], value)
+        checksums = [row['args'] for row in self.json_lines(self.path / 'transfer-args.jsonl')
+                     if row['url'].endswith('.sha256')]
+        self.assertTrue(checksums)
+        self.assertTrue(all(int(args[args.index('--max-time')+1]) <= 30 for args in checksums))
+
+    def test_partial_archive_resumes_same_source_and_ignored_range_restarts_once(self):
+        for scenario in ('partial', 'ignored_range'):
+            with self.subTest(scenario=scenario):
+                log = self.path / 'transfer-args.jsonl'
+                if log.exists(): log.unlink()
+                self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = scenario
+                result = self.run_bootstrap('--dry-run')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.archive_transfers()
+                self.assertEqual(len(calls), 2 if scenario == 'partial' else 3)
+                self.assertEqual(len({row['url'] for row in calls}), 1)
+                self.assertEqual(calls[0]['existing'], 0)
+                self.assertEqual(calls[1]['existing'], (self.downloads / ARCHIVE).stat().st_size // 2)
+                self.assertIn('-C', calls[1]['args'])
+                if scenario == 'ignored_range':
+                    self.assertEqual(calls[2]['existing'], 0)
+                    self.assertNotIn('-C', calls[2]['args'])
+
+    def test_partial_mirror_is_discarded_before_canonical_origin(self):
+        self.mirror_index()
+        self.env['BOOTSTRAP_MIRROR_PARTIAL'] = 'partial_forever'
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test','--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.archive_transfers()
+        self.assertEqual(len(calls), 5)
+        self.assertTrue(all(row['url'].startswith('https://objects.example.test/') for row in calls[:4]))
+        self.assertEqual(calls[-1]['existing'], 0)
+        self.assertNotIn('-C', calls[-1]['args'])
+        self.assertTrue(calls[-1]['url'].startswith('https://github.com/'))
+
+    def test_archive_tls_http_cancel_and_bad_resumed_digest_fail_closed(self):
+        for scenario in ('tls','http','cancel','bad_tail'):
+            with self.subTest(scenario=scenario):
+                log = self.path / 'transfer-args.jsonl'
+                if log.exists(): log.unlink()
+                self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = scenario
+                result = self.run_bootstrap()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(len(self.archive_transfers()), 2 if scenario == 'bad_tail' else 1)
+                if scenario == 'bad_tail': self.assertIn('checksum mismatch', result.stderr)
+                self.assert_installer_not_run()
+        self.mirror_index()
+        self.env['BOOTSTRAP_MIRROR_PARTIAL'] = 'cancel'
+        (self.path / 'transfer-args.jsonl').unlink()
+        result = self.run_bootstrap('--asset-mirror','https://objects.example.test')
+        self.assertEqual(result.returncode, 130)
+        self.assertEqual(len(self.archive_transfers()), 1)
+
+    def test_optional_archive_deadline_is_shared_with_retry_and_invalid_values_fail_early(self):
+        self.env['BOOTSTRAP_ARCHIVE_SCENARIO'] = 'partial'
+        result = self.run_bootstrap('--download-timeout','300','--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limits = [int(row['args'][row['args'].index('--max-time')+1]) for row in self.archive_transfers()]
+        self.assertEqual(len(limits), 2)
+        self.assertTrue(0 < limits[1] < limits[0] <= 300, limits)
+        for value in ('-1','299','21601','0300','bad','999999999999'):
+            with self.subTest(value=value):
+                result = self.run_bootstrap('--download-timeout',value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('P2WLAN_DOWNLOAD_TIMEOUT', result.stderr)
         self.assert_installer_not_run()
 
     def test_object_corruption_and_timeout_fall_back_to_the_same_verified_release(self):

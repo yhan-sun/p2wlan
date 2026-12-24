@@ -31,6 +31,82 @@ main() {
   BOOT_IMAGE_OPTIONS=()
 
   die() { echo "bootstrap-server: $*" >&2; exit 1; }
+  # Self-contained release download policy: keep this block identical in the
+  # bootstrap, standalone installer, manager and both SSH deploy entry points.
+  # Each caller verifies the complete archive against its existing checksum policy.
+  archive_deadline() {
+    local timeout=${P2WLAN_DOWNLOAD_TIMEOUT:-0}
+    if [ "$timeout" = 0 ]; then printf '0\n'; return; fi
+    if ! [[ "$timeout" =~ ^[1-9][0-9]{2,4}$ ]] || [ "$timeout" -lt 300 ] || [ "$timeout" -gt 21600 ]; then
+      echo 'P2WLAN_DOWNLOAD_TIMEOUT must be 0 (no total deadline) or 300–21600 seconds' >&2
+      return 2
+    fi
+    printf '%s\n' "$((SECONDS+timeout))"
+  }
+
+  download_release_archive() {
+    local url=$1 target=$2 limit=$3 deadline=$4
+    local attempt rc remaining size resume restarted=0 http1=0 file_limit
+    local -a options
+    # A different origin always starts at byte zero, in the caller's private dir.
+    rm -f -- "$target" || return
+    for ((attempt=1; attempt<=4; attempt++)); do
+      options=(-q -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 90 --max-filesize "$limit")
+      # Canonical HTTPS and HTTPS mirrors may never downgrade. Only the manager
+      # can explicitly select a legacy custom (non-HTTPS) base URL.
+      [[ "$url" != https://* ]] || options+=(--proto '=https' --proto-redir '=https')
+      [ "$http1" = 0 ] || options+=(--http1.1)
+      if [ "$deadline" -gt 0 ]; then
+        remaining=$((deadline-SECONDS))
+        [ "$remaining" -gt 0 ] || { echo 'release archive download deadline reached' >&2; return 28; }
+        options+=(--max-time "$remaining")
+      fi
+      resume=0
+      if [ -s "$target" ]; then
+        resume=1
+        options+=(-C -)
+      fi
+      # Older curl versions enforce --max-filesize only with known response
+      # lengths. A per-process file limit also bounds chunked and resumed writes.
+      if (
+        file_limit=$(ulimit -S -f)
+        if [ "$file_limit" = unlimited ] || [ "$file_limit" -gt "$((limit/1024))" ]; then
+          ulimit -S -f "$((limit/1024))" || exit 23
+        fi
+        curl "${options[@]}" -o "$target" "$url"
+      ); then
+        [ -s "$target" ] || { echo 'empty release archive' >&2; return 18; }
+        size=$(wc -c < "$target") || return 23
+        [ "$size" -le "$limit" ] || { echo 'release archive exceeds size limit' >&2; return 63; }
+        return 0
+      else
+        rc=$?
+      fi
+      if [ "$deadline" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
+        echo 'release archive download deadline reached' >&2; return 28
+      fi
+      case "$rc" in
+        33|36)
+          # The server rejected Range, not an HTTP 4xx verdict. Start over at
+          # most once at this same URL; never append a full 200 response.
+          [ "$resume" = 1 ] && [ "$restarted" = 0 ] || return "$rc"
+          restarted=1
+          rm -f -- "$target" || return
+          ;;
+        16|18|28|52|55|56|92|5|6|7)
+          # Transport-only retry. The next attempt resumes from bytes already
+          # written; fall back to HTTP/1.1 after the first transport failure.
+          http1=1
+          ;;
+        *) return "$rc" ;; # TLS, HTTP status, cancellation, local/disk, size
+      esac
+      [ "$attempt" -lt 4 ] || return "$rc"
+      printf '\nRelease archive interrupted (curl %s); retry %s/3 at the same source.\n' "$rc" "$attempt" >&2
+      if [ "$deadline" = 0 ] || [ "$((deadline-SECONDS))" -gt 1 ]; then sleep 1 || return; fi
+    done
+  }
+  # End self-contained release download policy.
+
   ui_paint() {
     local fd=$1 code=$2 text=$3
     if [ -z "${NO_COLOR+x}" ] && [ -t "$fd" ]; then
@@ -63,6 +139,7 @@ Options:
   --docker-mode build|image  Docker source build (default) or released GHCR image
   --version server-vX.Y.Z    exact server release (otherwise select a compatible stable release)
   --asset-mirror HTTPS_BASE   prefer this object mirror for the archive bytes only
+  --download-timeout SECONDS optional total archive deadline (0 = default, no deadline)
   --use-index                discover via the repository's published compact index
   --index-key BASE64         trusted raw 32-byte Ed25519 PUBLIC key; require signed index
   --index-not-before EPOCH   reject signed index issued before independently known UTC epoch
@@ -133,6 +210,7 @@ HELP
       --docker-mode) value "$@"; BOOT_DOCKER_MODE=$2; BOOT_DOCKER_OPTIONS=1; shift 2 ;;
       --repo) value "$@"; BOOT_REPO=$2; shift 2 ;;
       --asset-mirror) value "$@"; BOOT_ASSET_MIRROR=$2; shift 2 ;;
+      --download-timeout) value "$@"; P2WLAN_DOWNLOAD_TIMEOUT=$2; shift 2 ;;
       --use-index) BOOT_INDEX=1; shift ;;
       --index-key) value "$@"; BOOT_INDEX_KEY=$2; shift 2 ;;
       --index-not-before) value "$@"; BOOT_INDEX_FLOOR=$2; shift 2 ;;
@@ -158,6 +236,7 @@ HELP
     esac
   done
   [[ "$BOOT_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die 'repo must be OWNER/REPO'
+  archive_deadline >/dev/null || die 'invalid archive download timeout'
   BOOT_FORWARD[1]=$BOOT_REPO
   [ -z "$BOOT_VERSION" ] || valid_version "$BOOT_VERSION"
   # An alternate --repo, an offline bundle or an explicitly pinned archive
@@ -739,15 +818,12 @@ PY
   [ "$BOOT_INTERACTIVE" -eq 0 ] || ui_fd=3
   asset=p2wlan-server-docker.tar.gz
   max_size=16777216
-  download_timeout=120
   if [ "$BOOT_METHOD" = native ]; then
     asset="p2wlan-server-linux-$BOOT_ARCH.tar.gz"
     max_size=268435456
-    download_timeout=300
   elif [ "$BOOT_DOCKER_MODE" = build ]; then
     asset=p2wlan-server-source.tar.gz
     max_size=134217728
-    download_timeout=300
   fi
   BOOT_FETCH_UNTIL=$((SECONDS+45))
   if [ "$BOOT_INDEX" -eq 1 ] && [ -z "$BOOT_DIGEST" ]; then
@@ -811,19 +887,21 @@ PY
   if [ -n "$BOOT_OFFLINE" ]; then
     python3 "$BOOT_TMP_DIR/verify.py" copy "$BOOT_OFFLINE/$asset" "$archive" "$max_size"
   else
+    deadline=$(archive_deadline) || die 'invalid archive download timeout'
     mirrored=0
     if [ -n "$BOOT_ASSET_MIRROR" ]; then
-      if fetch_https -fSL --connect-timeout 5 --max-time "$download_timeout" --max-filesize "$max_size" \
-        "$BOOT_ASSET_MIRROR/releases/download/$BOOT_VERSION/$asset" -o "$archive" &&
-        python3 "$BOOT_TMP_DIR/verify.py" check "$archive" "$max_size"; then
-        mirrored=1
+      if download_release_archive "$BOOT_ASSET_MIRROR/releases/download/$BOOT_VERSION/$asset" "$archive" "$max_size" "$deadline"; then
+        if python3 "$BOOT_TMP_DIR/verify.py" check "$archive" "$max_size"; then mirrored=1; fi
       else
+        rc=$?
+        case "$rc" in 42|130|143) exit "$rc" ;; esac
+      fi
+      if [ "$mirrored" = 0 ]; then
         echo 'Object mirror failed availability or digest verification; trying the canonical release.' >&2
       fi
     fi
     if [ "$mirrored" = 0 ]; then
-      fetch_https -fSL --progress-bar --retry 1 --connect-timeout 15 --max-time "$download_timeout" --max-filesize "$max_size" \
-        "$base/$asset" -o "$archive" || die "failed to download release asset $asset for $BOOT_VERSION"
+      download_release_archive "$base/$asset" "$archive" "$max_size" "$deadline" || die "failed to download release asset $asset for $BOOT_VERSION"
     fi
   fi
   python3 "$BOOT_TMP_DIR/verify.py" verify "$BOOT_TMP_DIR/$asset" "$BOOT_TMP_DIR/deployment" "$BOOT_VERSION" "$bundle_method" "$BOOT_ARCH"
