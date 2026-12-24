@@ -29,6 +29,25 @@ class MatrixLayeringTests(unittest.TestCase):
                 job = text.split(f"  {matrix_job}:\n", 1)[1].split("    steps:", 1)[0]
                 self.assertIn("needs: plan" if matrix_job != "relay" else "needs: [plan, unit]", job)
 
+    def test_flutter_client_conditions_are_attached_to_each_job(self):
+        text = workflow("flutter-client.yml")
+        jobs = {
+            "analyze-test": "flutter_analyze",
+            "android": "flutter_android",
+            "ios": "flutter_ios",
+            "macos": "flutter_macos",
+            "linux": "flutter_linux",
+            "windows": "flutter_windows",
+        }
+        for job, check in jobs.items():
+            with self.subTest(job=job):
+                section = text.split(f"  {job}:\n", 1)[1]
+                section = re.split(r"(?m)^  [a-z0-9_-]+:\s*$", section, maxsplit=1)[0]
+                self.assertIn("    needs: plan", section)
+                self.assertIn(f"',{check},'", section)
+                self.assertEqual(section.count("needs: plan"), 1)
+                self.assertEqual(section.count("if: ${{"), 1)
+
     def test_openwrt_and_rekey_pr_representative_with_ci_full_and_nightly(self):
         for filename in ("openwrt.yml", "rekey-reliability.yml"):
             with self.subTest(workflow=filename):

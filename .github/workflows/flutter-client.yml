@@ -136,6 +136,8 @@ jobs:
   analyze-test:
     name: Analyze and Test
     runs-on: ubuntu-latest
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_analyze,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -161,6 +163,8 @@ jobs:
   android:
     name: Android arm64 CI test APK
     runs-on: ubuntu-latest
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -286,6 +290,8 @@ jobs:
   linux:
     name: Linux x64 Release Bundle
     runs-on: ubuntu-22.04
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -341,6 +347,8 @@ jobs:
   macos:
     name: macOS Release Apps
     runs-on: macos-15
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -406,6 +414,8 @@ jobs:
   windows:
     name: Windows x64 Release Bundle
     runs-on: windows-latest
+    needs: plan
+    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -495,16 +505,6 @@ jobs:
     runs-on: macos-15
     needs: plan
     if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,') }}
-    needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,') }}
-    needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') }}
-    needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') }}
-    needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') }}
-    needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_analyze,') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
