@@ -31,8 +31,8 @@ pub(super) async fn exercise_publication_order(
     b: &mut Endpoint,
     owners: &mut Owners,
     budget: Budget,
+    path: PathKind,
 ) -> Check {
-    let path = PathKind::Direct;
     let (request, routed) = mint_actual(a, budget).await?;
     let (entered_tx, entered_rx) = oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
@@ -60,7 +60,14 @@ pub(super) async fn exercise_publication_order(
     let (finished_tx, finished_rx) = oneshot::channel();
     owners.spawn("owned actual LAN causal sender", async move {
         let sent = crate::network_outbound::send_original_for_test(
-            routed, &wg, &peers, generation, true, &udp, &relay, false,
+            routed,
+            &wg,
+            &peers,
+            generation,
+            path == PathKind::Direct,
+            &udp,
+            &relay,
+            path == PathKind::Relay,
         )
         .await;
         let _ = finished_tx.send(sent);
@@ -129,13 +136,31 @@ pub(super) async fn exercise_publication_order(
         .source
         .as_ref()
         .ok_or("actual early ACK source missing")?;
-    let read = source
-        .original_udp_read()
-        .ok_or("actual early Direct read missing")?;
+    let read_at = match path {
+        PathKind::Direct => source.original_udp_read().map(|read| read.received_at()),
+        PathKind::Relay => source.original_relay_read().map(|read| read.completed_at()),
+    }
+    .ok_or("actual early original read missing")?;
     require(
-        read.received_at() < observed_at && source.session().authenticated_at() < observed_at,
+        read_at < observed_at && source.session().authenticated_at() < observed_at,
         "early provenance was not actually before the later original publication",
     )?;
+    if path == PathKind::Relay {
+        let record = request
+            .physical_publication
+            .record()
+            .ok_or("actual Relay publication record missing")?;
+        let relay = record
+            .relay()
+            .ok_or("actual Relay publication fact missing")?;
+        let write = relay
+            .original()
+            .ok_or("actual Relay original write completion missing")?;
+        require(
+            write.completed_at() <= read_at,
+            "Relay early ACK read actually preceded physical write completion",
+        )?;
+    }
     require(
         commit(a, &request, &early)? == OverlayCreditOutcome::Stale(Stale::ReadBeforePublication),
         "early actual ACK inherited a later observable Full publication",

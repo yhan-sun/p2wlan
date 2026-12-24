@@ -1881,12 +1881,14 @@ async fn exercise_with_runtime_vip(
             if scenario == Scenario::RelayEchoAfterDirect {
                 relay_return::exercise_relay_return(&mut a, &mut b, &mut owners, budget).await
             } else if scenario == Scenario::PublicationOrder {
-                require(
-                    path == PathKind::Direct,
-                    "publication causal fixture requires actual LAN",
-                )?;
-                publication_order::exercise_publication_order(&mut a, &mut b, &mut owners, budget)
-                    .await
+                publication_order::exercise_publication_order(
+                    &mut a,
+                    &mut b,
+                    &mut owners,
+                    budget,
+                    path,
+                )
+                .await
             } else {
                 Box::pin(exercise_rounds(&mut a, &mut b, path, scenario, budget)).await
             }
