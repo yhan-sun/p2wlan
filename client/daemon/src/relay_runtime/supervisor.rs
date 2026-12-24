@@ -6,6 +6,10 @@ impl RelaySupervisor {
         let max_retry_delay = Duration::from_secs(30);
         let mut standby = None;
         let mut cooldowns: HashMap<String, Instant> = HashMap::new();
+        // Desktop route confirmation state is preserved across short retry
+        // waits so sub-confirm-window retries can still wake on a real route
+        // change instead of re-baselining on every sleep.
+        let mut retry_routes = RetryRouteState::default();
         loop {
             let now = Instant::now();
             cooldowns.retain(|_, until| *until > now);
@@ -68,6 +72,7 @@ impl RelaySupervisor {
                     )),
                 );
                 retry_delay = Duration::from_millis(100);
+                retry_routes.reset();
 
                 let endpoint = relay.endpoint().to_string();
                 // The proactive ticket renewal runs make-before-break: a
@@ -145,6 +150,14 @@ impl RelaySupervisor {
                     .await;
 
                 let route_changed = matches!(&ended, Err(DaemonError::RelayRouteChanged { .. }));
+                if route_changed {
+                    // Old-network failures must not keep candidates cooled
+                    // down or preserve a backed-off retry delay after a
+                    // confirmed network handover.
+                    cooldowns.clear();
+                    retry_delay = Duration::from_millis(100);
+                    retry_routes.reset();
+                }
                 let should_cooldown = self.relay_candidates.len() > 1 && !route_changed;
                 let cooldown_ms = duration_millis(RELAY_RUNTIME_FAILURE_COOLDOWN);
                 if should_cooldown {
@@ -247,9 +260,13 @@ impl RelaySupervisor {
             debug!(
                 "Relay supervisor sleeping {jittered:?} before the next selection attempt (base={retry_delay:?})"
             );
-            let interrupted =
-                wait_backoff_or_network_change(jittered, self.android_network_change_rx.clone())
-                    .await;
+            let interrupted = wait_backoff_or_network_change(
+                jittered,
+                self.android_network_change_rx.clone(),
+                !permanent_auth,
+                &mut retry_routes,
+            )
+            .await;
             if interrupted {
                 info!(
                     "Relay supervisor observed network change during backoff; resetting retry delay and candidate cooldowns"
@@ -327,38 +344,94 @@ fn route_backoff_should_wake(
     false
 }
 
+/// Persistent desktop route-confirmation state for retry backoff waits.
+/// Baseline/pending survive individual short waits so two matching samples
+/// spanning a retry boundary still confirm a network handover.
+#[derive(Default)]
+struct RetryRouteState {
+    baseline: Option<Vec<String>>,
+    pending: Option<Vec<String>>,
+}
+
+impl RetryRouteState {
+    fn reset(&mut self) {
+        self.baseline = None;
+        self.pending = None;
+    }
+
+    fn pending_confirm(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn observe(&mut self, observed: Vec<String>) -> bool {
+        let Some(baseline) = self.baseline.clone() else {
+            // First observation establishes the baseline without waking.
+            self.baseline = Some(observed);
+            self.pending = None;
+            return false;
+        };
+        let wake = route_backoff_should_wake(&baseline, &mut self.pending, observed.clone());
+        if wake {
+            self.baseline = Some(observed);
+        }
+        wake
+    }
+}
+
 async fn wait_backoff_or_network_change(
     backoff: Duration,
     android_network_change_rx: Option<crate::AndroidNetworkChangeReceiver>,
+    allow_network_wake: bool,
+    retry_routes: &mut RetryRouteState,
 ) -> bool {
     if backoff.is_zero() {
         return false;
     }
+    if !allow_network_wake {
+        // Permanent-auth failures keep their full cooldown; a network edge
+        // must not shorten the auth backoff or consume the pending hint.
+        sleep(backoff).await;
+        return false;
+    }
     if let Some(rx) = android_network_change_rx {
+        let deadline = sleep(backoff);
+        tokio::pin!(deadline);
+        let wake = super::connection::wait_for_android_network_change(Some(rx));
+        tokio::pin!(wake);
         return tokio::select! {
-            _ = sleep(backoff) => false,
-            hint = super::connection::wait_for_android_network_change(Some(rx)) => hint.is_some(),
+            _ = &mut deadline => false,
+            hint = &mut wake => match hint {
+                Some(_) => true,
+                // A closed JNI channel must not turn the retry sleep into a
+                // zero-delay loop; finish the remaining backoff instead.
+                None => {
+                    deadline.await;
+                    false
+                }
+            },
         };
     }
 
-    let baseline = tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
+    let observed = tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
         .await
         .unwrap_or_default();
+    if retry_routes.observe(observed) {
+        return true;
+    }
     let mut watcher = crate::netenv::route_watch::RouteEdgeWatcher::new(
         Duration::from_secs(2),
         Duration::from_secs(15),
     );
-    let mut pending = None;
     let deadline = sleep(backoff);
     tokio::pin!(deadline);
     loop {
         tokio::select! {
             _ = &mut deadline => return false,
-            _ = watcher.wait_for_trigger(pending.is_some()) => {
+            _ = watcher.wait_for_trigger(retry_routes.pending_confirm()) => {
                 let observed = tokio::task::spawn_blocking(|| crate::netenv::network_route_signature(&[]))
                     .await
                     .unwrap_or_default();
-                if route_backoff_should_wake(&baseline, &mut pending, observed) {
+                if retry_routes.observe(observed) {
                     return true;
                 }
             }
@@ -369,6 +442,7 @@ async fn wait_backoff_or_network_change(
 #[cfg(test)]
 mod backoff_route_tests {
     use super::route_backoff_should_wake;
+    use std::time::Duration;
 
     #[test]
     fn route_backoff_wakes_on_confirmed_offline_to_online_or_route_switch() {
@@ -404,5 +478,118 @@ mod backoff_route_tests {
             hotspot.clone()
         ));
         assert!(route_backoff_should_wake(&wifi, &mut pending, hotspot));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closed_android_channel_does_not_spin_backoff() {
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        drop(tx);
+        let rx = std::sync::Arc::new(tokio::sync::Mutex::new(rx));
+        let start = tokio::time::Instant::now();
+        let mut routes = super::RetryRouteState::default();
+        let woke = super::wait_backoff_or_network_change(
+            Duration::from_millis(100),
+            Some(rx),
+            true,
+            &mut routes,
+        )
+        .await;
+        assert!(!woke);
+        assert!(start.elapsed() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn android_backoff_wakes_on_latest_queued_edge_once() {
+        let (tx, rx) = tokio::sync::broadcast::channel(16);
+        let rx = std::sync::Arc::new(tokio::sync::Mutex::new(rx));
+        for (generation, hash) in [(40, "old-service"), (1, "new-service")] {
+            tx.send(crate::AndroidNetworkChangeHint {
+                kotlin_network_generation: generation,
+                network_identity_hash: hash.into(),
+            })
+            .unwrap();
+        }
+        let mut routes = super::RetryRouteState::default();
+        let woke = super::wait_backoff_or_network_change(
+            Duration::from_secs(30),
+            Some(rx.clone()),
+            true,
+            &mut routes,
+        )
+        .await;
+        assert!(woke);
+        assert!(crate::android_network_change::take_latest(&rx)
+            .await
+            .is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permanent_auth_backoff_ignores_network_edge_and_preserves_hint() {
+        let (tx, rx) = tokio::sync::broadcast::channel(8);
+        tx.send(crate::AndroidNetworkChangeHint {
+            kotlin_network_generation: 7,
+            network_identity_hash: "auth-wait".into(),
+        })
+        .unwrap();
+        let rx = std::sync::Arc::new(tokio::sync::Mutex::new(rx));
+        let start = tokio::time::Instant::now();
+        let mut routes = super::RetryRouteState::default();
+        let woke = super::wait_backoff_or_network_change(
+            Duration::from_millis(500),
+            Some(rx.clone()),
+            false,
+            &mut routes,
+        )
+        .await;
+        assert!(!woke);
+        assert!(start.elapsed() >= Duration::from_millis(500));
+        let hint = crate::android_network_change::take_latest(&rx)
+            .await
+            .expect("permanent-auth wait must not consume the pending edge");
+        assert_eq!(hint.kotlin_network_generation, 7);
+    }
+
+    #[test]
+    fn retry_route_state_confirms_handover_across_short_waits_once() {
+        let wifi = vec!["default:en0:192.168.1.10".to_string()];
+        let hotspot = vec!["default:en5:172.20.10.2".to_string()];
+        let mut routes = super::RetryRouteState::default();
+        assert!(!routes.observe(wifi.clone()));
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(routes.pending_confirm());
+        // A timeout ends the first short wait; the next wait consumes the
+        // pending sample and confirms the handover.
+        assert!(routes.observe(hotspot.clone()));
+        assert!(!routes.pending_confirm());
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(!routes.observe(wifi.clone()));
+        assert!(routes.observe(wifi.clone()));
+    }
+
+    #[test]
+    fn retry_route_state_empty_sample_clears_pending_without_losing_baseline() {
+        let wifi = vec!["default:en0:192.168.1.10".to_string()];
+        let hotspot = vec!["default:en5:172.20.10.2".to_string()];
+        let mut routes = super::RetryRouteState::default();
+        assert!(!routes.observe(wifi.clone()));
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(routes.pending_confirm());
+        assert!(!routes.observe(Vec::new()));
+        assert!(!routes.pending_confirm());
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(routes.observe(hotspot));
+    }
+
+    #[test]
+    fn retry_route_state_reset_rebaselines_without_immediate_wake() {
+        let wifi = vec!["default:en0:192.168.1.10".to_string()];
+        let hotspot = vec!["default:en5:172.20.10.2".to_string()];
+        let mut routes = super::RetryRouteState::default();
+        assert!(!routes.observe(wifi));
+        assert!(!routes.observe(hotspot.clone()));
+        routes.reset();
+        assert!(!routes.observe(hotspot.clone()));
+        assert!(!routes.pending_confirm());
+        assert!(!routes.observe(hotspot));
     }
 }
