@@ -33,7 +33,7 @@ async fn superseding_edge_cancels_registration_and_fences_its_late_result() {
     let changes = ControlNetworkChanges::default();
     changes.observe(hint(9, "previous"));
     let (edge, _) = changes.begin_registration();
-    let mut cancelled = Box::pin(changes.changed_since(&edge));
+    let mut cancelled = std::pin::pin!(changes.changed_since(&edge));
     assert!(futures_util::poll!(cancelled.as_mut()).is_pending());
     // Same generation/hash is still a different accepted publication; JNI
     // owns deduplication and a different service may restart these values.
@@ -75,7 +75,7 @@ async fn post_registration_state_writer_is_cancelled_and_cannot_republish_auth()
     let clock = ServerClockEstimate::default();
     let state = tokio::sync::RwLock::new(false);
     let reader = state.read().await;
-    let mut work = Box::pin(changes.during_registration(&edge, &auth, &clock, state.write()));
+    let mut work = std::pin::pin!(changes.during_registration(&edge, &auth, &clock, state.write()));
     assert!(futures_util::poll!(work.as_mut()).is_pending());
     assert!(
         state.try_read().is_err(),

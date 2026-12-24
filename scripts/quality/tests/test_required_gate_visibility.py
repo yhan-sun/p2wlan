@@ -12,8 +12,8 @@ SHA = 'a' * 40
 OTHER = 'b' * 40
 
 
-def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False):
-    return dict(id=run_id, name=workflow, head_sha=head, event=event,
+def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False, head_branch='feature'):
+    return dict(id=run_id, name=workflow, head_sha=head, event=event, head_branch=head_branch,
                 status='completed' if complete else 'in_progress',
                 conclusion='success' if complete else None,
                 run_attempt=1, created_at='2026-10-21T00:00:00Z')
@@ -75,8 +75,8 @@ class RunVisibilityTests(unittest.TestCase):
     def test_partial_list_recovery_keeps_other_gate_pending(self):
         ci, nat = metadata(), metadata(2, 'NAT Topology Gate')
         client = Client([[ci, nat], [metadata(complete=True)], [metadata(complete=True), nat]],
-                        {1: [[job()], [job(status='completed', conclusion='success')]],
-                         2: [[job('NAT Topology Required')], [job('NAT Topology Required')]]})
+                        {1: [[job(status='completed', conclusion='success')]],
+                         2: [[job('NAT Topology Required')]]})
         required = {'CI', 'NAT Topology Gate'}
         client.runs_for(SHA, required_workflows=required)
         findings = gates.evaluate(['CI Required', 'NAT Topology Required'],

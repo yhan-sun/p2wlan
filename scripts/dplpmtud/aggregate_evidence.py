@@ -54,10 +54,11 @@ def aggregate(
         raise ValueError("event_name_invalid")
     if component_result != "success":
         raise ValueError(f"component_job_not_success:{component_result}")
-    expected_external = "success" if event_name == "pull_request" else "skipped"
-    if external_gates_result != expected_external:
+    # External component gates are enforced by the single plan-aware PR gate;
+    # this aggregate only consumes its own component evidence.
+    if external_gates_result != "skipped":
         raise ValueError(
-            f"external_gates_result_invalid:{event_name}:{external_gates_result}:{expected_external}"
+            f"external_gates_result_invalid:{event_name}:{external_gates_result}:skipped"
         )
     if contract.get("schema_version") != 1:
         raise ValueError("contract_schema_unknown")

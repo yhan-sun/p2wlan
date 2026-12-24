@@ -74,6 +74,78 @@ class GateTransportControls(unittest.TestCase):
         result, client, sleep, _, err = self.cli([gates.GateTransientRequestError('fixture'), [run('failure')]])
         self.assertEqual(result, 1); self.assertEqual(client.runs_for.call_count, 2); self.assertIn('FAIL required gates', err)
 
+    def test_transient_errors_bounded_retry_terminates_explicitly(self):
+        client = Mock()
+        client.runs_for.side_effect = [
+            gates.GateTransientRequestError("fixture one"),
+            gates.GateTransientRequestError("fixture two"),
+        ]
+        with patch.object(gates, "_client", return_value=client),                 patch.object(gates.time, "monotonic", return_value=0.0),                 patch.object(gates.time, "sleep") as sleep,                 contextlib.redirect_stdout(io.StringIO()),                 contextlib.redirect_stderr(io.StringIO()) as err:
+            result = gates.main([
+                "--sha", SHA, "--require", "CI Required",
+                "--timeout-seconds", "600", "--poll-seconds", "1",
+                "--max-transient-errors", "1",
+            ])
+        self.assertEqual(result, 1)
+        self.assertEqual(client.runs_for.call_count, 2)
+        sleep.assert_called_once_with(1)
+        self.assertIn("transient metadata errors exceeded 1", err.getvalue())
+
+    def test_cancelled_required_run_terminates_without_waiting_or_rerun(self):
+        cancelled = gates.WorkflowRun(
+            run_id=8, workflow_name="CI", event="pull_request", head_sha=SHA,
+            status="completed", conclusion="cancelled", run_attempt=1,
+            created_at="2026-12-24T00:00:00Z",
+            jobs=(gates.JobResult("CI Required", "completed", "cancelled"),),
+        )
+        client = Mock()
+        client.runs_for.return_value = [cancelled]
+        with patch.object(gates, "_client", return_value=client),                 patch.object(gates.time, "monotonic", return_value=0.0),                 patch.object(gates.time, "sleep") as sleep,                 contextlib.redirect_stdout(io.StringIO()),                 contextlib.redirect_stderr(io.StringIO()) as err:
+            result = gates.main([
+                "--sha", SHA, "--require", "CI Required",
+                "--timeout-seconds", "600", "--poll-seconds", "1",
+            ])
+        self.assertEqual(result, 1)
+        self.assertEqual(client.runs_for.call_count, 1)
+        sleep.assert_not_called()
+        self.assertIn("cancelled", err.getvalue())
+
+    def test_inflight_runs_do_not_fetch_jobs_per_poll(self):
+        client = gates.GitHubClient('owner/repo', 'fixture-secret')
+        pending = gates.WorkflowRun(
+            run_id=7, workflow_name='CI', event='pull_request', head_sha=SHA,
+            status='in_progress', conclusion=None, run_attempt=1,
+            created_at='2026-10-25T00:00:00Z', jobs=(),
+        )
+        completed = run()
+        with patch.object(client, '_run_metadata_for', return_value=[pending]), \
+                patch.object(client, 'jobs') as jobs:
+            result = client.runs_for(SHA, required_workflows={'CI'})
+        jobs.assert_not_called()
+        self.assertEqual(result[0].jobs, ())
+        with patch.object(client, '_run_metadata_for', return_value=[pending]), \
+                patch.object(client, 'jobs') as jobs:
+            client.runs_for(SHA, required_workflows={'CI'})
+        jobs.assert_not_called()
+        completed_client = gates.GitHubClient('owner/repo', 'fixture-secret')
+        with patch.object(completed_client, '_run_metadata_for', return_value=[completed]), \
+                patch.object(completed_client, 'jobs', return_value=completed.jobs) as jobs:
+            result = completed_client.runs_for(SHA, required_workflows={'CI'})
+        jobs.assert_called_once()
+        self.assertEqual(result[0].jobs, completed.jobs)
+        full_pending = gates.WorkflowRun(
+            run_id=9, workflow_name=gates.FULL_ENTRY_WORKFLOW, event='pull_request',
+            head_sha=SHA, status='in_progress', conclusion=None, run_attempt=1,
+            created_at='2026-12-24T00:00:00Z', jobs=(),
+        )
+        full_client = gates.GitHubClient('owner/repo', 'fixture-secret')
+        full_jobs = (gates.JobResult('openwrt-full / OpenWrt 25.12 x64', 'completed', 'success'),)
+        with patch.object(full_client, '_run_metadata_for', return_value=[full_pending]), \
+                patch.object(full_client, 'jobs', return_value=full_jobs) as jobs:
+            result = full_client.runs_for(SHA, required_workflows={gates.FULL_ENTRY_WORKFLOW})
+        jobs.assert_called_once()
+        self.assertEqual(result[0].jobs, full_jobs)
+
     def test_partial_final_job_cache_cleared_before_new_snapshot(self):
         client = gates.GitHubClient('owner/repo', 'fixture-secret')
         client._job_cache[(1, 1)] = run().jobs

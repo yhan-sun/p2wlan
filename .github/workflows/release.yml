@@ -56,41 +56,11 @@ jobs:
       - name: Require exact-SHA quality workflows
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ github.sha }}
+          P2WLAN_RELEASE_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          runs="$RUNNER_TEMP/release-runs.json"
-          gh api --paginate \
-            -H "Accept: application/vnd.github+json" \
-            "/repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RELEASE_SHA&status=completed&per_page=100" \
-            --slurp > "$runs"
-          required=(
-            "CI"
-            "Flutter Client"
-            "Package Test Builds"
-            "OpenWrt Packages"
-            "Windows Lifecycle"
-            "Mobile Lifecycle"
-            "Self-hosted Server"
-            "Security Audit"
-            "NAT Topology Gate"
-            "Path State Machine"
-            "Path Observability"
-            "DPLPMTUD Required"
-            "Business MTU Budget Required"
-            "Friend Rooms"
-            "Parallel Rooms"
-            "Room Connectivity"
-            "Rekey Reliability"
-          )
-          for workflow in "${required[@]}"; do
-            if ! jq -e --arg workflow "$workflow" --arg sha "$RELEASE_SHA" '
-              [.[].workflow_runs[]? | select(.name == $workflow and .head_sha == $sha and .conclusion == "success")] | length > 0
-            ' "$runs" >/dev/null; then
-              echo "missing successful required workflow for release SHA: $workflow ($RELEASE_SHA)" >&2
-              exit 1
-            fi
-          done
+          python3 scripts/quality/check_required_gates.py \
+            --release --sha "$P2WLAN_RELEASE_SHA"
 
   flutter-android:
     needs: quality-gate

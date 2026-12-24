@@ -47,12 +47,15 @@ class SelfhostContracts(unittest.TestCase):
     def test_client_release_requires_exact_sha_quality_evidence(self):
         workflow=(ROOT/'.github/workflows/release.yml').read_text()
         self.assertIn('Release required checks gate', workflow)
-        self.assertIn('head_sha=$RELEASE_SHA', workflow)
+        self.assertIn('P2WLAN_RELEASE_SHA: ${{ github.sha }}', workflow)
+        self.assertIn('python3 scripts/quality/check_required_gates.py', workflow)
+        self.assertIn('--release --sha "$P2WLAN_RELEASE_SHA"', workflow)
         self.assertIn('release SHA is not reachable from origin/main', workflow)
-        self.assertIn('Self-hosted Server', workflow)
-        self.assertIn('Security Audit', workflow)
-        self.assertIn('Rekey Reliability', workflow)
         self.assertNotIn('sort | tail -n 1', workflow)
+        gate=(ROOT/'scripts/quality/check_required_gates.py').read_text()
+        self.assertIn('"Self-hosted Server"', gate)
+        self.assertIn('"Security Audit"', gate)
+        self.assertIn('"Rekey Reliability"', gate)
 
 
 if __name__=='__main__':

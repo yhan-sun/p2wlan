@@ -4,43 +4,12 @@ on:
   push:
     branches:
       - main
-    paths:
-      - ".github/workflows/business-mtu-budget-required.yml"
-      - ".github/workflows/dplpmtud-required.yml"
-      - "client/daemon/**"
-      - "client/netbind/**"
-      - "client/tun/**"
-      - "client/wireguard/**"
-      - "client/relay/**"
-      - "scripts/dplpmtud/**"
-      - "contracts/dplpmtud_acceptance.json"
-      - "docs/reference/networking.md"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      # Close same-head network/CI prerequisites; regression checks read the dependency graph.
-      - ".github/workflows/**"
-      - "scripts/mtu-smoke.sh"
-      - "scripts/quality/**"
   pull_request:
     branches:
       - main
-    paths:
-      - ".github/workflows/business-mtu-budget-required.yml"
-      - ".github/workflows/dplpmtud-required.yml"
-      - "client/daemon/**"
-      - "client/netbind/**"
-      - "client/tun/**"
-      - "client/wireguard/**"
-      - "client/relay/**"
-      - "scripts/dplpmtud/**"
-      - "contracts/dplpmtud_acceptance.json"
-      - "docs/reference/networking.md"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      # Close same-head network/CI prerequisites; regression checks read the dependency graph.
-      - ".github/workflows/**"
-      - "scripts/mtu-smoke.sh"
-      - "scripts/quality/**"
+    paths-ignore: ['apps/flutter_client/README.md', 'apps/flutter_client/analysis_options.yaml', 'apps/flutter_client/.metadata', 'apps/flutter_client/.gitignore', 'apps/flutter_client/pubspec.yaml', 'apps/flutter_client/pubspec.lock', 'apps/flutter_client/assets/**', 'apps/flutter_client/scripts/**', 'apps/flutter_client/harmony/**', 'apps/flutter_client/windows/**', 'apps/flutter_client/linux/**', 'apps/flutter_client/macos/**', 'apps/flutter_client/ios/**', 'apps/flutter_client/android/**', 'apps/flutter_client/lib/**', 'apps/flutter_client/lib/app/**', 'apps/flutter_client/lib/main.dart', 'apps/flutter_client/lib/core/**', 'apps/flutter_client/lib/core/models/**', 'apps/flutter_client/lib/core/diagnostics/**', 'apps/flutter_client/lib/core/lifecycle/**', 'apps/flutter_client/lib/core/platform/**', 'apps/flutter_client/lib/core/daemon/**', 'apps/flutter_client/lib/features/**', 'apps/flutter_client/lib/shared/**', 'apps/flutter_client/lib/core/rooms/**', 'apps/flutter_client/lib/features/rooms/**', 'apps/flutter_client/test/**', 'apps/flutter_client/test/diagnostics_*', 'apps/flutter_client/test/mobile_*', 'apps/flutter_client/test/windows_*', 'apps/flutter_client/test/daemon_controller_log_test.dart', 'apps/flutter_client/test/room_connectivity_test.dart', 'apps/flutter_client/test/room_dataplane_test.dart', 'apps/flutter_client/test/rooms_page_test.dart', 'apps/flutter_client/test/parallel_rooms_test.dart', 'apps/flutter_client/test/room_route_inventory_test.dart', 'scripts/validation/**', 'scripts/outbound-liveness/**', 'scripts/p2wlan-r1b/**', 'scripts/punch-research/**', 'scripts/control-smoke.sh', 'scripts/direct-path-verify.sh', 'scripts/test_live_analyze.py', 'scripts/generate-icons.py', 'scripts/staging/**', 'scripts/relay_keygen.go', 'scripts/build-tray-macos-app.sh', 'scripts/build_harmony_native.sh', 'scripts/build_android_native.sh', 'scripts/room-connectivity/**', 'scripts/diagnostics-auth.sh', 'scripts/path-observability-evidence.py', '!scripts/mtu-smoke.sh', 'scripts/install-linux-cli.sh', 'scripts/install-server.sh', 'scripts/install-server-docker.sh', 'scripts/bootstrap-server.sh', 'scripts/deploy-server.sh', 'scripts/p2wlan-server', 'scripts/selfhost/**', 'scripts/openwrt/**', 'scripts/install-openwrt.sh', 'scripts/windows_lifecycle/**', 'scripts/windows/**', 'scripts/mobile_lifecycle/**', 'scripts/mobile-lifecycle-regression.sh', 'scripts/dual-end/**', 'scripts/parallel-rooms/**', 'scripts/nat-sim/**', '!scripts/dplpmtud/**', 'scripts/release/**', 'scripts/security/**', 'scripts/quality/**', 'scripts/docs/**', 'deploy/**', 'deploy/openwrt/**', 'server/**', 'server/relay/**', 'server/api/path_telemetry*', 'server/database/path_telemetry*', 'server/api/testdata/path_telemetry*', 'server/api/subnet_*.go', 'server/database/subnet_*.go', 'server/api/room_*.go', 'server/database/room*.go', 'server/go.mod', 'server/go.sum', 'server/admin-ui/**', 'server/admin/**', 'client/nat/**', 'client/desktop-host/**', 'client/tray/**', 'client/cli/**', '!client/tun/**', 'client/harmony-native/**', 'client/android-native/**', '!client/daemon/**', '!client/daemon/src/lib/tests/**', '!client/daemon/src/lib/direct_runtime/**', '!client/daemon/src/lib/daemon/**', '!client/daemon/src/main/**', '!client/daemon/src/main.rs', '!client/daemon/src/lib.rs', '!client/daemon/src/relay/**', '!client/daemon/src/relay.rs', '!client/daemon/src/relay_runtime/**', '!client/daemon/src/relay_runtime.rs', '!client/daemon/src/relay_probe.rs', '!client/relay/**', 'client/daemon/src/diagnostics/**', 'client/daemon/src/diagnostics.rs', 'client/daemon/src/connection_timeline/**', 'client/daemon/src/connection_timeline.rs', 'client/daemon/src/subnet_os/**', 'client/daemon/src/subnet_os.rs', 'client/daemon/src/subnet_runtime/**', 'client/daemon/src/subnet_runtime.rs', 'client/daemon/src/control/subnet/**', 'client/daemon/src/route/**', 'client/daemon/src/route.rs', 'client/daemon/src/rooms/**', 'client/daemon/src/rooms.rs', '!client/daemon/src/transport/**', '!client/daemon/src/transport.rs', '!client/daemon/src/transport_tuning/**', '!client/daemon/src/transport_tuning.rs', '!client/daemon/src/udp/**', '!client/daemon/src/udp.rs', '!client/wireguard/**', '!client/crypto/**', '!client/netbind/src/wake/**', '!client/netbind/**', 'client/daemon/src/peer/path_state_machine/**', 'client/daemon/src/path_commit.rs', '!client/daemon/src/dplpmtud/**', '!client/daemon/src/dplpmtud.rs', '!client/daemon/src/business_mtu.rs', '!client/daemon/src/business_evidence/**', '!client/daemon/src/business_evidence.rs', 'fuzz/**', '!contracts/**', 'contracts/fixtures/**', 'contracts/network_core_benchmark.json', 'contracts/mobile_lifecycle.json', '!contracts/dplpmtud_acceptance.json', 'proto/**', '.fvmrc', 'deny.toml', 'security/**', 'Cargo.toml', 'Cargo.lock', 'assets/iconpark/**', 'assets/p2wlan_icon.svg', 'docs/**', 'README.md', 'README.en.md', 'AGENTS.md', 'CONTRIBUTING.md', 'PRIVACY.md', 'SECURITY.md', 'LICENSE', 'skills/**', 'assets/readme/**', 'scripts/README.md', '.gitignore', '*.md', 'docs/reference/path-observability.md', 'docs/reference/release-contract.md', '.github/dependabot.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/**', '.github/workflows/**', '!scripts/quality/classify_changes.py', '!scripts/quality/component_map.json', '!scripts/quality/tests/test_classify_changes.py', '!scripts/quality/tests/test_required_trigger_closure.py', '!scripts/quality/check_required_gates.py', '!scripts/quality/tests/test_required_gates.py', '!scripts/quality/tests/test_required_gate_visibility.py', '!scripts/quality/tests/test_required_gates_transport.py', '!scripts/quality/ci_matrix_plan.py', '!scripts/quality/tests/test_ci_matrix_plan.py', '!scripts/quality/tests/test_ci_workflow_layering.py', '!scripts/quality/tests/test_required_gates_plan.py', '!scripts/quality/tests/test_gate_contract.py', '!scripts/quality/tests/test_release_requirements.py', '!scripts/quality/render_pr_triggers.py', '!scripts/quality/cancel_stale_pr_runs.py', '!scripts/quality/tests/test_cancel_stale_pr_runs.py', '!scripts/quality/preflight.py', '!scripts/quality/tests/test_preflight.py', '!scripts/quality/full_matrix_request.py', '!scripts/quality/tests/test_full_matrix_request.py']
+  schedule:
+    - cron: "27 18 * * *"
   workflow_dispatch:
     inputs:
       validation_sha:
@@ -48,6 +17,12 @@ on:
         required: true
         type: string
 
+  workflow_call:
+    inputs:
+      full_matrix:
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
   checks: read
@@ -59,7 +34,7 @@ concurrency:
   # ref. Sharing one concurrency group let a scheduled run cancel an
   # in-flight commit validation, so each event class gets its own group and
   # only a pull request cancels its own superseded predecessors.
-  group: business-mtu-budget-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.validation_sha || github.sha }}
+  group: business-mtu-budget-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.validation_sha || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -67,6 +42,37 @@ env:
   P2WLAN_VALIDATION_SHA: ${{ github.event.pull_request.head.sha || inputs.validation_sha || github.sha }}
 
 jobs:
+  plan:
+    name: Plan Business MTU matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute layered matrix
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PATH: ${{ github.event_path }}
+          FORCE_FULL: ${{ inputs.full_matrix }}
+        run: |
+          set -euo pipefail
+          force_args=()
+          if [[ "${FORCE_FULL:-}" == "true" ]]; then
+            force_args+=(--force-full)
+          fi
+          python3 scripts/quality/ci_matrix_plan.py \
+            --profile business-mtu \
+            --event-name "$EVENT_NAME" \
+            --event-path "$EVENT_PATH" \
+            --repo-root . \
+            "${force_args[@]}" \
+            --github-output "$GITHUB_OUTPUT"
+
   linux_validation:
     name: Business MTU Linux validation
     runs-on: ubuntu-24.04
@@ -96,12 +102,6 @@ jobs:
             librsvg2-dev \
             xdotool \
             patchelf
-
-      - name: Cargo format
-        run: cargo fmt --all -- --check
-
-      - name: Cargo clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Cargo workspace tests
         id: workspace_tests
@@ -135,12 +135,12 @@ jobs:
 
   production_e2e:
     name: Business MTU production path ${{ matrix.replica }}/5
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      matrix:
-        replica: [1, 2, 3, 4, 5]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -213,43 +213,6 @@ jobs:
           python scripts/quality/run_rust_tests.py dplpmtud::runtime::tests::old_business_tokens_fail_after_raise_drop_and_path_replacement --exact
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-  existing_required_gates:
-    name: Business MTU external required gates
-    needs:
-      - linux_validation
-      - production_e2e
-      - windows_validation
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Require same-head repository gates
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # Untrusted event data must reach the shell through a validated env
-          # value, never by direct interpolation.
-          P2WLAN_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 scripts/quality/check_required_gates.py \
-            --sha "$P2WLAN_GATE_HEAD_SHA" \
-            --require "Path State Machine Required" \
-            --require "NAT Topology Required" \
-            --require "Windows Lifecycle Required" \
-            --require "Mobile Lifecycle Required" \
-            --require "CI Required" \
-            --require "OpenWrt Packages Required" \
-            --require "Analyze and Test" \
-            --require "Android arm64 CI test APK" \
-            --require "iOS Compile" \
-            --require "Linux x64 Release Bundle" \
-            --require "macOS Release Apps" \
-            --require "Windows x64 Release Bundle" \
-            --require "macOS arm64 test DMG" \
-            --require "Android arm64 test APK" \
-            --timeout-seconds 3900
   required:
     name: Business MTU Budget Required
     if: always()
@@ -257,7 +220,6 @@ jobs:
       - linux_validation
       - production_e2e
       - windows_validation
-      - existing_required_gates
     runs-on: ubuntu-latest
     steps:
       - name: Enforce aggregate results
@@ -265,15 +227,8 @@ jobs:
           LINUX_RESULT: ${{ needs.linux_validation.result }}
           E2E_RESULT: ${{ needs.production_e2e.result }}
           WINDOWS_RESULT: ${{ needs.windows_validation.result }}
-          EXTERNAL_RESULT: ${{ needs.existing_required_gates.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           test "$LINUX_RESULT" = "success"
           test "$E2E_RESULT" = "success"
           test "$WINDOWS_RESULT" = "success"
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            test "$EXTERNAL_RESULT" = "success"
-          else
-            test "$EXTERNAL_RESULT" = "skipped"
-          fi

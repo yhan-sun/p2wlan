@@ -125,7 +125,7 @@ class DplpmtudEvidenceTests(unittest.TestCase):
         *,
         event_name="pull_request",
         component_result="success",
-        external_result="success",
+        external_result="skipped",
         component_run_id=RUN_ID,
         component_run_attempt=RUN_ATTEMPT,
         component_reused=False,
@@ -251,9 +251,11 @@ class DplpmtudEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "component_job_not_success"):
             self._aggregate(component_result="failure")
 
-    def test_pull_request_requires_external_gates(self):
+    def test_pull_request_accepts_central_gate_external_marker(self):
+        aggregate = self._aggregate(external_result="skipped")
+        self.assertEqual(aggregate["result"], "pass")
         with self.assertRaisesRegex(ValueError, "external_gates_result_invalid"):
-            self._aggregate(external_result="skipped")
+            self._aggregate(external_result="success")
 
     def test_dispatch_accepts_skipped_external_gates(self):
         aggregate = self._aggregate(
