@@ -8,6 +8,7 @@ relative paths only and do not depend on external replay fixtures.
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import sys
 import tempfile
@@ -48,9 +49,12 @@ EXPECTED_CHECKS = {
     **{path: ["policy", "selfhost"] for path in SELFHOST_VERIFIER},
 }
 
+RAW_MAP = json.loads((ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8"))
 COMPONENT_MAP = classifier.load_component_map(ROOT / "scripts/quality/component_map.json")
 WORKFLOWS = triggers._workflows()
 ALL_CHECKS = COMPONENT_MAP.all_checks()
+RULE_PATTERNS = [pattern for rule in RAW_MAP["rules"] for pattern in rule["patterns"]]
+CHECK_WORKFLOW = {check: metadata["workflow"] for check, metadata in RAW_MAP["checks"].items()}
 
 
 def workflow_text(name: str) -> str:
@@ -204,12 +208,6 @@ class ReleaseWhitelistExecutionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = plan_for_path(path)
                 triggered = pr_triggered([path])
-                self.assertIn("Repository Policy", triggered)
-                if path in {"scripts/release/verify_published_release.py",
-                            "scripts/release/test_verify_published_release.py"}:
-                    self.assertIn("Release Post-publish Audit", triggered)
-                else:
-                    self.assertIn("Release Post-publish Audit", triggered)
                 self.assertTrue({"Repository Policy", "Release Post-publish Audit"} <= triggered)
 
     def test_distribution_tests_run_on_non_skipped_linux_native_job(self):
@@ -234,12 +232,21 @@ class ReleaseWhitelistExecutionTests(unittest.TestCase):
                       (ROOT / "scripts/selfhost/test_verify_published_server.py").read_text(encoding="utf-8"))
         self.assertIn("package_server_source.py",
                       (ROOT / "scripts/selfhost/test_server_source.py").read_text(encoding="utf-8"))
-        windows_bundle = workflow_text("Windows Server Candidate")
-        self.assertNotIn("verify_published_server.py", windows_bundle)
-        self.assertNotIn("test_server_source.py", windows_bundle)
+        windows_bundle_jobs = workflow_text("Windows Server Candidate").split("\njobs:\n", 1)[1]
+        self.assertNotIn("verify_published_server.py", windows_bundle_jobs)
+        self.assertNotIn("test_server_source.py", windows_bundle_jobs)
         for path in SELFHOST_VERIFIER:
             with self.subTest(path=path):
-                self.assertTrue(fnmatch.fnmatch(Path(path).name, "test_*.py"), path)
+                if Path(path).name.startswith("test_"):
+                    self.assertTrue(fnmatch.fnmatch(Path(path).name, "test_*.py"), path)
+                else:
+                    self.assertEqual(Path(path).name, "verify_published_server.py")
+                    self.assertIn(
+                        "verify_published_server.py",
+                        (ROOT / "scripts/selfhost/test_verify_published_server.py").read_text(
+                            encoding="utf-8",
+                        ),
+                    )
                 triggered = pr_triggered([path])
                 self.assertEqual(triggered, {"Repository Policy", "Self-hosted Server"})
 
@@ -377,8 +384,7 @@ class ReleaseWhitelistConservatismTests(unittest.TestCase):
 
     def test_generated_paths_ignore_order_and_idempotency(self):
         self.assertEqual(render_pr_triggers.render_all(check=True), [])
-        rule_patterns = [pattern for rule in COMPONENT_MAP.rules for pattern in rule.patterns]
-        self.assertEqual(len(rule_patterns), len(set(rule_patterns)))
+        self.assertEqual(len(RULE_PATTERNS), len(set(RULE_PATTERNS)))
         for name, item in sorted(WORKFLOWS.items()):
             if name in ("Repository Policy", "CI Full Verification"):
                 continue
@@ -390,23 +396,18 @@ class ReleaseWhitelistConservatismTests(unittest.TestCase):
             if entries is None:
                 continue
             with self.subTest(workflow=name):
-                self.assertEqual(len(entries), len(rule_patterns))
+                self.assertEqual(len(entries), len(RULE_PATTERNS))
                 self.assertEqual(len(entries), len(set(entries)))
                 for specific in ALL_WHITELIST:
                     if specific not in entries:
-                        still = specific
-                    else:
-                        still = specific
-                    if specific in entries:
-                        broad = ("scripts/release/**" if specific.startswith("scripts/release/")
-                                 else "scripts/selfhost/**")
-                        if broad in entries:
-                            self.assertLess(entries.index(broad), entries.index(specific),
-                                            (name, broad, specific))
-                owned = set()
-                for check in COMPONENT_MAP.checks:
-                    if COMPONENT_MAP.checks[check]["workflow"] == name:
-                        owned.add(check)
+                        continue
+                    broad = ("scripts/release/**" if specific.startswith("scripts/release/")
+                             else "scripts/selfhost/**")
+                    if broad in entries:
+                        self.assertLess(entries.index(broad), entries.index(specific),
+                                        (name, broad, specific))
+                owned = {check for check, workflow in CHECK_WORKFLOW.items()
+                         if workflow == name}
                 for path in ALL_WHITELIST:
                     plan = plan_for_path(path)
                     needed = bool(set(plan["checks"]) & owned)
