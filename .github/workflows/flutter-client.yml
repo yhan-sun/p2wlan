@@ -43,6 +43,9 @@ jobs:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true && (needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    defaults:
+      run:
+        working-directory: .
     steps:
       - name: Record Draft deferral
         run: |

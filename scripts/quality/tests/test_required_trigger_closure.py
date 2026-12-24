@@ -671,6 +671,9 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         # Analyze/test remains the lightweight Draft path and reruns on Ready
         # per plan; all five platform builds are Draft-deferred.
         jobs = text.split("\njobs:\n", 1)[1]
+        marker = jobs.split("  draft-deferral-marker:\n", 1)[1].split("  plan:\n", 1)[0]
+        self.assertIn("defaults:\n      run:\n        working-directory: .", marker)
+        self.assertIn("working-directory: apps/flutter_client", text)
         analyze = jobs.split("  analyze-test:\n", 1)[1].split("\n  android:\n", 1)[0]
         self.assertNotIn("ready_for_review", analyze)
         self.assertNotIn("draft != true", analyze)
