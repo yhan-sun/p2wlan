@@ -1892,6 +1892,10 @@ bool _sameSnapshotData(DiagnosticsSnapshot? a, DiagnosticsSnapshot? b) {
       a.networkGeneration != b.networkGeneration ||
       a.readyPhase != b.readyPhase ||
       a.relayConnected != b.relayConnected ||
+      a.relaySelection.lastError != b.relaySelection.lastError ||
+      a.relaySelection.selectedRegion != b.relaySelection.selectedRegion ||
+      a.relaySelection.selectedEndpoint != b.relaySelection.selectedEndpoint ||
+      a.relaySelection.latencyMs != b.relaySelection.latencyMs ||
       a.stats.totalPeers != b.stats.totalPeers ||
       a.stats.directConnections != b.stats.directConnections ||
       a.stats.relayConnections != b.stats.relayConnections ||
@@ -1924,7 +1928,80 @@ bool _sameSnapshotData(DiagnosticsSnapshot? a, DiagnosticsSnapshot? b) {
         ap.reportedBytesReceived != bp.reportedBytesReceived ||
         ap.lastError != bp.lastError ||
         ap.isDirectVerified != bp.isDirectVerified ||
-        ap.isRelayVerified != bp.isRelayVerified) {
+        ap.isRelayVerified != bp.isRelayVerified ||
+        !_sameVisiblePeerData(ap, bp)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Same-revision polls may change path/confirmation/error freshness or path
+/// observability without bumping the daemon revision. Only compare stable
+/// visible fields here: volatile ages/uptime must stay non-notifying so idle
+/// heartbeats do not rebuild the whole page.
+bool _sameVisiblePeerData(PeerSnapshot a, PeerSnapshot b) {
+  if (a.state != b.state ||
+      a.activePath != b.activePath ||
+      a.activePathType != b.activePathType ||
+      a.activePathTypeReported != b.activePathTypeReported ||
+      a.directType != b.directType ||
+      a.isRelay != b.isRelay ||
+      a.warning != b.warning ||
+      a.relayServer != b.relayServer ||
+      a.relayConfirmedEndpoint != b.relayConfirmedEndpoint ||
+      a.relayConfirmedGeneration != b.relayConfirmedGeneration ||
+      a.probeLatencyMs != b.probeLatencyMs ||
+      a.latestRttMs != b.latestRttMs) {
+    return false;
+  }
+  return _samePathObservability(a.pathObservability, b.pathObservability);
+}
+
+bool _samePathObservability(
+  PathObservabilitySnapshot a,
+  PathObservabilitySnapshot b,
+) {
+  if (identical(a, b)) return true;
+  if (a.schemaVersion != b.schemaVersion ||
+      a.lifecycle != b.lifecycle ||
+      a.currentPath != b.currentPath ||
+      a.previousPath != b.previousPath ||
+      a.transitionReason != b.transitionReason ||
+      a.lastPathChangeReason != b.lastPathChangeReason ||
+      a.pathStateRevision != b.pathStateRevision ||
+      a.directState != b.directState ||
+      a.relayState != b.relayState ||
+      a.recoveryState != b.recoveryState ||
+      a.selectedPathMtu != b.selectedPathMtu ||
+      a.selectedUdpDatagramSize != b.selectedUdpDatagramSize) {
+    return false;
+  }
+  final av = a.latestValidation;
+  final bv = b.latestValidation;
+  if (av.latestStage != bv.latestStage ||
+      av.validationRttMs != bv.validationRttMs ||
+      av.ackEndpointAuthenticated != bv.ackEndpointAuthenticated) {
+    return false;
+  }
+  final ah = a.latestHandshake;
+  final bh = b.latestHandshake;
+  if (ah.latestStage != bh.latestStage ||
+      ah.networkGeneration != bh.networkGeneration) {
+    return false;
+  }
+  final at = a.transitions;
+  final bt = b.transitions;
+  if (at.length != bt.length) return false;
+  for (var i = 0; i < at.length; i++) {
+    final x = at[i];
+    final y = bt[i];
+    if (x.revision != y.revision ||
+        x.eventKind != y.eventKind ||
+        x.decision != y.decision ||
+        x.reasonCode != y.reasonCode ||
+        x.previousPath != y.previousPath ||
+        x.currentPath != y.currentPath) {
       return false;
     }
   }

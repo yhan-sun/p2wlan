@@ -36,6 +36,7 @@ import 'package:p2wlan_flutter_client/core/update/update_models.dart';
 import 'package:p2wlan_flutter_client/core/update/update_service.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
+import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_model.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
 import 'package:p2wlan_flutter_client/features/onboarding/onboarding_page.dart';
@@ -80,6 +81,7 @@ part 'p15_widget/ui06_tests.dart';
 part 'p15_widget/ui07_tests.dart';
 part 'p15_widget/ui06b_tests.dart';
 part 'p15_widget/ui08_tests.dart';
+part 'p15_widget/ui15_tests.dart';
 part 'p15_widget/helpers.dart';
 
 void main() {
@@ -109,4 +111,5 @@ void main() {
   _registerUi06bTests();
   _registerUi07Tests();
   _registerUi08Tests();
+  _registerUi15Tests();
 }

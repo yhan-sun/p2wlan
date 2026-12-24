@@ -2196,6 +2196,160 @@ void main() {
     },
   );
 
+  testWidgets(
+    'same-name peer in two rooms keeps independent path after room switch',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = (await tester.runAsync(() => _harness(rooms: 2)))!;
+      addTearDown(harness.dispose);
+      DiagnosticsSnapshot roomSnapshot(
+        String roomId,
+        int subnet, {
+        required String state,
+        required String activePath,
+        required String directType,
+        required String activePathType,
+        required Map<String, dynamic> direct,
+        required Map<String, dynamic> relay,
+        required bool isRelay,
+        String? confirmedEndpoint,
+        int? confirmedGeneration,
+      }) {
+        final session = harness.store.parallelRooms.session(roomId)!;
+        final raw = jsonDecode(
+          jsonEncode(session.snapshot!.raw),
+        ) as Map<String, dynamic>;
+        raw['network_generation'] = subnet;
+        raw['peers'] = [
+          {
+            'node_id': 'same-node',
+            'device_name': 'Shared laptop',
+            'virtual_ip': '10.21.$subnet.3',
+            'online': true,
+            'state': state,
+            'active_path': activePath,
+            'active_path_type': activePathType,
+            'direct_type': directType,
+            'is_relay': isRelay,
+            'relay_confirmed_endpoint': confirmedEndpoint,
+            'relay_confirmed_generation': confirmedGeneration,
+            'direct': direct,
+            'relay': relay,
+            'current_path_selection': {
+              'path': activePath,
+              'reason_code': activePath == 'relay'
+                  ? 'path_relay_fallback'
+                  : 'path_direct_confirmed',
+              'reason': activePath == 'relay'
+                  ? 'direct path failed; relay confirmed'
+                  : 'confirmed direct path',
+              'direct_confirmed': activePath == 'direct',
+              'relay_hedged': false,
+            },
+          },
+        ];
+        raw['stats'] = {
+          ...?(raw['stats'] as Map<String, dynamic>?),
+          'total_peers': 1,
+        };
+        return DiagnosticsSnapshot.fromJson(raw);
+      }
+
+      final first = roomSnapshot(
+        _roomOne,
+        1,
+        state: 'direct',
+        activePath: 'direct',
+        directType: 'public_udp',
+        activePathType: 'udp_direct',
+        direct: {'latency_ms': 12, 'last_success_age_ms': 50},
+        relay: const {},
+        isRelay: false,
+      );
+      final second = roomSnapshot(
+        _roomTwo,
+        2,
+        state: 'relay',
+        activePath: 'relay',
+        directType: 'relay',
+        activePathType: 'tls_relay',
+        direct: const {},
+        relay: {'latency_ms': 43, 'last_success_age_ms': 50},
+        isRelay: true,
+        confirmedEndpoint: 'relay.test:443',
+        confirmedGeneration: 2,
+      );
+      harness.store.parallelRooms.session(_roomOne)!.snapshot = first;
+      harness.store.parallelRooms.session(_roomTwo)!.snapshot = second;
+      harness.store.notifyListeners();
+      final overview = NetworkOverview.read(harness.store);
+      final firstPeer = overview.peers.firstWhere(
+        (item) => item.roomId == _roomOne,
+      );
+      final secondPeer = overview.peers.firstWhere(
+        (item) => item.roomId == _roomTwo,
+      );
+      expect(firstPeer.peer.nodeId, 'same-node');
+      expect(secondPeer.peer.nodeId, 'same-node');
+      expect(firstPeer.identity, isNot(secondPeer.identity));
+      expect(firstPeer.peer.path, 'direct');
+      expect(secondPeer.peer.path, 'relay');
+
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onOpenRooms: () {},
+            onOpenRoom: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const Key('network-scope-picker'));
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomOne')),
+      );
+      await tester.pumpAndSettle();
+      final firstRow = find.byKey(Key('home-device-row-${firstPeer.identity}'));
+      await tester.ensureVisible(firstRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: firstRow, matching: find.text('Direct')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(Key('home-device-row-${secondPeer.identity}')),
+        findsNothing,
+      );
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+      );
+      await tester.pumpAndSettle();
+      final secondRow = find.byKey(
+        Key('home-device-row-${secondPeer.identity}'),
+      );
+      await tester.ensureVisible(secondRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: secondRow, matching: find.text('Relay')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(Key('home-device-row-${firstPeer.identity}')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   test('overview cache does not leak previous account room scopes after session change', () async {
     final harness = await _harness(rooms: 2);
     addTearDown(harness.dispose);
