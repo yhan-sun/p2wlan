@@ -937,3 +937,329 @@ async fn merge_keeps_completed_shorter_lifetime_and_drops_fresher_tail() {
     let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
     assert_eq!(overflow.packets, 1);
 }
+
+fn merge_class_packet_for(peer_id: &str, class: usize, marker: u16, bytes: usize) -> PendingPacket {
+    let size = bytes.max(64);
+    let mut ip = vec![0; size];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&(size as u16).to_be_bytes());
+    ip[8] = 64;
+    ip[9] = if class == 0 { 1 } else { 17 };
+    ip[12..20].copy_from_slice(&[10, 80, 0, 1, 10, 80, 0, 2]);
+    ip[20..24].copy_from_slice(&[48, 1, 48, 2]);
+    if class != 0 {
+        ip[24..26].copy_from_slice(&((size - 20) as u16).to_be_bytes());
+    }
+    ip[30] = (marker >> 8) as u8;
+    ip[31] = (marker & 0xff) as u8;
+    PendingPacket::plain(
+        crate::request_carriage::RawRequestDelivery::from(OutboundPacket {
+            room_authorization: None,
+            peer_id: peer_id.to_string(),
+            dst_ip: "10.20.0.2".to_string(),
+            packet: ip,
+            trace: None,
+        })
+        .mark_tun_read(),
+    )
+}
+
+#[test]
+fn merge_exact_packet_and_byte_caps_accept_boundary_and_reject_only_excess_same_class() {
+    // Packet-count boundary: the 512th packet still fits; the 513th is
+    // rejected as the arriving tail instead of evicting an admitted packet.
+    let mut queue = PeerPendingQueue::new();
+    queue.wait_generation = Some(0);
+    queue.queue.enabled = true;
+    const PACKET_SIZE: usize = 512;
+    for index in 0..(MAX_PENDING_PACKETS_PER_PEER - 1) {
+        assert!(queue
+            .enqueue_merge(merge_class_packet(2, index as u16, PACKET_SIZE))
+            .0
+            .is_empty());
+    }
+    let (dropped, dropped_bytes) = queue.enqueue_merge(merge_class_packet(2, 5000, PACKET_SIZE));
+    assert!(dropped.is_empty());
+    assert_eq!(dropped_bytes, 0);
+    assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    assert_eq!(queue.bytes, MAX_PENDING_PACKETS_PER_PEER * PACKET_SIZE);
+    let before_markers: Vec<u16> = queue.queue.iter().map(merge_marker).collect();
+    let (dropped, dropped_bytes) = queue.enqueue_merge(merge_class_packet(2, 5001, PACKET_SIZE));
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(merge_marker(&dropped[0]), 5001);
+    assert_eq!(dropped_bytes, PACKET_SIZE);
+    assert_eq!(queue.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    assert_eq!(queue.bytes, MAX_PENDING_PACKETS_PER_PEER * PACKET_SIZE);
+    assert_eq!(
+        queue.queue.iter().map(merge_marker).collect::<Vec<_>>(),
+        before_markers
+    );
+    assert!(!before_markers.contains(&5001));
+
+    // Byte boundary: use >256-byte Bulk packets so the boundary arrival is
+    // the same lane. Fill to exactly MAX-512 bytes, accept a 512-byte packet
+    // at the cap, then reject a further 512-byte same-class arrival.
+    const BOUNDARY_SIZE: usize = 512;
+    let mut bytes_queue = PeerPendingQueue::new();
+    bytes_queue.wait_generation = Some(0);
+    bytes_queue.queue.enabled = true;
+    let chunk = MAX_PENDING_BYTES_PER_PEER / 64;
+    for index in 0..63u16 {
+        assert!(bytes_queue
+            .enqueue_merge(merge_class_packet_for("peer-b", 2, index, chunk))
+            .0
+            .is_empty());
+    }
+    let remainder = MAX_PENDING_BYTES_PER_PEER - BOUNDARY_SIZE - 63 * chunk;
+    assert!(remainder > 256);
+    assert!(bytes_queue
+        .enqueue_merge(merge_class_packet_for("peer-b", 2, 63, remainder))
+        .0
+        .is_empty());
+    assert_eq!(
+        bytes_queue.bytes,
+        MAX_PENDING_BYTES_PER_PEER - BOUNDARY_SIZE
+    );
+    assert!(bytes_queue
+        .enqueue_merge(merge_class_packet_for("peer-b", 2, 6000, BOUNDARY_SIZE))
+        .0
+        .is_empty());
+    assert_eq!(bytes_queue.bytes, MAX_PENDING_BYTES_PER_PEER);
+    assert_eq!(bytes_queue.queue.len(), 65);
+    let (dropped, dropped_bytes) =
+        bytes_queue.enqueue_merge(merge_class_packet_for("peer-b", 2, 6001, BOUNDARY_SIZE));
+    assert_eq!(dropped.len(), 1);
+    assert_eq!(merge_marker(&dropped[0]), 6001);
+    assert_eq!(dropped_bytes, BOUNDARY_SIZE);
+    assert_eq!(bytes_queue.bytes, MAX_PENDING_BYTES_PER_PEER);
+    assert_eq!(bytes_queue.queue.len(), 65);
+    assert!(bytes_queue
+        .queue
+        .iter()
+        .any(|record| merge_marker(record) == 6000));
+    assert!(!bytes_queue
+        .queue
+        .iter()
+        .any(|record| merge_marker(record) == 6001));
+}
+
+#[tokio::test]
+async fn cross_peer_merge_overflow_is_isolated_and_conserves_packets_bytes_and_events() {
+    let (peers, timeline) = merge_context();
+    let generation = peers.current_network_generation_sync();
+    let peers_to_merge = ["peer-a", "peer-b"];
+    let mut completed = HashMap::new();
+    let mut pending = HashMap::new();
+    for peer_id in peers_to_merge {
+        let mut old = PeerPendingQueue::new();
+        old.wait_generation = Some(generation);
+        old.queue.enabled = true;
+        for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+            assert!(old
+                .enqueue(merge_class_packet_for(peer_id, 2, index as u16, 64))
+                .0
+                .is_empty());
+        }
+        let mut newer = PeerPendingQueue::new();
+        newer.wait_generation = Some(generation);
+        newer.queue.enabled = true;
+        for index in 0..300u16 {
+            assert!(newer
+                .enqueue(merge_class_packet_for(peer_id, 2, 0x8000 + index, 64))
+                .0
+                .is_empty());
+        }
+        completed.insert(peer_id, old);
+        pending.insert(peer_id.to_string(), newer);
+    }
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed.remove("peer-a").unwrap(),
+        &peers,
+        &timeline,
+    )
+    .await;
+    assert_eq!(
+        pending["peer-b"].queue.len(),
+        300,
+        "peer-a overflow must never displace or merge peer-b queue"
+    );
+    assert!(pending["peer-b"]
+        .queue
+        .iter()
+        .all(|record| merge_marker(record) >= 0x8000));
+    merge_completed_flush(
+        &mut pending,
+        "peer-b".to_string(),
+        completed.remove("peer-b").unwrap(),
+        &peers,
+        &timeline,
+    )
+    .await;
+    for peer_id in peers_to_merge {
+        let merged = &pending[peer_id];
+        assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+        assert_eq!(merged.bytes, MAX_PENDING_PACKETS_PER_PEER * 64);
+        let markers: Vec<u16> = merged.queue.iter().map(merge_marker).collect();
+        assert!(markers
+            .iter()
+            .copied()
+            .eq(0..MAX_PENDING_PACKETS_PER_PEER as u16));
+        let old_packets = MAX_PENDING_PACKETS_PER_PEER as u64;
+        let new_packets = 300u64;
+        let retained_packets = merged.queue.len() as u64;
+        let retained_bytes = merged.bytes as u64;
+        assert_eq!(retained_packets + new_packets, old_packets + new_packets);
+        assert_eq!(
+            retained_bytes + new_packets * 64,
+            (old_packets + new_packets) * 64
+        );
+    }
+    let losses = peers.outbound_loss_stats().await;
+    let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+    assert_eq!(overflow.packets, 600);
+    assert_eq!(overflow.bytes, 600 * 64);
+    let event_totals: HashMap<&str, (u64, u64)> = losses
+        .events
+        .iter()
+        .filter(|event| event.reason_code == REASON_OUTBOUND_QUEUE_FULL)
+        .fold(HashMap::new(), |mut totals, event| {
+            let entry = totals.entry(event.peer_id.as_str()).or_insert((0, 0));
+            entry.0 += event.packets;
+            entry.1 += event.bytes;
+            totals
+        });
+    assert_eq!(event_totals.get("peer-a"), Some(&(300, 300 * 64)));
+    assert_eq!(event_totals.get("peer-b"), Some(&(300, 300 * 64)));
+}
+
+#[tokio::test]
+async fn host_stall_dual_owner_transient_conserves_live_and_merge_losses() {
+    const LIVE_ARRIVALS: u16 = 600;
+    let (peers, timeline) = merge_context();
+    let generation = peers.current_network_generation_sync();
+    let mut completed = PeerPendingQueue::new();
+    completed.wait_generation = Some(generation);
+    completed.queue.enabled = true;
+    for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+        assert!(completed
+            .enqueue(merge_class_packet_for("peer-a", 2, index as u16, 64))
+            .0
+            .is_empty());
+    }
+    // The old flush task owns its 512-packet batch while the paused actor's
+    // live shell independently accepts new arrivals (another at-most-512
+    // owner). This is the transient two-owner pressure seen under host stalls;
+    // it is not caused by a budget value.
+    let mut newer = PeerPendingQueue::new();
+    newer.wait_generation = Some(generation);
+    newer.queue.enabled = true;
+    let mut live_drops = 0usize;
+    let mut live_drop_bytes = 0usize;
+    for index in 0..LIVE_ARRIVALS {
+        let (dropped, dropped_bytes) =
+            newer.enqueue(merge_class_packet_for("peer-a", 2, 0x1000 + index, 64));
+        assert_eq!(
+            dropped_bytes,
+            dropped
+                .iter()
+                .map(|record| record.stored_bytes())
+                .sum::<usize>()
+        );
+        for record in dropped {
+            assert_eq!(merge_marker(&record), 0x1000 + live_drops as u16);
+            live_drops += 1;
+            live_drop_bytes += record.stored_bytes();
+        }
+    }
+    assert_eq!(
+        live_drops,
+        (LIVE_ARRIVALS as usize) - MAX_PENDING_PACKETS_PER_PEER
+    );
+    assert_eq!(live_drop_bytes, live_drops * 64);
+    assert_eq!(newer.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    assert_eq!(newer.bytes, MAX_PENDING_PACKETS_PER_PEER * 64);
+    let transient_owner_packets = completed.queue.len() + newer.queue.len();
+    assert_eq!(transient_owner_packets, 2 * MAX_PENDING_PACKETS_PER_PEER);
+    assert!(completed.queue.len() <= MAX_PENDING_PACKETS_PER_PEER);
+    assert!(newer.queue.len() <= MAX_PENDING_PACKETS_PER_PEER);
+
+    let mut pending = HashMap::from([("peer-a".to_string(), newer)]);
+    merge_completed_flush(
+        &mut pending,
+        "peer-a".to_string(),
+        completed,
+        &peers,
+        &timeline,
+    )
+    .await;
+    let merged = &pending["peer-a"];
+    assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    let markers: Vec<u16> = merged.queue.iter().map(merge_marker).collect();
+    assert!(markers
+        .iter()
+        .copied()
+        .eq(0..MAX_PENDING_PACKETS_PER_PEER as u16));
+    let losses = peers.outbound_loss_stats().await;
+    let overflow = &losses.drops[REASON_OUTBOUND_QUEUE_FULL];
+    assert_eq!(overflow.packets, MAX_PENDING_PACKETS_PER_PEER as u64);
+    assert_eq!(overflow.bytes, (MAX_PENDING_PACKETS_PER_PEER * 64) as u64);
+    let merge_drops = overflow.packets as usize;
+    let total_arrivals = MAX_PENDING_PACKETS_PER_PEER + LIVE_ARRIVALS as usize;
+    let retained = merged.queue.len();
+    assert_eq!(retained + live_drops + merge_drops, total_arrivals);
+    assert_eq!(
+        retained * 64 + live_drop_bytes + overflow.bytes as usize,
+        total_arrivals * 64
+    );
+}
+
+#[tokio::test]
+async fn generation_cancel_at_capacity_discards_stale_once_and_preserves_current_fifo() {
+    let (peers, timeline) = merge_context();
+    let current = peers.current_network_generation_sync();
+    let mut stale = PeerPendingQueue::new();
+    stale.wait_generation = Some(current + 1);
+    stale.queue.enabled = true;
+    for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+        assert!(stale
+            .enqueue(merge_class_packet_for("peer-a", 2, index as u16, 64))
+            .0
+            .is_empty());
+    }
+    let mut current_live = PeerPendingQueue::new();
+    current_live.wait_generation = Some(current);
+    current_live.queue.enabled = true;
+    for index in 0..MAX_PENDING_PACKETS_PER_PEER {
+        assert!(current_live
+            .enqueue(merge_class_packet_for("peer-a", 2, 1000 + index as u16, 64))
+            .0
+            .is_empty());
+    }
+    let current_markers: Vec<u16> = current_live.queue.iter().map(merge_marker).collect();
+    let current_bytes = current_live.bytes;
+    let mut pending = HashMap::from([("peer-a".to_string(), current_live)]);
+    merge_completed_flush(&mut pending, "peer-a".to_string(), stale, &peers, &timeline).await;
+    let merged = &pending["peer-a"];
+    assert_eq!(merged.wait_generation, Some(current));
+    assert_eq!(merged.queue.len(), MAX_PENDING_PACKETS_PER_PEER);
+    assert_eq!(merged.bytes, current_bytes);
+    assert_eq!(
+        merged.queue.iter().map(merge_marker).collect::<Vec<_>>(),
+        current_markers
+    );
+    let losses = peers.outbound_loss_stats().await;
+    let stale_loss = &losses.drops[REASON_OUTBOUND_GENERATION_CHANGED];
+    assert_eq!(
+        (stale_loss.packets, stale_loss.bytes),
+        (
+            MAX_PENDING_PACKETS_PER_PEER as u64,
+            (MAX_PENDING_PACKETS_PER_PEER * 64) as u64
+        )
+    );
+    assert!(!losses.drops.contains_key(REASON_OUTBOUND_QUEUE_FULL));
+    let total_arrivals = 2 * MAX_PENDING_PACKETS_PER_PEER as u64;
+    let retained = merged.queue.len() as u64;
+    assert_eq!(retained + stale_loss.packets, total_arrivals);
+}
