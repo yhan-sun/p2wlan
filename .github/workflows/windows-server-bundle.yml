@@ -19,10 +19,13 @@ on:
       - 'LICENSE'
       - 'scripts/selfhost/run-native.ps1'
       - 'scripts/selfhost/smoke.go'
-      - 'docs/guides/windows-server.md'
 
 permissions:
   contents: read
+
+concurrency:
+  group: windows-server-bundle-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   bundle:

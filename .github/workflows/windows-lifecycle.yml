@@ -25,7 +25,6 @@ on:
       - "client/relay/**"
       - "scripts/dplpmtud/**"
       - "contracts/dplpmtud_acceptance.json"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   push:

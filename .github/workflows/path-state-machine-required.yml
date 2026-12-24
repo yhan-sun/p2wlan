@@ -21,7 +21,6 @@ on:
       - "client/relay/**"
       - "scripts/dplpmtud/**"
       - "contracts/dplpmtud_acceptance.json"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   workflow_dispatch:
@@ -147,6 +146,7 @@ jobs:
         run: |
           python3 scripts/quality/check_required_gates.py \
             --sha "$P2WLAN_GATE_HEAD_SHA" \
+            --require "Repository Policy Required" \
             --require "NAT Topology Required" \
             --require "Windows Lifecycle Required" \
             --require "Mobile Lifecycle Required" \

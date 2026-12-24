@@ -21,7 +21,6 @@ on:
       - "client/netbind/**"
       - "client/wireguard/**"
       - "scripts/dplpmtud/**"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   push:

@@ -328,9 +328,9 @@ class ReleaseWorkflowGateTests(unittest.TestCase):
             gates.GateState.MISSING,
         )
 
-    def test_all_seventeen_release_workflows_required(self):
-        self.assertEqual(len(gates.RELEASE_WORKFLOWS), 17)
-        self.assertEqual(len(set(gates.RELEASE_WORKFLOWS)), 17)
+    def test_all_eighteen_release_workflows_required(self):
+        self.assertEqual(len(gates.RELEASE_WORKFLOWS), 18)
+        self.assertEqual(len(set(gates.RELEASE_WORKFLOWS)), 18)
         workflow_names = set()
         for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
             for line in path.read_text(encoding="utf-8").splitlines():

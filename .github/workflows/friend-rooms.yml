@@ -5,6 +5,18 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.en.md"
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "PRIVACY.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - "skills/**"
+      - "assets/readme/**"
+      - "*.md"
   workflow_dispatch:
 
 permissions:

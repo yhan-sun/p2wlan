@@ -2,13 +2,25 @@ name: Room Connectivity
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.en.md"
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "PRIVACY.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - "skills/**"
+      - "assets/readme/**"
+      - "*.md"
   push:
     branches: [main]
 permissions:
   contents: read
 concurrency:
-  group: room-connectivity-${{ github.ref }}
-  cancel-in-progress: true
+  group: room-connectivity-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   firewall:
     name: Room ICMP firewall (Windows)

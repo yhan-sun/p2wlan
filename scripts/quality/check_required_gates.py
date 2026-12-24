@@ -94,12 +94,14 @@ GATE_WORKFLOWS: Mapping[str, str] = {
     "Windows x64 Release Bundle": "Flutter Client",
     "macOS arm64 test DMG": "Package Test Builds",
     "Android arm64 test APK": "Package Test Builds",
+    "Repository Policy Required": "Repository Policy",
 }
 
 # Release gate contract: every release requires these workflow identities at the
 # exact immutable source SHA. The release workflow calls this script with
 # ``--release``; keep the list here as the single shared source of truth.
 RELEASE_WORKFLOWS: tuple[str, ...] = (
+    "Repository Policy",
     "CI",
     "Flutter Client",
     "Package Test Builds",

@@ -3,6 +3,18 @@ name: Rekey Reliability
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.en.md"
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "PRIVACY.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - "skills/**"
+      - "assets/readme/**"
+      - "*.md"
   push:
     branches: [main]
   workflow_dispatch:

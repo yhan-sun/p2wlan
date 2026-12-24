@@ -35,7 +35,6 @@ on:
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
       - ".github/workflows/**"
       - "scripts/dplpmtud/**"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
 

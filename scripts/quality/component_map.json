@@ -7,7 +7,7 @@
   "checks": {
     "policy": {
       "description": "始终运行的仓库/质量/安全策略基础检查（AGENTS 四项 + 仓库契约 + 质量与安全策略单测 + workflow 权限与凭据扫描）",
-      "workflow": "CI"
+      "workflow": "Repository Policy"
     },
     "workflow_lint": {
       "description": "actionlint 校验 .github/workflows/*.yml",

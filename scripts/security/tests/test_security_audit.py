@@ -282,8 +282,14 @@ jobs:
 
 class ProductionCredentialGateTests(unittest.TestCase):
     def run_gate(self, files: dict[str, str]) -> subprocess.CompletedProcess:
-        workflow = (SECURITY_DIR.parents[1] / ".github/workflows/ci.yml").read_text()
         marker = "      - name: Scan production credential transport\n        run: |\n"
+        workflow = None
+        for path in sorted((SECURITY_DIR.parents[1] / ".github/workflows").glob("*.yml")):
+            candidate = path.read_text()
+            if marker in candidate:
+                workflow = candidate
+                break
+        self.assertIsNotNone(workflow, "credential transport gate step must exist in a workflow")
         command = textwrap.dedent(workflow.split(marker, 1)[1].split("\n\n", 1)[0])
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

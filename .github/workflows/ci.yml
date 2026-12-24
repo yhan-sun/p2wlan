@@ -5,6 +5,18 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - "README.en.md"
+      - "AGENTS.md"
+      - "CONTRIBUTING.md"
+      - "PRIVACY.md"
+      - "SECURITY.md"
+      - "LICENSE"
+      - "skills/**"
+      - "assets/readme/**"
+      - "*.md"
   workflow_dispatch:
 
 permissions:
@@ -20,9 +32,64 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Classify changes
+    runs-on: ubuntu-latest
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+      components: ${{ steps.plan.outputs.components }}
+      fallback: ${{ steps.plan.outputs.fallback }}
+      fallback_reason: ${{ steps.plan.outputs.fallback_reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute change plan from trusted base rules
+        id: plan
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          trusted="$RUNNER_TEMP/trusted-ci"
+          mkdir -p "$trusted"
+          output="$RUNNER_TEMP/plan-output.txt"
+          : > "$output"
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null \
+            && git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/classify_changes.py" > "$trusted/classify_changes.py" 2>/dev/null \
+            && git show "$BASE_SHA:scripts/quality/component_map.json" > "$trusted/component_map.json" 2>/dev/null; then
+            python3 "$trusted/classify_changes.py" \
+              --map "$trusted/component_map.json" \
+              --repo-root . \
+              --base "$BASE_SHA" \
+              --head "$HEAD_SHA" \
+              --range-mode merge-base \
+              --github-output "$output" > "$RUNNER_TEMP/plan.json"
+          else
+            echo "trusted classifier unavailable; falling back to full checks" >&2
+            printf 'checks=\ncomponents=\nfallback=true\nfallback_reason=trusted_classifier_unavailable\nchanged_count=0\nunknown_count=0\n' > "$output"
+          fi
+          cat "$output" >> "$GITHUB_OUTPUT"
+      - name: Upload classification plan
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-change-plan-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/plan.json
+            ${{ runner.temp }}/plan-output.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   rust:
     name: Rust Check
     runs-on: ubuntu-24.04
+    needs: changes
+    if: needs.changes.outputs.fallback == 'true' || contains(format(',{0},', needs.changes.outputs.checks), ',rust,')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install Rust
@@ -126,6 +193,8 @@ jobs:
   rust_windows:
     name: Rust Check (Windows)
     runs-on: windows-latest
+    needs: changes
+    if: needs.changes.outputs.fallback == 'true' || contains(format(',{0},', needs.changes.outputs.checks), ',rust_windows,')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Install Rust
@@ -171,6 +240,8 @@ jobs:
   go:
     name: Go Check
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.fallback == 'true' || contains(format(',{0},', needs.changes.outputs.checks), ',go,')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Setup Go
@@ -188,6 +259,8 @@ jobs:
   admin_ui:
     name: Admin UI
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.fallback == 'true' || contains(format(',{0},', needs.changes.outputs.checks), ',admin_ui,')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Setup Node
@@ -238,106 +311,36 @@ jobs:
             exit 1
           fi
 
-  repository_policy:
-    name: Repository policy and security scan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 0
-      - name: Test quality gates
-        run: python3 -m unittest discover -s scripts/quality/tests -p 'test_*.py'
-      - name: Verify repository contracts
-        env:
-          P2WLAN_QUALITY_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          python3 scripts/docs/verify_repository.py
-          python3 scripts/quality/check_code_health.py
-          python3 scripts/quality/check_include_format.py
-          for script in scripts/bootstrap-server.sh scripts/install-server.sh scripts/install-server-docker.sh scripts/deploy-server.sh scripts/p2wlan-server; do
-            bash -n "$script" || exit 1
-          done
-          sh -n scripts/install-linux-cli.sh scripts/install-openwrt.sh deploy/openwrt/files/p2wlan.init
-          python3 -m py_compile scripts/docs/verify_repository.py scripts/quality/check_code_health.py scripts/quality/run_rust_tests.py scripts/quality/run_diagnostics_owner_test.py scripts/quality/check_required_gates.py scripts/quality/check_include_format.py scripts/dplpmtud/select_component_artifact.py scripts/dplpmtud/aggregate_evidence.py scripts/dplpmtud/collect_evidence.py scripts/nat-sim/select_attempt_evidence.py scripts/release/verify_release_set.py scripts/release/write_artifact_metadata.py
-          python3 scripts/release/test_release_set.py
-          python3 scripts/release/test_client_update.py
-          test -x apps/flutter_client/android/gradlew
-          printf '%s  %s\n' 76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3 apps/flutter_client/android/gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
-          grep -q '^distributionSha256Sum=b84e04fa845fecba48551f425957641074fcc00a88a84d2aae5808743b35fc85$' apps/flutter_client/android/gradle/wrapper/gradle-wrapper.properties
-      - name: Verify log format compatibility
-        run: |
-          python3 scripts/dual-end/test-log-format-compatibility.py
-          python3 scripts/dual-end/test-production-availability-parser.py
-          bash -n scripts/dual-end/mini-air-smoke.sh
-          bash -n scripts/nat-sim/nat-sim-smoke.sh
-      - name: Assert admin UI dependency boundary
-        run: |
-          test ! -e package.json
-          test ! -e pnpm-lock.yaml
-          test ! -e pnpm-workspace.yaml
-          test ! -e vite.config.ts
-          test -f server/admin-ui/package.json
-          test -f server/admin-ui/vite.config.ts
-          test -f server/admin-ui/src/main.tsx
-          test -f server/admin/web/index.html
-      - name: Scan admin UI production origins
-        run: |
-          python3 - <<'PY'
-          import pathlib, re, sys
-
-          patterns = (
-              re.compile(r"localhost:14327"),
-              re.compile(r"127\.0\.0\.1:14327"),
-              re.compile(r"https?://[^\"'\s]+/admin/api"),
-          )
-          roots = (pathlib.Path("server/admin-ui"), pathlib.Path("server/admin"))
-          bad = []
-          for root in roots:
-              for path in root.rglob("*"):
-                  if not path.is_file():
-                      continue
-                  try:
-                      text = path.read_text(encoding="utf-8")
-                  except UnicodeDecodeError:
-                      continue
-                  for pattern in patterns:
-                      if pattern.search(text):
-                          bad.append(str(path))
-                          break
-          if bad:
-              print("hard-coded admin UI development/external API origin found:", file=sys.stderr)
-              for path in bad:
-                  print(f"  {path}", file=sys.stderr)
-              raise SystemExit(1)
-          PY
-      - name: Scan production credential transport
-        run: |
-          # Detector definitions and their negative fixtures are not runtime
-          # storage calls. Security Audit still scans both for actual secrets.
-          if git grep -nE 'localStorage|sessionStorage|--token([ =]|$)|p2wlan-daemon\.token' -- \
-            'apps/flutter_client/lib/**' \
-            'client/**' \
-            'scripts/**' \
-            ':!scripts/security/credential_scan.py' \
-            ':!scripts/security/tests/test_security_audit.py' \
-            ':!scripts/dual-end/mini-air-smoke.sh'; then
-            echo "unsafe production credential transport found" >&2
-            exit 1
-          fi
-
   required:
     name: CI Required
     if: always()
-    needs: [rust, rust_windows, go, admin_ui, repository_policy]
+    needs: [changes, rust, rust_windows, go, admin_ui]
     runs-on: ubuntu-latest
     steps:
-      - name: Enforce required job results
+      - name: Enforce planned and required job results
         shell: bash
+        env:
+          PLAN_CHECKS: ${{ needs.changes.outputs.checks }}
+          PLAN_FALLBACK: ${{ needs.changes.outputs.fallback }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          RUST_RESULT: ${{ needs.rust.result }}
+          RUST_WINDOWS_RESULT: ${{ needs.rust_windows.result }}
+          GO_RESULT: ${{ needs.go.result }}
+          ADMIN_UI_RESULT: ${{ needs.admin_ui.result }}
         run: |
           set -euo pipefail
-          test "${{ needs.rust.result }}" = "success"
-          test "${{ needs.rust_windows.result }}" = "success"
-          test "${{ needs.go.result }}" = "success"
-          test "${{ needs.admin_ui.result }}" = "success"
-          test "${{ needs.repository_policy.result }}" = "success"
-          echo "all required CI jobs succeeded"
+          test "$CHANGES_RESULT" = "success"
+          test "$PLAN_FALLBACK" = "true" -o "$PLAN_FALLBACK" = "false"
+          check_job() {
+            local check="$1" result="$2"
+            if [ "$PLAN_FALLBACK" = "true" ] || [[ ",$PLAN_CHECKS," == *",$check,"* ]]; then
+              test "$result" = "success" || { echo "required $check job result=$result" >&2; exit 1; }
+            else
+              test "$result" = "skipped" || { echo "$check is not in the change plan but result=$result" >&2; exit 1; }
+            fi
+          }
+          check_job rust "$RUST_RESULT"
+          check_job rust_windows "$RUST_WINDOWS_RESULT"
+          check_job go "$GO_RESULT"
+          check_job admin_ui "$ADMIN_UI_RESULT"
+          echo "all planned CI jobs succeeded"

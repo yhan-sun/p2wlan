@@ -132,7 +132,7 @@ class ClassificationSemanticsTests(unittest.TestCase):
         self.assertIn("policy", plan["checks"])
 
     def test_pure_flutter_ui_skips_platform_builds_and_lifecycle(self):
-        checks = set(plan_for_paths("apps/flutter_client/lib/features/home/home_page.dart")["checks"])
+        checks = set(plan_for_paths("apps/flutter_client/lib/features/dashboard/dashboard_page.dart")["checks"])
         self.assertIn("flutter_analyze", checks)
         self.assertIn("policy", checks)
         for skipped in (

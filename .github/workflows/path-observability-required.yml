@@ -44,7 +44,6 @@ on:
       - "client/wireguard/**"
       - "client/relay/**"
       - "scripts/dplpmtud/**"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   workflow_dispatch:

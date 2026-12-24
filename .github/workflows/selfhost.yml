@@ -11,7 +11,6 @@ on:
       - 'scripts/install-server-docker.sh'
       - 'scripts/bootstrap-server.sh'
       - 'scripts/deploy-server.sh'
-      - 'docs/guides/self-hosting.md'
       - '.github/workflows/selfhost.yml'
       - '.github/workflows/build-server.yml'
   push:

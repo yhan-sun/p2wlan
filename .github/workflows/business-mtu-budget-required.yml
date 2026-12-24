@@ -34,7 +34,6 @@ on:
       - "client/relay/**"
       - "scripts/dplpmtud/**"
       - "contracts/dplpmtud_acceptance.json"
-      - "docs/reference/networking.md"
       - "Cargo.toml"
       - "Cargo.lock"
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
@@ -240,6 +239,7 @@ jobs:
             --require "Windows Lifecycle Required" \
             --require "Mobile Lifecycle Required" \
             --require "CI Required" \
+            --require "Repository Policy Required" \
             --require "OpenWrt Packages Required" \
             --require "Analyze and Test" \
             --require "Android arm64 CI test APK" \

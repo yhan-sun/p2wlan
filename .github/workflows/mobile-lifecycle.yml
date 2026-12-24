@@ -14,7 +14,6 @@ on:
       - "client/daemon/**"
       - "client/tun/**"
       - "contracts/**"
-      - "docs/explanation/connection-lifecycle.md"
       - "Cargo.toml"
       - "Cargo.lock"
       # Close same-head network/CI prerequisites; regression checks read the dependency graph.
@@ -23,7 +22,6 @@ on:
       - "client/wireguard/**"
       - "client/relay/**"
       - "scripts/dplpmtud/**"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   push:

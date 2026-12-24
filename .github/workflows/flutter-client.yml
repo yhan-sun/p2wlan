@@ -57,7 +57,6 @@ on:
       - "client/wireguard/**"
       - "client/relay/**"
       - "scripts/dplpmtud/**"
-      - "docs/reference/networking.md"
       - "scripts/mtu-smoke.sh"
       - "scripts/quality/**"
   workflow_dispatch:
@@ -78,6 +77,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: flutter-client-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:

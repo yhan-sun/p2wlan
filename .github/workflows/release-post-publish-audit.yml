@@ -37,6 +37,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-post-publish-audit-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.tag || github.event.release.tag_name || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   contract-tests:
     name: Published release audit contract tests
