@@ -127,13 +127,13 @@ if parsed.netloc == 'api.github.com' and parsed.path == '/repos/yhan-sun/p2wlan/
     source = fixture / ('releases-' + page + '.json')
     data = source.read_bytes() if source.exists() else b'[]'
 elif (parsed.netloc == 'github.com' and '/distribution-index-v1/' in parsed.path) or (
-        parsed.netloc == 'objects.example.test' and parsed.path.startswith('/distribution-index.json')):
-    suffix = '.sig' if parsed.path.endswith('.sig') else ''
-    source = fixture / ('index.json' + suffix)
+        parsed.netloc == 'objects.example.test' and parsed.path.startswith('/distribution-index')):
+    envelope = parsed.path.endswith('.signed.json')
+    source = fixture / ('index-envelope.json' if envelope else 'index.json')
     if not source.is_file(): sys.exit(22)
     data = source.read_bytes()
-    if parsed.netloc == 'objects.example.test' and os.getenv('BOOTSTRAP_TAMPER_INDEX') and not suffix:
-        data += b' '
+    if parsed.netloc == 'objects.example.test' and os.getenv('BOOTSTRAP_TAMPER_INDEX') and envelope:
+        obj = json.loads(data); obj['signature'] = 'A'*86 + '=='; data = json.dumps(obj).encode()
 elif parsed.netloc == 'objects.example.test':
     if os.getenv('BOOTSTRAP_MIRROR_FAIL'): sys.exit(int(os.environ['BOOTSTRAP_MIRROR_FAIL']))
     name = parsed.path.rsplit('/', 1)[-1]
@@ -1016,7 +1016,7 @@ FIXTURE
         subprocess.run([openssl,'genpkey','-algorithm','ED25519','-out',str(key)], check=True, capture_output=True)
         pub = subprocess.check_output([openssl,'pkey','-in',str(key),'-pubout','-outform','DER'])
         sig = subprocess.check_output([openssl,'pkeyutl','-sign','-rawin','-inkey',str(key),'-in',str(index)])
-        (self.path/'index.json.sig').write_bytes(base64.b64encode(sig))
+        (self.path/'index-envelope.json').write_text(json.dumps({'schema':1,'payload':base64.b64encode(index.read_bytes()).decode(),'signature':base64.b64encode(sig).decode()}))
         return base64.b64encode(pub[-32:]).decode()
 
     def test_signed_index_can_work_entirely_on_object_mirror(self):
@@ -1026,15 +1026,18 @@ FIXTURE
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(all('https://objects.example.test/' in url for url in self.json_lines(self.curl_log)))
 
-    def test_tampered_index_retries_canonical_signed_pair_never_unsigned(self):
+    def test_tampered_envelope_retries_canonical_and_rejects_mismatched_payload(self):
         self.env['BOOTSTRAP_TAMPER_INDEX'] = '1'
         public = self.sign_fixture_index()
         args = ('--index-key', public,'--asset-mirror','https://objects.example.test','--dry-run')
         result = self.run_bootstrap(*args, version=None)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(any(url.startswith('https://github.com/') and url.endswith('.sig')
+        self.assertTrue(any(url.startswith('https://github.com/') and url.endswith('.signed.json')
                             for url in self.json_lines(self.curl_log)))
-        (self.path/'index.json.sig').write_text(base64.b64encode(bytes(64)).decode())
+        env_path = self.path/'index-envelope.json'
+        env = json.loads(env_path.read_bytes())
+        env['payload'] = base64.b64encode(b'{}').decode()
+        env_path.write_text(json.dumps(env))
         result = self.run_bootstrap(*args, version=None)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('refusing unsigned fallback', result.stderr)

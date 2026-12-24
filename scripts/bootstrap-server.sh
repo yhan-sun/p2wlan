@@ -240,6 +240,7 @@ HELP
   need_base=0
   base_prerequisites=(python3)
   [ -n "$BOOT_OFFLINE" ] || base_prerequisites+=(curl)
+  [ -z "$BOOT_INDEX_KEY" ] || base_prerequisites+=(openssl)
   [ "$BOOT_METHOD" != native ] || base_prerequisites+=(tar openssl useradd sha256sum)
   for prerequisite in "${base_prerequisites[@]}"; do
     command -v "$prerequisite" >/dev/null 2>&1 || need_base=1
@@ -299,6 +300,7 @@ HELP
     apt-get update
     if [ "$need_base" -eq 1 ]; then
       base_packages=(ca-certificates curl python3)
+      [ -z "$BOOT_INDEX_KEY" ] || base_packages+=(openssl)
       [ "$BOOT_METHOD" != native ] || base_packages+=(tar openssl passwd coreutils)
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove --no-install-recommends "${base_packages[@]}"
     fi
@@ -336,6 +338,7 @@ SOURCES
   fi
   command -v python3 >/dev/null 2>&1 || die 'Python 3 is required; dry-run never installs prerequisites'
   [ -n "$BOOT_OFFLINE" ] || command -v curl >/dev/null 2>&1 || die 'curl is required for online downloads'
+  [ -z "$BOOT_INDEX_KEY" ] || command -v openssl >/dev/null 2>&1 || die 'signed distribution index requires OpenSSL with Ed25519 support'
   if [ "$BOOT_DRY_RUN" -eq 0 ] && [ "$BOOT_METHOD" = docker ]; then
     command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 || die 'Docker Compose is unavailable after dependency preparation'
     if [ "$BOOT_DOCKER_MODE" = build ]; then
@@ -605,10 +608,28 @@ try:
         releases = json.loads(Path(path).read_text())
         version = page_candidates(releases, method, arch)
         print(f"{len(releases)}:{version}")
-    elif sys.argv[1] == 'signature':
-        index, sidecar, public_key, floor = sys.argv[2:]
-        raw = base64.b64decode(public_key, validate=True)
-        sig = base64.b64decode(Path(sidecar).read_bytes().strip(), validate=True)
+    elif sys.argv[1] == 'envelope':
+        envelope, index, public_key, floor = sys.argv[2:]
+        blob = Path(envelope).read_bytes()
+        if not 0 < len(blob) <= 384 * 1024:
+            raise ValueError('signed index envelope too large')
+        def unique_keys(pairs):
+            obj = dict(pairs)
+            if len(pairs) != len(obj):
+                raise ValueError('duplicate envelope field')
+            return obj
+        env = json.loads(blob, object_pairs_hook=unique_keys)
+        if not isinstance(env, dict) or set(env) != {'schema', 'payload', 'signature'} or type(env['schema']) is not int or env['schema'] != 1:
+            raise ValueError('invalid distribution envelope')
+        def decode(value):
+            raw = base64.b64decode(value, validate=True)
+            if base64.b64encode(raw).decode('ascii') != value:
+                raise ValueError('noncanonical distribution key or envelope')
+            return raw
+        raw, sig, payload = decode(public_key), decode(env['signature']), decode(env['payload'])
+        if not 0 < len(payload) <= 256 * 1024:
+            raise ValueError('invalid signed index size')
+        Path(index).write_bytes(payload)
         if len(raw) != 32 or not any(raw) or len(sig) != 64:
             raise ValueError('invalid index signature encoding')
         folder = Path(index).parent
@@ -722,10 +743,13 @@ PY
     fi
     for catalog in "${catalogs[@]}"; do
       index_path=$BOOT_TMP_DIR/index.json
-      fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 524288 "$catalog" -o "$index_path" || continue
       if [ -n "$BOOT_INDEX_KEY" ]; then
-        fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 256 "$catalog.sig" -o "$index_path.sig" &&
-          python3 "$BOOT_TMP_DIR/verify.py" signature "$index_path" "$index_path.sig" "$BOOT_INDEX_KEY" "$BOOT_INDEX_FLOOR" || continue
+        # One bounded object contains both the index bytes and their signature:
+        # a CDN update cannot pair different release generations.
+        fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 393216 "${catalog%.json}.signed.json" -o "$index_path.envelope" &&
+          python3 "$BOOT_TMP_DIR/verify.py" envelope "$index_path.envelope" "$index_path" "$BOOT_INDEX_KEY" "$BOOT_INDEX_FLOOR" || continue
+      else
+        fetch_https -fsSL --connect-timeout 4 --max-time 12 --max-filesize 524288 "$catalog" -o "$index_path" || continue
       fi
       if row=$(python3 "$BOOT_TMP_DIR/verify.py" index "$index_path" "$BOOT_REPO" "$bundle_method" "$BOOT_ARCH" "$BOOT_VERSION" "$asset"); then
         BOOT_VERSION=${row%%:*}

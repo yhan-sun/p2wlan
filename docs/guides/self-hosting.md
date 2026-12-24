@@ -53,11 +53,11 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 **镜像与离线。** 默认不假定存在国内镜像，也不需要注册表帐号。若维护者已配置对象镜像，可用 `--asset-mirror HTTPS_BASE`（或 `P2WLAN_ASSET_MIRROR`）先从镜像取包；镜像超时、内容不符则回到同版本 GitHub 资产。无独立公钥时，版本和 SHA-256 只取自官方 GitHub 分发索引，或旧版的 GitHub Release 及其校验文件。不会相信镜像自己的 `.sha256`。只添加 `--use-index` 可试用轻量官方索引。未同步的版本仍可用原入口安装。
 
-若维护者在独立可信渠道提供了 **服务端分发公钥**，可再传 `--index-key BASE64`（或环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`）。此时可从镜像读取索引和签名，用预先信任的公钥验证实际字节，失败则重试同一签名策略的 GitHub 源，绝不改用无签名列表。需 Python 3、支持 Ed25519 的 OpenSSL 和正确系统时间。仅接受过去 24 小时内或至多超前 5 分钟签发的索引；该窗口内旧签名快照并不会自动失效。已知最近可信签发时间时可用 `--index-not-before UTC_EPOCH` 禁止更早快照；可复现部署应另行固定 tag。不要从提供 bootstrap 和二进制的同一不可信镜像临时抄取公钥或摘要。
+若维护者在独立可信渠道提供了 **服务端分发公钥**，可再传 `--index-key BASE64`（或环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`）。此时可从镜像读取单个 `distribution-index.signed.json`（同时包含索引与签名），用预先信任的公钥验证索引原始字节，失败则重试同一签名策略的 GitHub 源，绝不改用无签名列表。需 Python 3、支持 Ed25519 的 OpenSSL 和正确系统时间。仅接受过去 24 小时内或至多超前 5 分钟签发的索引；该窗口内旧签名快照并不会自动失效。已知最近可信签发时间时可用 `--index-not-before UTC_EPOCH` 禁止更早快照；可复现部署应另行固定 tag。不要从提供 bootstrap 和二进制的同一不可信镜像临时抄取公钥或摘要。
 
 原生离线安装：先在可信设备独立获得固定版本的 SHA-256 和已验证的 bootstrap，把该架构的归档放进本地目录。先执行 `bash bootstrap-server.sh --method native --version "$TAG" --offline-dir "$DIR" --bundle-sha256 "$TRUSTED_SHA256" --dry-run`，再在备好依赖的 Linux 主机上按需去掉 `--dry-run`。离线时不查询目录，也不安装缺失依赖；不会因无法联网而跳过校验。同一组参数也可离线验证 Docker 部署包，但不是离线构建镜像。只想避开 GitHub 又可访问 R2，可把 `--offline-dir` 换为 `--asset-mirror` 并保留独立 SHA。
 
-预构建 Docker 模式支持 `--image-mirror REGISTRY/NAMESPACE/REPO`（可重复）与 `--offline-image`（本地须已有正确 RepoDigest）；能力取决于对应已发布包内安装器。后者不代表 nginx、证书申请等外部依赖离线，旧包不支持这些参数时会明确报错。
+预构建 Docker 模式支持 `--image-mirror REGISTRY/NAMESPACE/REPO`（可重复）与 `--offline-image`（本地须已有正确 RepoDigest）；能力取决于对应已发布包内安装器。后者不代表 nginx、证书申请等外部依赖离线，旧包不支持这些参数时会明确报错。国内 registry 须由维护者事先配置并同步对应多架构 digest；不修改 Docker 的 daemon.json。R2 上的 Docker 部署包仅含安装器与镜像清单，不是 OCI 镜像归档。
 
 直接安装示例：
 
