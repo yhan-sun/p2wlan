@@ -13,6 +13,8 @@ PRIVATE = "P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY"
 PUBLIC = "P2WLAN_DISTRIBUTION_PUBLIC_KEY"
 PREFIX = bytes.fromhex("302a300506032b6570032100")
 MAX_INDEX = 256 * 1024
+MAX_ENVELOPE = 384 * 1024
+ENVELOPE_NAME = "distribution-index.signed.json"
 
 
 def decode(value):
@@ -34,10 +36,21 @@ def openssl(*args, key=b""):
         raise ValueError("distribution Ed25519 operation failed; check OpenSSL 3+ and keys") from None
 
 
-def check_index(path, repo, now=None):
-    if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= MAX_INDEX:
-        raise ValueError("invalid staged distribution index")
-    data = json.loads(path.read_bytes())
+def strict_json(raw):
+    def unique(pairs):
+        result = {}
+        for name, value in pairs:
+            if name in result:
+                raise ValueError("duplicate distribution JSON field")
+            result[name] = value
+        return result
+    return json.loads(raw, object_pairs_hook=unique)
+
+
+def check_index_data(raw, repo, now=None, historical=False):
+    if not 0 < len(raw) <= MAX_INDEX:
+        raise ValueError("invalid distribution index size")
+    data = strict_json(raw)
     if data.get("schema") != 1 or data.get("repository") != repo:
         raise ValueError("invalid distribution index identity")
     generated = data.get("generated_at", "")
@@ -46,14 +59,49 @@ def check_index(path, repo, now=None):
     stamp = dt.datetime.fromisoformat(generated.replace("Z", "+00:00"))
     now = now or dt.datetime.now(dt.timezone.utc)
     age = now - stamp
-    if not -dt.timedelta(minutes=5) <= age <= dt.timedelta(hours=24):
+    if age < -dt.timedelta(minutes=5) or (not historical and age > dt.timedelta(hours=24)):
         raise ValueError("staged distribution index is expired or future-dated")
+    return data
+
+
+def check_index(path, repo, now=None):
+    if not path.is_file() or path.is_symlink() or not 0 < path.stat().st_size <= MAX_INDEX:
+        raise ValueError("invalid staged distribution index")
+    return check_index_data(path.read_bytes(), repo, now)
+
+
+def verify_bytes(payload, signature, public):
+    raw = decode(public)
+    if len(raw) != 32 or not any(raw) or len(signature) != 64:
+        raise ValueError("invalid distribution public key or signature")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        pub, sig, index = root / "key.der", root / "signature", root / "index"
+        pub.write_bytes(PREFIX + raw)
+        sig.write_bytes(signature)
+        index.write_bytes(payload)
+        openssl("pkeyutl", "-rawin", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub),
+                "-in", str(index), "-sigfile", str(sig))
+
+
+def verify_envelope(raw, repo, public, historical=False):
+    if not 0 < len(raw) <= MAX_ENVELOPE:
+        raise ValueError("invalid signed distribution envelope size")
+    env = strict_json(raw)
+    if set(env) != {"schema", "payload", "signature"} or type(env["schema"]) is not int or env["schema"] != 1:
+        raise ValueError("invalid signed distribution envelope schema")
+    payload = decode(env["payload"])
+    signature = decode(env["signature"])
+    data = check_index_data(payload, repo, historical=historical)
+    verify_bytes(payload, signature, public)
+    return data
 
 
 def sign(path, repo, private, public):
     check_index(path, repo)
     signature_path = path.with_name(path.name + ".sig")
-    if signature_path.exists() or signature_path.is_symlink():
+    envelope_path = path.with_name(ENVELOPE_NAME)
+    if any(p.exists() or p.is_symlink() for p in (signature_path, envelope_path)):
         raise ValueError("staged signature already exists")
     if not private or not public:
         raise ValueError("explicit mirror signing requires both distribution keys")
@@ -67,14 +115,16 @@ def sign(path, repo, private, public):
                         "-in", str(path), key=key)
     if len(signature) != 64:
         raise ValueError("invalid Ed25519 signature length")
-    with tempfile.TemporaryDirectory() as tmp:
-        pub, sig = Path(tmp) / "key.der", Path(tmp) / "signature"
-        pub.write_bytes(PREFIX + raw)
-        sig.write_bytes(signature)
-        openssl("pkeyutl", "-rawin", "-verify", "-pubin", "-keyform", "DER", "-inkey", str(pub),
-                "-in", str(path), "-sigfile", str(sig))
+    payload = path.read_bytes()
+    verify_bytes(payload, signature, public)
+    encoded_signature = base64.b64encode(signature)
+    envelope = json.dumps({"schema": 1, "payload": base64.b64encode(payload).decode("ascii"),
+                           "signature": encoded_signature.decode("ascii")}, separators=(",", ":")).encode("utf-8") + b"\n"
+    verify_envelope(envelope, repo, public)
     with signature_path.open("xb") as stream:
-        stream.write(base64.b64encode(signature))
+        stream.write(encoded_signature)
+    with envelope_path.open("xb") as stream:
+        stream.write(envelope)
 
 
 def main():

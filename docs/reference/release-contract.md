@@ -68,6 +68,15 @@ gh release create distribution-index-v1 --latest=false --title 'Distribution Ind
 - `distribution-mirror` 环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`：32 字节原始公钥，以单行标准 Base64 表示；
 - 同环境 Secret `P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY`：未加密 PKCS#8 PEM 私钥，以单行标准 Base64 表示。
 
-不得复用客户端更新密钥。选择 publish 和 sign_index 后，工作流用 OpenSSL 对索引原始字节签名、核对密钥匹配并验签，再将标准 Base64 的 64 字节签名写为 `distribution-index.json.sig`，与同一份索引分别发布到 R2 和 GitHub 专用索引 Release。索引 `generated_at` 为 UTC 时间，签名时拒绝超过 24 小时或超前 5 分钟的阶段索引。启用签名后，应持续刷新索引，不应以未签名版本替换；已配置公钥但未选择 sign_index 的发布会拒绝执行。独立公钥必须经可信渠道预先交付，不能用镜像传回的公钥自行建立信任。两个对象更新间可能短时不一致，验证不通过不能继续使用该索引。无密钥配置仍支持常规的 GitHub 原始索引发布。
+不得复用客户端更新密钥。选择 publish 和 sign_index 后，工作流用 OpenSSL 对索引原始字节签名、核对密钥匹配并验签，再将标准 Base64 的 64 字节签名写为 `distribution-index.json.sig`。同时发布单对象 `distribution-index.signed.json`（schema 1，含原始索引字节的 Base64 `payload` 与签名 `signature`），到 R2 和 GitHub 专用索引 Release。签名安装器只验证单对象，以免跨两份文件的更新竞争误判。索引 `generated_at` 为 UTC 时间，签名时拒绝超过 24 小时或超前 5 分钟的阶段索引。启用签名后，应持续刷新索引，不应以未签名版本替换；已配置公钥但未选择 sign_index 的发布会拒绝执行。独立公钥必须经可信渠道预先交付，不能用镜像传回的公钥自行建立信任。旧版分离文件供人工核对；签名单对象可独立验证，若发布期间 GitHub 对象暂不可用或 R2 缓存过期，验证不通过不能继续使用该索引。应对索引和签名对象设置不缓存。无密钥配置仍支持常规的 GitHub 原始索引发布。
 
 R2 自定义域名应对 `/distribution-index.json` 和 `/distribution-index.json.sig` 禁用边缘缓存；旧的有效签名在限定时效内仍可能重放。启用签名的部署者须在 24 小时有效期内重新发布索引，不能用过期索引或同镜像无签名清单续期。
+
+
+### 低流量自动刷新
+
+完成一次手动签名同步、验证 GitHub 的正式签名 envelope 后，再将仓库 Actions 变量 `P2WLAN_DISTRIBUTION_REFRESH_ENABLED` 设置为 `true`。创建仅允许 main 的独立受保护环境 `distribution-index-refresh`，赋予与手动发布相同的分发公钥、签名私钥及 R2 桶变量、受限凭据；自动刷新环境不应设置每次必须人工批准的审阅要求，否则无法保证索引持续有效。没有明确启用仓库变量时，定时任务不执行发布操作。
+
+工作流每 6 小时刷新索引，仅从 GitHub 读取原发布资产元数据和小型历史签名索引，不重新下载、复制大型安装包，不更改已分发 bootstrap 的内容与版本。之前已签发的索引必须存在且通过固定公钥验签，即使它已经过期也仅能用于连续性核对（不能用于安装）；对于新旧索引同时保留的版本，同名旧资产的大小、摘要不得改变或消失。离开最近版本窗口的旧发布不永久阻塞刷新；这不是全历史不可变账本。
+
+更换签名密钥是独立的信任迁移：现有 envelope 不可直接用新公钥验证，自动刷新会停止。需在可信渠道留存并核验旧索引，独立向用户发布新公钥，明确迁移并重新人工签发初始可信索引，完成后才能重新启用刷新。不要简单删除旧 envelope 以掩盖同版本资产变化。
