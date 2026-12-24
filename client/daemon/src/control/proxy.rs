@@ -156,8 +156,7 @@ struct ControlRouteBinding {
 }
 
 fn control_route_binding(mode: ControlProxyMode, server_url: Option<&str>) -> ControlRouteBinding {
-    let route_aware = mode == ControlProxyMode::Direct
-        && server_url.is_some_and(|url| !control_server_is_local(url));
+    let route_aware = server_url.is_some_and(|url| !control_server_is_local(url));
     if !route_aware {
         return ControlRouteBinding {
             signature: Vec::new(),
@@ -166,11 +165,23 @@ fn control_route_binding(mode: ControlProxyMode, server_url: Option<&str>) -> Co
         };
     }
 
-    let routes = crate::netenv::direct_route_snapshot(&[]);
+    control_route_binding_from_snapshot(mode, crate::netenv::direct_route_snapshot(&[]))
+}
+
+fn control_route_binding_from_snapshot(
+    mode: ControlProxyMode,
+    routes: crate::netenv::DirectRouteSnapshot,
+) -> ControlRouteBinding {
+    // Both modes observe the physical route signature so a desktop handover
+    // can wake Control and rebuild cached HTTP/TCP pools. Only Direct mode
+    // owns interface pinning/fail-closed semantics; Environment must retain
+    // the user's explicit proxy and NO_PROXY routing.
+    let direct = mode == ControlProxyMode::Direct;
+    let physical_interface = routes.physical_route_interface;
     ControlRouteBinding {
         signature: routes.signature,
-        outbound_interface: routes.physical_route_interface.clone(),
-        fail_closed: routes.tun_capture && routes.physical_route_interface.is_none(),
+        outbound_interface: direct.then_some(physical_interface.clone()).flatten(),
+        fail_closed: direct && routes.tun_capture && physical_interface.is_none(),
     }
 }
 
@@ -366,6 +377,7 @@ fn observe_stable_route_change(
 /// Direct mode fails closed under foreign TUN capture when no physical bypass
 /// interface can be selected. Environment-proxy mode preserves the user's
 /// explicit proxy choice and is intentionally not pinned.
+#[cfg(test)]
 pub(super) fn route_aware_control_http_clients(
     mode: ControlProxyMode,
     server_url: &str,
@@ -374,14 +386,71 @@ pub(super) fn route_aware_control_http_clients(
     route_aware_control_http_clients_with_wake(mode, server_url, timing, false)
 }
 
+#[cfg(test)]
 pub(super) fn route_aware_control_http_clients_with_wake(
     mode: ControlProxyMode,
     server_url: &str,
     timing: Option<Arc<ServerClockEstimate>>,
     remote_wake_enabled: bool,
 ) -> (RouteAwareControlHttpClient, RouteAwareControlHttpClient) {
-    let route_aware = mode == ControlProxyMode::Direct && !control_server_is_local(server_url);
+    route_aware_control_http_clients_with_wake_and_route_notifier(
+        mode,
+        server_url,
+        timing,
+        remote_wake_enabled,
+        None,
+    )
+}
+
+pub(super) fn route_aware_control_http_clients_with_wake_and_route_notifier(
+    mode: ControlProxyMode,
+    server_url: &str,
+    timing: Option<Arc<ServerClockEstimate>>,
+    remote_wake_enabled: bool,
+    route_changes: Option<super::network_change::ControlRouteChangeNotifier>,
+) -> (RouteAwareControlHttpClient, RouteAwareControlHttpClient) {
     let initial_binding = control_route_binding(mode, Some(server_url));
+    let inspection_url = server_url.to_string();
+    route_aware_control_http_clients_with_inspector(
+        mode,
+        server_url,
+        timing,
+        remote_wake_enabled,
+        route_changes,
+        initial_binding,
+        move || -> RouteInspectionFuture {
+            let inspection_url = inspection_url.clone();
+            Box::pin(async move {
+                tokio::task::spawn_blocking(move || {
+                    control_route_binding(mode, Some(&inspection_url))
+                })
+                .await
+            })
+        },
+    )
+}
+
+type RouteInspectionFuture = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = std::result::Result<ControlRouteBinding, tokio::task::JoinError>,
+            > + Send,
+    >,
+>;
+
+fn route_aware_control_http_clients_with_inspector<F>(
+    mode: ControlProxyMode,
+    server_url: &str,
+    timing: Option<Arc<ServerClockEstimate>>,
+    remote_wake_enabled: bool,
+    route_changes: Option<super::network_change::ControlRouteChangeNotifier>,
+    initial_binding: ControlRouteBinding,
+    mut inspect: F,
+) -> (RouteAwareControlHttpClient, RouteAwareControlHttpClient)
+where
+    F: FnMut() -> RouteInspectionFuture + Send + 'static,
+{
+    let route_aware = !control_server_is_local(server_url);
     let initial_state = build_control_http_pools(
         mode,
         server_url,
@@ -417,27 +486,57 @@ pub(super) fn route_aware_control_http_clients_with_wake(
         tokio::spawn(async move {
             let mut active_binding = initial_binding;
             let mut pending = None;
+            let mut route_epoch: u64 = 0;
+            let mut pending_forced = false;
             let mut ticker = tokio::time::interval(CONTROL_ROUTE_POLL_INTERVAL);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
-                let forced = tokio::select! {
-                    _ = ticker.tick() => false,
-                    forced = force_network_change_rx.recv() => {
-                        if forced.is_none() {
-                            return;
+                if state_tx.is_closed() {
+                    return;
+                }
+                let forced = if pending_forced {
+                    pending_forced = false;
+                    true
+                } else {
+                    tokio::select! {
+                        _ = ticker.tick() => false,
+                        forced = force_network_change_rx.recv() => {
+                            if forced.is_none() {
+                                return;
+                            }
+                            true
                         }
-                        true
                     }
                 };
                 if state_tx.is_closed() {
                     return;
                 }
-                let inspection_url = server_url.clone();
-                let observed = match tokio::task::spawn_blocking(move || {
-                    control_route_binding(mode, Some(&inspection_url))
-                })
-                .await
-                {
+                if forced {
+                    route_epoch = route_epoch.wrapping_add(1);
+                }
+                let inspection_epoch = route_epoch;
+                let mut inspection = std::pin::pin!(inspect());
+                let inspection_result = tokio::select! {
+                    result = &mut inspection => Some(result),
+                    forced = force_network_change_rx.recv() => {
+                        if forced.is_none() {
+                            return;
+                        }
+                        // Drop the old inspection future and discard any
+                        // late-blocking result with a fresh epoch. The next
+                        // iteration performs the forced rebuild immediately.
+                        route_epoch = route_epoch.wrapping_add(1);
+                        pending_forced = true;
+                        None
+                    }
+                };
+                let Some(inspection_result) = inspection_result else {
+                    continue;
+                };
+                if state_tx.is_closed() || route_epoch != inspection_epoch {
+                    continue;
+                }
+                let observed = match inspection_result {
                     Ok(binding) if forced || !binding.signature.is_empty() => binding,
                     Ok(_) => {
                         pending = None;
@@ -498,11 +597,18 @@ pub(super) fn route_aware_control_http_clients_with_wake(
                             binding.outbound_interface
                         );
                     }
-                    active_binding = binding;
+                    active_binding = binding.clone();
+                    pending = None;
                     if let Some(clock) = &timing {
                         clock.activate_http_pool(replacement.pool_id);
                     }
+                    // Publish the new pool BEFORE notifying the control loop.
+                    // ConfirmedRoute edges do not request another forced
+                    // rebuild, so the observer cannot self-trigger.
                     state_tx.send_replace(replacement);
+                    if let Some(notifier) = route_changes.as_ref() {
+                        let _ = notifier.notify(binding.signature.clone());
+                    }
                     continue;
                 }
 
@@ -590,6 +696,181 @@ mod proxy_tests {
             outbound_interface: interface.map(str::to_string),
             fail_closed: false,
         }
+    }
+
+    #[test]
+    fn environment_route_binding_observes_route_without_interface_pinning() {
+        let environment = control_route_binding(
+            ControlProxyMode::Environment,
+            Some("https://control.example.com"),
+        );
+        let direct = control_route_binding(
+            ControlProxyMode::Direct,
+            Some("https://control.example.com"),
+        );
+        assert_eq!(
+            environment.signature, direct.signature,
+            "Environment mode must observe the same physical route signature as Direct"
+        );
+        assert!(
+            !environment.signature.is_empty(),
+            "a non-local control server needs a real route observation baseline"
+        );
+        assert!(environment.outbound_interface.is_none());
+        assert!(!environment.fail_closed);
+    }
+
+    #[tokio::test]
+    async fn environment_route_observer_is_armed_for_non_local_control_server() {
+        let (primary, candidate) = route_aware_control_http_clients(
+            ControlProxyMode::Environment,
+            "https://control.example.com",
+            None,
+        );
+        assert!(primary.route_aware);
+        assert!(candidate.route_aware);
+    }
+
+    #[test]
+    fn route_stability_absorbs_empty_baseline_jitter_disconnect_and_recovery() {
+        let empty = ControlRouteBinding {
+            signature: Vec::new(),
+            outbound_interface: None,
+            fail_closed: false,
+        };
+        let route_a = test_binding("route-a", None);
+        let route_b = test_binding("route-b", None);
+        let mut pending = None;
+        // First empty baseline: repeated empties are not a route change.
+        assert!(observe_stable_route_change(&empty, &mut pending, empty.clone()).is_none());
+        assert!(observe_stable_route_change(&empty, &mut pending, empty.clone()).is_none());
+        // Transient jitter is cleared by the next baseline sample.
+        assert!(observe_stable_route_change(&empty, &mut pending, route_a.clone()).is_none());
+        assert!(observe_stable_route_change(&empty, &mut pending, empty.clone()).is_none());
+        assert!(pending.is_none());
+        // Two consecutive samples of the effective change produce one change.
+        assert!(observe_stable_route_change(&empty, &mut pending, route_a.clone()).is_none());
+        assert_eq!(
+            observe_stable_route_change(&empty, &mut pending, route_a.clone()),
+            Some(route_a.clone())
+        );
+        assert!(observe_stable_route_change(&route_a, &mut pending, route_a.clone()).is_none());
+        assert!(pending.is_none());
+        // Disconnect and recovery are separate effective changes.
+        assert!(observe_stable_route_change(&route_a, &mut pending, empty.clone()).is_none());
+        assert_eq!(
+            observe_stable_route_change(&route_a, &mut pending, empty.clone()),
+            Some(empty.clone())
+        );
+        assert!(observe_stable_route_change(&empty, &mut pending, route_a.clone()).is_none());
+        assert_eq!(
+            observe_stable_route_change(&empty, &mut pending, route_a.clone()),
+            Some(route_a.clone())
+        );
+        // A later stable change is still detected exactly once.
+        assert!(observe_stable_route_change(&route_a, &mut pending, route_b.clone()).is_none());
+        assert_eq!(
+            observe_stable_route_change(&route_a, &mut pending, route_b.clone()),
+            Some(route_b.clone())
+        );
+        assert!(observe_stable_route_change(&route_b, &mut pending, route_b.clone()).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn environment_worker_rebuilds_once_and_discards_delayed_old_inspection() {
+        use crate::control::network_change::{ControlNetworkChanges, ControlRouteChangeNotifier};
+        use crate::control::ControlCommand;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let changes = Arc::new(ControlNetworkChanges::default());
+        let (commands, mut command_rx) = mpsc::unbounded_channel();
+        let notifier = ControlRouteChangeNotifier::new(changes.clone(), commands);
+        let timing = Arc::new(ServerClockEstimate::default());
+        let empty = ControlRouteBinding {
+            signature: Vec::new(),
+            outbound_interface: None,
+            fail_closed: false,
+        };
+        let route_a = test_binding("route-a", None);
+        let route_b = test_binding("route-b", None);
+        let (inspected_tx, mut inspected_rx) = mpsc::unbounded_channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (primary, candidate) = route_aware_control_http_clients_with_inspector(
+            ControlProxyMode::Environment,
+            "http://192.168.1.4:8080",
+            Some(timing.clone()),
+            false,
+            Some(notifier),
+            empty.clone(),
+            move || -> RouteInspectionFuture {
+                let _ = inspected_tx.send(());
+                let index = calls.fetch_add(1, Ordering::SeqCst);
+                let route_a = route_a.clone();
+                let route_b = route_b.clone();
+                match index {
+                    0 | 1 => Box::pin(async move { Ok(route_a) }),
+                    2 => Box::pin(async move {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                        Ok(route_b)
+                    }),
+                    _ => Box::pin(async move { Ok(route_b.clone()) }),
+                }
+            },
+        );
+        let old_pool = primary.current_with_pool_id().unwrap().1;
+        // Initial empty baseline tick: one route sample is not confirmed.
+        inspected_rx.recv().await.unwrap();
+        assert_eq!(primary.current_with_pool_id().unwrap().1, old_pool);
+        assert!(command_rx.is_empty());
+        // Advance one poll interval: second identical sample confirms route A.
+        tokio::time::advance(CONTROL_ROUTE_POLL_INTERVAL).await;
+        inspected_rx.recv().await.unwrap();
+        let command = tokio::time::timeout(Duration::from_secs(1), command_rx.recv())
+            .await
+            .expect("confirmed route must wake control")
+            .expect("command channel open");
+        assert!(matches!(command, ControlCommand::NetworkChanged(_)));
+        let new_pool = primary.current_with_pool_id().unwrap().1;
+        assert_ne!(
+            new_pool, old_pool,
+            "pool must already be replaced when the wake command is observed"
+        );
+        assert_eq!(candidate.current_with_pool_id().unwrap().1, new_pool);
+        assert!(timing.request_identity(Some(1), new_pool).is_some());
+        let (edge, changed) = changes.begin_registration();
+        assert!(changed);
+        assert!(changes.take_pending(true).is_none());
+
+        // Next tick starts a delayed inspection for route B. A forced Android
+        // rebuild arrives while it is pending: the old future is dropped and
+        // its eventual result is never applied or notified.
+        tokio::time::advance(CONTROL_ROUTE_POLL_INTERVAL).await;
+        inspected_rx.recv().await.unwrap();
+        primary.notify_network_changed();
+        inspected_rx.recv().await.unwrap();
+        let forced_pool = primary.current_with_pool_id().unwrap().1;
+        assert_ne!(forced_pool, new_pool);
+        assert_eq!(candidate.current_with_pool_id().unwrap().1, forced_pool);
+        assert!(command_rx.try_recv().is_err());
+        tokio::time::advance(Duration::from_millis(100)).await;
+        assert!(
+            command_rx.try_recv().is_err(),
+            "delayed old inspection must not create another route edge"
+        );
+        assert_eq!(primary.current_with_pool_id().unwrap().1, forced_pool);
+        assert!(changes.take_pending(true).is_none());
+        let _ = edge;
+
+        // Dropping the clients stops the observer without another inspection.
+        drop(primary);
+        drop(candidate);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), inspected_rx.recv())
+                .await
+                .unwrap()
+                .is_none(),
+            "observer must stop when its pools are dropped"
+        );
     }
 
     #[test]

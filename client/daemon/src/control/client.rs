@@ -514,20 +514,18 @@ impl ControlClient {
             // after a stable network-route change.
             let base_url = normalize_http_base_url(&config.control.server_url);
             let wake_enabled = remote_wake::enabled(config, &base_url);
-            let (http, candidate_http) = if wake_enabled {
-                route_aware_control_http_clients_with_wake(
+            let route_notifier = Some(network_change::ControlRouteChangeNotifier::new(
+                network_changes.clone(),
+                cmd_tx.clone(),
+            ));
+            let (http, candidate_http) =
+                route_aware_control_http_clients_with_wake_and_route_notifier(
                     config.control.proxy_mode,
                     &config.control.server_url,
                     Some(server_clock.clone()),
-                    true,
-                )
-            } else {
-                route_aware_control_http_clients(
-                    config.control.proxy_mode,
-                    &config.control.server_url,
-                    Some(server_clock.clone()),
-                )
-            };
+                    wake_enabled,
+                    route_notifier,
+                );
             let wake_task = wake_enabled.then(|| {
                 tokio::spawn(remote_wake::run(
                     remote_wake::Profile::new(config),

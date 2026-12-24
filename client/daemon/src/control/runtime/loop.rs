@@ -50,9 +50,14 @@ async fn run_control_loop(
             loop {
                 let (network_edge, changed) = network_changes.begin_registration();
                 if changed {
-                    http.notify_network_changed();
+                    if network_edge
+                        .as_ref()
+                        .is_some_and(|edge| edge.requires_http_rebuild())
+                    {
+                        http.notify_network_changed();
+                    }
                     debug!(
-                        event = "android_network_hint_absorbed",
+                        event = "network_edge_absorbed",
                         "Registration starts on the latest authorized network edge"
                     );
                 }
@@ -672,7 +677,13 @@ async fn run_control_loop(
                                 warn!("Polling failed {poll_failures} times; re-registering with control plane");
                                 break;
                             }
-                            tokio::time::sleep(delay).await;
+                            let route_changed_during_backoff = network_changes
+                                .changed_since_or_timeout(&network_edge, delay)
+                                .await;
+                            if route_changed_during_backoff {
+                                warn!("Network edge changed during poll backoff; restarting control recovery");
+                                break;
+                            }
                         }
                         Ok(_) => {
                             if poll_failures > 0 {
