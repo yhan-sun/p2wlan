@@ -39,7 +39,9 @@ import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 ///   labels that change within a run beyond the settled frame).
 ///
 /// Golden updates are never automatic: run with `--update-goldens` only after
-/// reviewing every diff by hand.
+/// reviewing every diff by hand. Baselines are stored per supported OS
+/// (`goldens/macos`, `goldens/linux`) because text rasterization differs
+/// between Skia's CoreText and FreeType font backends.
 const _goldenKey = ValueKey('golden-root');
 
 void main() {
@@ -691,9 +693,19 @@ Future<void> _pump(
 
 Future<void> _expectGolden(WidgetTester tester, String name) async {
   expect(tester.takeException(), isNull);
+  // Skia rasterizes the same loaded font bytes slightly differently on macOS
+  // and Linux; keep an exact, reviewed baseline per supported OS instead of
+  // loosening comparison tolerance. Other platforms must generate and review
+  // their own baseline before this suite runs there.
+  final platform = Platform.operatingSystem;
+  if (platform != 'macos' && platform != 'linux') {
+    throw StateError(
+      'No reviewed golden baseline for $platform; add goldens/$platform after review',
+    );
+  }
   await expectLater(
     find.byKey(_goldenKey),
-    matchesGoldenFile('goldens/$name.png'),
+    matchesGoldenFile('goldens/$platform/$name.png'),
   );
 }
 
