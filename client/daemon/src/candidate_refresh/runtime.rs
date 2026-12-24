@@ -924,16 +924,34 @@ pub(super) async fn publish_local_candidates_to_known_peers(
         let reason = reason.to_string();
         fanout_workers.spawn(async move {
             let _permit = permit;
+            let snapshot_store = signal
+                .as_ref()
+                .map(|signal| signal.candidate_snapshot.clone());
+            let candidate_version = if let Some(store) = snapshot_store.as_ref() {
+                store.read().await.as_ref().map(|snapshot| snapshot.version)
+            } else {
+                None
+            };
             let publication_fence = crate::control::CandidatePublicationFence::new(
                 peers.clone(),
-                signal
-                    .as_ref()
-                    .map(|signal| signal.candidate_snapshot.clone()),
+                snapshot_store.clone(),
                 peer_id.clone(),
                 publication_generation,
                 publication_peer_session_generation,
                 publication_hash,
             );
+            let publication_fence = match (snapshot_store.as_ref(), candidate_version) {
+                (Some(store), Some(version)) => {
+                    let endpoint = crate::control::EndpointPublicationFence::with_snapshot(
+                        &udp,
+                        &peers,
+                        store,
+                        Some(version),
+                    );
+                    publication_fence.with_endpoint(endpoint, Some(version))
+                }
+                _ => publication_fence,
+            };
             // The roster and Direct-health decisions above can age while a
             // worker waits for the bounded fan-out permit. The same fence is
             // checked again inside the per-peer control worker before HTTP.

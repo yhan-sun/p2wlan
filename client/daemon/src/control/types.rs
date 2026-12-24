@@ -1056,6 +1056,12 @@ pub(crate) struct CandidatePublicationFence {
     network_generation: u64,
     peer_session_generation: crate::peer::PeerSessionGeneration,
     candidate_hash: u64,
+    /// Exact committed snapshot version observed at publication admission.
+    /// Same-hash replacement is a distinct publication (C10).
+    candidate_version: Option<u64>,
+    /// Existing UDP publication owner and network generation at admission;
+    /// checked at queue/HTTP boundaries without a second network owner (C10).
+    endpoint: Option<EndpointPublicationFence>,
     /// Lifecycle replay may need to advertise while our previously selected
     /// Direct path still appears healthy; the actual punch remains separate.
     allow_healthy_direct: bool,
@@ -1113,6 +1119,16 @@ impl CandidatePublicationFence {
         candidate_hash: u64,
         allow_healthy_direct: bool,
     ) -> Arc<Self> {
+        // Construction is synchronous. Capture the exact committed snapshot
+        // version when the lease is immediately readable; a busy writer leaves
+        // this None (hash-only legacy behavior) and callers can bind an exact
+        // version through with_endpoint.
+        let candidate_version = candidate_snapshot.as_ref().and_then(|store| {
+            store
+                .try_read()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|lease| lease.version))
+        });
         Arc::new(Self {
             peers,
             candidate_snapshot,
@@ -1120,15 +1136,44 @@ impl CandidatePublicationFence {
             network_generation,
             peer_session_generation,
             candidate_hash,
+            candidate_version,
+            endpoint: None,
             allow_healthy_direct,
         })
     }
 
+    /// Bind the publication to the existing UDP endpoint owner/generation and
+    /// exact snapshot version. Uses the single EndpointPublicationFence truth
+    /// instead of introducing a second owner model.
+    pub(crate) fn with_endpoint(
+        self: Arc<Self>,
+        endpoint: EndpointPublicationFence,
+        candidate_version: Option<u64>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            peers: self.peers.clone(),
+            candidate_snapshot: self.candidate_snapshot.clone(),
+            peer_id: self.peer_id.clone(),
+            network_generation: self.network_generation,
+            peer_session_generation: self.peer_session_generation,
+            candidate_hash: self.candidate_hash,
+            candidate_version: candidate_version.or(self.candidate_version),
+            endpoint: Some(endpoint),
+            allow_healthy_direct: self.allow_healthy_direct,
+        })
+    }
+
+    pub(crate) fn lifecycle_is_current(&self) -> bool {
+        self.endpoint
+            .as_ref()
+            .is_none_or(EndpointPublicationFence::is_current)
+            && self.peers.current_network_generation_sync() == self.network_generation
+            && self.peers.peer_session_generation_sync(&self.peer_id)
+                == Some(self.peer_session_generation)
+    }
+
     pub(crate) async fn is_current(&self) -> bool {
-        if self.peers.current_network_generation_sync() != self.network_generation
-            || self.peers.peer_session_generation_sync(&self.peer_id)
-                != Some(self.peer_session_generation)
-        {
+        if !self.lifecycle_is_current() {
             return false;
         }
         if !self.peers.peer_online(&self.peer_id).await
@@ -1142,20 +1187,23 @@ impl CandidatePublicationFence {
         }
         // Read the coherent candidate lease after the peer-state awaits, so
         // a refresh that commits while those checks are blocked cannot leave
-        // an old hash looking current at the final HTTP admission boundary.
+        // an old hash/version looking current at the final HTTP admission.
         if let Some(candidate_snapshot) = self.candidate_snapshot.as_ref() {
             if !candidate_snapshot
                 .read()
                 .await
                 .as_ref()
-                .is_some_and(|lease| lease.hash == self.candidate_hash)
+                .is_some_and(|lease| {
+                    lease.hash == self.candidate_hash
+                        && self
+                            .candidate_version
+                            .is_none_or(|version| lease.version == version)
+                })
             {
                 return false;
             }
         }
-        self.peers.current_network_generation_sync() == self.network_generation
-            && self.peers.peer_session_generation_sync(&self.peer_id)
-                == Some(self.peer_session_generation)
+        self.lifecycle_is_current()
     }
 }
 

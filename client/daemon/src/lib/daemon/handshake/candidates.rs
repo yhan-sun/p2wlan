@@ -193,6 +193,12 @@ impl Daemon {
             return;
         }
 
+        let candidate_version = self
+            .candidate_snapshot
+            .read()
+            .await
+            .as_ref()
+            .map(|snapshot| snapshot.version);
         let publication = crate::control::CandidatePublicationFence::new_lifecycle_replay(
             self.peers.clone(),
             self.candidate_snapshot.clone(),
@@ -201,6 +207,18 @@ impl Daemon {
             peer_session,
             candidate_set_hash(&candidates, &candidate_sources),
         );
+        let publication = match candidate_version {
+            Some(version) => {
+                let endpoint = crate::control::EndpointPublicationFence::with_snapshot(
+                    &udp,
+                    &self.peers,
+                    &self.candidate_snapshot,
+                    Some(version),
+                );
+                publication.with_endpoint(endpoint, Some(version))
+            }
+            None => publication,
+        };
         if !publication.is_current().await {
             return;
         }
