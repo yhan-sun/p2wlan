@@ -44,6 +44,7 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_device_row.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/windows_window_controls.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/info_card.dart';

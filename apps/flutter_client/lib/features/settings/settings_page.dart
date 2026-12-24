@@ -98,6 +98,7 @@ class SettingsPage extends StatefulWidget {
     this.showHeader = true,
     this.desktopOverviewHeader,
     this.desktopDetailAction,
+    this.desktopDetailDragSurface,
     this.desktopDetailTopInset = AppTokens.space16,
   });
 
@@ -141,6 +142,10 @@ class SettingsPage extends StatefulWidget {
   /// already has its own title. Its refresh control travels into that row.
   final Widget? desktopOverviewHeader;
   final Widget? desktopDetailAction;
+
+  /// Windows caption drag surface kept mounted when compact detail replaces
+  /// the overview header, so the window remains draggable from the top edge.
+  final Widget? desktopDetailDragSurface;
   final double desktopDetailTopInset;
 
   @override
@@ -761,7 +766,10 @@ class _SettingsPageState extends State<SettingsPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showOverviewHeading) overviewHeader,
+            if (showOverviewHeading)
+              overviewHeader
+            else if (widget.desktopDetailDragSurface != null)
+              widget.desktopDetailDragSurface!,
             Expanded(key: const ValueKey('settings-page-body'), child: body),
           ],
         );

@@ -67,6 +67,10 @@ class _LoginPageState extends State<LoginPage> {
   late final bool _ownsControlApi;
   late final PlatformCapabilities _capabilities;
 
+  bool get _usesWindowsWindowControls =>
+      !kIsWeb &&
+      (_capabilities.platform ?? Platform.operatingSystem) == 'windows';
+
   var _register = false;
   var _submitting = false;
   var _showPassword = false;
@@ -197,8 +201,11 @@ class _LoginPageState extends State<LoginPage> {
                   top: 0,
                   left: 0,
                   right: WindowsWindowControls.width,
-                  height: 52,
-                  child: DragToMoveArea(child: SizedBox.expand()),
+                  height: AppTokens.desktopToolbarHeight,
+                  child: DragToMoveArea(
+                    key: Key('desktop-windows-drag-login'),
+                    child: SizedBox.expand(),
+                  ),
                 ),
               SafeArea(
                 minimum: EdgeInsets.only(
@@ -989,8 +996,6 @@ _LoginError _errorTextFor(AppStrings strings, Object error) {
       return _LoginError(title: strings.loginErrorUnknownTitle);
   }
 }
-
-bool get _usesWindowsWindowControls => !kIsWeb && Platform.isWindows;
 
 class _LoginError {
   const _LoginError({required this.title, this.body});

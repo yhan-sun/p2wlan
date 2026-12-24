@@ -17,6 +17,7 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_errors.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/windows_window_controls.dart';
 
 void main() {
   testWidgets(
@@ -1890,6 +1891,31 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets('Windows login drag surface is 48px and clears caption buttons', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(700, 520);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final stores = (await tester.runAsync(_makeStores))!;
+    addTearDown(stores.dispose);
+    await _pumpLogin(
+      tester,
+      stores,
+      capabilities: PlatformCapabilities.fromPlatform('windows'),
+      platform: TargetPlatform.windows,
+    );
+    await tester.pumpAndSettle();
+    final drag = find.byKey(const Key('desktop-windows-drag-login'));
+    expect(drag, findsOneWidget);
+    final rect = tester.getRect(drag);
+    expect(rect.top, 0);
+    expect(rect.height, AppTokens.desktopToolbarHeight);
+    expect(rect.right, closeTo(700 - WindowsWindowControls.width, 1));
+    final server = find.byKey(const ValueKey('login-server'));
+    expect(tester.getRect(server).top, greaterThan(rect.bottom));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Future<void> _pumpLogin(

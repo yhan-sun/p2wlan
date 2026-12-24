@@ -564,4 +564,85 @@ void _registerUi03Tests() {
     expect(AppMotion.menuStyleOf(context), AnimationStyle.noAnimation);
     expect(AppMotion.expansionStyleOf(context).duration, Duration.zero);
   });
+
+  testWidgets(
+    'Windows top drag surface remains available on Settings category detail at compact width and 200% text',
+    (tester) async {
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final stores = await _ui03Stores(tester);
+      for (final (size, textScale, ratio) in [
+        (const Size(700, 520), 1.0, 1.0),
+        (const Size(700, 520), 1.0, 1.25),
+        (const Size(700, 520), 1.0, 1.5),
+        (const Size(700, 520), 1.0, 2.0),
+        (const Size(1280, 800), 2.0, 1.0),
+      ]) {
+        tester.view.physicalSize = Size(
+          size.width * ratio,
+          size.height * ratio,
+        );
+        tester.view.devicePixelRatio = ratio;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpWidget(
+          _DesignSystemHost(
+            dark: false,
+            child: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+              child: P2WlanShell(
+                settingsStore: stores.settingsStore,
+                statusStore: stores.statusStore,
+                capabilities: PlatformCapabilities.fromPlatform('windows'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final shellDrag = find.byKey(const Key('desktop-windows-drag-top'));
+        expect(shellDrag, findsOneWidget);
+        final shellDragRect = tester.getRect(shellDrag);
+        final heading = find.byKey(const Key('desktop-page-heading'));
+        expect(heading, findsOneWidget);
+        expect(
+          tester.getRect(heading).top,
+          greaterThanOrEqualTo(shellDragRect.bottom),
+        );
+        final refresh = find.byKey(const Key('shell-refresh'));
+        expect(refresh, findsOneWidget);
+        expect(
+          tester.getRect(refresh).top,
+          greaterThanOrEqualTo(shellDragRect.bottom),
+        );
+        await _pressChord(
+          tester,
+          LogicalKeyboardKey.metaLeft,
+          LogicalKeyboardKey.digit4,
+        );
+        expect(find.byType(SettingsPage), findsOneWidget);
+        expect(
+          find.byKey(const Key('desktop-windows-drag-top')),
+          findsOneWidget,
+        );
+        final card = find.byKey(
+          const ValueKey('settings-category-card-general'),
+        );
+        expect(card, findsOneWidget);
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+        final drag = find.byKey(const Key('desktop-windows-drag-top'));
+        expect(
+          drag,
+          findsOneWidget,
+          reason:
+              'Settings detail at $size/$textScale/$ratio hides the Windows top drag surface',
+        );
+        final rect = tester.getRect(drag);
+        expect(rect.top, 0);
+        expect(rect.height, AppTokens.desktopToolbarHeight);
+        expect(rect.width, greaterThan(600));
+        expect(tester.takeException(), isNull);
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 }
