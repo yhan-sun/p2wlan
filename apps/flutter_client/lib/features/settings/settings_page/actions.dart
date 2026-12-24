@@ -271,11 +271,13 @@ extension _SettingsPageActions on _SettingsPageState {
     final strings = AppStrings.fromCode(settingsStore.settings.languageCode);
     final sessionRevision = statusStore.sessionRevision;
     final diagnosticsUrl = settingsStore.settings.diagnosticsUrl;
+    final networkId = settingsStore.settings.networkId;
     bool acceptsOwner() =>
         identical(widget.statusStore, statusStore) &&
         identical(widget.settingsStore, settingsStore) &&
         sessionRevision == statusStore.sessionRevision &&
-        diagnosticsUrl == settingsStore.settings.diagnosticsUrl;
+        diagnosticsUrl == settingsStore.settings.diagnosticsUrl &&
+        networkId == settingsStore.settings.networkId;
     bool ownsUi() =>
         mounted &&
         identical(widget.statusStore, statusStore) &&
@@ -293,7 +295,7 @@ extension _SettingsPageActions on _SettingsPageState {
 
     _updateState(() {
       _saving = true;
-      _restartOwner = (sessionRevision, diagnosticsUrl);
+      _restartOwner = (sessionRevision, diagnosticsUrl, networkId);
       _restartPhase = phase;
     });
     try {
@@ -420,7 +422,8 @@ extension _SettingsPageActions on _SettingsPageState {
         mounted &&
         uploadSessionRevision == widget.statusStore.sessionRevision &&
         widget.settingsStore.settings.authToken == settings.authToken &&
-        widget.settingsStore.settings.controlServer == settings.controlServer;
+        widget.settingsStore.settings.controlServer == settings.controlServer &&
+        widget.settingsStore.settings.networkId == settings.networkId;
     try {
       final parallel = widget.statusStore.parallelRooms;
       final activeRoomProfileIds = parallel.supportLogProfileCandidates;

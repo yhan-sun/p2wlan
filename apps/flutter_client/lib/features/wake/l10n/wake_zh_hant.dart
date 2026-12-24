@@ -41,8 +41,7 @@ const Map<String, String> wakeStringsZhHant = {
   'errPermissionDenied': '目前帳戶無權管理此網路的喚醒設定。',
   'errAgentUnavailable': '所選區域網路代理端無法使用。請重新整理以查看可用代理端後重試。',
   'errContextChanged': '目前網路或房間已切換。請關閉此對話框後重新開啟遠端喚醒。',
-  'powerUnknownHint':
-      '目標目前電源狀態未知。Windows 支援從 S3 睡眠與明確 S4 休眠喚醒；S5 關機喚醒取決於硬體與韌體。',
+  'powerUnknownHint': '目標目前電源狀態與喚醒能力未知。S3 睡眠、明確 S4 休眠和 S5 關機喚醒均取決於目標硬體、韌體與網路卡，請在目標實際電源狀態下驗證能否喚醒。',
   'errAuthExpired': '請重新登入後再操作。',
   'errHttpsRequired': '遠端喚醒要求控制伺服器使用 HTTPS。',
   'errUnsupported': '此控制伺服器暫不支援遠端喚醒。',

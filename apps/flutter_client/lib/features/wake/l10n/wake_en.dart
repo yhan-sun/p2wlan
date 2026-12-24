@@ -43,7 +43,7 @@ const Map<String, String> wakeStringsEn = {
       'You do not have permission to manage wake targets on this network.',
   'errAgentUnavailable': 'The selected LAN agent is unavailable. Refresh to check the available agents and try again.',
   'errContextChanged': 'The active network or room changed. Close this dialog and open remote wake again.',
-  'powerUnknownHint': 'The target’s current power state is unknown. Windows supports wake from S3 sleep and explicit S4 hibernate; wake from S5 shutdown depends on the hardware and firmware.',
+  'powerUnknownHint': 'The target’s current power state and wake capability are unknown. S3 sleep, explicit S4 hibernate, and S5 shutdown wake all depend on the target’s hardware, firmware, and network adapter; verify wake works from the intended power state.',
   'errAuthExpired': 'Sign in again to continue.',
   'errHttpsRequired': 'Remote wake requires an HTTPS Control server.',
   'errUnsupported': 'This Control server does not support remote wake.',

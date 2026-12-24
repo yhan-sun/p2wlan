@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/wake_api.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
@@ -502,7 +503,28 @@ void main() {
         WakeStrings(true).availability(WakeAvailability.ready),
         isNot('可远程唤醒'),
       );
-      for (final strings in [_strings, WakeStrings(true)]) {
+      for (final language in WakeStrings.localeTables.keys) {
+        final strings = WakeStrings.forLanguage(language);
+        final hint = strings.powerUnknownHint;
+        expect(hint, contains('S3'), reason: language.code);
+        expect(hint, contains('S4'), reason: language.code);
+        expect(hint, contains('S5'), reason: language.code);
+        final lower = hint.toLowerCase();
+        for (final guarantee in [
+          'windows supports wake from s3',
+          'windows支持从 s3',
+          'windows 支持从 s3',
+          'windows は s3',
+          'windows는 s3',
+          'windows は s3 スリープ',
+        ]) {
+          expect(
+            lower,
+            isNot(contains(guarantee)),
+            reason:
+                '${language.code} must not promise S3/S4 capability: $guarantee',
+          );
+        }
         final settings = _AuditSettings();
         addTearDown(settings.dispose);
         await _openDialog(
@@ -711,6 +733,29 @@ void main() {
       trigger.complete(const WakeJob('late', WakeJobState.queued, ''));
       await tester.pump();
       expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'nested agent picker Escape returns focus to wake dialog without submitting',
+    (tester) async {
+      final settings = _AuditSettings();
+      addTearDown(settings.dispose);
+      final api = _FakeWakeApi(
+        onStatus: (_) async => _status(agents: [_agentA, _agentB]),
+      );
+      await _openDialog(tester, settings, api);
+      await tester.tap(find.text(_strings.confirm));
+      await tester.pumpAndSettle();
+      expect(find.text(_strings.chooseAgent), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text(_strings.chooseAgent), findsNothing);
+      expect(api.sentTo, isEmpty);
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

@@ -643,7 +643,9 @@ class _LoginPageState extends State<LoginPage> {
         identical(settingsStore, widget.settingsStore) &&
         statusStore.sessionRevision == sessionRevision &&
         settingsStore.settings.authToken == startingSettings.authToken &&
-        settingsStore.settings.controlServer == startingSettings.controlServer;
+        settingsStore.settings.controlServer ==
+            startingSettings.controlServer &&
+        settingsStore.settings.networkId == startingSettings.networkId;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _submitting = true);
     var acceptedAuthResponse = false;
@@ -684,7 +686,9 @@ class _LoginPageState extends State<LoginPage> {
       bool authenticatedSessionIsCurrent() =>
           mounted &&
           widget.settingsStore.settings.authToken == session.token &&
-          widget.settingsStore.settings.controlServer == session.controlServer;
+          widget.settingsStore.settings.controlServer ==
+              session.controlServer &&
+          widget.settingsStore.settings.networkId == startingSettings.networkId;
       if (!authenticatedSessionIsCurrent()) return;
       await widget.statusStore.refresh();
       if (authenticatedSessionIsCurrent()) widget.onAuthenticated();

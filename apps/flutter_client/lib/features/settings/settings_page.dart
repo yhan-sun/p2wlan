@@ -189,12 +189,13 @@ class _SettingsPageState extends State<SettingsPage> {
   var _saving = false;
   SettingsCategory? _savingCategory;
   var _restartPhase = LocalConnectionRestartPhase.idle;
-  (int, String)? _restartOwner;
+  (int, String, String)? _restartOwner;
   LocalConnectionRestartPhase get _currentRestartPhase =>
       _restartOwner ==
           (
             widget.statusStore.sessionRevision,
             widget.settingsStore.settings.diagnosticsUrl,
+            widget.settingsStore.settings.networkId,
           )
       ? _restartPhase
       : LocalConnectionRestartPhase.idle;

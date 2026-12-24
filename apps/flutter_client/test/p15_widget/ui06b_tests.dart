@@ -283,6 +283,41 @@ void _registerUi06bTests() {
   );
 
   testWidgets(
+    'late log upload result after same-account room switch does not affect new room',
+    (tester) async {
+      final stores = await _ui06bSettingsStores(tester);
+      final completer = Completer<SupportLogUploadResult>();
+      final api = _Ui06bUploadApi([(server, token) => completer.future]);
+      await _pumpUi06bSettings(tester, stores, api);
+      await _ui06bOpenUploadDialog(tester);
+      await _ui06bConfirmUpload(tester);
+      await _ui06bWaitFor(tester, () => api.calls == 1);
+      const nextRoom = 'room-00000000000000000000000000000010';
+      await tester.runAsync(
+        () => stores.settingsStore.updateSettings(
+          stores.settingsStore.settings.copyWith(networkId: nextRoom),
+        ),
+      );
+      completer.complete(
+        const SupportLogUploadResult(
+          uploadId: 'stale-room-upload',
+          instances: 1,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      final strings = AppStrings.fromCode('en');
+      expect(find.textContaining('stale-room-upload'), findsNothing);
+      expect(
+        find.text(strings.logsUploadedWithInstances('stale-room-upload', 1)),
+        findsNothing,
+      );
+      expect(stores.settingsStore.settings.networkId, nextRoom);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'small 200% settings shows typed upload error without overflow or host leak',
     (tester) async {
       final stores = await _ui06bSettingsStores(tester);

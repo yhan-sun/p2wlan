@@ -44,7 +44,7 @@ const Map<String, String> wakeStringsKo = {
   'errAgentUnavailable':
       '선택한 LAN 에이전트를 사용할 수 없습니다. 새로 고쳐 사용 가능한 에이전트를 확인한 뒤 다시 시도하세요.',
   'errContextChanged': '활성 네트워크 또는 방이 변경되었습니다. 이 대화 상자를 닫고 원격 깨우기를 다시 여세요.',
-  'powerUnknownHint': '대상의 현재 전원 상태는 알 수 없습니다. Windows는 S3 절전 및 명시적 S4 최대 절전 모드에서의 깨우기를 지원하며, S5 종료 상태에서의 깨우기는 하드웨어와 펌웨어에 따라 달라집니다.',
+  'powerUnknownHint': '대상의 현재 전원 상태와 깨우기 기능은 알 수 없습니다. S3 절전, 명시적 S4 최대 절전 모드, S5 종료 상태에서의 깨우기는 모두 대상의 하드웨어, 펌웨어 및 네트워크 어댑터에 따라 달라집니다. 대상의 실제 전원 상태에서 깨우기가 되는지 확인하세요.',
   'errAuthExpired': '계속하려면 다시 로그인하세요.',
   'errHttpsRequired': '원격 깨우기는 HTTPS 컨트롤 서버가 필요합니다.',
   'errUnsupported': '이 컨트롤 서버는 원격 깨우기를 지원하지 않습니다.',

@@ -3689,7 +3689,7 @@ void main() {
       ..._room('member'),
       'id': secondId,
       'room_code': '22222222',
-      'name': 'Second room',
+      'name': firstRoom.name,
     });
     RoomRoster roster(FriendRoom room, String ip) => RoomRoster.fromJson({
       'room': {
@@ -3732,9 +3732,9 @@ void main() {
     expect(
       find.descendant(
         of: details,
-        matching: find.textContaining('Second room'),
+        matching: find.textContaining(firstRoom.name),
       ),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.descendant(of: details, matching: find.text('10.21.1.4')),

@@ -41,8 +41,7 @@ const Map<String, String> wakeStringsZhHans = {
   'errPermissionDenied': '当前账号无权管理此网络的唤醒设置。',
   'errAgentUnavailable': '所选局域网代理不可用。请刷新查看可用代理后重试。',
   'errContextChanged': '当前网络或房间已切换。请关闭此对话框后重新打开远程开机。',
-  'powerUnknownHint':
-      '目标当前电源状态未知。Windows 支持从 S3 睡眠和显式 S4 休眠唤醒；S5 关机唤醒取决于硬件和固件。',
+  'powerUnknownHint': '目标当前电源状态与唤醒能力未知。S3 睡眠、显式 S4 休眠和 S5 关机唤醒均取决于目标硬件、固件和网卡，请在目标实际电源状态下验证能否唤醒。',
   'errAuthExpired': '请重新登录后再操作。',
   'errHttpsRequired': '远程开机要求控制服务器使用 HTTPS。',
   'errUnsupported': '此控制服务器暂不支持远程开机。',

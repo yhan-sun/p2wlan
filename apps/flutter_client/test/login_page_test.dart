@@ -1891,6 +1891,57 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'late login success after same-account room switch does not authenticate or start work',
+    (tester) async {
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(completer: Completer<AuthSession>());
+      var authenticated = 0;
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        onAuthenticated: () => authenticated++,
+      );
+      await tester.runAsync(
+        () => stores.settingsStore.updateSettings(
+          stores.settingsStore.settings.copyWith(deviceName: 'Test device'),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-identifier')),
+        'demo@example.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('login-password')),
+        'secret123',
+      );
+      await tester.ensureVisible(find.text('Sign in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign in'));
+      await tester.pump();
+      const nextRoom = 'room-00000000000000000000000000000009';
+      await tester.runAsync(
+        () => stores.settingsStore.updateSettings(
+          stores.settingsStore.settings.copyWith(networkId: nextRoom),
+        ),
+      );
+      api.completer!.complete(
+        const AuthSession(
+          token: 'stale-room-token',
+          controlServer: 'https://control.example.com',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(authenticated, 0);
+      expect(stores.settingsStore.settings.authToken, isEmpty);
+      expect(stores.settingsStore.settings.networkId, nextRoom);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('Windows login drag surface is 48px and clears caption buttons', (
     tester,
   ) async {

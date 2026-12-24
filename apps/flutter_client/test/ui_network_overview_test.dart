@@ -36,10 +36,10 @@ const _roomTwo = 'room-00000000000000000000000000000002';
 final _token =
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'member'})))}.b';
 
-FriendRoom _room(int number) => FriendRoom(
+FriendRoom _room(int number, {String? name}) => FriendRoom(
   id: 'room-${number.toString().padLeft(32, '0')}',
   code: '$number'.padLeft(8, '0'),
-  name: 'Room $number',
+  name: name ?? 'Room $number',
   cidr: '10.21.$number.0/24',
   ownerId: 'member',
   role: 'owner',
@@ -193,7 +193,10 @@ class _Harness {
   }
 }
 
-Future<_Harness> _harness({int rooms = 2}) async {
+Future<_Harness> _harness({
+  int rooms = 2,
+  String Function(int)? nameFor,
+}) async {
   final directory = await Directory.systemTemp.createTemp(
     'network-overview-test-',
   );
@@ -218,7 +221,10 @@ Future<_Harness> _harness({int rooms = 2}) async {
   );
   final store = _Store(settingsStore: settings, parallelRooms: manager);
   for (var index = 1; index <= rooms; index++) {
-    expect((await manager.connect(_room(index))).ok, isTrue);
+    expect(
+      (await manager.connect(_room(index, name: nameFor?.call(index)))).ok,
+      isTrue,
+    );
   }
   return _Harness(directory, settings, store);
 }
@@ -2087,4 +2093,84 @@ void main() {
       expect(overview.needsAttention, isFalse);
     },
   );
+
+  testWidgets(
+    'same-name rooms keep distinct IDs in scope picker and route by room ID',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = (await tester.runAsync(
+        () => _harness(rooms: 2, nameFor: (_) => 'Same room'),
+      ))!;
+      addTearDown(harness.dispose);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onOpenRooms: () {},
+            onOpenRoom: opened.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final overview = NetworkOverview.read(harness.store);
+      final rooms = overview.rooms.toList();
+      expect(rooms, hasLength(2));
+      expect(rooms.map((scope) => scope.id).toSet(), {
+        'room:$_roomOne',
+        'room:$_roomTwo',
+      });
+      await tester.ensureVisible(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomOne')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+        findsOneWidget,
+      );
+      expect(find.text('Same room · 0001'), findsOneWidget);
+      expect(find.text('Same room · 0002'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Same room · 0002'), findsOneWidget);
+      final second = overview.peers.firstWhere(
+        (peer) => peer.roomId == _roomTwo,
+      );
+      final row = find.byKey(Key('home-device-row-${second.identity}'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pump();
+      expect(opened, [_roomTwo]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('overview cache does not leak previous account room scopes after session change', () async {
+    final harness = await _harness(rooms: 2);
+    addTearDown(harness.dispose);
+    harness.store.primary = _snapshot(harness.settings.settings.networkId, 9);
+    final before = NetworkOverview.read(harness.store);
+    expect(before.rooms, hasLength(2));
+    await harness.settings.updateSettings(
+      harness.settings.settings.copyWith(authToken: 'another-account'),
+    );
+    final after = NetworkOverview.read(harness.store);
+    expect(identical(before, after), isFalse);
+    expect(after.rooms, isEmpty);
+    expect(
+      after.peers.where((peer) => peer.roomId != null),
+      isEmpty,
+      reason: 'old account parallel room peers must not cross session cache',
+    );
+  });
 }
