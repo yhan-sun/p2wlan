@@ -15,9 +15,10 @@ Why this shape:
 - Pure docs/UI/Go/admin/workflow paths keep their narrow targets because the
   matching disjoint rules are ignored.
 
-PR triggers use GitHub's default pull_request activity types.  Full-matrix
-runs are coordinated by the separate controlled ``ci-full.yml`` entry so every
-heavy workflow does not maintain duplicate label/path logic.
+PR triggers normally use GitHub's default pull_request activity types.
+Explicit ``types:`` lines are preserved for workflows that intentionally add
+``ready_for_review`` (Draft deferral / Ready continuation); full-matrix runs
+stay coordinated by the separate controlled ``ci-full.yml`` entry.
 """
 
 from __future__ import annotations
@@ -105,9 +106,11 @@ def render_text(text, workflow_name, entries):
                 index += 1
             continue
         if re.match(r"    types:", line):
-            # The controlled CI Full Verification entry owns label events;
-            # normal path-filtered workflows use default PR activities.
+            # Preserve explicitly configured activity types (for example
+            # ready_for_review on Draft continuation workflows); workflows
+            # without an explicit types line keep GitHub PR defaults.
             has_types = True
+            kept.append(line)
             index += 1
             continue
         kept.append(line)

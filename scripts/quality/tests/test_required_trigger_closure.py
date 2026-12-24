@@ -424,8 +424,10 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         )
         self.assertEqual(triggered, ["Flutter Client", "Repository Policy"])
         job_count = sum(len(_job_definitions(workflows[name]["text"])) for name in triggered)
-        self.assertEqual(job_count, 9)
-        self.assertLessEqual(job_count, 10)
+        # Flutter Client adds two lightweight Draft/Ready marker job definitions;
+        # pure UI still executes only plan + Analyze/Test on Draft.
+        self.assertEqual(job_count, 11)
+        self.assertLessEqual(job_count, 12)
         self.assertGreaterEqual(job_count, 6)
         flutter = workflows["Flutter Client"]["text"]
         self.assertIn("needs: plan", flutter)
@@ -600,7 +602,7 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         self.assertNotIn("CI_FULL:", policy_text)
         self.assertNotIn("contains(github.event.pull_request.labels", policy_text)
 
-    def test_draft_still_triggers_all_path_matched_component_workflows(self):
+    def test_draft_triggers_components_with_flutter_slice_deferral_only(self):
         workflows = _workflows()
         owners = sorted({
             metadata["workflow"]
@@ -608,19 +610,28 @@ class RequiredTriggerClosureTests(unittest.TestCase):
                 (ROOT / "scripts/quality/component_map.json").read_text(encoding="utf-8")
             )["checks"].values()
         })
-        heavy = ("Business MTU Budget Required", "DPLPMTUD Required",
-                 "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability")
         for name in owners:
             if name == "Repository Policy":
                 continue
             text = workflows[name]["text"]
             trigger = _event(text, "pull_request")
-            # Default pull_request activity types include opened/synchronize/
-            # reopened for Draft PRs as well; no owner workflow filters Draft.
+            if name == "Flutter Client":
+                # Draft slice: Ready continuation trigger and verified markers.
+                self.assertEqual(
+                    set(trigger["types"] or ()),
+                    {"opened", "synchronize", "reopened", "ready_for_review"},
+                )
+                self.assertIn("Draft deferral marker", text)
+                self.assertIn("Ready continuation marker", text)
+                self.assertIn("github.event.pull_request.draft != true", text)
+                self.assertIn("github.event.action != 'ready_for_review'", text)
+                marker = text.split("  draft-deferral-marker:\n", 1)[1].split("  ready-continuation-marker:", 1)[0]
+                self.assertIn("needs: plan", marker)
+                self.assertIn("needs.plan.outputs.fallback == 'true'", marker)
+                self.assertIn("flutter_android", marker)
+                continue
             self.assertIn(trigger["types"], (None, ()), name)
             self.assertNotIn("github.event.pull_request.draft", text, name)
-        for name in heavy:
-            self.assertNotIn("github.event.pull_request.draft", workflows[name]["text"], name)
         # Repository Policy only defers its external aggregate step for Draft;
         # the policy job itself remains unconditional and runs all policy tests.
         policy_text = workflows["Repository Policy"]["text"]
@@ -628,11 +639,36 @@ class RequiredTriggerClosureTests(unittest.TestCase):
         self.assertNotIn("github.event.pull_request.draft", policy_job)
         required_job = policy_text.split("  required:\n", 1)[1]
         self.assertIn("github.event.pull_request.draft", required_job)
-        # Representative heavy matrix jobs remain non-skipped on Draft when a
-        # matching path triggers the workflow (no draft job-level condition).
+        # Other network heavy workflows remain untouched by the first slice.
         for name in ("Business MTU Budget Required", "DPLPMTUD Required",
-                     "NAT Topology Gate"):
-            self.assertIn("github.event_name == 'pull_request'", workflows[name]["text"])
+                     "NAT Topology Gate", "OpenWrt Packages", "Rekey Reliability"):
+            self.assertNotIn("github.event.pull_request.draft", workflows[name]["text"], name)
+
+    def test_render_preserves_explicit_ready_for_review_types_and_flutter_slice(self):
+        sys.path.insert(0, str(ROOT / "scripts/quality"))
+        import render_pr_triggers
+        text = (ROOT / ".github/workflows/flutter-client.yml").read_text(encoding="utf-8")
+        trigger = _event(text, "pull_request")
+        self.assertIn("ready_for_review", trigger["types"] or ())
+        rendered = render_pr_triggers.render_text(
+            text, "Flutter Client",
+            render_pr_triggers.trigger_patterns("Flutter Client"),
+        )
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review]", rendered)
+        self.assertIn("draft-deferral-marker:", text)
+        self.assertIn("ready-continuation-marker:", text)
+        # Analyze/test remains the lightweight Draft path; all five platform
+        # builds are Draft-deferred and Ready re-enters the workflow.
+        jobs = text.split("\njobs:\n", 1)[1]
+        analyze = jobs.split("  analyze-test:\n", 1)[1].split("\n  android:\n", 1)[0]
+        self.assertIn("github.event.action != 'ready_for_review'", analyze)
+        for jid in ("android", "linux", "macos", "windows", "ios"):
+            section = jobs.split(f"  {jid}:\n", 1)[1]
+            section = re.split(r"(?m)^  [a-z0-9_-]+:\s*$", section, maxsplit=1)[0]
+            self.assertIn("github.event.pull_request.draft != true", section, jid)
+        # Main push and release paths are not Draft-filtered.
+        push_trigger = _event(text, "push")
+        self.assertIsNone(push_trigger.get("types") if isinstance(push_trigger, dict) else None)
 
     def test_ci_full_plan_matrix_gate_requires_full_entry(self):
         entry_jobs = []

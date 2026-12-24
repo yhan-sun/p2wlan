@@ -550,5 +550,132 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("取消", text)
 
 
+class DraftReadyDeferralTests(unittest.TestCase):
+    PLATFORM_JOBS = (
+        "Android arm64 CI test APK", "iOS Compile", "Linux x64 Release Bundle",
+        "macOS Release Apps", "Windows x64 Release Bundle",
+    )
+    PLATFORM_CHECKS = (
+        "flutter_android", "flutter_ios", "flutter_linux", "flutter_macos", "flutter_windows",
+    )
+
+    @staticmethod
+    def _run(run_id, head, jobs, *, event="pull_request", conclusion="success", created=None):
+        return gates.WorkflowRun(
+            run_id=run_id, workflow_name="Flutter Client", event=event, head_sha=head,
+            status="completed", conclusion=conclusion, run_attempt=1,
+            created_at=created or f"2026-12-24T00:0{run_id}:00Z",
+            jobs=tuple(jobs),
+        )
+
+    def _draft_run(self, run_id=1):
+        jobs = [
+            gates.JobResult("Plan Flutter checks", "completed", "success"),
+            gates.JobResult("Draft deferral marker", "completed", "success"),
+            gates.JobResult("Ready continuation marker", "completed", "skipped"),
+            gates.JobResult("Analyze and Test", "completed", "success"),
+        ]
+        jobs.extend(gates.JobResult(name, "completed", "skipped") for name in self.PLATFORM_JOBS)
+        return self._run(run_id, SHA, jobs)
+
+    def _ready_run(self, run_id=2, *, platform_conclusion="success", analyze_conclusion="skipped"):
+        jobs = [
+            gates.JobResult("Plan Flutter checks", "completed", "success"),
+            gates.JobResult("Draft deferral marker", "completed", "skipped"),
+            gates.JobResult("Ready continuation marker", "completed", "success"),
+            gates.JobResult("Analyze and Test", "completed", analyze_conclusion),
+        ]
+        jobs.extend(
+            gates.JobResult(name, "completed", platform_conclusion) for name in self.PLATFORM_JOBS
+        )
+        return self._run(run_id, SHA, jobs)
+
+    def test_draft_to_ready_reuses_analyze_and_completes_platform_builds(self):
+        draft = self._draft_run()
+        ready = self._ready_run()
+        for check in self.PLATFORM_CHECKS:
+            with self.subTest(check=check):
+                finding = gates.classify_check(check, [draft, ready], head_sha=SHA)
+                self.assertIs(finding.state, gates.GateState.PASS, finding)
+                self.assertIn("ignored verified Draft-deferred skipped runs: run 1", finding.detail)
+        analyze = gates.classify_check("flutter_analyze", [draft, ready], head_sha=SHA)
+        self.assertIs(analyze.state, gates.GateState.PASS, analyze)
+        self.assertIn("ignored verified Ready-continuation skipped runs: run 2", analyze.detail)
+        self.assertTrue(gates.authorized([
+            gates.classify_check(name, [draft, ready], head_sha=SHA)
+            for name in (*self.PLATFORM_CHECKS, "flutter_analyze")
+        ]))
+
+    def test_skipped_jobs_alone_never_authorize_a_pass(self):
+        draft = self._draft_run()
+        ready = self._ready_run()
+        for check in self.PLATFORM_CHECKS:
+            with self.subTest(check=check):
+                finding = gates.classify_check(check, [draft], head_sha=SHA)
+                self.assertIs(finding.state, gates.GateState.MISSING, finding)
+                self.assertFalse(gates.authorized([finding]))
+        finding = gates.classify_check("flutter_analyze", [ready], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.MISSING, finding)
+
+    def test_unmarked_skipped_or_failed_marker_blocks(self):
+        draft = self._draft_run()
+        ready = self._ready_run()
+        jobs = [
+            gates.JobResult("Draft deferral marker", "completed", "skipped"),
+            *[
+                gates.JobResult(name, "completed", "skipped") for name in self.PLATFORM_JOBS
+            ],
+        ]
+        unmarked = self._run(3, SHA, jobs)
+        finding = gates.classify_check("flutter_android", [unmarked, ready], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.SKIPPED, finding)
+        failed_marker = self._run(4, SHA, [
+            gates.JobResult("Draft deferral marker", "completed", "failure"),
+            *[gates.JobResult(name, "completed", "skipped") for name in self.PLATFORM_JOBS],
+        ], conclusion="failure")
+        finding = gates.classify_check("flutter_android", [failed_marker, ready], head_sha=SHA)
+        self.assertIs(finding.state, gates.GateState.FAIL, finding)
+
+    def test_ready_real_failure_cancel_or_unverified_skip_blocks(self):
+        draft = self._draft_run()
+        failed = self._ready_run(run_id=5, platform_conclusion="failure")
+        self.assertIs(
+            gates.classify_check("flutter_android", [draft, failed], head_sha=SHA).state,
+            gates.GateState.FAIL,
+        )
+        cancelled = self._run(6, SHA, [
+            gates.JobResult("Ready continuation marker", "completed", "success"),
+            gates.JobResult("Android arm64 CI test APK", "completed", "cancelled"),
+        ], conclusion="cancelled")
+        state = gates.classify_check("flutter_android", [draft, cancelled], head_sha=SHA).state
+        self.assertIsNot(state, gates.GateState.PASS)
+        unverified_ready_skip = self._ready_run(run_id=7, platform_conclusion="skipped")
+        self.assertIs(
+            gates.classify_check("flutter_android", [draft, unverified_ready_skip], head_sha=SHA).state,
+            gates.GateState.SKIPPED,
+        )
+
+    def test_ready_new_push_and_main_push_run_lightweight_and_platform_normally(self):
+        new_sha = "c" * 40
+        normal = self._run(10, new_sha, [
+            gates.JobResult("Plan Flutter checks", "completed", "success"),
+            gates.JobResult("Draft deferral marker", "completed", "skipped"),
+            gates.JobResult("Ready continuation marker", "completed", "skipped"),
+            gates.JobResult("Analyze and Test", "completed", "success"),
+            *[gates.JobResult(name, "completed", "success") for name in self.PLATFORM_JOBS],
+        ])
+        for check in (*self.PLATFORM_CHECKS, "flutter_analyze"):
+            with self.subTest(check=check):
+                finding = gates.classify_check(check, [normal], head_sha=new_sha)
+                self.assertIs(finding.state, gates.GateState.PASS, finding)
+        main = self._run(11, new_sha, [
+            gates.JobResult("Draft deferral marker", "completed", "skipped"),
+            gates.JobResult("Ready continuation marker", "completed", "skipped"),
+            gates.JobResult("Analyze and Test", "completed", "success"),
+            *[gates.JobResult(name, "completed", "success") for name in self.PLATFORM_JOBS],
+        ], event="push")
+        self.assertIs(gates.classify_check("flutter_android", [main], head_sha=new_sha).state, gates.GateState.PASS)
+
+
 if __name__ == "__main__":
     unittest.main()

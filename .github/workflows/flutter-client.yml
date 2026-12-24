@@ -7,6 +7,7 @@ on:
       - codex/**
   pull_request:
     branches: [ main ]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ['apps/flutter_client/README.md', '!apps/flutter_client/analysis_options.yaml', '!apps/flutter_client/.metadata', '!apps/flutter_client/.gitignore', '!apps/flutter_client/pubspec.yaml', '!apps/flutter_client/pubspec.lock', '!apps/flutter_client/assets/**', '!apps/flutter_client/scripts/**', '!apps/flutter_client/harmony/**', '!apps/flutter_client/windows/**', '!apps/flutter_client/linux/**', '!apps/flutter_client/macos/**', '!apps/flutter_client/ios/**', '!apps/flutter_client/android/**', '!apps/flutter_client/lib/**', '!apps/flutter_client/lib/app/**', '!apps/flutter_client/lib/main.dart', '!apps/flutter_client/lib/core/**', '!apps/flutter_client/lib/core/models/**', '!apps/flutter_client/lib/core/diagnostics/**', '!apps/flutter_client/lib/core/lifecycle/**', '!apps/flutter_client/lib/core/platform/**', '!apps/flutter_client/lib/core/daemon/**', '!apps/flutter_client/lib/features/**', '!apps/flutter_client/lib/shared/**', '!apps/flutter_client/lib/core/rooms/**', '!apps/flutter_client/lib/features/rooms/**', '!apps/flutter_client/test/**', '!apps/flutter_client/test/diagnostics_*', '!apps/flutter_client/test/mobile_*', '!apps/flutter_client/test/windows_*', '!apps/flutter_client/test/daemon_controller_log_test.dart', '!apps/flutter_client/test/room_connectivity_test.dart', '!apps/flutter_client/test/room_dataplane_test.dart', '!apps/flutter_client/test/rooms_page_test.dart', '!apps/flutter_client/test/parallel_rooms_test.dart', '!apps/flutter_client/test/room_route_inventory_test.dart', 'scripts/validation/**', 'scripts/outbound-liveness/**', 'scripts/p2wlan-r1b/**', 'scripts/punch-research/**', 'scripts/control-smoke.sh', 'scripts/direct-path-verify.sh', 'scripts/test_live_analyze.py', 'scripts/generate-icons.py', 'scripts/staging/**', 'scripts/relay_keygen.go', '!scripts/build-tray-macos-app.sh', '!scripts/build_harmony_native.sh', '!scripts/build_android_native.sh', 'scripts/room-connectivity/**', 'scripts/diagnostics-auth.sh', 'scripts/path-observability-evidence.py', 'scripts/mtu-smoke.sh', '!scripts/install-linux-cli.sh', 'scripts/install-server.sh', 'scripts/install-server-docker.sh', 'scripts/bootstrap-server.sh', 'scripts/deploy-server.sh', 'scripts/p2wlan-server', 'scripts/selfhost/**', 'scripts/openwrt/**', 'scripts/install-openwrt.sh', 'scripts/windows_lifecycle/**', 'scripts/windows/**', 'scripts/mobile_lifecycle/**', 'scripts/mobile-lifecycle-regression.sh', 'scripts/dual-end/**', 'scripts/parallel-rooms/**', 'scripts/nat-sim/**', 'scripts/dplpmtud/**', '!scripts/release/**', 'scripts/security/**', 'scripts/quality/**', 'scripts/docs/**', 'deploy/**', 'deploy/openwrt/**', 'server/**', 'server/relay/**', 'server/api/path_telemetry*', 'server/database/path_telemetry*', 'server/api/testdata/path_telemetry*', 'server/api/subnet_*.go', 'server/database/subnet_*.go', 'server/api/room_*.go', 'server/database/room*.go', 'server/go.mod', 'server/go.sum', 'server/admin-ui/**', 'server/admin/**', 'client/nat/**', '!client/desktop-host/**', '!client/tray/**', 'client/cli/**', 'client/tun/**', '!client/harmony-native/**', '!client/android-native/**', 'client/daemon/**', 'client/daemon/src/lib/tests/**', 'client/daemon/src/lib/direct_runtime/**', 'client/daemon/src/lib/daemon/**', 'client/daemon/src/main/**', 'client/daemon/src/main.rs', 'client/daemon/src/lib.rs', 'client/daemon/src/relay/**', 'client/daemon/src/relay.rs', 'client/daemon/src/relay_runtime/**', 'client/daemon/src/relay_runtime.rs', 'client/daemon/src/relay_probe.rs', 'client/relay/**', 'client/daemon/src/diagnostics/**', 'client/daemon/src/diagnostics.rs', 'client/daemon/src/connection_timeline/**', 'client/daemon/src/connection_timeline.rs', 'client/daemon/src/subnet_os/**', 'client/daemon/src/subnet_os.rs', 'client/daemon/src/subnet_runtime/**', 'client/daemon/src/subnet_runtime.rs', 'client/daemon/src/control/subnet/**', 'client/daemon/src/route/**', 'client/daemon/src/route.rs', 'client/daemon/src/rooms/**', 'client/daemon/src/rooms.rs', 'client/daemon/src/transport/**', 'client/daemon/src/transport.rs', 'client/daemon/src/transport_tuning/**', 'client/daemon/src/transport_tuning.rs', 'client/daemon/src/udp/**', 'client/daemon/src/udp.rs', 'client/wireguard/**', 'client/crypto/**', 'client/netbind/src/wake/**', 'client/netbind/**', 'client/daemon/src/peer/path_state_machine/**', 'client/daemon/src/path_commit.rs', 'client/daemon/src/dplpmtud/**', 'client/daemon/src/dplpmtud.rs', 'client/daemon/src/business_mtu.rs', 'client/daemon/src/business_evidence/**', 'client/daemon/src/business_evidence.rs', 'fuzz/**', '!contracts/**', 'contracts/fixtures/**', 'contracts/network_core_benchmark.json', 'contracts/mobile_lifecycle.json', 'contracts/dplpmtud_acceptance.json', 'proto/**', '!.fvmrc', 'deny.toml', 'security/**', 'Cargo.toml', 'Cargo.lock', '!assets/iconpark/**', '!assets/p2wlan_icon.svg', 'docs/**', 'README.md', 'README.en.md', 'AGENTS.md', 'CONTRIBUTING.md', 'PRIVACY.md', 'SECURITY.md', 'LICENSE', 'skills/**', 'assets/readme/**', 'scripts/README.md', '.gitignore', '*.md', 'docs/reference/path-observability.md', 'docs/reference/release-contract.md', '.github/dependabot.yml', '.github/pull_request_template.md', '.github/ISSUE_TEMPLATE/**', '.github/workflows/**', '!scripts/quality/classify_changes.py', '!scripts/quality/component_map.json', '!scripts/quality/tests/test_classify_changes.py', '!scripts/quality/tests/test_required_trigger_closure.py', '!scripts/quality/check_required_gates.py', '!scripts/quality/tests/test_required_gates.py', '!scripts/quality/tests/test_required_gate_visibility.py', '!scripts/quality/tests/test_required_gates_transport.py', '!scripts/quality/ci_matrix_plan.py', '!scripts/quality/tests/test_ci_matrix_plan.py', '!scripts/quality/tests/test_ci_workflow_layering.py', '!scripts/quality/tests/test_required_gates_plan.py', '!scripts/quality/tests/test_gate_contract.py', '!scripts/quality/tests/test_release_requirements.py', '!scripts/quality/render_pr_triggers.py', '!scripts/quality/cancel_stale_pr_runs.py', '!scripts/quality/tests/test_cancel_stale_pr_runs.py', '!scripts/quality/preflight.py', '!scripts/quality/tests/test_preflight.py', '!scripts/quality/full_matrix_request.py', '!scripts/quality/tests/test_full_matrix_request.py']
   workflow_dispatch:
     inputs:
@@ -36,6 +37,27 @@ defaults:
     working-directory: apps/flutter_client
 
 jobs:
+  draft-deferral-marker:
+    name: Draft deferral marker
+    needs: plan
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true && (needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record Draft deferral
+        run: |
+          echo "Draft PR: Flutter heavy platform builds deferred until Ready; plan and analyze/test remain active."
+
+  ready-continuation-marker:
+    name: Ready continuation marker
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'ready_for_review' && github.event.pull_request.draft == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record Ready continuation
+        run: |
+          echo "Ready continuation: run Draft-deferred platform builds; reuse same-SHA Analyze and Test."
+
   plan:
     name: Plan Flutter checks
     runs-on: ubuntu-latest
@@ -84,7 +106,7 @@ jobs:
     name: Analyze and Test
     runs-on: ubuntu-latest
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_analyze,') }}
+    if: ${{ github.event.action != 'ready_for_review' && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_analyze,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -111,7 +133,7 @@ jobs:
     name: Android arm64 CI test APK
     runs-on: ubuntu-latest
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_android,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -238,7 +260,7 @@ jobs:
     name: Linux x64 Release Bundle
     runs-on: ubuntu-22.04
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_linux,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -295,7 +317,7 @@ jobs:
     name: macOS Release Apps
     runs-on: macos-15
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_macos,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -362,7 +384,7 @@ jobs:
     name: Windows x64 Release Bundle
     runs-on: windows-latest
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_windows,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
@@ -451,7 +473,7 @@ jobs:
     name: iOS Compile
     runs-on: macos-15
     needs: plan
-    if: ${{ github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,') }}
+    if: ${{ github.event.pull_request.draft != true && (github.event_name != 'pull_request' || needs.plan.outputs.fallback == 'true' || contains(format(',{0},', needs.plan.outputs.checks), ',flutter_ios,')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
