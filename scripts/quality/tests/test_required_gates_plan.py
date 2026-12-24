@@ -15,6 +15,10 @@ ROOT = Path(__file__).resolve().parents[3]
 SHA = "c" * 40
 
 
+def workflow(name):
+    return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
+
 def job(name, conclusion="success", status="completed"):
     return gates.JobResult(name=name, status=status, conclusion=conclusion)
 
@@ -128,6 +132,44 @@ class PlanCliTests(unittest.TestCase):
                 code, _out, err, _ = self._main(argv)
                 self.assertEqual(code, 2)
                 self.assertIn("FAIL required gates", err)
+
+
+class RepositoryPolicyWorkflowTests(unittest.TestCase):
+    def test_required_job_is_single_plan_aware_gate(self):
+        text = workflow("repository-policy.yml")
+        required = text.split("  required:\n", 1)[1]
+        self.assertIn("name: Repository Policy Required", required)
+        self.assertIn("actions: read", required)
+        self.assertIn("--plan-checks", required)
+        self.assertIn("--plan-fallback", required)
+        self.assertIn("--satisfied-check policy", required)
+        self.assertIn("trusted-pr-gate", required)
+        self.assertIn("check_required_gates.py", required)
+        self.assertIn("github.event.pull_request.head.sha", required)
+
+    def test_policy_job_retains_agents_basic_checks(self):
+        policy = workflow("repository-policy.yml").split("  policy:\n", 1)[1].split("  required:\n", 1)[0]
+        for marker in (
+            "scripts/docs/verify_repository.py",
+            "scripts/quality/check_code_health.py",
+            "python3 -m unittest discover -s scripts/quality/tests",
+            "scripts/install-server.sh",
+            "scripts/security/credential_scan.py",
+            "scripts/security/workflow_permissions.py",
+        ):
+            self.assertIn(marker, policy)
+
+    def test_component_workflows_no_longer_poll_each_other(self):
+        for name in (
+            "business-mtu-budget-required.yml",
+            "dplpmtud-required.yml",
+            "path-state-machine-required.yml",
+        ):
+            text = workflow(name)
+            self.assertNotIn("existing_required_gates", text, name)
+            self.assertNotIn("lifecycle_and_topology_gates", text, name)
+            self.assertNotIn("--require", text, name)
+            self.assertNotIn("check_required_gates.py", text.split("jobs:\n", 1)[1], name)
 
 
 if __name__ == "__main__":
