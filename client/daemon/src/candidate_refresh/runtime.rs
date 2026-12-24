@@ -195,6 +195,33 @@ async fn resolve_stun_sources(
     resolved
 }
 
+/// Commit an empty-source recovery only while holding the authoritative
+/// shared write lock and after rechecking the exact publication owner and
+/// network generation that authorised the resolution.
+async fn commit_recovered_stun_sources(
+    runtime_stun_servers: &Arc<RwLock<Vec<SocketAddr>>>,
+    recovered: Vec<SocketAddr>,
+    expected_owner: u64,
+    expected_generation: u64,
+    current_identity: impl Fn() -> (u64, u64),
+) -> Option<Vec<SocketAddr>> {
+    if recovered.is_empty() {
+        return None;
+    }
+    let mut runtime_servers = runtime_stun_servers.write().await;
+    if current_identity() != (expected_owner, expected_generation) {
+        return None;
+    }
+    // The shared runtime list is authoritative. If another current writer
+    // populated it while our resolver was awaiting, retain that newer set
+    // instead of replacing it with this older parse.
+    if !runtime_servers.is_empty() {
+        return Some(runtime_servers.clone());
+    }
+    *runtime_servers = recovered.clone();
+    Some(recovered)
+}
+
 pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContext) {
     let UdpCandidateRefreshContext {
         udp,
@@ -355,18 +382,31 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             let network_generation = peers.current_network_generation_sync();
             let recovered =
                 resolve_stun_sources(&stun_server_specs, &udp_observer_specs, stun_timeout).await;
-            if !recovered.is_empty()
-                && udp.inbound_publication_owner() == publication_owner
-                && peers.current_network_generation_sync() == network_generation
-            {
-                *runtime_stun_servers.write().await = recovered.clone();
-                stun_servers = recovered;
+            // Acquire the shared write authority before rechecking identity.
+            // Waiting for this lock can itself span a network generation or
+            // publication owner change; a stale parse must never overwrite the
+            // new owner's authoritative STUN set.
+            let committed = commit_recovered_stun_sources(
+                &runtime_stun_servers,
+                recovered,
+                publication_owner,
+                network_generation,
+                || {
+                    (
+                        udp.inbound_publication_owner(),
+                        peers.current_network_generation_sync(),
+                    )
+                },
+            )
+            .await;
+            if let Some(committed) = committed {
+                stun_servers = committed;
                 debug!(
                     target: "p2wlan_daemon::candidate_refresh",
                     event = "stun_sources_recovered",
                     count = stun_servers.len(),
                     network_generation,
-                    "Recovered previously empty STUN/observer sources inside candidate refresh"
+                    "Recovered/retained current STUN/observer sources inside candidate refresh"
                 );
             }
         }
@@ -1109,5 +1149,75 @@ mod refresh_stun_recovery_tests {
         let resolved =
             resolve_stun_sources(&["off".to_string()], &[], Duration::from_millis(50)).await;
         assert!(resolved.is_empty());
+    }
+
+    use super::commit_recovered_stun_sources;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_runtime_stun_write_rechecks_generation_and_owner_before_commit() {
+        for mutate_generation in [true, false] {
+            let runtime = Arc::new(RwLock::new(Vec::new()));
+            let owner = Arc::new(AtomicU64::new(7));
+            let generation = Arc::new(AtomicU64::new(3));
+            let held = runtime.write().await;
+            let runtime_task = runtime.clone();
+            let owner_task = owner.clone();
+            let generation_task = generation.clone();
+            let commit = tokio::spawn(async move {
+                commit_recovered_stun_sources(
+                    &runtime_task,
+                    vec![addr("127.0.0.1:3478")],
+                    7,
+                    3,
+                    || {
+                        (
+                            owner_task.load(Ordering::Acquire),
+                            generation_task.load(Ordering::Acquire),
+                        )
+                    },
+                )
+                .await
+            });
+            // Let the spawned task reach the blocked write-lock await.
+            tokio::task::yield_now().await;
+            if mutate_generation {
+                generation.store(4, Ordering::Release);
+            } else {
+                owner.store(8, Ordering::Release);
+            }
+            drop(held);
+            assert!(commit.await.expect("commit task").is_none());
+            assert!(
+                runtime.read().await.is_empty(),
+                "stale parse must not overwrite after owner/generation changed while waiting for write lock"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn current_authoritative_runtime_stun_set_is_not_overwritten() {
+        let runtime = Arc::new(RwLock::new(vec![addr("127.0.0.1:3479")]));
+        let committed =
+            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
+                .await;
+        assert_eq!(committed, Some(vec![addr("127.0.0.1:3479")]));
+        assert_eq!(
+            *runtime.read().await,
+            vec![addr("127.0.0.1:3479")],
+            "authoritative runtime value must win over an older parse"
+        );
+    }
+
+    #[tokio::test]
+    async fn matching_empty_authority_commits_recovered_sources() {
+        let runtime = Arc::new(RwLock::new(Vec::new()));
+        let committed =
+            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
+                .await;
+        assert_eq!(committed, Some(vec![addr("127.0.0.1:3478")]));
+        assert_eq!(*runtime.read().await, vec![addr("127.0.0.1:3478")]);
     }
 }
