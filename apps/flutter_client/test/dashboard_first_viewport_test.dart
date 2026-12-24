@@ -279,6 +279,72 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('Home row scope labels follow room scope visibility', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('rooms')))!;
+    addTearDown(fixture.dispose);
+    final store = fixture.status;
+    store.primary = _snapshot(fixture.settings.settings.networkId, 9);
+    store.updatePrimary(store.primary);
+    await tester.pumpWidget(
+      _host(fixture, false, platform: TargetPlatform.macOS),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+    final strings = AppStrings.fromCode('zh');
+    final rows = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'home-device-row-',
+          ),
+    );
+    expect(rows, findsWidgets);
+    expect(
+      find.descendant(of: rows, matching: find.text('朋友联机')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(
+        of: rows,
+        matching: find.text(strings.homeCurrentNetwork),
+      ),
+      findsWidgets,
+    );
+
+    final rooms = store.parallelRooms;
+    await tester.runAsync(() => rooms.disconnect(_roomId(2)));
+    await tester.runAsync(() => rooms.disconnect(_roomId(1)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    final remainingRows = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'home-device-row-',
+          ),
+    );
+    expect(remainingRows, findsWidgets);
+    expect(
+      find.descendant(of: remainingRows, matching: find.text('朋友联机')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: remainingRows,
+        matching: find.text(strings.homeCurrentNetwork),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('Desktop diagnostic surface responds in its horizontal gutter', (
     tester,
   ) async {

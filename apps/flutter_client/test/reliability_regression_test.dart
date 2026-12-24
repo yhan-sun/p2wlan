@@ -42,6 +42,8 @@ DiagnosticsSnapshot _fixtureSnapshot({
   String peerState = 'direct',
   int? processId,
   int? networkGeneration,
+  int? runtimeIncarnation,
+  String? networkId,
 }) {
   final raw = jsonDecode(
     File('test/fixtures/status_connected.json').readAsStringSync(),
@@ -49,6 +51,17 @@ DiagnosticsSnapshot _fixtureSnapshot({
   if (processId != null) raw['process_id'] = processId;
   if (networkGeneration != null) {
     raw['network_generation'] = networkGeneration;
+  }
+  if (runtimeIncarnation != null) {
+    raw['runtime_incarnation'] = runtimeIncarnation;
+  }
+  if (networkId != null) {
+    raw['network_id'] = networkId;
+  }
+  final rawPeers = raw['peers'] as List<dynamic>;
+  for (final entry in rawPeers) {
+    final peer = entry as Map<String, dynamic>;
+    peer['endpoint'] = '198.51.100.21:61111';
   }
   if (activePath == 'relay') {
     raw['active_path'] = 'relay';
@@ -649,6 +662,156 @@ void main() {
   });
 
   test(
+    'stale speed-test timeout cannot cancel or change its successor',
+    () async {
+      final harness = await _Harness.create(
+        speedTestTimeout: const Duration(milliseconds: 1000),
+      );
+      addTearDown(harness.dispose);
+      final peer = _peer();
+      final first = harness.store.runSpeedTest(peer);
+      expect(harness.store.speedTestRunning, isTrue);
+      // Give A a head start so its timeout fires before B's own timeout.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      // Cancel A; its lower-level Future deliberately stays pending.
+      harness.api.cancelActiveTestOnCancel = false;
+      harness.store.cancelSpeedTest();
+      expect(harness.api.cancelSpeedTestCalls, 1);
+      expect(harness.store.speedTestRunning, isFalse);
+
+      // B now owns the shared cancel handle and has its own timeout window.
+      harness.api.cancelActiveTestOnCancel = true;
+      final second = harness.store.runSpeedTest(peer);
+      final secondRunId = harness.store.speedTestRunId;
+      expect(harness.store.speedTestRunning, isTrue);
+
+      // Advance past A's old store-side timeout while B is still active.
+      await Future<void>.delayed(const Duration(milliseconds: 850));
+      expect(
+        harness.api.cancelSpeedTestCalls,
+        1,
+        reason: 'stale timeout must not invoke shared API cancel',
+      );
+      expect(harness.store.speedTestRunning, isTrue);
+      expect(harness.store.speedTestRunId, secondRunId);
+      expect(harness.api.tests[1].isCompleted, isFalse);
+
+      harness.api.tests[1].complete(_result(peer.virtualIp, rate: 33));
+      await Future.wait([first, second]);
+      expect(harness.store.speedTestRunning, isFalse);
+      expect(harness.store.speedTestErrorFor(peer), isNull);
+      expect(harness.store.speedTestResultFor(peer)?.downloadMbps, 33);
+    },
+  );
+
+  test(
+    'snapshot expiry cancels in-flight speed test and clears completed result',
+    () async {
+      final harness = await _Harness.create(
+        enableFreshnessTimer: true,
+        maxSnapshotAge: const Duration(milliseconds: 50),
+      );
+      addTearDown(harness.dispose);
+      await harness.store.refresh();
+      final peer = harness.store.snapshot!.peers.first;
+      final running = harness.store.runSpeedTest(peer);
+      expect(harness.store.speedTestRunning, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(harness.store.snapshotStale, isTrue);
+      expect(harness.store.speedTestRunning, isFalse);
+      harness.api.tests.single.complete(_result(peer.virtualIp));
+      await running;
+      expect(harness.store.speedTestResultFor(peer), isNull);
+
+      await harness.store.refresh();
+      expect(harness.store.snapshotStale, isFalse);
+      final freshPeer = harness.store.snapshot!.peers.first;
+      final completed = harness.store.runSpeedTest(freshPeer);
+      harness.api.tests.last.complete(_result(freshPeer.virtualIp));
+      await completed;
+      expect(harness.store.speedTestResultFor(freshPeer), isNotNull);
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(harness.store.snapshotStale, isTrue);
+      expect(harness.store.speedTestResultFor(freshPeer), isNull);
+    },
+  );
+
+  test('completed speed result is cleared after daemon restart', () async {
+    final harness = await _Harness.create();
+    addTearDown(harness.dispose);
+    await harness.store.refresh();
+    final peer = harness.store.snapshot!.peers.first;
+    final completed = harness.store.runSpeedTest(peer);
+    harness.api.tests.single.complete(_result(peer.virtualIp));
+    await completed;
+    expect(harness.store.speedTestResultFor(peer), isNotNull);
+    harness.api.snapshot = _fixtureSnapshot(processId: 4243);
+    await harness.store.refresh(silent: true);
+    final nextPeer = harness.store.snapshot!.peers.first;
+    expect(harness.store.speedTestResultFor(peer), isNull);
+    expect(harness.store.speedTestResultFor(nextPeer), isNull);
+  });
+
+  test(
+    'completed speed result is not reused across network generation or network',
+    () async {
+      final harness = await _Harness.create();
+      addTearDown(harness.dispose);
+      await harness.store.refresh();
+      final peer = harness.store.snapshot!.peers.first;
+      final completed = harness.store.runSpeedTest(peer);
+      harness.api.tests.single.complete(_result(peer.virtualIp));
+      await completed;
+      expect(harness.store.speedTestResultFor(peer), isNotNull);
+
+      harness.api.snapshot = _fixtureSnapshot(networkGeneration: 8);
+      await harness.store.refresh(silent: true);
+      final generationPeer = harness.store.snapshot!.peers.first;
+      expect(harness.store.speedTestResultFor(peer), isNull);
+      expect(harness.store.speedTestResultFor(generationPeer), isNull);
+
+      final second = harness.store.runSpeedTest(generationPeer);
+      harness.api.tests.last.complete(_result(generationPeer.virtualIp));
+      await second;
+      expect(harness.store.speedTestResultFor(generationPeer), isNotNull);
+      harness.api.snapshot = _fixtureSnapshot(
+        networkGeneration: 8,
+        networkId: 'room-99',
+      );
+      await harness.store.refresh(silent: true);
+      final roomPeer = harness.store.snapshot!.peers.first;
+      expect(harness.store.speedTestResultFor(generationPeer), isNull);
+      expect(harness.store.speedTestResultFor(roomPeer), isNull);
+      expect(harness.store.lastSpeedTestResult, isNull);
+    },
+  );
+
+  test(
+    'health failure clears completed speed result and stale visibility',
+    () async {
+      final harness = await _Harness.create();
+      addTearDown(harness.dispose);
+      await harness.store.refresh();
+      final peer = harness.store.snapshot!.peers.first;
+      final completed = harness.store.runSpeedTest(peer);
+      harness.api.tests.single.complete(_result(peer.virtualIp));
+      await completed;
+      expect(harness.store.speedTestResultFor(peer), isNotNull);
+      harness.api.health = false;
+      await harness.store.refresh(silent: true);
+      expect(harness.store.healthReachable, isFalse);
+      expect(harness.store.snapshotStale, isTrue);
+      expect(harness.store.speedTestResultFor(peer), isNull);
+      expect(harness.store.lastSpeedTestResult, isNull);
+      await harness.store.refresh(silent: true);
+      await harness.store.refresh(silent: true);
+      expect(harness.store.snapshot, isNull);
+      expect(harness.store.speedTestResultFor(peer), isNull);
+      expect(harness.store.lastSpeedTestResult, isNull);
+    },
+  );
+
+  test(
     'API cancellation releases a pending request without closing health client',
     () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -695,6 +858,9 @@ class _Api extends DiagnosticsApi {
   final healthResponses = <bool>[];
   final tests = <Completer<SpeedTestResult>>[];
   Completer<DiagnosticsSnapshot>? statusGate;
+  Completer<SpeedTestResult>? activeTest;
+  int cancelSpeedTestCalls = 0;
+  bool cancelActiveTestOnCancel = false;
 
   @override
   Future<bool> fetchHealth(String diagnosticsUrl) async {
@@ -725,7 +891,32 @@ class _Api extends DiagnosticsApi {
   }) {
     final request = Completer<SpeedTestResult>();
     tests.add(request);
+    activeTest = request;
+    request.future.then<void>(
+      (_) {
+        if (identical(activeTest, request)) activeTest = null;
+      },
+      onError: (Object _) {
+        if (identical(activeTest, request)) activeTest = null;
+      },
+    );
     return request.future;
+  }
+
+  @override
+  void cancelSpeedTest() {
+    cancelSpeedTestCalls += 1;
+    if (!cancelActiveTestOnCancel) return;
+    final active = activeTest;
+    activeTest = null;
+    if (active != null && !active.isCompleted) {
+      active.completeError(
+        const DiagnosticsApiException(
+          'Speed test cancelled',
+          reasonCode: 'speedtest_cancelled',
+        ),
+      );
+    }
   }
 }
 
@@ -753,6 +944,8 @@ class _Harness {
   static Future<_Harness> create({
     String authToken = '',
     Duration speedTestTimeout = const Duration(seconds: 45),
+    bool enableFreshnessTimer = false,
+    Duration maxSnapshotAge = StatusStore.defaultMaxSnapshotAge,
   }) async {
     final directory = await Directory.systemTemp.createTemp(
       'p2wlan_reliability_',
@@ -779,6 +972,8 @@ class _Harness {
       startupCatalogRefreshInterval: const Duration(milliseconds: 1),
       startupCatalogRefreshTimeout: const Duration(milliseconds: 100),
       speedTestTimeout: speedTestTimeout,
+      enableFreshnessTimer: enableFreshnessTimer,
+      maxSnapshotAge: maxSnapshotAge,
     );
     return _Harness(directory, settings, api, store);
   }
