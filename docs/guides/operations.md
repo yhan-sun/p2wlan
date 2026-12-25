@@ -51,7 +51,7 @@ sudo docker compose logs -f control relay
 
 证书维护：
 
-- 通过自动申请接入的 HTTPS 证书由 `certbot.timer` 自动续期并触发 Relay / Edge 重载，可用 `sudo certbot renew --dry-run` 验证；
+- 通过自动申请接入的 HTTPS 证书由系统 Certbot 定时器自动续期。Docker 触发 Relay / Edge 更新；原生模式仅更新当前部署的证书，重启活动 Relay 并重载活动 nginx，可用 `sudo certbot renew --dry-run` 验证；
 - 自带证书（`--tls-mode files`）更新 `config/tls.crt` 与 `config/tls.key` 后，需重启对应服务（`sudo docker compose restart relay` 或 `sudo p2wlan-server restart --service relay`）使新证书生效。
 
 ## 数据保护

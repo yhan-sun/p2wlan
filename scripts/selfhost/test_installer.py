@@ -110,7 +110,7 @@ if [ -n "${MUTATE_SOURCE:-}" ]; then printf replaced > "$MUTATE_SOURCE"; fi
 printf 'generate %s %s %s %s %s\\n' "$config" "$data" "$control" "$metrics" "$endpoint" >> "$INSTALL_CALLS"
 mkdir "$output"
 printf 'DB_PATH=%s/p2pnet.db\\nCONTROL_ADMIN_TOKEN=fixture-private-value\\nPORT=%s\\nCONTROL_BIND=127.0.0.1:%s\\n' "$data" "$control" "$control" > "$output/control.env"
-printf 'RELAY_TLS_CERT=%s/tls.crt\\nRELAY_BIND=:%s\\nRELAY_METRICS_BIND=127.0.0.1:%s\\n' "$config" "${endpoint##*:}" "$metrics" > "$output/relay.env"
+printf 'RELAY_TLS_CERT=%s/tls.crt\\nRELAY_TLS_KEY=%s/tls.key\\nRELAY_BIND=:%s\\nRELAY_METRICS_BIND=127.0.0.1:%s\\n' "$config" "$config" "${endpoint##*:}" "$metrics" > "$output/relay.env"
 printf fixture-cert > "$output/tls.crt"
 printf fixture-key > "$output/tls.key"
 '''
@@ -456,7 +456,7 @@ esac
         code, output = self.run_interactive([
             ('程序目录', ''), ('配置目录', ''), ('数据目录', ''),
             ('部署模式', '1'), ('Relay主机', 'relay.example.com'), ('Relay端口', ''),
-            ('证书链路径', str(certificate)), ('私钥路径', str(private_key)),
+            ('证书来源', '2'), ('证书链路径', str(certificate)), ('私钥路径', str(private_key)),
             ('Control端口', ''), ('metrics端口', ''), ('启动方式', '2'), ('确认部署', '1'), *ACCOUNT_INPUT,
         ], no_arguments=True, env=env, before_reply=lambda *_: self.assert_no_mutation())
         self.assertEqual(code, 0, output)
@@ -545,6 +545,221 @@ esac
         generation = next(call for call in self.calls.read_text().splitlines() if call.startswith('generate '))
         self.assertIn(' 18080 18082 tls://localhost:18081', generation)
 
+
+
+    def native_tls_stubs(self):
+        self.root, self.config, self.data = (path.resolve() for path in (self.root, self.config, self.data))
+        acme = self.path.resolve() / 'acme'
+        webroot = self.path.resolve() / 'webroot'
+        sites = self.path.resolve() / 'sites'
+        self.env.update(P2WLAN_NATIVE_ACME_DIR=str(acme),
+                        P2WLAN_NATIVE_ACME_WEBROOT=str(webroot),
+                        P2WLAN_NATIVE_NGINX_SITE_DIR=str(sites))
+        self.executable(self.bin / 'nginx', """#!/bin/bash
+printf 'nginx %s\\n' "$*" >> "$INSTALL_CALLS"
+if [ "$1" = -T ]; then printf '%s\\n' "${NGINX_EXISTING:-}"; fi
+exit 0
+""")
+        self.executable(self.bin / 'systemctl', """#!/bin/bash
+printf 'systemctl %s\\n' "$*" >> "$INSTALL_CALLS"
+exit 0
+""")
+        self.executable(self.bin / 'timeout', '#!/bin/bash\nshift\nexec "$@"\n')
+        self.executable(self.bin / 'runuser', '#!/bin/bash\nexit 95\n')
+        self.executable(self.bin / 'ss', '#!/bin/bash\nprintf "%s\n" "${NATIVE_PORT_LISTENERS:-}" | sed "/^$/d"\n')
+
+        self.executable(self.bin / 'certbot', """#!/bin/bash
+set -eu
+printf 'certbot %s\\n' "$*" >> "$INSTALL_CALLS"
+[ "${FAIL_CERTBOT:-0}" != 1 ] || exit 1
+root= name=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --config-dir) root=$2; shift 2 ;;
+    --cert-name) name=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+mkdir -p "$root/live/$name"
+printf fixture > "$root/live/$name/fullchain.pem"
+printf fixture-key > "$root/live/$name/privkey.pem"
+""")
+        self.executable(self.bin / 'curl', """#!/bin/bash
+set -eu
+printf 'curl %s\\n' "$*" >> "$INSTALL_CALLS"
+url=${!#}
+case "$url" in
+  http://*/.well-known/acme-challenge/*)
+    [ "${FAIL_CHALLENGE:-0}" != 1 ] || exit 1
+    name=${url##*/}
+    file=$(find "$P2WLAN_NATIVE_ACME_WEBROOT" -name "$name" -type f)
+    cat "$file" ;;
+  https://*/health) [ "${FAIL_HTTPS:-0}" != 1 ] ;;
+  *) exit 92 ;;
+esac
+""")
+        return acme, webroot, sites
+
+    def test_native_auto_tls_first_install_configures_https_and_renewal(self):
+        acme, webroot, sites = self.native_tls_stubs()
+        result = self.run_installer('--tls-mode', 'auto', '--relay-endpoint',
+                                    'tls://relay.example.com:18081', '--tls-email',
+                                    'operator@example.com', '--start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.calls.read_text()
+        self.assertIn('certbot certonly', calls)
+        self.assertIn('--webroot', calls)
+        self.assertIn('-d relay.example.com', calls)
+        self.assertIn('-m operator@example.com', calls)
+        self.assertLess(calls.index('certbot certonly'), calls.index('generate '))
+        self.assertLess(calls.index('manager check '), calls.index('systemctl enable --now certbot.timer'))
+        site, = sites.glob('*.conf')
+        content = site.read_text()
+        self.assertIn('proxy_pass http://127.0.0.1:18080;', content)
+        self.assertIn('proxy_set_header Upgrade $http_upgrade;', content)
+        self.assertIn('ssl_certificate ', content)
+        self.assertIn('location ^~ /.well-known/acme-challenge/', content)
+        challenge, = webroot.glob('*/.well-known/acme-challenge')
+        self.assertEqual(stat.S_IMODE(challenge.stat().st_mode), 0o755)
+        hook, = (acme / 'renewal-hooks/deploy').glob('p2wlan-native-*')
+        self.assertEqual(stat.S_IMODE(hook.stat().st_mode), 0o700)
+        self.assertEqual(subprocess.run(['bash', '-n', str(hook)]).returncode, 0)
+        # An unrelated lineage must never call systemctl, openssl or runuser.
+        before = self.calls.read_text()
+        run = subprocess.run(['bash', str(hook)], env=dict(self.env, RENEWED_LINEAGE='/other/lineage'))
+        self.assertEqual(run.returncode, 0)
+        self.assertEqual(before, self.calls.read_text())
+        self.assertIn('https://relay.example.com/admin/', result.stdout)
+
+    def test_native_auto_tls_rejects_ip_domain_mismatch_and_no_start_before_side_effects(self):
+        for options in (
+            ('--relay-endpoint', 'tls://192.0.2.10:18081', '--start'),
+            ('--relay-endpoint', 'tls://relay.example.com:18081', '--tls-domain', 'other.example.com', '--start'),
+            ('--relay-endpoint', 'tls://relay.example.com:18081', '--no-start'),
+            ('--relay-endpoint', 'tls://relay.example.com:443', '--start'),
+            ('--dev-localhost', '--start'),
+        ):
+            with self.subTest(options=options):
+                result = self.run_installer('--tls-mode', 'auto', *options)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assert_no_mutation()
+
+    def test_native_auto_tls_challenge_or_ca_failure_removes_only_new_site(self):
+        for failure in ('FAIL_CHALLENGE', 'FAIL_CERTBOT'):
+            with self.subTest(failure=failure):
+                acme, webroot, sites = self.native_tls_stubs()
+                sites.mkdir(exist_ok=True)
+                unrelated = sites / 'unrelated.conf'
+                unrelated.write_text('server_name unrelated.example.com;')
+                self.env[failure] = '1'
+                result = self.run_installer('--tls-mode', 'auto', '--relay-endpoint',
+                                            'tls://relay.example.com:18081', '--start')
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(unrelated.read_text(), 'server_name unrelated.example.com;')
+                self.assertEqual(list(sites.glob('p2wlan-native-*.conf')), [])
+                self.assertFalse(self.config.exists())
+                calls = self.calls.read_text()
+                self.assertNotIn('manager init ', calls)
+                self.assertNotIn('systemctl stop nginx.service', calls)
+                self.env.pop(failure)
+
+    def test_native_auto_tls_rejects_nginx_domain_collision(self):
+        acme, webroot, sites = self.native_tls_stubs()
+        self.env['NGINX_EXISTING'] = 'server_name *.example.com;'
+        result = self.run_installer('--tls-mode', 'auto', '--relay-endpoint',
+                                    'tls://relay.example.com:18081', '--start')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('nginx already serves or may match this domain', result.stderr)
+        self.assertFalse(list(sites.glob('*.conf')))
+        self.assertFalse(self.config.exists())
+        self.assertNotIn('certbot certonly', self.calls.read_text())
+
+    @unittest.skipUnless(os.name == 'posix', 'a real terminal requires POSIX')
+    def test_native_auto_tls_wizard_can_cancel_before_acme_or_install(self):
+        acme, webroot, sites = self.native_tls_stubs()
+        code, output = self.run_interactive([
+            ('部署模式', '1'), ('Relay主机', 'relay.example.com'),
+            ('Relay端口', ''), ('证书来源', '1'), ('ACME 邮箱', ''),
+            ('Control端口', ''), ('metrics端口', ''),
+            ('启动方式', '1'), ('确认部署', '0'),
+        ], before_reply=lambda *_: self.assert_no_mutation())
+        self.assertNotEqual(code, 0, output)
+        self.assert_no_mutation()
+        self.assertFalse(acme.exists())
+        self.assertFalse(sites.exists())
+
+
+
+    def test_native_auto_tls_conflicting_web_port_fails_before_nginx_or_certbot(self):
+        acme, webroot, sites = self.native_tls_stubs()
+        self.env['NATIVE_PORT_LISTENERS'] = 'LISTEN 0 128 0.0.0.0:80 0.0.0.0:* users:(("python3",pid=123,fd=3))'
+        result = self.run_installer('--tls-mode', 'auto', '--relay-endpoint',
+                                    'tls://relay.example.com:18081', '--start')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('TCP 80 已被其他服务占用', result.stderr)
+        self.assertFalse(acme.exists())
+        self.assertFalse(sites.exists())
+        self.assertFalse(self.config.exists())
+        calls = self.calls.read_text()
+        self.assertNotIn('certbot certonly', calls)
+        self.assertNotIn('nginx -t', calls)
+        self.assertNotIn('systemctl stop', calls)
+
+
+    def test_native_auto_tls_renewal_updates_pair_and_reloads_only_active_services(self):
+        acme, webroot, sites = self.native_tls_stubs()
+        result = self.run_installer('--tls-mode', 'auto', '--relay-endpoint',
+                                    'tls://relay.example.com:18081', '--start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        hook, = (acme / 'renewal-hooks/deploy').glob('p2wlan-native-*')
+        lineage, = (acme / 'live').glob('p2wlan-native-*')
+        self.executable(self.bin / 'runuser', '#!/bin/bash\n[ "$1" = -u ] && [ "$2" = p2wlan ] && [ "$3" = -- ] || exit 1\nshift 3\nexec "$@"\n')
+        self.executable(self.bin / 'install', """#!/bin/bash
+args=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o|-g) shift 2;; *) args+=("$1"); shift;; esac
+done
+exec "$REAL_INSTALL" "${args[@]}"
+""")
+        self.executable(self.bin / 'openssl', """#!/bin/bash
+case "$1" in
+ verify) [ "${FAIL_RENEW_VERIFY:-0}" != 1 ];;
+ x509) case "$*" in *-pubkey*) echo matching-key;; *-fingerprint*) case "$*" in *-in*) :;; *) cat >/dev/null;; esac; echo fingerprint;; *) :;; esac;;
+ pkey) echo matching-key;;
+ s_client) echo fixture;;
+ *) exit 1;;
+esac
+""")
+        self.executable(self.bin / 'systemctl', """#!/bin/bash
+printf 'systemctl %s\\n' "$*" >> "$INSTALL_CALLS"
+if [ "$*" = 'is-active --quiet p2wlan-relay.service' ] && [ "${RELAY_STOPPED:-0}" = 1 ]; then exit 1; fi
+exit 0
+""")
+        self.assertIn('RELAY_TLS_KEY=', (self.config / 'relay.env').read_text())
+        original_env = (self.config / 'control.env').read_bytes()
+        (lineage / 'fullchain.pem').write_text('renewed-chain')
+        (lineage / 'privkey.pem').write_text('renewed-key')
+        self.calls.write_text('')
+        env = dict(self.env, RENEWED_LINEAGE=str(lineage), FAIL_RENEW_VERIFY='1')
+        failed = subprocess.run(['bash', str(hook)], env=env, capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual((self.config / 'tls.crt').read_text(), 'fixture-cert')
+        self.assertEqual(self.calls.read_text(), '')
+        env.pop('FAIL_RENEW_VERIFY')
+        renewed = subprocess.run(['bash', str(hook)], env=env, capture_output=True, text=True)
+        self.assertEqual(renewed.returncode, 0, renewed.stdout + renewed.stderr)
+        self.assertEqual((self.config / 'tls.crt').read_text(), 'renewed-chain')
+        self.assertEqual((self.config / 'tls.key').read_text(), 'renewed-key')
+        self.assertEqual(stat.S_IMODE((self.config / 'tls.key').stat().st_mode), 0o600)
+        self.assertEqual((self.config / 'control.env').read_bytes(), original_env)
+        self.assertIn('systemctl try-restart p2wlan-relay.service', self.calls.read_text())
+        self.assertIn('systemctl reload nginx.service', self.calls.read_text())
+        self.calls.write_text('')
+        env['RELAY_STOPPED'] = '1'
+        renewed = subprocess.run(['bash', str(hook)], env=env, capture_output=True, text=True)
+        self.assertEqual(renewed.returncode, 0, renewed.stdout + renewed.stderr)
+        self.assertNotIn('try-restart p2wlan-relay', self.calls.read_text())
+        self.assertIn('systemctl reload nginx.service', self.calls.read_text())
 
 if __name__ == '__main__':
     unittest.main()

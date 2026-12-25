@@ -17,6 +17,13 @@ ARCHIVE=
 ENDPOINT=
 TLS_CERT=
 TLS_KEY=
+TLS_MODE=
+TLS_DOMAIN=
+TLS_EMAIL=
+AUTO_SITE=
+AUTO_HOOK=
+AUTO_NGINX_STARTED=0
+AUTO_COMMITTED=0
 DEV_LOCALHOST=0
 INSTALL_DEPS=0
 CONTROL_PORT=18080
@@ -115,8 +122,8 @@ Usage:
   sudo bash install-server.sh --version server-vX.Y.Z --non-interactive [options]
 
 No arguments opens the guided installer on /dev/tty. It preserves existing
-configuration and data. New paired Control/Relay configuration uses a supplied
-TLS certificate; Control HTTPS is provided by your existing reverse proxy.
+configuration and data. New public deployments can use an existing TLS certificate
+and external HTTPS/WSS proxy, or request a certificate with managed host nginx.
 
 Options:
   --interactive               guide installation using the terminal
@@ -126,6 +133,9 @@ Options:
   --repo OWNER/REPO           release repository
   --role control|relay|all    systemd services to install (default: all)
   --relay-endpoint URL        tls://host:port for new paired configuration
+  --tls-mode auto|files       public automatic ACME or existing files (default: files)
+  --tls-domain DOMAIN         auto certificate domain; must equal Relay host
+  --tls-email EMAIL           optional ACME account email
   --tls-cert FILE             existing certificate chain covering Relay host
   --tls-key FILE              matching private key (never printed)
   --dev-localhost             isolated loopback test certificate, not public TLS
@@ -141,7 +151,8 @@ Options:
   -h, --help                  show this help
 
 For a new public paired deployment, supply --relay-endpoint, --tls-cert and
---tls-key, or use the wizard. Without these, automation only initializes files
+--tls-key, or --tls-mode auto --start (requires public DNS and TCP 80/443),
+or use the wizard. Without these, automation only initializes files
 for manual configuration; --start then requires existing complete configuration.
 HELP
 }
@@ -268,6 +279,14 @@ try:
         print(number)
     elif action == 'host':
         print(host(value, extra[0] == '1'))
+    elif action == 'domain':
+        if not re.fullmatch(r'(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}', value):
+            raise ValueError()
+        print(value.lower())
+    elif action == 'email':
+        if value and not re.fullmatch(r'[^@\s]+@[^@\s]+\.[A-Za-z]{2,}', value):
+            raise ValueError()
+        print(value)
     elif action == 'file':
         if any(character in value for character in '\r\n\x00'):
             raise ValueError()
@@ -322,9 +341,329 @@ ask_input() {
     printf '输入无效：请检查地址、端口范围/重复或可读取的 PEM 路径；输入 q 取消。\n' >&3
   done
 }
+
+# ACME state and executables are kept outside the service-writable configuration.
+# The native manager owns the Relay configuration; the nginx site only proxies
+# the loopback Control endpoint and serves the Certbot HTTP-01 challenge.
+native_tls_secure_dir() {
+  valid_path "$1"
+  python3 - "$1" <<'PY_DIR'
+import os, pathlib, stat, sys
+path = pathlib.Path(sys.argv[1])
+path.mkdir(mode=0o755, parents=True, exist_ok=True)
+info = path.lstat()
+if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+        or info.st_mode & 0o022 or path.resolve() != path):
+    sys.exit('unsafe native ACME directory: ' + str(path))
+for parent in path.parents:
+    parent_info = parent.lstat()
+    sticky_root = parent_info.st_uid == 0 and parent_info.st_mode & stat.S_ISVTX
+    if (not stat.S_ISDIR(parent_info.st_mode) or parent_info.st_uid not in (0, os.geteuid())
+            or (parent_info.st_mode & 0o022 and not sticky_root)):
+        sys.exit('unsafe parent of native ACME directory: ' + str(parent))
+PY_DIR
+}
+native_tls_nginx_apply() {
+  nginx -t || die 'nginx configuration check failed'
+  if systemctl is-active --quiet nginx.service; then
+    systemctl reload nginx.service || die 'nginx reload failed'
+  else
+    systemctl start nginx.service || die 'nginx could not start; check TCP 80/443 occupancy'
+    AUTO_NGINX_STARTED=1
+  fi
+}
+native_tls_render() {
+  local phase=$1
+  cat <<EOF
+# Managed by P2WLAN native installer; ACME HTTP-01.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $TLS_DOMAIN;
+    location ^~ /.well-known/acme-challenge/ {
+        root $AUTO_WEBROOT;
+        default_type text/plain;
+        try_files \$uri =404;
+    }
+EOF
+  if [ "$phase" = http ]; then
+    printf '    location / { return 404; }\n}\n'
+    return
+  fi
+  cat <<EOF
+    location / { return 301 https://$TLS_DOMAIN\$request_uri; }
+}
+map \$http_upgrade \$p2wlan_native_${AUTO_ID}_upgrade {
+    default upgrade;
+    '' close;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name $TLS_DOMAIN;
+    ssl_certificate $TLS_CERT;
+    ssl_certificate_key $TLS_KEY;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    location / {
+        proxy_pass http://127.0.0.1:$CONTROL_PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Port 443;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$p2wlan_native_${AUTO_ID}_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}
+EOF
+}
+native_tls_preflight_ports() {
+  local port listeners
+  for port in 80 443; do
+    listeners=$(ss -H -ltnp "sport = :$port") || die "cannot inspect TCP $port"
+    [ -n "$listeners" ] || continue
+    # A running host nginx can share its own listeners. Any other/unknown
+    # listener is a real conflict; never stop another service automatically.
+    if systemctl is-active --quiet nginx.service &&
+        python3 - "$listeners" <<'PY_SS'
+import re, sys
+rows = [line for line in sys.argv[1].splitlines() if line.strip()]
+owners = [re.findall(r'\("([^"]+)",pid=\d+', line) for line in rows]
+sys.exit(0 if owners and all(names and all(name == 'nginx' for name in names) for names in owners) else 1)
+PY_SS
+    then
+      continue
+    fi
+    printf 'TCP %s 已被其他服务占用：%s\n' "$port" "$listeners" >&2
+    die 'native automatic TLS needs 80/443 available to nginx; preserve other services, use existing TLS files/external HTTPS proxy or resolve the conflict'
+  done
+}
+native_tls_prepare() {
+  [ "$START" -eq 1 ] || die 'native automatic TLS requires --start; use existing files for --no-start'
+  [ "$DEV_LOCALHOST" -eq 0 ] && [ -z "$TLS_CERT$TLS_KEY" ] || die 'automatic TLS cannot use test mode or supplied files'
+  [ "$existing" -eq 0 ] || die 'automatic TLS is supported for new native deployments only; existing configuration is preserved'
+  local expected candidate dependency answer probe value timer
+  expected=$(check_input domain "$RELAY_HOST") || die 'automatic TLS requires a public Relay domain, not an IP'
+  TLS_DOMAIN=$(check_input domain "${TLS_DOMAIN:-$expected}") || die 'invalid certificate domain'
+  [ "$TLS_DOMAIN" = "$expected" ] || die 'certificate domain must equal Relay host'
+  check_input email "$TLS_EMAIL" >/dev/null || die 'invalid ACME account email'
+  for value in "$RELAY_PORT" "$CONTROL_PORT" "$METRICS_PORT"; do
+    [ "$value" != 80 ] && [ "$value" != 443 ] || die 'automatic TLS reserves TCP 80 and 443 for nginx'
+  done
+  # Never adopt a conflicting install, even when the application config is empty.
+  if [ -e "$CONFIG_DIR" ]; then
+    [ -d "$CONFIG_DIR" ] && [ ! -L "$CONFIG_DIR" ] && [ -z "$(ls -A "$CONFIG_DIR")" ] || die 'automatic TLS requires a new or empty configuration directory'
+  fi
+  command -v timeout >/dev/null 2>&1 || die 'automatic TLS requires GNU timeout (coreutils)'
+  if command -v ss >/dev/null 2>&1; then native_tls_preflight_ports; fi
+  local -a needed=()
+  for dependency in certbot nginx runuser curl ss; do
+    command -v "$dependency" >/dev/null 2>&1 || needed+=("$dependency")
+  done
+  if [ "${#needed[@]}" -gt 0 ]; then
+    if [ "$INTERACTIVE" -eq 1 ] && [ "$INSTALL_DEPS" -eq 0 ]; then
+      prompt answer "自动 TLS 缺少 ${needed[*]}，允许安装 nginx/certbot？y/n" y
+      case "$answer" in y|Y|yes) INSTALL_DEPS=1 ;; *) die 'automatic TLS prerequisites are not installed' ;; esac
+    fi
+    [ "$INSTALL_DEPS" -eq 1 ] || die "missing automatic TLS prerequisites: ${needed[*]} (use --install-deps)"
+    if command -v apt-get >/dev/null 2>&1; then
+      timeout 600 apt-get update
+      DEBIAN_FRONTEND=noninteractive timeout 600 apt-get install -y nginx certbot coreutils util-linux curl iproute2
+    elif command -v dnf >/dev/null 2>&1; then
+      timeout 600 dnf install -y nginx certbot coreutils util-linux curl iproute
+    else
+      die 'install nginx, certbot, timeout, runuser and curl using your package manager'
+    fi
+    for dependency in "${needed[@]}"; do command -v "$dependency" >/dev/null 2>&1 || die "still missing $dependency"; done
+  fi
+  native_tls_preflight_ports
+  AUTO_TIMER=
+  for timer in certbot.timer certbot-renew.timer; do
+    if systemctl cat "$timer" >/dev/null 2>&1; then AUTO_TIMER=$timer; break; fi
+  done
+  [ -n "$AUTO_TIMER" ] || die 'no Certbot systemd renewal timer; install the distribution Certbot timer first'
+  AUTO_ID=$(printf '%s\n%s\n' "$CONFIG_DIR" "$TLS_DOMAIN" | sha256sum | cut -c1-16)
+  AUTO_ACME_DIR=${P2WLAN_NATIVE_ACME_DIR:-/etc/letsencrypt}
+  AUTO_WEBROOT_BASE=${P2WLAN_NATIVE_ACME_WEBROOT:-/var/lib/p2wlan-acme}
+  AUTO_WEBROOT="$AUTO_WEBROOT_BASE/$AUTO_ID"
+  AUTO_SITE_DIR=${P2WLAN_NATIVE_NGINX_SITE_DIR:-/etc/nginx/conf.d}
+  AUTO_LINEAGE="$AUTO_ACME_DIR/live/p2wlan-native-$AUTO_ID"
+  for value in "$AUTO_ACME_DIR" "$AUTO_SITE_DIR"; do
+    native_tls_secure_dir "$value" || die 'unsafe ACME directory'
+  done
+  for value in "$AUTO_WEBROOT_BASE" "$AUTO_WEBROOT" "$AUTO_WEBROOT/.well-known" "$AUTO_WEBROOT/.well-known/acme-challenge"; do
+    native_tls_secure_dir "$value" || die 'unsafe ACME challenge directory'
+    chmod 0755 "$value"
+  done
+  candidate="$AUTO_SITE_DIR/p2wlan-native-$AUTO_ID.conf"
+  [ ! -e "$candidate" ] && [ ! -L "$candidate" ] || die "managed nginx site already exists: $candidate; inspect it before retrying"
+  # Reject exact-name collisions before ever touching nginx configuration.
+  nginx -T >"$tmp_dir/nginx-before" 2>&1 || die 'existing nginx configuration is invalid'
+  python3 - "$tmp_dir/nginx-before" "$TLS_DOMAIN" <<'PY_NGINX'
+import pathlib, re, sys
+text = pathlib.Path(sys.argv[1]).read_text(errors='replace')
+text = re.sub(r'(?m)#.*$', '', text)
+domain = sys.argv[2]
+for names in re.findall(r'\bserver_name\s+([^;]+);', text):
+    for raw in names.split():
+        name = raw.strip('"\x27').lower()
+        # An exact P2WLAN site must not silently steal a matching wildcard
+        # or regular-expression virtual host managed by another application.
+        if (name == domain or (name.startswith('*.') and domain.endswith(name[1:]))
+                or (name.startswith('.') and (domain == name[1:] or domain.endswith(name)))
+                or (name.endswith('.*') and domain.startswith(name[:-1])) or name.startswith('~')):
+            sys.exit('nginx already serves or may match this domain; use existing certificate files instead')
+PY_NGINX
+  # Root-owned directory, unique filename, no overwrite.
+  native_tls_render http >"$tmp_dir/acme-http.conf"
+  (set -o noclobber; cat "$tmp_dir/acme-http.conf" >"$candidate") || die 'nginx site appeared during setup'
+  AUTO_SITE=$candidate
+  chmod 0644 "$AUTO_SITE"
+  native_tls_nginx_apply
+  # Prove the selected site is actually loaded before contacting the CA.
+  probe=$(openssl rand -hex 16)
+  printf '%s' "$probe" >"$AUTO_WEBROOT/.well-known/acme-challenge/$probe"
+  chmod 0644 "$AUTO_WEBROOT/.well-known/acme-challenge/$probe"
+  local received= attempt
+  for ((attempt=1; attempt<=5; attempt++)); do
+    received=$(curl -q --noproxy '*' -fsS --connect-timeout 3 --max-time 5 --resolve "$TLS_DOMAIN:80:127.0.0.1" "http://$TLS_DOMAIN/.well-known/acme-challenge/$probe") || received=
+    [ "$received" != "$probe" ] || break
+    [ "$attempt" -eq 5 ] || sleep 1
+  done
+  rm -f "$AUTO_WEBROOT/.well-known/acme-challenge/$probe"
+  [ "$received" = "$probe" ] || die 'nginx ACME challenge is not reachable locally; check conf.d include and port 80'
+  local -a contact=(--register-unsafely-without-email)
+  [ -z "$TLS_EMAIL" ] || contact=(-m "$TLS_EMAIL" --no-eff-email)
+  echo "[TLS] Requesting certificate for $TLS_DOMAIN (DNS and inbound TCP 80 must be reachable)"
+  timeout 900 certbot certonly --config-dir "$AUTO_ACME_DIR" --webroot -w "$AUTO_WEBROOT" \
+    --non-interactive --agree-tos --keep-until-expiring --cert-name "p2wlan-native-$AUTO_ID" \
+    -d "$TLS_DOMAIN" "${contact[@]}" || die 'certificate request failed; check public DNS, port 80 and ACME rate limits'
+  TLS_CERT="$AUTO_LINEAGE/fullchain.pem"
+  TLS_KEY="$AUTO_LINEAGE/privkey.pem"
+  [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ] || die 'Certbot did not produce the expected certificate/key'
+}
+native_tls_activate() {
+  native_tls_render https >"$tmp_dir/acme-https.conf"
+  # Atomically switch from the challenge-only site to HTTPS.
+  local next
+  next=$(mktemp "$AUTO_SITE_DIR/.p2wlan-native-XXXXXX")
+  install -m 0644 "$tmp_dir/acme-https.conf" "$next"
+  mv -f -- "$next" "$AUTO_SITE"
+  native_tls_nginx_apply
+}
+native_tls_finish() {
+  # Validate the local HTTPS chain and Control health without disabling TLS verification.
+  local attempt healthy=0 hooks next
+  for ((attempt=1; attempt<=10; attempt++)); do
+    if curl -q --noproxy '*' -fsS --connect-timeout 3 --max-time 5 --resolve "$TLS_DOMAIN:443:127.0.0.1" "https://$TLS_DOMAIN/health" >/dev/null; then
+      healthy=1; break
+    fi
+    [ "$attempt" -eq 10 ] || sleep 1
+  done
+  [ "$healthy" -eq 1 ] || die 'managed HTTPS health check failed; check nginx and the issued certificate'
+  hooks="$AUTO_ACME_DIR/renewal-hooks/deploy"
+  native_tls_secure_dir "$hooks" || die 'unsafe Certbot deploy-hook directory'
+  next=$(mktemp "$hooks/.p2wlan-native-XXXXXX")
+  # A deploy hook runs as root for each renewal, but it writes Relay TLS files
+  # as the service account. Root never follows app-owned paths to write files.
+  {
+    printf '#!/bin/bash\nset -euo pipefail\numask 077\n'
+    printf 'lineage=%q\nconfig=%q\ndomain=%q\nrelay_port=%q\n' "$AUTO_LINEAGE" "$CONFIG_DIR" "$TLS_DOMAIN" "$RELAY_PORT"
+    cat <<'HOOK'
+[ "${RENEWED_LINEAGE:-}" = "$lineage" ] || exit 0
+# The first certificate was validated by the released configuration generator;
+# on renewal, validate trust, name, validity and key matching before publishing.
+openssl verify -verify_hostname "$domain" -untrusted "$lineage/fullchain.pem" "$lineage/fullchain.pem" >/dev/null
+openssl x509 -in "$lineage/fullchain.pem" -noout -checkend 86400 >/dev/null
+stage=$(mktemp -d /tmp/p2wlan-native-renew.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+openssl x509 -in "$lineage/fullchain.pem" -pubkey -noout >"$stage/cert.pub"
+openssl pkey -in "$lineage/privkey.pem" -pubout >"$stage/key.pub"
+cmp -s "$stage/cert.pub" "$stage/key.pub" || { echo 'renewed certificate and key do not match' >&2; exit 1; }
+chmod 0711 "$stage"
+install -m 0600 -o p2wlan -g p2wlan "$lineage/fullchain.pem" "$stage/tls.crt"
+install -m 0600 -o p2wlan -g p2wlan "$lineage/privkey.pem" "$stage/tls.key"
+runuser -u p2wlan -- python3 - "$stage" "$config" <<'PY_RENEW'
+import os, pathlib, stat, sys, tempfile
+source, directory = map(pathlib.Path, sys.argv[1:])
+# Refuse a directory replacement or manually configured certificate path.
+if directory.resolve() != directory or directory.stat().st_uid != os.geteuid():
+    sys.exit('unsafe Relay configuration directory; refusing certificate renewal')
+values = dict(line.split('=', 1) for line in (directory / 'relay.env').read_text().splitlines()
+              if line.startswith(('RELAY_TLS_CERT=', 'RELAY_TLS_KEY=')))
+if values != {'RELAY_TLS_CERT': str(directory / 'tls.crt'), 'RELAY_TLS_KEY': str(directory / 'tls.key')}:
+    sys.exit('Relay certificate paths have changed; refusing automatic replacement')
+names = ('tls.crt', 'tls.key')
+old, pending = {}, {}
+def write(data):
+    fd, path = tempfile.mkstemp(prefix='.tls-renew-', dir=directory)
+    with os.fdopen(fd, 'wb') as out:
+        out.write(data); out.flush(); os.fsync(out.fileno())
+    return pathlib.Path(path)
+try:
+    for name in names:
+        target = directory / name
+        info = target.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            sys.exit('unsafe existing TLS file: ' + name)
+        old[name] = target.read_bytes()
+        pending[name] = write((source / name).read_bytes())
+    replaced = []
+    try:
+        for name in names:
+            pending[name].replace(directory / name)
+            replaced.append(name)
+    except OSError:
+        for name in replaced:
+            write(old[name]).replace(directory / name)
+        raise
+finally:
+    for path in pending.values():
+        path.unlink(missing_ok=True)
+PY_RENEW
+# Verify the exact certificate actually being served. Do not start intentionally
+# stopped services or accept a different active certificate as successful renewal.
+expected=$(openssl x509 -in "$lineage/fullchain.pem" -noout -fingerprint -sha256)
+verify_served() {
+    local address=$1 attempt served
+    for ((attempt=1; attempt<=5; attempt++)); do
+        served=$(timeout 8 openssl s_client -connect "$address" -servername "$domain" </dev/null 2>/dev/null |
+            openssl x509 -noout -fingerprint -sha256) || served=
+        [ "$served" != "$expected" ] || return 0
+        [ "$attempt" -eq 5 ] || sleep 1
+    done
+    echo "Renewed certificate is not served on $address" >&2
+    return 1
+}
+failed=0
+if systemctl is-active --quiet p2wlan-relay.service; then
+    timeout 90 systemctl try-restart p2wlan-relay.service && verify_served "127.0.0.1:$relay_port" || failed=1
+fi
+if systemctl is-active --quiet nginx.service; then
+    nginx -t && timeout 90 systemctl reload nginx.service && verify_served "127.0.0.1:443" || failed=1
+fi
+exit "$failed"
+HOOK
+  } >"$next"
+  chmod 0700 "$next"
+  local target="$hooks/p2wlan-native-$AUTO_ID"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    rm -f "$next"
+    die 'a managed renewal hook already exists; inspect before retrying'
+  fi
+  mv -- "$next" "$target"
+  AUTO_HOOK=$target
+  systemctl enable nginx.service || die 'could not enable nginx at boot'
+  systemctl enable --now "$AUTO_TIMER" || die 'could not enable Certbot renewal timer'
+  AUTO_COMMITTED=1
+  printf '公网 HTTPS/WSS： https://%s/\n管理后台： https://%s/admin/\n自动续期：%s（仅更新本部署证书）\n' "$TLS_DOMAIN" "$TLS_DOMAIN" "$AUTO_TIMER"
+}
 wizard_new_configuration() {
   local _wizard_edit=${1:-0} _parts= _mode_default=1
-  printf '\n[2/7] 部署模式\n  1) 公网部署（使用已有可信证书和 HTTPS/WSS 反向代理）\n  2) 本机测试（24 小时证书，仅 loopback）\n' >&3
+  printf '\n[2/7] 部署模式\n  1) 公网部署（自动申请或使用已有可信证书）\n  2) 本机测试（24 小时证书，仅 loopback）\n' >&3
   [ "$DEV_LOCALHOST" -eq 0 ] || _mode_default=2
   if [ "$_wizard_edit" -eq 1 ] || { [ "$DEV_LOCALHOST" -eq 0 ] && [ -z "$ENDPOINT$TLS_CERT$TLS_KEY" ]; }; then
     ask_choice mode_answer '部署模式' "$_mode_default" '1 2'
@@ -346,12 +685,42 @@ wizard_new_configuration() {
   fi
   printf 'Relay 地址：%s\n\n[4/7] TLS 证书\n' "$ENDPOINT" >&3
   if [ "$DEV_LOCALHOST" -eq 1 ]; then
-    TLS_CERT=; TLS_KEY=
+    TLS_CERT=; TLS_KEY=; TLS_MODE=; TLS_DOMAIN=; TLS_EMAIL=
     printf '仅生成本机测试证书；不签发公网证书，不自动配置 HTTPS。\n' >&3
   else
-    if [ "$_wizard_edit" -eq 1 ] || ! check_input file "$TLS_CERT" >/dev/null 2>&1; then ask_input TLS_CERT '证书链路径' "$TLS_CERT" file; fi
-    if [ "$_wizard_edit" -eq 1 ] || ! check_input file "$TLS_KEY" >/dev/null 2>&1; then ask_input TLS_KEY '私钥路径' "$TLS_KEY" file; fi
-    TLS_CERT=$(check_input file "$TLS_CERT"); TLS_KEY=$(check_input file "$TLS_KEY")
+    local tls_default=2
+    if check_input domain "$RELAY_HOST" >/dev/null 2>&1 && [ -z "$TLS_CERT$TLS_KEY" ]; then tls_default=1; fi
+    [ "$TLS_MODE" != auto ] || tls_default=1
+    if [ "$_wizard_edit" -eq 1 ] || { [ -z "$TLS_MODE" ] && [ -z "$TLS_CERT$TLS_KEY" ]; }; then
+      while true; do
+        printf '  1) 自动申请 Let\x27s Encrypt（宿主机 nginx、域名与 TCP 80/443）\n  2) 使用已有证书（自行配置 HTTPS/WSS 反向代理）\n' >&3
+        ask_choice tls_answer '证书来源' "$tls_default" '1 2'
+        if [ "$tls_answer" = 1 ]; then
+          if ! check_input domain "$RELAY_HOST" >/dev/null 2>&1; then
+            printf '自动申请要求 Relay 公网域名，不能使用 IP。请选择已有证书，或重新填写 Relay。\n' >&3
+            continue
+          fi
+          TLS_MODE=auto; TLS_CERT=; TLS_KEY=
+        else
+          TLS_MODE=files; TLS_DOMAIN=; TLS_EMAIL=
+        fi
+        break
+      done
+    fi
+    TLS_MODE=${TLS_MODE:-files}
+    if [ "$TLS_MODE" = auto ]; then
+      local selected_domain
+      selected_domain=$(check_input domain "$RELAY_HOST") || die 'automatic TLS requires a public Relay domain'
+      if [ -n "$TLS_DOMAIN" ] && [ "$_wizard_edit" -eq 0 ]; then
+        [ "$(check_input domain "$TLS_DOMAIN")" = "$selected_domain" ] || die 'certificate domain must equal Relay host'
+      fi
+      TLS_DOMAIN=$selected_domain
+      ask_input TLS_EMAIL 'ACME 邮箱（选填，直接回车跳过）' "$TLS_EMAIL" email
+    else
+      if [ "$_wizard_edit" -eq 1 ] || ! check_input file "$TLS_CERT" >/dev/null 2>&1; then ask_input TLS_CERT '证书链路径' "$TLS_CERT" file; fi
+      if [ "$_wizard_edit" -eq 1 ] || ! check_input file "$TLS_KEY" >/dev/null 2>&1; then ask_input TLS_KEY '私钥路径' "$TLS_KEY" file; fi
+      TLS_CERT=$(check_input file "$TLS_CERT"); TLS_KEY=$(check_input file "$TLS_KEY")
+    fi
   fi
   printf '\n[5/7] 监听端口\n' >&3
   if [ "$_wizard_edit" -eq 1 ] || [ "$CONTROL_PORT_SET" -eq 0 ] || ! check_input port "$CONTROL_PORT" "$RELAY_PORT" >/dev/null 2>&1; then
@@ -362,6 +731,18 @@ wizard_new_configuration() {
   fi
   CONTROL_PORT=$(check_input port "$CONTROL_PORT" "$RELAY_PORT")
   METRICS_PORT=$(check_input port "$METRICS_PORT" "$RELAY_PORT" "$CONTROL_PORT")
+  if [ "$TLS_MODE" = auto ]; then
+    while [ "$RELAY_PORT" = 80 ] || [ "$RELAY_PORT" = 443 ]; do
+      ask_input RELAY_PORT 'Relay端口（80/443 保留给 HTTPS）' 18081 port 80 443 "$CONTROL_PORT" "$METRICS_PORT"
+      ENDPOINT="tls://$RELAY_HOST:$RELAY_PORT"
+    done
+    while [ "$CONTROL_PORT" = 80 ] || [ "$CONTROL_PORT" = 443 ]; do
+      ask_input CONTROL_PORT 'Control端口（80/443 保留给 HTTPS）' 18080 port 80 443 "$RELAY_PORT" "$METRICS_PORT"
+    done
+    while [ "$METRICS_PORT" = 80 ] || [ "$METRICS_PORT" = 443 ]; do
+      ask_input METRICS_PORT 'metrics端口（80/443 保留给 HTTPS）' 18082 port 80 443 "$CONTROL_PORT" "$RELAY_PORT"
+    done
+  fi
 }
 
 while [ "$#" -gt 0 ]; do
@@ -377,6 +758,9 @@ while [ "$#" -gt 0 ]; do
     --config-dir) value "$@"; CONFIG_DIR=$2; CONFIG_SET=1; shift 2 ;;
     --data-dir) value "$@"; DATA_DIR=$2; DATA_SET=1; shift 2 ;;
     --relay-endpoint) value "$@"; ENDPOINT=$2; shift 2 ;;
+    --tls-mode) value "$@"; TLS_MODE=$2; shift 2 ;;
+    --tls-domain) value "$@"; TLS_DOMAIN=$2; shift 2 ;;
+    --tls-email) value "$@"; TLS_EMAIL=$2; shift 2 ;;
     --tls-cert) value "$@"; TLS_CERT=$2; shift 2 ;;
     --tls-key) value "$@"; TLS_KEY=$2; shift 2 ;;
     --control-port) value "$@"; CONTROL_PORT=$2; CONTROL_PORT_SET=1; shift 2 ;;
@@ -391,6 +775,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 archive_deadline >/dev/null || die 'invalid archive download timeout'
+case "$TLS_MODE" in ''|auto|files) ;; *) die 'native --tls-mode must be auto or files' ;; esac
+if [ "$TLS_MODE" = auto ]; then
+  [ "$DEV_LOCALHOST" -eq 0 ] && [ -z "$TLS_CERT$TLS_KEY" ] || die 'automatic TLS cannot be combined with test mode or TLS files'
+else
+  [ -z "$TLS_DOMAIN$TLS_EMAIL" ] || die '--tls-domain and --tls-email require --tls-mode auto'
+fi
 case "$ROLE" in control|relay|all) ;; *) die "role must be control, relay, or all" ;; esac
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "repo must be OWNER/REPO"
 if [ "$INTERACTIVE" -eq 0 ]; then validate_paths; fi
@@ -448,7 +838,20 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 tmp_dir=$(mktemp -d /tmp/p2wlan-server-install.XXXXXX)
-cleanup() { rm -rf "$tmp_dir"; }
+cleanup() {
+  local rc=$?
+  if [ "$AUTO_COMMITTED" -eq 0 ] && [ -n "$AUTO_SITE" ]; then
+    [ -z "$AUTO_HOOK" ] || rm -f -- "$AUTO_HOOK"
+    rm -f -- "$AUTO_SITE"
+    if [ "$AUTO_NGINX_STARTED" -eq 1 ]; then
+      systemctl stop nginx.service || echo 'Could not stop nginx started by this installer' >&2
+    elif systemctl is-active --quiet nginx.service; then
+      nginx -t && systemctl reload nginx.service || echo 'Could not restore nginx configuration' >&2
+    fi
+  fi
+  rm -rf "$tmp_dir"
+  return "$rc"
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -571,9 +974,9 @@ while true; do
       die "partial existing configuration was preserved; --role $ROLE requires $ROLE.env"
     fi
     if [ "$edit_configuration" -eq 0 ]; then
-      [ -z "$ENDPOINT$TLS_CERT$TLS_KEY" ] && [ "$DEV_LOCALHOST" -eq 0 ] || die "existing configuration is preserved; change certificates/configuration explicitly before reinstalling"
+      [ -z "$ENDPOINT$TLS_CERT$TLS_KEY$TLS_MODE$TLS_DOMAIN$TLS_EMAIL" ] && [ "$DEV_LOCALHOST" -eq 0 ] || die "existing configuration is preserved; change certificates/configuration explicitly before reinstalling"
     else
-      ENDPOINT=; TLS_CERT=; TLS_KEY=; DEV_LOCALHOST=0
+      ENDPOINT=; TLS_CERT=; TLS_KEY=; TLS_MODE=; TLS_DOMAIN=; TLS_EMAIL=; DEV_LOCALHOST=0
     fi
   fi
   [ "$INTERACTIVE" -eq 1 ] || break
@@ -601,11 +1004,20 @@ while true; do
       "$mode_label" "$ENDPOINT" "$RELAY_PORT" "$CONTROL_PORT" "$METRICS_PORT" >&3
     if [ "$DEV_LOCALHOST" -eq 1 ]; then
       printf 'TLS：生成仅 loopback 的本机测试证书（24 小时）。\n' >&3
+    elif [ "$TLS_MODE" = auto ]; then
+      printf 'TLS：自动申请证书并配置宿主机 nginx HTTPS/WSS（%s，TCP 80/443）。\n' "$TLS_DOMAIN" >&3
+      printf '将配置证书续期，不修改防火墙、不停止其他 Web 服务。\n' >&3
     else
       printf '证书链路径：%s\n私钥路径：%s\n' "$TLS_CERT" "$TLS_KEY" >&3
     fi
   fi
-  printf '安装后启动：%s\nControl 公网仍需可信 HTTPS/WSS 反向代理；本向导不签发公网证书。\n' "$START" >&3
+  printf '安装后启动：%s\n' "$START" >&3
+  if [ "$TLS_MODE" = auto ] && [ "$START" -eq 0 ]; then
+    printf '自动申请证书需要启动 nginx，请选择安装并启动，或重新填写配置选已有证书。\n' >&3
+    ask_choice start_answer '启动方式（自动 TLS 必须启动）' 1 '1'
+    START=1
+  fi
+  [ "$TLS_MODE" = auto ] || printf 'Control 公网仍需可信 HTTPS/WSS 反向代理。\n' >&3
   if [ "$configured" -eq 1 ]; then
     printf '  1) 确认部署  2) 重新选择启动方式  0/q) 取消\n' >&3
   else
@@ -621,7 +1033,7 @@ while true; do
       ;;
   esac
 done
-if [ "$configured" -eq 0 ] && { [ -n "$ENDPOINT$TLS_CERT$TLS_KEY" ] || [ "$DEV_LOCALHOST" -eq 1 ]; }; then
+if [ "$configured" -eq 0 ] && { [ -n "$ENDPOINT$TLS_CERT$TLS_KEY$TLS_MODE" ] || [ "$DEV_LOCALHOST" -eq 1 ]; }; then
   [ "$ROLE" = all ] || die "new paired configuration requires --role all"
   endpoint_parts=$(check_input endpoint "${ENDPOINT:-tls://localhost:18081}" "$DEV_LOCALHOST") || die 'invalid Relay endpoint'
   read -r RELAY_HOST RELAY_PORT <<<"$endpoint_parts"
@@ -637,6 +1049,9 @@ if [ "$configured" -eq 0 ] && { [ -n "$ENDPOINT$TLS_CERT$TLS_KEY" ] || [ "$DEV_L
     ENDPOINT=${ENDPOINT:-tls://localhost:18081}
     generator_args+=(--dev-localhost)
   else
+    if [ "$TLS_MODE" = auto ]; then
+      native_tls_prepare
+    fi
     [ -n "$ENDPOINT" ] && [ -f "$TLS_CERT" ] && [ -f "$TLS_KEY" ] || die "new deployment needs --relay-endpoint, --tls-cert and --tls-key"
     generator_args+=(--tls-cert "$TLS_CERT" --tls-key "$TLS_KEY")
   fi
@@ -696,6 +1111,9 @@ update_args=(--archive "$ARCHIVE" --service "$ROLE")
 if [ "$existing" -ne 1 ] || [ "$START" -eq 0 ]; then update_args+=(--no-restart); fi
 env "${manager_env[@]}" "$stage/p2wlan-server" update "${update_args[@]}"
 env "${manager_env[@]}" "$stage/p2wlan-server" verify --service "$ROLE"
+if [ "$TLS_MODE" = auto ]; then
+  native_tls_activate
+fi
 if [ "$START" -eq 1 ]; then
   if [ "$existing" -eq 1 ]; then
     if [ -z "$upgrade_active_scope" ]; then
@@ -739,6 +1157,9 @@ if [ "$START" -eq 1 ]; then
   fi
 else
   echo "P2WLAN server installed; services were not started or restarted."
+fi
+if [ "$TLS_MODE" = auto ]; then
+  native_tls_finish
 fi
 echo "Configuration: $CONFIG_DIR; data: $DATA_DIR"
 echo "Status: sudo env P2WLAN_SERVER_ROOT=$INSTALL_ROOT P2WLAN_SERVER_CONFIG=$CONFIG_DIR P2WLAN_SERVER_DATA=$DATA_DIR p2wlan-server status --service $ROLE"

@@ -1332,5 +1332,28 @@ FIXTURE
         self.assertNotIn('\x1b[', output)
 
 
+
+    def test_native_bootstrap_rejects_explicit_auto_tls_for_legacy_bundle(self):
+        result = self.run_bootstrap('--method', 'native', '--tls-mode', 'auto',
+                                    '--relay-endpoint', 'tls://relay.example.com:18081',
+                                    include_dir=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('this server release does not support --tls-mode for native installation', result.stderr)
+        self.assert_installer_not_run()
+
+    def test_native_bootstrap_forwards_tls_options_to_compatible_bundle(self):
+        old = self.native_members['install-server.sh']
+        self.native_members['install-server.sh'] = old.replace(b'--interactive --control-port --metrics-port --no-start', b'--interactive --control-port --metrics-port --no-start --tls-mode --tls-domain --tls-email')
+        self.pack_native()
+        result = self.run_bootstrap('--method', 'native', '--tls-mode', 'auto',
+                                    '--tls-domain', 'relay.example.com',
+                                    '--tls-email', 'ops@example.com',
+                                    '--relay-endpoint', 'tls://relay.example.com:18081',
+                                    include_dir=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = json.loads(self.installer_log.read_text())
+        for name, value in (('--tls-mode', 'auto'), ('--tls-domain', 'relay.example.com'), ('--tls-email', 'ops@example.com')):
+            self.assertEqual(args[args.index(name) + 1], value)
+
 if __name__ == '__main__':
     unittest.main()

@@ -1917,5 +1917,56 @@ print('200')
         self.assertIn(str(disabled), output)
 
 
+
+    def test_host_nginx_foreign_web_listener_blocks_before_pull_or_build(self):
+        fixture = self.path / 'foreign-port.json'
+        fixture.write_text(json.dumps({'name': 'other-web', 'ports': {'80/tcp': [
+            {'HostIp': '0.0.0.0', 'HostPort': '80'}]}}))
+        self.env['FIXTURE_WEB_CONTAINER'] = str(fixture)
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'selfsigned', '--edge-mode', 'nginx')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('宿主机 nginx 无法使用 80/443', result.stderr)
+        self.assertIn('other-web', result.stderr)
+        self.assertIn('--edge-mode builtin --http-port 8080 --https-port 8443', result.stderr)
+        self.assert_not_deployed()
+        self.assertFalse(any(call['args'][0] == 'stop' for call in self.calls()))
+
+    def test_failed_host_nginx_install_can_switch_to_builtin_without_regenerating_tls(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        # The old installer commits the nginx mode before writing the site. A
+        # failed nginx startup can leave the mode but no managed site.
+        self.nginx_site().unlink()
+        config = self.target / 'config'
+        before = {name: (config / name).read_bytes() for name in ('control.env','relay.env','tls.crt','tls.key')}
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'builtin', '--http-port', '8080',
+                                    '--https-port', '8443', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=builtin', settings)
+        self.assertIn('P2WLAN_HTTPS_PORT=8443', settings)
+        self.assertEqual(before, {name: (config / name).read_bytes() for name in before})
+        self.assertEqual(list(self.nginx_dir.glob('p2wlan-*.conf')), [])
+
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_host_nginx_wizard_switches_to_builtin_ports_without_stopping_other_web(self):
+        owner = self.existing_web_conflict()
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''),
+            ('确认部署', '1'), ('处理宿主机端口冲突', '1'),
+            ('网页 HTTP 端口', '38080'), ('网页 HTTPS 端口', '38443'),
+            ('确认改用内置 nginx', '1')])
+        self.assertEqual(code, 0, output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=builtin', settings)
+        self.assertIn('P2WLAN_HTTPS_PORT=38443', settings)
+        self.assertIn('管理后台地址：https://relay.example.test:38443/admin/', output)
+        self.assertTrue(owner.exists())
+        self.assertFalse(any(call['args'][0] == 'stop' for call in self.calls()))
+
 if __name__ == '__main__':
     unittest.main()

@@ -495,6 +495,63 @@ def web_port_conflicts(ports, project):
             conflicts[port] = foreign
     return conflicts
 
+def host_nginx_port_conflicts(project):
+    """Host nginx can share its own sockets, never a foreign listener."""
+    conflicts = web_port_conflicts([80, 443], project)
+    for port, containers in tuple(conflicts.items()):
+        if containers or not shutil.which('ss'):
+            continue
+        try:
+            listeners = run(['ss', '-H', '-ltnp', f'sport = :{port}'])
+            lines = [line for line in listeners.splitlines() if line.strip()]
+            owners = [re.findall(r'\("([^"]+)",pid=\d+', line) for line in lines]
+            if owners and all(names and all(name == 'nginx' for name in names) for names in owners):
+                # Explicit ownership is required on every occupied socket.
+                del conflicts[port]
+        except InstallError:
+            pass  # Unknown ownership fails closed.
+    return conflicts
+
+def check_host_nginx_ports(terminal, plan, project, *, existing, directory):
+    while True:
+        conflicts = host_nginx_port_conflicts(project)
+        if not conflicts:
+            return
+        descriptions = [f'TCP {port}：' + listener_owner(port, owners)[0]
+                        for port, owners in conflicts.items()]
+        message = '宿主机 nginx 无法使用 80/443：' + '；'.join(descriptions)
+        # For an existing managed site, don't remove its config implicitly.
+        can_switch = not (existing and (nginx_site_path(directory).exists()
+                                        or nginx_site_path(directory).is_symlink()))
+        if not terminal:
+            fail(message + '。请保留其他服务；改用 --edge-mode builtin --http-port 8080 --https-port 8443，或复用现有 HTTPS 代理。')
+        terminal.write(message + '\n不会自动停止其他服务。\n')
+        if can_switch:
+            terminal.write('  1) 使用内置 nginx 容器并选择其他网页端口\n  2) 手动处理后重新检查\n  q) 取消\n')
+            answer = choice(terminal, '处理宿主机端口冲突', '1', ('1', '2'))
+        else:
+            terminal.write('已有 P2WLAN nginx 站点，保留站点；请手动释放冲突端口后重新检查。\n')
+            answer = choice(terminal, '处理宿主机端口冲突', '2', ('2',))
+        if answer == '1':
+            if plan['tls_mode'] == 'auto' and 80 in conflicts and existing:
+                terminal.write('现有自动续期仍需要 TCP 80，请先解决续期入口，避免证书过期。\n')
+                continue
+            if plan['tls_mode'] == 'auto' and 80 in conflicts:
+                terminal.write('自动申请 HTTP-01 仍需 TCP 80；更换端口后请选择已有证书或自签名。\n')
+                method = choice(terminal, '更换证书方式', '2', ('1', '2'))
+                plan['tls_mode'] = 'files' if method == '1' else 'selfsigned'
+                plan['tls_domain'] = plan_relay_host(plan)
+                if method == '1':
+                    plan['tls_cert'] = ask(terminal, '证书链路径', '', tls_path)
+                    plan['tls_key'] = ask(terminal, '私钥路径', '', tls_path)
+            plan['edge_mode'] = 'builtin'
+            plan['panel_domain'] = ''
+            edit_web_ports(terminal, plan, conflicts)
+            terminal.write(f"将使用内置 nginx：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n")
+            if choice(terminal, '确认改用内置 nginx（1 继续，0 退出）', '1', ('1', '0')) == '0':
+                fail('installation cancelled')
+            return
+
 def service_port_conflicts(targets, project):
     """Return occupied published ports for (port, host bind IP) targets."""
     ports = {port for port, _ in targets}
@@ -2170,8 +2227,9 @@ def install(resources):
         plan['edge_mode'] = args.edge_mode
     if plan['dev']:
         plan['edge_mode'] = 'external'
-    if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
-        fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
+    if (existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin'
+            and (nginx_site_path(directory).exists() or nginx_site_path(directory).is_symlink())):
+        fail('host nginx still owns 80/443; preserve its configured site or explicitly remove it before switching')
     if args.panel_domain:
         if plan['edge_mode'] != 'nginx':
             fail('--panel-domain requires --edge-mode nginx')
@@ -2248,8 +2306,9 @@ def install(resources):
         plan['publish_host'] = bind_address(plan['publish_host'] or ('127.0.0.1' if plan['dev'] else '0.0.0.0'), plan['dev'])
         if not plan['dev'] and plan['tls_mode'] not in ('auto', 'selfsigned'):
             plan['tls_cert'], plan['tls_key'] = tls_path(plan['tls_cert'] or ''), tls_path(plan['tls_key'] or '')
-    if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
-        fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
+    if (existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin'
+            and (nginx_site_path(directory).exists() or nginx_site_path(directory).is_symlink())):
+        fail('host nginx still owns 80/443; preserve its configured site or explicitly remove it before switching')
     if plan['dev'] or plan['edge_mode'] != 'nginx':
         plan['panel_domain'] = ''
     if plan['control_port'] == plan['relay_port']:
@@ -2316,6 +2375,11 @@ def install(resources):
     if '--wait' not in help_text or '--wait-timeout' not in help_text:
         fail('upgrade Docker Compose: up --wait and --wait-timeout are required')
     project = 'p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
+    if nginx_enabled:
+        check_host_nginx_ports(terminal, plan, project, existing=existing, directory=directory)
+        if plan['edge_mode'] == 'builtin':
+            nginx_enabled, edge_enabled = False, True
+            panel = plan['tls_domain'] or plan_relay_host(plan)
     if nginx_enabled:
         resolve_nginx_site_conflict(terminal, panel, nginx_site_path(directory))
         if not existing and plan['tls_mode'] == 'auto' and plan['tls_domain'] and plan['tls_domain'] != panel:
@@ -2573,6 +2637,8 @@ def install(resources):
                     bind_renewal_hooks(directory, args.tls_domain, hooks)
             if edge_enabled and not args.no_start:
                 resolve_web_ports(None, plan, project)
+            if nginx_enabled:
+                check_host_nginx_ports(None, plan, project, existing=existing, directory=directory)
             mutated = ()
             if ports_changed:
                 advertised_host, _ = endpoint_parts(plan['endpoint'], plan['dev'])
