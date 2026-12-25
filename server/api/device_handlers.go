@@ -240,6 +240,10 @@ func (s *Server) RegisterDevice(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"error":"challenge verification failed"}`, http.StatusUnauthorized)
 			return
 		}
+		if errors.Is(err, database.ErrInvalidDeviceCredential) {
+			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			return
+		}
 		if err == nil {
 			response["device_credential"] = token
 			response["credential_expires_at"] = cred.ExpiresAt

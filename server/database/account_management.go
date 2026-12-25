@@ -27,12 +27,13 @@ var (
 // DeviceIDs is used by the caller to close active control WebSockets after the
 // database transaction has committed.
 type AccountStatusChange struct {
-	AccountID          string
-	Status             string
-	AuthEpoch          int64
-	RevokedDevices     int
-	RevokedCredentials int
-	DeviceIDs          []string
+	AccountID            string
+	Status               string
+	AuthEpoch            int64
+	RevokedDevices       int
+	RevokedCredentials   int
+	DeviceIDs            []string
+	RevokedCredentialIDs []string
 }
 
 // AdminAuditEvent is the redacted operation-log record exposed to the admin
@@ -148,10 +149,27 @@ func (db *DB) SetAccountStatus(ctx context.Context, accountID, actor, action str
 		}
 		change.RevokedDevices = len(change.DeviceIDs)
 
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM device_credentials
-			WHERE device_id IN (SELECT id FROM devices WHERE user_id=?)`, accountID).Scan(&change.RevokedCredentials); err != nil {
+		credentialRows, err := tx.QueryContext(ctx, `SELECT id FROM device_credentials
+			WHERE device_id IN (SELECT id FROM devices WHERE user_id=?) ORDER BY id`, accountID)
+		if err != nil {
 			return nil, err
 		}
+		for credentialRows.Next() {
+			var credentialID string
+			if err := credentialRows.Scan(&credentialID); err != nil {
+				credentialRows.Close()
+				return nil, err
+			}
+			change.RevokedCredentialIDs = append(change.RevokedCredentialIDs, credentialID)
+		}
+		if err := credentialRows.Err(); err != nil {
+			credentialRows.Close()
+			return nil, err
+		}
+		if err := credentialRows.Close(); err != nil {
+			return nil, err
+		}
+		change.RevokedCredentials = len(change.RevokedCredentialIDs)
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO relay_revocations(kind,value,created_at)
 			SELECT ?, id, ? FROM device_credentials WHERE device_id IN (SELECT id FROM devices WHERE user_id=?)`,
 			RelayRevocationCredentialID, now, accountID); err != nil {

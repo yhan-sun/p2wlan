@@ -82,6 +82,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("Invalid control configuration: %v", err)
 	}
+	// Final WebSocket registrations revalidate credential/account authority
+	// under the same per-device fence as revocation callbacks.
+	hub.SetRegistrationAuthorizer(apiServer.WebSocketRegistrationAuthorizer())
 
 	// Initialize the optional administration console with separate read and review credentials.
 	adminServer, err := admin.New(db, admin.Config{
@@ -94,9 +97,9 @@ func main() {
 		BuildVersion:         buildVersion,
 		BuildCommit:          buildCommit,
 		StartedAt:            startedAt,
-		DisconnectDevices: func(deviceIDs []string) {
+		DisconnectSessions: func(deviceIDs, credentialIDs []string) {
 			for _, id := range deviceIDs {
-				hub.Disconnect(id)
+				hub.DisconnectRevoked(id, credentialIDs)
 			}
 		},
 	})

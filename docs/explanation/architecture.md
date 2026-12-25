@@ -2,7 +2,7 @@
 
 P2WLAN 将控制面、数据面与中继服务清晰分离：
 
-- **Control Plane（Go + SQLite）**：负责账号认证与状态（正常/已禁用/已封禁、会话 epoch）、设备登记、虚拟 IP 分配、房间管理、信令转发、Relay 目录分发与撤权 feed，存储脱敏管理员操作日志，以及客户端上报的活动路径快照与有限历史。
+- **Control Plane（Go + SQLite）**：负责账号认证与状态（正常/已禁用/已封禁、会话 epoch）、设备登记与凭据签发、虚拟 IP 分配、房间管理、信令转发、Relay 目录分发与撤权 feed，存储脱敏管理员操作日志，以及客户端上报的活动路径快照与有限历史；WebSocket 在登记进信令 Hub 前按设备会话围栏重新校验凭据/账号权限，并与账号撤权断连串行。
 - **Rust Client / Daemon**：负责虚拟网卡（TUN/utun/Wintun）、系统路由、WireGuard 加密会话、NAT 穿透、Direct/Relay 路径切换与本地诊断接口；daemon 是运行时网络状态的唯一数据源。
 - **Relay（Go）**：校验证书与短期票据后转发加密数据包，始终只接触密文，无法解密业务流量。
 - **Flutter 应用与 CLI**：桌面端与移动端界面基于 Flutter 构建；CLI 与之共用同一套 daemon 控制及诊断能力。

@@ -103,6 +103,12 @@ func TestAccountStatusMigrationDefaultsAndAtomicMultiDeviceRevocation(t *testing
 	if err := db.RecordIssuedRelayTicket(context.Background(), "jti-after-disable", deviceIDs[0], creds[0].ID, user.ID, time.Now().Add(5*time.Minute).Unix()); !errors.Is(err, ErrInvalidDeviceCredential) {
 		t.Fatalf("ticket record accepted for disabled account: %v", err)
 	}
+	if err := db.ValidateDeviceCredentialIdentity(deviceIDs[0], creds[0].ID); !errors.Is(err, ErrInvalidDeviceCredential) {
+		t.Fatalf("credential identity accepted for disabled account: %v", err)
+	}
+	if _, _, err := db.CreateDeviceCredential(deviceIDs[0], 3600); !errors.Is(err, ErrInvalidDeviceCredential) {
+		t.Fatalf("credential enrollment accepted for disabled account: %v", err)
+	}
 	snapshot, err := db.RelayRevocationSnapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -148,5 +154,18 @@ func TestAccountStatusMigrationDefaultsAndAtomicMultiDeviceRevocation(t *testing
 		if _, _, err := db.ValidateDeviceCredential(tokens[i]); !errors.Is(err, ErrInvalidDeviceCredential) {
 			t.Fatalf("old credential %d revived after restore: %v", i, err)
 		}
+	}
+	if err := db.ValidateDeviceCredentialIdentity(deviceIDs[0], creds[0].ID); !errors.Is(err, ErrInvalidDeviceCredential) {
+		t.Fatalf("old credential identity revived after restore: %v", err)
+	}
+	fresh, freshToken, err := db.CreateDeviceCredential(deviceIDs[0], 3600)
+	if err != nil {
+		t.Fatalf("new credential enrollment after restore: %v", err)
+	}
+	if err := db.ValidateDeviceCredentialIdentity(deviceIDs[0], fresh.ID); err != nil {
+		t.Fatalf("new credential identity rejected after restore: %v", err)
+	}
+	if _, _, err := db.ValidateDeviceCredential(freshToken); err != nil {
+		t.Fatalf("new credential rejected after restore: %v", err)
 	}
 }

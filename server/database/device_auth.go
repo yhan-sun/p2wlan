@@ -32,39 +32,73 @@ func (db *DB) ValidateDeviceCredential(token string) (*DeviceCredential, *Device
 	if cred.Revoked || time.Now().Unix() > cred.ExpiresAt {
 		return nil, nil, ErrInvalidDeviceCredential
 	}
+	device, err := db.validateDeviceCredentialAuthority(cred.DeviceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cred, device, nil
+}
 
-	device, err := db.GetDevice(cred.DeviceID)
+// ValidateDeviceCredentialIdentity revalidates an already authenticated
+// credential identity before a long-lived WebSocket is published into the Hub.
+// It checks the same credential/device/account/room authority as
+// ValidateDeviceCredential without requiring the raw bearer token.
+func (db *DB) ValidateDeviceCredentialIdentity(deviceID, credentialID string) error {
+	deviceID = strings.TrimSpace(deviceID)
+	credentialID = strings.TrimSpace(credentialID)
+	if deviceID == "" || credentialID == "" {
+		return ErrInvalidDeviceCredential
+	}
+	var revoked int
+	var expiresAt int64
+	err := db.QueryRow(`SELECT revoked, expires_at FROM device_credentials WHERE id = ? AND device_id = ?`,
+		credentialID, deviceID).Scan(&revoked, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, ErrInvalidDeviceCredential
+		return ErrInvalidDeviceCredential
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("read credential device: %w", err)
+		return fmt.Errorf("read device credential identity: %w", err)
+	}
+	if revoked == 1 || time.Now().Unix() > expiresAt {
+		return ErrInvalidDeviceCredential
+	}
+	_, err = db.validateDeviceCredentialAuthority(deviceID)
+	return err
+}
+
+func (db *DB) validateDeviceCredentialAuthority(deviceID string) (*Device, error) {
+	device, err := db.GetDevice(deviceID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrInvalidDeviceCredential
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read credential device: %w", err)
 	}
 	var accountStatus string
 	if err := db.QueryRow(`SELECT status FROM users WHERE id = ?`, device.UserID).Scan(&accountStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, ErrInvalidDeviceCredential
+			return nil, ErrInvalidDeviceCredential
 		}
-		return nil, nil, fmt.Errorf("read credential account: %w", err)
+		return nil, fmt.Errorf("read credential account: %w", err)
 	}
 	if accountStatus != UserStatusActive {
-		return nil, nil, ErrInvalidDeviceCredential
+		return nil, ErrInvalidDeviceCredential
 	}
 	if strings.HasPrefix(device.NetworkID, "room-") {
 		allowed, err := db.UserHasNetworkAccess(device.UserID, device.NetworkID)
 		if err != nil {
-			return nil, nil, fmt.Errorf("read credential membership: %w", err)
+			return nil, fmt.Errorf("read credential membership: %w", err)
 		}
 		if !allowed {
-			return nil, nil, ErrRoomAccess
+			return nil, ErrRoomAccess
 		}
 	}
 	allowed, err := db.RoomDeviceAllowed(device)
 	if err != nil {
-		return nil, nil, fmt.Errorf("read credential device access: %w", err)
+		return nil, fmt.Errorf("read credential device access: %w", err)
 	}
 	if !allowed {
-		return nil, nil, ErrRoomAccess
+		return nil, ErrRoomAccess
 	}
-	return &cred, device, nil
+	return device, nil
 }

@@ -54,23 +54,29 @@ type Config struct {
 	BuildVersion         string
 	BuildCommit          string
 	StartedAt            time.Time
-	// DisconnectDevices is invoked after a committed disable/ban transition
-	// with the bounded list of that account's device IDs. It closes live
-	// control WebSockets; HTTP and Relay authorization are enforced separately.
+	// DisconnectSessions is invoked after a committed disable/ban transition
+	// with that account's device IDs and the credential IDs revoked by that
+	// transition. It must only disconnect sessions still holding a revoked
+	// credential, so a delayed callback cannot close a newer session created
+	// after a restore. It performs no network I/O.
+	DisconnectSessions func(deviceIDs, credentialIDs []string)
+	// DisconnectDevices is the legacy device-ID-only fallback used only when
+	// DisconnectSessions is not configured.
 	DisconnectDevices func([]string)
 }
 
 type Server struct {
-	registration      *registrationReviewer
-	store             Store
-	tokenHash         [sha256.Size]byte
-	password          *passwordLogin
-	enabled           bool
-	buildVersion      string
-	buildCommit       string
-	startedAt         time.Time
-	files             http.Handler
-	disconnectDevices func([]string)
+	registration       *registrationReviewer
+	store              Store
+	tokenHash          [sha256.Size]byte
+	password           *passwordLogin
+	enabled            bool
+	buildVersion       string
+	buildCommit        string
+	startedAt          time.Time
+	files              http.Handler
+	disconnectSessions func(deviceIDs, credentialIDs []string)
+	disconnectDevices  func([]string)
 }
 
 func New(store Store, config Config) (*Server, error) {
@@ -102,16 +108,17 @@ func New(store Store, config Config) (*Server, error) {
 		startedAt = time.Now()
 	}
 	return &Server{
-		registration:      reviewer,
-		store:             store,
-		tokenHash:         sha256.Sum256([]byte(token)),
-		password:          password,
-		enabled:           token != "",
-		buildVersion:      strings.TrimSpace(config.BuildVersion),
-		buildCommit:       strings.TrimSpace(config.BuildCommit),
-		startedAt:         startedAt,
-		files:             http.FileServer(http.FS(webRoot)),
-		disconnectDevices: config.DisconnectDevices,
+		registration:       reviewer,
+		store:              store,
+		tokenHash:          sha256.Sum256([]byte(token)),
+		password:           password,
+		enabled:            token != "",
+		buildVersion:       strings.TrimSpace(config.BuildVersion),
+		buildCommit:        strings.TrimSpace(config.BuildCommit),
+		startedAt:          startedAt,
+		files:              http.FileServer(http.FS(webRoot)),
+		disconnectSessions: config.DisconnectSessions,
+		disconnectDevices:  config.DisconnectDevices,
 	}, nil
 }
 
