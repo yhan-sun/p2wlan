@@ -36,7 +36,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 使用内置 edge 的公网 Docker 部署会为 HTTPS 入口预留主机 TCP 80 和 443。安装器使用配置的域名和证书信任链，经本机 HTTPS 端口请求 Control 的 `/health`，收到 HTTP 200 后才报告成功。ACME 钩子保存在 Certbot 管理目录中，仅注册到选中的证书。续期会按原运行状态重建受影响的容器，并核对 HTTPS 和 Relay 端口实际提供的证书指纹。已有的托管全局钩子会迁移，原续期配置保存在专用钩子目录；检测到自定义钩子时会提示整合。
 
 
-这个入口要求 `main` 已提供 `bootstrap-server.sh`，并已有包含对应安装器与资产的正式服务端 Release。脚本分别按原生归档和 Docker 资产筛选，只有原生归档的版本不会被 Docker 方式选中；历史归档仍须具备相应安装器接口。查找不到匹配发布或校验失败时会停止，不回退到未校验源码部署。Docker 公网部署可在向导内自动申请并续期 Let's Encrypt 证书，也可以继续使用自带证书；原生 systemd 部署仍需部署者准备可信 HTTPS/WSS 反向代理和 Relay 证书。
+这个入口要求 `main` 已提供 `bootstrap-server.sh`，并已有包含对应安装器与资产的正式服务端 Release。脚本分别按原生归档和 Docker 资产筛选，只有原生归档的版本不会被 Docker 方式选中；历史归档仍须具备相应安装器接口。查找不到匹配发布或校验失败时会停止，不回退到未校验源码部署。支持相应安装功能的 Docker 与原生 systemd 发布包均可在公网部署向导内自动申请并续期 Let's Encrypt 证书，也可以继续使用自带证书。原生自动模式配置宿主 nginx；自带证书模式由部署者维护 HTTPS/WSS 反代。
 
 引导脚本的 `main` 地址用于获取当前安装入口；实际程序、源码和 Docker 模板来自一个已经解析并固定的 Release。需要固定复现时显式指定方式和 tag，例如选择默认的 Docker 源码构建：
 
@@ -101,7 +101,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，并识别本部署正在运行的 Control、Relay 和网页入口。Relay 或 Control 主机端口被其他服务占用时，安装器直接提示输入新的 Relay/Control 端口，并在写入配置前重新检测；不会等到 `docker compose up` 才以绑定失败退出。网页端口冲突沿用菜单处理：选 `1` 可以保留原网站并给 P2WLAN 换端口。例如选 HTTP `8080` 和 HTTPS `8443` 后，后台地址为 `https://你的域名:8443/admin/`。公网访问需要在防火墙和云安全组放行选定的端口。无人值守部署遇到 Relay/Control 冲突时会在构建前退出并提示可用的 `--relay-endpoint`／`--control-port` 参数；网页端口可传 `--http-port 8080 --https-port 8443`。如果 80/443 已由现有 nginx 使用，可使用 `--edge-mode nginx` 让脚本接管一个专用站点，或用 `--edge-mode external` 只停止 edge、由你维护代理。
 
-也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书的客户端需要信任生成的 CA。
+也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。宿主 nginx 模式在构建或拉取前检查 TCP 80/443 的实际监听者；只有确认由 nginx 持有的端口才可共用，其他服务保持不变，可选择内置 edge 使用备用端口（例如 8080/8443）。如果上次宿主 nginx 部署失败且尚未生成受管理站点，重新运行时可用 `--edge-mode builtin --http-port 8080 --https-port 8443` 切换，同时保留现有证书和配置。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书的客户端需要信任生成的 CA。
 
 ### 自动配置宿主机 nginx（80/443）
 
@@ -247,7 +247,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
     sudo bash scripts/install-server.sh
 
-无参数时进入终端向导，也可显式使用 `--interactive`。首次同机部署 Control + Relay 时，按提示填写固定的 `server-vX.Y.Z`、客户端可访问的 `tls://host:port` Relay 地址、完整证书链和匹配私钥的本机路径。证书须覆盖 Relay 地址中的主机名且在有效期内；公网客户端还必须信任其签发链。
+无参数时进入终端向导，也可显式使用 `--interactive`。首次同机部署 Control + Relay 时，按提示填写固定的 `server-vX.Y.Z`、客户端可访问的 `tls://host:port` Relay 地址，选择自动申请或使用已有证书。自动申请要求 Relay 为公网域名（不是 IP），DNS 解析到服务器，且 TCP 80/443 可由宿主 nginx 使用；可选填 ACME 账户邮箱。已有证书需填写完整证书链与匹配私钥，覆盖 Relay 主机名且在有效期内；公网客户端还必须信任其签发链。
 
 主机须已运行 systemd。缺少 Python 3、curl、OpenSSL 等工具时，向导可提示使用 `apt-get` 或 `dnf` 安装；无人值守安装可显式加 `--install-deps`。没有支持的包管理器时，先按脚本提示安装所缺工具。
 
@@ -255,7 +255,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
 此安装流程要求同一归档内的 manager 支持 `update --no-restart`；首次生成配套配置还要求生成器支持 `--config-dir` 和 `--data-dir`。不具备相应接口的历史归档会在写入持久配置和安装服务前被拒绝，须选择包含这些接口的固定服务端发布包。
 
-Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS 反向代理，并按下文的网络边界放行入口；向导不自动签发公信证书或修改防火墙。`--dev-localhost` 只用于隔离的本机测试，其证书不受正式客户端信任。
+Control 保持 loopback HTTP 监听。自动申请模式用 Certbot webroot 签发、由单独的 nginx 站点提供 HTTPS/WSS；通过 nginx 配置、证书和本机 HTTPS 健康检查后启用系统 Certbot 续期定时器。续期钩子仅处理本次部署的证书，以 p2wlan 服务账号更新 Relay 证书，只重启活动 Relay 并重载活动 nginx。自动模式需要安装并启动服务，不支持 `--no-start`。使用已有证书仍须自行维护可信 HTTPS/WSS 反代。安装器不会修改防火墙或自动停止占用 80/443 的其他服务；如冲突，选择已有证书配合外部反代，或在部署前手动解决冲突。`--dev-localhost` 只用于隔离的本机测试，其证书不受正式客户端信任。
 
 ### 原生固定版本与无人值守安装
 
@@ -271,6 +271,15 @@ Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS �
       --tls-cert /etc/ssl/p2wlan/fullchain.pem \
       --tls-key /etc/ssl/p2wlan/privkey.pem --start
 
+自动 TLS 无人值守示例（需要含该功能的正式归档、域名解析及 TCP 80/443）：
+
+    sudo bash scripts/install-server.sh --non-interactive \
+      --version server-vX.Y.Z --role all \
+      --relay-endpoint tls://relay.example.com:18081 \
+      --tls-mode auto --tls-domain relay.example.com --start --install-deps
+
+自动申请只用于新部署；重新执行已有部署会保留现有证书、站点与数据，不自动转为另一种证书管理方式。首次签发及续期需要正常访问 ACME 服务；`sudo certbot renew --dry-run` 可检验公开 HTTP-01 续期链路。旧版归档不支持上述新参数时须使用新版，不能用新版 bootstrap 强行为旧安装器增加能力。
+
 已有下载包可用 `--archive FILE` 代替 `--version`。归档旁必须保留同名 `.sha256` 文件；安装器从已校验的同一归档提取 manager 和配置生成器，不依赖脚本旁另有 manager，也不从 `main` 或其他可变分支补取文件。使用发布包内的脚本时，先校验并解包对应架构的完整归档：
 
     sha256sum -c p2wlan-server-linux-amd64.tar.gz.sha256
@@ -281,7 +290,7 @@ Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS �
 
 ## 网络边界
 
-Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器通过选定的网页端口提供 HTTPS 和 WebSocket；`--edge-mode external` 或原生部署由现有 HTTPS 反向代理转发到该 loopback 地址。Relay 使用独立的 TLS 入口，Relay 的 metrics 和 readyz 监听 loopback。
+Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器通过选定的网页端口提供 HTTPS 和 WebSocket；`--edge-mode external` 或原生部署由宿主 nginx（自动 TLS）/现有 HTTPS 反向代理（已有证书）转发到该 loopback 地址。Relay 使用独立的 TLS 入口，Relay 的 metrics 和 readyz 监听 loopback。
 
 推荐的最小公网入口：
 
@@ -294,7 +303,7 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 | HTTP 18080 | Control 内部监听 | 否 |
 | HTTP 18082 | Relay metrics、readyz | 否 |
 
-原生部署由外部反向代理提供 HTTPS，80 是否开放取决于 ACME 或跳转策略。Control 与 Relay 分机时，撤权 feed 使用 HTTPS 和独立 Bearer token。JWT、设备凭据、Relay ticket、票据签名密钥和 TLS 私钥各有独立用途。
+原生自动模式由宿主 nginx 提供 HTTPS/WSS，HTTP-01 必须可通过公网 TCP 80 访问；已有证书模式由外部反代提供 HTTPS，80 是否开放取决于对应 ACME 或跳转策略。Control 与 Relay 分机时，撤权 feed 使用 HTTPS 和独立 Bearer token。JWT、设备凭据、Relay ticket、票据签名密钥和 TLS 私钥各有独立用途。
 
 启用 UDP Relay 时，在私有 `relay.env` 设置 `RELAY_UDP_BIND=:18081`，并在防火墙放通与 Relay catalog 端点相同的 UDP 端口。独立 Docker 部署可以把 `deploy/selfhost/compose.udp-relay.yml` 与当前 Compose 配置一起加载，将 UDP 发布到指定的 Relay 主机地址。UDP 流量应直接到 Relay 容器或原生进程。
 
