@@ -99,10 +99,10 @@ void _registerDiagnosticsTests() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
-    final clean = _mutateSnapshot(snapshot, _clearPeerErrors);
     final stores = (await tester.runAsync(
-      () =>
-          _makeStores(api: _FakeDiagnosticsApi(health: true, snapshot: clean)),
+      () => _makeStores(
+        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+      ),
     ))!;
     addTearDown(stores.dispose);
     await stores.statusStore.refresh();
@@ -114,6 +114,8 @@ void _registerDiagnosticsTests() {
         ),
       ),
     );
+    expect(find.text('Default local connection is healthy'), findsOneWidget);
+    expect(find.textContaining('needs path review'), findsNothing);
     final title = find.text('P2WLAN service');
     final value = find.text('Running normally');
     await tester.ensureVisible(title);
@@ -257,9 +259,14 @@ void _registerDiagnosticsTests() {
     tester,
   ) async {
     final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+    final reported = _mutateSnapshot(snapshot, (raw) {
+      (raw['peers'][0]['direct'] as Map<String, dynamic>)['last_error'] =
+          'endpoint unreachable';
+      return raw;
+    });
     final stores = (await tester.runAsync(
       () => _makeStores(
-        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
+        api: _FakeDiagnosticsApi(health: true, snapshot: reported),
       ),
     ))!;
     addTearDown(stores.dispose);
@@ -790,6 +797,8 @@ void _registerDiagnosticsTests() {
     final secret = _mutateSnapshot(snapshot, (raw) {
       raw['health']['reason'] =
           'authorization: Bearer SECRET; token=SUPER_SECRET';
+      (raw['peers'][0]['direct'] as Map<String, dynamic>)['last_error'] =
+          'current peer path failed';
       return raw;
     });
     final stores = (await tester.runAsync(

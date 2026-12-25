@@ -47,6 +47,8 @@ class WakeDialog extends StatefulWidget {
 
 class _WakeDialogState extends State<WakeDialog> {
   late final AppSettings _settings;
+  late final String _sessionKey;
+  late final String _networkId;
   late final WakeApi _api;
   WakeStatus? _status;
   WakeJob? _job;
@@ -69,6 +71,8 @@ class _WakeDialogState extends State<WakeDialog> {
   void initState() {
     super.initState();
     _settings = widget.settingsStore.settings;
+    _sessionKey = accountSessionKey(_settings);
+    _networkId = _settings.networkId;
     _api =
         widget.api ??
         WakeApi(server: _settings.controlServer, token: _settings.authToken);
@@ -77,11 +81,11 @@ class _WakeDialogState extends State<WakeDialog> {
   }
 
   void _settingsChanged() {
-    if (!_valid ||
-        accountSessionKey(widget.settingsStore.settings) ==
-            accountSessionKey(_settings)) {
-      return;
-    }
+    if (!_valid) return;
+    final next = widget.settingsStore.settings;
+    final sameAccount = accountSessionKey(next) == _sessionKey;
+    final sameNetwork = next.networkId == _networkId;
+    if (sameAccount && sameNetwork) return;
     _stopPolling();
     _api.close();
     setState(() {
@@ -90,7 +94,9 @@ class _WakeDialogState extends State<WakeDialog> {
       _status = null;
       _job = null;
       _jobAgent = null;
-      _error = 'auth_expired';
+      _trackingExisting = false;
+      _timedOut = false;
+      _error = sameAccount ? 'context_changed' : 'auth_expired';
     });
   }
 
@@ -331,12 +337,15 @@ class _WakeDialogState extends State<WakeDialog> {
     final availability = _status?.availability;
     final canSend =
         _live &&
+        _error == null &&
         !_busy &&
         _deadline == null &&
         !_timedOut &&
         _job == null &&
         widget.target.enabled &&
         availability == WakeAvailability.ready;
+    final showPowerHint =
+        canSend && _status != null && availability == WakeAvailability.ready;
     final statusText = switch ((_error, _timedOut, availability, _job, _busy)) {
       (final error?, _, _, _, _) => _s.error(error),
       (_, true, _, _, _) =>
@@ -431,6 +440,14 @@ class _WakeDialogState extends State<WakeDialog> {
                 ),
               ),
             ),
+            if (showPowerHint)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  _s.powerUnknownHint,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
             if (_jobAgent case final agent?)
               Padding(
                 padding: const EdgeInsets.only(top: 6),

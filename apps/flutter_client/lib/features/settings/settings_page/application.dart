@@ -285,15 +285,25 @@ class _WakeTargetPreferenceState extends State<_WakeTargetPreference> {
   Future<void> _save(bool value) async {
     setState(() => _saving = true);
     final strings = widget.strings;
+    final store = widget.store;
+    final owner = accountSessionKey(store.settings);
     try {
-      await widget.store.updateWakeAllowRemote(value);
-      if (!mounted) return;
+      await store.updateWakeAllowRemote(value);
+      if (!mounted ||
+          !identical(widget.store, store) ||
+          accountSessionKey(store.settings) != owner) {
+        return;
+      }
       showAppNotice(
         context,
         content: Text(strings.settingsSavedRestartRequired),
       );
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted ||
+          !identical(widget.store, store) ||
+          accountSessionKey(store.settings) != owner) {
+        return;
+      }
       showAppNotice(
         context,
         content: Text(strings.settingsRemoteWakeSaveError),

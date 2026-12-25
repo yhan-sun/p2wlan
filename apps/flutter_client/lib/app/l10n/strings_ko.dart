@@ -490,6 +490,9 @@ const Map<String, String> appStringsKo = {
   'loginErrorAccountExistsBody': '이미 등록된 이메일입니다. 대신 로그인하세요.',
   'loginErrorRegistrationFailedBody': '가입에 실패했습니다. 다시 시도해 주세요.',
   'loginErrorRateLimitedBody': '시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'loginErrorTlsTitle': '보안 연결 실패',
+  'loginErrorTlsBody':
+      '컨트롤 서버와 신뢰할 수 있는 HTTPS 연결을 설정하지 못했습니다. 서버 인증서와 기기 시간을 확인한 후 다시 시도하세요.',
   'loginErrorNetworkTitle': '컨트롤 서버에 연결할 수 없음',
   'loginErrorNetworkBody': '네트워크 또는 자체 호스팅 서버 주소를 확인하세요.',
   'loginErrorTimeoutBody': '컨트롤 서버 연결 시간이 초과되었습니다. 다시 시도하세요.',
@@ -563,14 +566,35 @@ const Map<String, String> appStringsKo = {
   'subnetUnsupportedDetail': '이 기기에서는 서브넷 액세스를 지원하지 않습니다.',
   'subnetDisabledDetail': '이 기기에서 개인 네트워크의 서브넷 라우팅이 꺼져 있습니다.',
   'subnetWaitingDetail': '경로 적용을 기다리고 있습니다. 게이트웨이가 온라인 상태로 이 서브넷을 공유하는지 확인하세요.',
-  'subnetClientDetail': '게이트웨이: {0}. 원격 기기의 LAN IP로 접속할 수 있습니다.',
-  'subnetGatewayDetail': '이 기기가 게이트웨이로서 같은 계정의 기기에 서브넷을 공유하고 있습니다.',
+  'subnetClientDetail': '게이트웨이: {0}. 서브넷 경로와 임대가 활성화되어 원격 LAN IP를 사용할 수 있습니다. 종단 간 연결 가능 여부는 검증되지 않았으며 게이트웨이 LAN, 방화벽 및 대상 서비스에 따라 달라집니다.',
+  'subnetGatewayDetail': '이 기기는 게이트웨이입니다. 경로와 임대가 활성화되어 같은 계정의 기기에 게시되었습니다. 종단 간 LAN 연결 가능 여부는 검증되지 않았으며 이 기기의 방화벽 및 인터페이스 설정에 따라 달라집니다.',
   'subnetConflictDetail': '네트워크 범위가 겹칩니다. 다른 서브넷을 선택하세요.',
   'subnetLocalConflictDetail': '로컬 네트워크와 겹칩니다. 네트워크를 전환하거나 원격 서브넷을 변경하세요.',
   'subnetVpnConflictDetail': '다른 VPN 경로와 겹칩니다. VPN의 경로 설정을 확인하세요.',
   'subnetOfflineDetail': '게이트웨이가 오프라인입니다. 네트워크 연결과 P2WLAN 실행 여부를 확인하세요.',
   'subnetStaleDetail': '경로가 여전히 유효한지 알 수 없습니다. 다시 확인하세요.',
   'subnetPermissionDetail': '경로를 설정할 수 없습니다. 이 기기의 네트워크 관리 권한을 확인하세요.',
+  'subnetUnavailable': '경로 사용 불가',
+  'subnetUnavailableOnlineDetail': '게이트웨이: {0}. 게이트웨이는 온라인 상태이지만 이 서브넷 경로를 사용할 수 없습니다. 게이트웨이에서 서브넷 액세스가 여전히 활성화되어 있는지 확인한 후 새로 고치세요.',
+  'subnetUnavailableUnknownDetail': '게이트웨이 또는 서브넷 경로를 확인할 수 없습니다. 게이트웨이가 오프라인이거나 이 서브넷을 더 이상 공유하지 않을 수 있습니다. 새로 고쳐 다시 확인하세요.',
+  'subnetGatewayUnavailableDetail': '이 기기는 게이트웨이이지만 Control이 게시된 서브넷 임대를 확인하지 못했습니다. 이 기기의 로그인/네트워크 세션을 확인한 후 새로 고치세요.',
+  'subnetSessionWaitingDetail':
+      '이 기기의 네트워크 세션을 기다리고 있습니다. 이 기기가 로그인되어 개인 네트워크에 연결되어 있는지 확인하세요.',
+  'subnetGatewayWaitingDetail':
+      '이 서브넷 게시를 기다리고 있습니다. 이 기기가 로그인되어 개인 네트워크에 연결되어 있는지 확인하세요.',
+  'subnetHttpsDetail': '서브넷 라우팅에는 HTTPS Control 연결이 필요합니다(평문 HTTP는 루프백에서만 허용). Control 서버 URL을 확인하세요.',
+  'subnetForbiddenDetail':
+      '서브넷 경로에는 현재 개인 네트워크의 유효한 기기 세션이 필요합니다. 이 기기 또는 플랫폼은 서브넷 경로를 사용할 수 없습니다.',
+  'subnetSessionInvalidDetail':
+      '기기 세션이 유효하지 않거나 변경되었습니다. 다시 로그인하고 개인 네트워크에 다시 연결한 후 시도하세요.',
+  'subnetLanInterfaceDetail': '게이트웨이 LAN 인터페이스 또는 전달이 준비되지 않았습니다. subnet.lan_interface와 방화벽/전달 설정을 확인하세요.',
+  'subnetInvalidGatewayDetail': '서브넷 게이트웨이 기기 ID가 유효하지 않습니다. 이 기기나 가상 IP가 아닌 다른 기기 ID를 입력한 후 P2WLAN을 다시 시작하세요.',
+  'subnetInvalidPrefixDetail': '서브넷 접두사가 유효하지 않거나 이 기기의 개인 네트워크와 겹칩니다. 개인 오버레이 밖의 정규 RFC1918 IPv4 접두사를 사용한 후 P2WLAN을 다시 시작하세요.',
+  'subnetAccountConflictDetail': '이 서브넷은 다른 활성 서브넷 경로와 겹치거나 계정이 서브넷 한도에 도달했습니다. 다른 서브넷을 선택하거나 사용하지 않는 게이트웨이를 비활성화하세요.',
+  'subnetServerUnsupportedDetail':
+      'Control이 서브넷 경로 임대를 지원하지 않습니다. 서버를 업데이트하거나 이 기기의 서브넷 라우팅을 비활성화하세요.',
+  'subnetInvalidCatalogDetail':
+      'Control이 잘못된 서브넷 경로 카탈로그를 반환했습니다. 서버 버전과 설정을 확인한 후 새로 고치세요.',
   'routeInstalled': '설치됨',
   'routeConflict': '충돌',
   'routeMissing': '누락됨',

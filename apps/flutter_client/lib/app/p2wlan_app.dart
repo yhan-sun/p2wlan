@@ -349,6 +349,9 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final result = _automaticUpdateResult;
     final update = result?.update;
     if (update == null) return;
+    final noticeContext =
+        _navigatorKey.currentState?.overlay?.context ?? context;
+    final noticeScope = AppNoticeScope.ownerOf(noticeContext);
     final opened = await _updateService.openRelease(update);
     if (!mounted) return;
     if (opened) {
@@ -356,7 +359,8 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
       return;
     }
     showAppNotice(
-      _navigatorKey.currentState?.overlay?.context ?? context,
+      _navigatorKey.currentState?.overlay?.context ?? noticeContext,
+      scope: noticeScope,
       content: Text(
         AppStrings.fromCode(_settingsStore.settings.languageCode)
             .updateOpenFailed,
@@ -546,9 +550,12 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                       ),
                     ],
                   );
-            return ClientUpdatePreparationScope(
-              preparation: _updatePreparation,
-              child: AppStringsScope(strings: strings, child: frame),
+            return AppNoticeScope(
+              owner: accountSessionKey(settings),
+              child: ClientUpdatePreparationScope(
+                preparation: _updatePreparation,
+                child: AppStringsScope(strings: strings, child: frame),
+              ),
             );
           },
           home: AppStringsScope(

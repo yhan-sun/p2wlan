@@ -1,5 +1,36 @@
 part of '../dashboard_page.dart';
 
+typedef _PeerRowKey = ({String scopeId, String nodeId});
+
+typedef _PeerRowDisplay = ({
+  String scopeId,
+  String? roomId,
+  String? roomName,
+  bool current,
+  String nodeId,
+  String deviceName,
+  String platform,
+  String virtualIp,
+  bool online,
+  String state,
+  String? activePath,
+  String directType,
+  bool isRelay,
+  String? warning,
+  String? lastError,
+  String path,
+  String connectionType,
+  int? latencyMs,
+  int? latestRttMs,
+  int? jitterMs,
+  int? probeLatencyMs,
+  bool isDirectVerified,
+  bool isRelayVerified,
+  String? relayConfirmedEndpoint,
+  int? relayConfirmedGeneration,
+  String? scopeLabel,
+});
+
 /// Desktop Home presents runtime status, current measurements and recent
 /// peers in reading order. The scope selector changes presentation only.
 class _DesktopHome extends StatefulWidget {
@@ -21,15 +52,71 @@ class _DesktopHome extends StatefulWidget {
   State<_DesktopHome> createState() => _DesktopHomeState();
 }
 
+class _SignatureList<T> {
+  const _SignatureList(this.values);
+
+  final List<T> values;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _SignatureList<T> || other.values.length != values.length) {
+      return false;
+    }
+    for (var i = 0; i < values.length; i++) {
+      if (other.values[i] != values[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(values);
+}
+
 class _DesktopHomeState extends State<_DesktopHome> {
   final _diagnostics = ExpansibleController();
   final _diagnosticsAnchor = GlobalKey();
   final _diagnosticPeer = ValueNotifier<String?>(null);
+  final Map<String, ({Object signature, Widget widget})> _sectionCache = {};
+  final Map<_PeerRowKey, ({_PeerRowDisplay signature, Widget widget})>
+  _rowCache = {};
+  final Map<_PeerRowKey, NetworkPeerSnapshot> _latestPreviewByKey = {};
+  Object? _lastLanguageCode;
+  DiagnosticsSnapshot? _cachedLocalSnapshot;
+  String _cachedLocalSignature = '';
+  List<String>? _diagnosticRosterFields;
+  int _diagnosticRosterRevision = 0;
 
   DashboardPage get page => widget.page;
 
   @override
+  void initState() {
+    super.initState();
+    _diagnosticPeer.addListener(_onDiagnosticPeerChanged);
+  }
+
+  void _onDiagnosticPeerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _DesktopHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.page != widget.page ||
+        oldWidget.capabilities != widget.capabilities ||
+        oldWidget.scopeId != widget.scopeId ||
+        oldWidget.scrollController != widget.scrollController) {
+      _sectionCache.clear();
+      _rowCache.clear();
+      _cachedLocalSnapshot = null;
+      _cachedLocalSignature = '';
+      _diagnosticRosterFields = null;
+    }
+  }
+
+  @override
   void dispose() {
+    _diagnosticPeer.removeListener(_onDiagnosticPeerChanged);
     _diagnostics.dispose();
     _diagnosticPeer.dispose();
     super.dispose();
@@ -47,10 +134,454 @@ class _DesktopHomeState extends State<_DesktopHome> {
     );
   }
 
+  Widget _cachedSection(String key, Object signature, Widget Function() build) {
+    final existing = _sectionCache[key];
+    if (existing != null && existing.signature == signature) {
+      return existing.widget;
+    }
+    final widget = build();
+    _sectionCache[key] = (signature: signature, widget: widget);
+    return widget;
+  }
+
+  String _localSnapshotSignature(DiagnosticsSnapshot? snapshot) {
+    if (snapshot == null) return '';
+    if (identical(snapshot, _cachedLocalSnapshot)) {
+      return _cachedLocalSignature;
+    }
+    const volatile = {
+      'peers',
+      'stats',
+      'revision',
+      'captured_revision',
+      'uptime_ms',
+      'captured_at_ms',
+      'peer_snapshot_age_ms',
+    };
+    final raw = snapshot.raw;
+    final keys = raw.keys.where((key) => !volatile.contains(key)).toList()
+      ..sort();
+    final signature = jsonEncode({for (final key in keys) key: raw[key]});
+    _cachedLocalSnapshot = snapshot;
+    _cachedLocalSignature = signature;
+    return signature;
+  }
+
+  _PeerRowKey _rowKey(NetworkPeerSnapshot item) =>
+      (scopeId: item.scopeId, nodeId: item.peer.nodeId.trim());
+
+  _PeerRowDisplay _rowDisplay(NetworkPeerSnapshot item, String? scopeLabel) {
+    final peer = item.peer;
+    return (
+      scopeId: item.scopeId,
+      roomId: item.roomId,
+      roomName: item.roomName,
+      current: item.current,
+      nodeId: peer.nodeId,
+      deviceName: peer.deviceName,
+      platform: peer.platform,
+      virtualIp: peer.virtualIp,
+      online: peer.online,
+      state: peer.state,
+      activePath: peer.activePath,
+      directType: peer.directType,
+      isRelay: peer.isRelay,
+      warning: peer.warning,
+      lastError: peer.lastError,
+      path: peer.path,
+      connectionType: peer.connectionType,
+      latencyMs: peer.latencyMs,
+      latestRttMs: peer.latestRttMs,
+      jitterMs: peer.jitterMs,
+      probeLatencyMs: peer.probeLatencyMs,
+      isDirectVerified: peer.isDirectVerified,
+      isRelayVerified: peer.isRelayVerified,
+      relayConfirmedEndpoint: peer.relayConfirmedEndpoint,
+      relayConfirmedGeneration: peer.relayConfirmedGeneration,
+      scopeLabel: scopeLabel,
+    );
+  }
+
+  List<Object?> _rowDisplayValues(_PeerRowDisplay display) => [
+    display.scopeId,
+    display.roomId,
+    display.roomName,
+    display.current,
+    display.nodeId,
+    display.deviceName,
+    display.platform,
+    display.virtualIp,
+    display.online,
+    display.state,
+    display.activePath,
+    display.directType,
+    display.isRelay,
+    display.warning,
+    display.lastError,
+    display.path,
+    display.connectionType,
+    display.latencyMs,
+    display.latestRttMs,
+    display.jitterMs,
+    display.probeLatencyMs,
+    display.isDirectVerified,
+    display.isRelayVerified,
+    display.relayConfirmedEndpoint,
+    display.relayConfirmedGeneration,
+    display.scopeLabel,
+  ];
+
+  Object _roomPickerSignature(NetworkOverview overview, String? selectedId) {
+    return (
+      selectedId: selectedId,
+      scopes: _SignatureList<Object?>([
+        for (final scope in overview.scopes)
+          (
+            id: scope.id,
+            roomId: scope.roomId,
+            name: scope.name,
+            state: scope.state.toString(),
+          ),
+      ]),
+    );
+  }
+
+  Object _scopeLocalSignature(NetworkScopeSnapshot scope) {
+    return (
+      id: scope.id,
+      roomId: scope.roomId,
+      name: scope.name,
+      profileId: scope.profileId,
+      ownerRevision: scope.ownerRevision,
+      state: scope.state.toString(),
+      isRunning: scope.isRunning,
+      localSnapshot: _localSnapshotSignature(scope.snapshot),
+    );
+  }
+
+  Object _connectionSignature({
+    required StatusStore store,
+    required NetworkOverview overview,
+    required List<NetworkScopeSnapshot> scopes,
+    required NetworkScopeSnapshot? focus,
+    required NetworkScopeSnapshot? representative,
+  }) {
+    final settings = page.settingsStore.settings;
+    return (
+      focusId: focus?.id,
+      focusState: focus?.state.toString(),
+      focusRunning: focus?.isRunning,
+      focusRoomId: focus?.roomId,
+      focusName: focus?.name,
+      focusProfileId: focus?.profileId,
+      representativeId: representative?.id,
+      representativeState: representative?.state.toString(),
+      representativeRunning: representative?.isRunning,
+      representativePrimary: representative?.isPrimary,
+      hasRooms: overview.hasRooms,
+      hasRunningNetwork: overview.hasRunningNetwork,
+      isStarting: overview.isStarting,
+      sessionRevision: store.sessionRevision,
+      healthReachable: store.healthReachable,
+      statusReachable: store.statusReachable,
+      snapshotStale: store.snapshotStale,
+      lastError: store.lastError,
+      lastStatusError: store.lastStatusError,
+      lastHealthError: store.lastHealthError,
+      daemonBusy: store.daemonBusy,
+      daemonStarting: store.daemonStarting,
+      daemonReachable: store.daemonReachable,
+      lastDaemonFailureCode: store.lastDaemonFailureCode?.toString(),
+      lastDaemonManualCommand: store.lastDaemonManualCommand,
+      startupCatalogSettling: store.startupCatalogSettling,
+      noFetchedAt: store.lastFetchedAt == null,
+      primaryStartingNetworkId: store.primaryStartingNetworkId,
+      canStartPersonalNetwork: store.canStartPersonalNetwork,
+      connectionsPaused: store.parallelRooms.connectionsPaused,
+      settingsDeviceName: settings.deviceName,
+      settingsNetworkId: settings.networkId,
+      settingsAuthEmpty: settings.authToken.trim().isEmpty,
+      storeLocal: _localSnapshotSignature(store.snapshot),
+      focusLocal: _localSnapshotSignature(focus?.snapshot),
+      representativeLocal: _localSnapshotSignature(representative?.snapshot),
+      scopes: _SignatureList<Object?>([
+        for (final scope in scopes) _scopeLocalSignature(scope),
+      ]),
+      rooms: _SignatureList<Object?>([
+        for (final entry in store.parallelRooms.sessions.values)
+          (
+            roomId: entry.plan.room.id,
+            revision: entry.revision,
+            phase: entry.phase.toString(),
+            message: entry.message,
+          ),
+      ]),
+    );
+  }
+
+  Object _devicePreviewSignature({
+    required NetworkOverview overview,
+    required String? selectedId,
+    required List<NetworkPeerSnapshot> preview,
+    required bool scopeLabels,
+    required bool hasCurrentData,
+    required bool hasLastKnownDevices,
+  }) {
+    return (
+      scopeLabels: scopeLabels,
+      hasCurrentData: hasCurrentData,
+      hasLastKnownDevices: hasLastKnownDevices,
+      roomPicker: _roomPickerSignature(overview, selectedId),
+      preview: _SignatureList<Object?>([
+        for (final item in preview)
+          _rowDisplay(item, scopeLabels ? item.roomName ?? '' : null),
+      ]),
+    );
+  }
+
+  String _liveMetricsSignature({
+    required _PeerCounts counts,
+    required List<NetworkPeerSnapshot> peers,
+    required bool complete,
+    required PeerTransferRate? rate,
+  }) {
+    final values = [for (final item in peers) ?item.peer.latencyMs];
+    final rtt = values.isEmpty
+        ? null
+        : (_selectKth(values, (values.length - 1) ~/ 2) +
+                  _selectKth(values, values.length ~/ 2)) /
+              2;
+    return jsonEncode([
+      counts.online,
+      counts.direct,
+      counts.relay,
+      complete,
+      rate?.uploadBytesPerSecond,
+      rate?.downloadBytesPerSecond,
+      values.length,
+      rtt,
+    ]);
+  }
+
+  /// Exact O(n) average two-sided median selection (no full sort per build).
+  int _selectKth(List<int> values, int k) {
+    var low = 0;
+    var high = values.length - 1;
+    while (low < high) {
+      final pivot = values[(low + high) >> 1];
+      var left = low;
+      var right = high;
+      while (left <= right) {
+        while (values[left] < pivot) {
+          left += 1;
+        }
+        while (values[right] > pivot) {
+          right -= 1;
+        }
+        if (left <= right) {
+          final swap = values[left];
+          values[left] = values[right];
+          values[right] = swap;
+          left += 1;
+          right -= 1;
+        }
+      }
+      if (k <= right) {
+        high = right;
+      } else if (k >= left) {
+        low = left;
+      } else {
+        return values[k];
+      }
+    }
+    return values[low];
+  }
+
+  int _diagnosticOptionsRevision(List<NetworkPeerSnapshot> peers) {
+    final previous = _diagnosticRosterFields;
+    var changed = previous == null || previous.length != peers.length * 5;
+    if (!changed) {
+      var index = 0;
+      for (final item in peers) {
+        final peer = item.peer;
+        if (previous[index++] != item.scopeId ||
+            previous[index++] != peer.nodeId ||
+            previous[index++] != peer.displayName ||
+            previous[index++] != (item.roomName ?? '') ||
+            previous[index++] != peer.virtualIp) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      _diagnosticRosterFields = [
+        for (final item in peers) ...[
+          item.scopeId,
+          item.peer.nodeId,
+          item.peer.displayName,
+          item.roomName ?? '',
+          item.peer.virtualIp,
+        ],
+      ];
+      _diagnosticRosterRevision += 1;
+    }
+    return _diagnosticRosterRevision;
+  }
+
+  String _diagnosticPeerSignature(NetworkPeerSnapshot item) {
+    final peer = item.peer;
+    final path = peer.pathObservability;
+    return jsonEncode([
+      _rowDisplayValues(_rowDisplay(item, null)),
+      path.currentPath,
+      path.previousPath,
+      path.lastPathChangeReason,
+      path.directState,
+      [
+        for (final event in path.transitions.take(6))
+          [
+            event.eventKind,
+            event.decision,
+            event.reasonCode,
+            event.previousPath,
+            event.currentPath,
+            event.ageMs,
+          ],
+      ],
+    ]);
+  }
+
+  Object _diagnosticsSignature({
+    required List<NetworkScopeSnapshot> scopes,
+    required List<NetworkPeerSnapshot> peers,
+    required NetworkScopeSnapshot? representative,
+    required int runningCount,
+    required bool roomSummary,
+    required bool liveMetricsVisible,
+    required String liveMetricsSignature,
+  }) {
+    final current = runningCount;
+    final confirmed = peers.where((item) => item.available).length;
+    final selectedId = _diagnosticPeer.value;
+    NetworkPeerSnapshot? selected;
+    if (selectedId != null) {
+      for (final item in peers) {
+        if (item.identity == selectedId) {
+          selected = item;
+          break;
+        }
+      }
+    }
+    selected ??= peers.firstOrNull;
+    final optionsRevision = _diagnosticOptionsRevision(peers);
+    return (
+      current: current,
+      roomSummary: roomSummary,
+      confirmed: confirmed,
+      peerCount: peers.length,
+      representativeRunning: representative?.isRunning,
+      representativeControlConnected:
+          representative?.snapshot?.health.controlConnected,
+      selectedId: selectedId,
+      liveMetricsVisible: liveMetricsVisible,
+      liveMetricsSignature: liveMetricsSignature,
+      scopes: _SignatureList<Object?>([
+        for (final scope in scopes) _scopeLocalSignature(scope),
+      ]),
+      optionsRevision: optionsRevision,
+      selectedSignature: selected == null
+          ? null
+          : _diagnosticPeerSignature(selected),
+    );
+  }
+
+  Object _activitySignature(
+    NetworkScopeSnapshot scope,
+    PeerTransferRate? rate,
+    StatusStore store,
+  ) {
+    final snapshot = scope.snapshot;
+    return (
+      scopeLocal: _scopeLocalSignature(scope),
+      uptimeMs: snapshot?.uptimeMs,
+      hasFreshPeerSnapshot: snapshot?.hasFreshPeerSnapshot,
+      uploadBytesPerSecond: rate?.uploadBytesPerSecond,
+      downloadBytesPerSecond: rate?.downloadBytesPerSecond,
+      sampleAt: store.peerTransferSampleAt?.microsecondsSinceEpoch,
+      intervalStart: store.peerTransferIntervalStartAt?.microsecondsSinceEpoch,
+    );
+  }
+
+  String _trafficSummarySignature({
+    required List<NetworkScopeSnapshot> trafficScopes,
+    required String? selectedId,
+    required StatusStore store,
+  }) {
+    final counters = _scopeCounters(trafficScopes);
+    final historical = trafficScopes.any((scope) => !scope.isRunning);
+    final networkId = _trafficNetworkId(trafficScopes, selectedId, store);
+    return jsonEncode([
+      counters.uploadBytes,
+      counters.downloadBytes,
+      historical,
+      networkId,
+      [
+        for (final scope in trafficScopes)
+          [scope.id, scope.state.toString(), scope.snapshot?.networkId],
+      ],
+    ]);
+  }
+
+  List<Widget> _previewRows(
+    List<NetworkPeerSnapshot> previewPeers,
+    bool scopeLabels,
+    AppStrings strings,
+  ) {
+    final keep = {for (final item in previewPeers) _rowKey(item)};
+    _rowCache.removeWhere((key, _) => !keep.contains(key));
+    final rows = <Widget>[];
+    for (final item in previewPeers) {
+      final key = _rowKey(item);
+      final scopeLabel = scopeLabels
+          ? item.roomName ?? strings.homeCurrentNetwork
+          : null;
+      final display = _rowDisplay(item, scopeLabel);
+      final existing = _rowCache[key];
+      if (existing != null && existing.signature == display) {
+        rows.add(existing.widget);
+        continue;
+      }
+      final widget = DesktopDeviceRow(
+        key: ValueKey(item.identity),
+        item: item,
+        rowKey: Key('home-device-row-${item.identity}'),
+        showCopy: true,
+        scopeLabel: scopeLabel,
+        onOpen: () {
+          final latest = _latestPreviewByKey[key];
+          if (latest != null) _peerAction(latest)?.call();
+        },
+        onDiagnostics: () {
+          final latest = _latestPreviewByKey[key];
+          if (latest != null) _openDiagnostics(latest);
+        },
+      );
+      _rowCache[key] = (signature: display, widget: widget);
+      rows.add(widget);
+    }
+    return rows;
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = page.statusStore;
     final strings = AppStringsScope.of(context);
+    if (_lastLanguageCode != strings.appLanguage) {
+      _lastLanguageCode = strings.appLanguage;
+      _sectionCache.clear();
+      _rowCache.clear();
+    }
     return ListenableBuilder(
       listenable: Listenable.merge([
         store,
@@ -100,22 +631,41 @@ class _DesktopHomeState extends State<_DesktopHome> {
           ...peers.where((item) => item.available),
           ...peers.where((item) => !item.available),
         ];
-        final devicePreview = _DesktopOnlineDevices(
-          peers: preview.take(5).toList(growable: false),
-          onOpenDevices: page.onOpenDevices,
-          onOpenPeer: _peerAction,
-          onDiagnostics: _openDiagnostics,
-          scopeLabels: focus == null,
+        final previewPeers = preview.take(5).toList(growable: false);
+        final scopeLabels = focus == null;
+        final devicePreviewSignature = _devicePreviewSignature(
+          overview: overview,
+          selectedId: selectedId,
+          preview: previewPeers,
+          scopeLabels: scopeLabels,
           hasCurrentData: running.isNotEmpty,
           hasLastKnownDevices: hasLastKnownDevices,
-          scopePicker: overview.hasRooms
-              ? NetworkScopePicker(
-                  overview: overview,
-                  selectedId: selectedId,
-                  onChanged: widget.onScopeChanged,
-                  inline: true,
-                )
-              : null,
+        );
+        // Always refresh the identity -> latest peer lookup so a cached row
+        // action opens the newest object even when row display is unchanged.
+        _latestPreviewByKey
+          ..clear()
+          ..addEntries(
+            previewPeers.map((item) => MapEntry(_rowKey(item), item)),
+          );
+        final devicePreview = _cachedSection(
+          'devicePreview',
+          devicePreviewSignature,
+          () => _DesktopOnlineDevices(
+            peers: previewPeers,
+            rows: _previewRows(previewPeers, scopeLabels, strings),
+            onOpenDevices: page.onOpenDevices,
+            hasCurrentData: running.isNotEmpty,
+            hasLastKnownDevices: hasLastKnownDevices,
+            scopePicker: overview.hasRooms
+                ? NetworkScopePicker(
+                    overview: overview,
+                    selectedId: selectedId,
+                    onChanged: widget.onScopeChanged,
+                    inline: true,
+                  )
+                : null,
+          ),
         );
         final restingOffline =
             !overview.hasRooms &&
@@ -124,131 +674,222 @@ class _DesktopHomeState extends State<_DesktopHome> {
             !store.daemonBusy &&
             (store.lastFetchedAt != null || !store.refreshing) &&
             !store.startupCatalogSettling;
-        final connection = _DesktopConnection(
-          page: page,
-          capabilities: widget.capabilities,
+        final connectionSignature = _connectionSignature(
+          store: store,
           overview: overview,
           scopes: scopes,
           focus: focus,
           representative: representative,
         );
-        return PageScaffold(
-          scrollController: widget.scrollController,
-          title: strings.shellHomeTitle,
-          subtitle: strings.shellHomeSubtitle,
-          showHeader: page.showHeader,
-          maxWidth: AppTokens.desktopPageMaxWidth,
-          children: [
-            if (restingOffline)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: DesktopCard(
-                    key: const Key('home-offline-connection-card'),
-                    padding: const EdgeInsets.all(AppTokens.space16),
-                    child: connection,
+        final connection = _cachedSection(
+          'connection',
+          connectionSignature,
+          () => _DesktopConnection(
+            page: page,
+            capabilities: widget.capabilities,
+            overview: overview,
+            scopes: scopes,
+            focus: focus,
+            representative: representative,
+          ),
+        );
+        final liveMetricsComplete = trafficScopes.every(
+          (scope) => scope.isRunning,
+        );
+        final liveMetricsSignature = _liveMetricsSignature(
+          counts: counts,
+          peers: peers,
+          complete: liveMetricsComplete,
+          rate: rate,
+        );
+        final liveMetrics = _cachedSection(
+          'liveMetrics',
+          liveMetricsSignature,
+          () => _DesktopLiveMetrics(
+            counts: counts,
+            peers: peers,
+            complete: liveMetricsComplete,
+            rate: rate,
+          ),
+        );
+        final diagnosticsSignature = _diagnosticsSignature(
+          scopes: scopes,
+          peers: peers,
+          representative: representative,
+          runningCount: running.length,
+          roomSummary:
+              scopes.length > 1 || scopes.any((scope) => !scope.isPrimary),
+          liveMetricsVisible: running.isNotEmpty,
+          liveMetricsSignature: liveMetricsSignature,
+        );
+        final diagnostics = _cachedSection(
+          'diagnostics',
+          diagnosticsSignature,
+          () => _DesktopHomeDiagnostics(
+            key: _diagnosticsAnchor,
+            controller: _diagnostics,
+            diagnosticPeer: _diagnosticPeer,
+            scopes: scopes,
+            peers: peers,
+            representative: representative,
+            onOpenTroubleshooting: page.onOpenTroubleshooting,
+            onOpenRoom: page.onOpenRoom,
+            onOpenDevices: page.onOpenDevices,
+            liveMetrics: running.isNotEmpty ? liveMetrics : null,
+          ),
+        );
+        final showActivity =
+            running.isNotEmpty &&
+            trafficScopes.length == 1 &&
+            trafficScopes.single.isPrimary;
+        final activitySignature = showActivity
+            ? _activitySignature(trafficScopes.single, rate, store)
+            : '';
+        final activity = showActivity
+            ? _cachedSection(
+                'activity',
+                activitySignature,
+                () => RepaintBoundary(
+                  child: _NetworkActivity(
+                    scope: trafficScopes.single,
+                    store: store,
+                    rate: rate,
                   ),
                 ),
               )
-            else
-              connection,
-            if (showDevicePreview) ...[
-              const SizedBox(height: AppTokens.space12),
-              devicePreview,
-              const SizedBox(height: AppTokens.space12),
-              _DesktopHomeDiagnostics(
-                key: _diagnosticsAnchor,
-                controller: _diagnostics,
-                diagnosticPeer: _diagnosticPeer,
-                scopes: scopes,
-                peers: peers,
-                representative: representative,
-                onOpenTroubleshooting: page.onOpenTroubleshooting,
-                onOpenRoom: page.onOpenRoom,
-                onOpenDevices: page.onOpenDevices,
-                liveMetrics: running.isNotEmpty
-                    ? _DesktopLiveMetrics(
-                        counts: counts,
-                        peers: peers,
-                        complete: trafficScopes.every(
-                          (scope) => scope.isRunning,
-                        ),
-                        rate: rate,
-                      )
-                    : null,
-              ),
-            ] else if (!restingOffline) ...[
-              // Reachable daemon without a current snapshot is not stopped:
-              // expose the unavailable readings, never zero or last-known data.
-              const SizedBox(height: AppTokens.space16),
-              _DesktopLiveMetrics(
-                counts: counts,
-                peers: peers,
-                complete: false,
-                rate: null,
-              ),
-            ],
-            if (running.isNotEmpty &&
-                trafficScopes.length == 1 &&
-                trafficScopes.single.isPrimary) ...[
-              const SizedBox(height: AppTokens.space12),
-              RepaintBoundary(
-                child: _NetworkActivity(
-                  scope: trafficScopes.single,
-                  store: store,
-                  rate: rate,
+            : null;
+        final hasTrafficSnapshot = trafficScopes.any(
+          (scope) => scope.snapshot != null,
+        );
+        final trafficSummarySignature = hasTrafficSnapshot
+            ? _trafficSummarySignature(
+                trafficScopes: trafficScopes,
+                selectedId: selectedId,
+                store: store,
+              )
+            : '';
+        final trafficSummary = hasTrafficSnapshot
+            ? _cachedSection(
+                'trafficSummary',
+                trafficSummarySignature,
+                () => _DesktopTrafficSummary(
+                  statusStore: store,
+                  scopes: trafficScopes,
+                  selectedId: selectedId,
                 ),
+              )
+            : null;
+        // Compare section widget identities instead of concatenating large
+        // signature strings into the page key.
+        final pageSignature = (
+          strings.appLanguage,
+          page.showHeader,
+          widget.capabilities.canActAsLocalVpnNode,
+          restingOffline,
+          showDevicePreview,
+          hasTrafficSnapshot,
+          overview.hasRooms,
+          selectedId,
+          connection,
+          devicePreview,
+          diagnostics,
+          liveMetrics,
+          activity,
+          trafficSummary,
+          page.onOpenDevices != null,
+          page.onOpenTroubleshooting != null,
+          store.daemonBusy,
+          store.lastFetchedAt != null,
+          store.refreshing,
+          store.startupCatalogSettling,
+          store.lastDaemonFailureCode,
+          store.lastDaemonManualCommand,
+          store.daemonStarting,
+        );
+        return _cachedSection(
+          'page',
+          pageSignature,
+          () => PageScaffold(
+            scrollController: widget.scrollController,
+            title: strings.shellHomeTitle,
+            subtitle: strings.shellHomeSubtitle,
+            showHeader: page.showHeader,
+            maxWidth: AppTokens.desktopPageMaxWidth,
+            children: [
+              if (restingOffline)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: DesktopCard(
+                      key: const Key('home-offline-connection-card'),
+                      padding: const EdgeInsets.all(AppTokens.space16),
+                      child: connection,
+                    ),
+                  ),
+                )
+              else
+                connection,
+              if (showDevicePreview) ...[
+                const SizedBox(height: AppTokens.space12),
+                devicePreview,
+                const SizedBox(height: AppTokens.space12),
+                diagnostics,
+              ] else if (!restingOffline) ...[
+                // Reachable daemon without a current snapshot is not stopped:
+                // expose the unavailable readings, never zero or last-known data.
+                const SizedBox(height: AppTokens.space16),
+                liveMetrics,
+              ],
+              if (activity != null) ...[
+                const SizedBox(height: AppTokens.space12),
+                activity,
+              ],
+              if (trafficSummary != null) ...[
+                const SizedBox(height: AppTokens.space16),
+                trafficSummary,
+              ] else
+                _TrafficHistoryEntry(
+                  statusStore: store,
+                  selectedId: selectedId,
+                  topSpacing: AppTokens.space12,
+                ),
+              SizedBox(
+                height: restingOffline ? AppTokens.space8 : AppTokens.space16,
               ),
-            ],
-            if (trafficScopes.any((scope) => scope.snapshot != null)) ...[
-              const SizedBox(height: AppTokens.space16),
-              _DesktopTrafficSummary(
-                statusStore: store,
-                scopes: trafficScopes,
-                selectedId: selectedId,
-              ),
-            ] else
-              _TrafficHistoryEntry(
-                statusStore: store,
-                selectedId: selectedId,
-                topSpacing: AppTokens.space12,
-              ),
-            SizedBox(
-              height: restingOffline ? AppTokens.space8 : AppTokens.space16,
-            ),
-            if (!showDevicePreview)
-              Wrap(
-                spacing: AppTokens.space12,
-                runSpacing: AppTokens.space8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (restingOffline)
-                    Text(
-                      strings.homeConnectToSeeOnlineDevices,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: P2WlanColors.of(context).textSecondary,
+              if (!showDevicePreview)
+                Wrap(
+                  spacing: AppTokens.space12,
+                  runSpacing: AppTokens.space8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (restingOffline)
+                      Text(
+                        strings.homeConnectToSeeOnlineDevices,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: P2WlanColors.of(context).textSecondary,
+                        ),
                       ),
-                    ),
-                  if (page.onOpenDevices != null)
-                    TextButton.icon(
-                      key: const Key('home-view-all-devices'),
-                      onPressed: page.onOpenDevices,
-                      label: Text(strings.openDevices),
-                      icon: const DesktopIcon('nav-devices', size: 16),
-                    ),
-                  // The desktop shell already keeps diagnostics in the
-                  // toolbar or status footer, including compact windows.
-                  if (page.showHeader && page.onOpenTroubleshooting != null)
-                    TextButton.icon(
-                      key: const Key('home-offline-troubleshooting'),
-                      onPressed: page.onOpenTroubleshooting,
-                      icon: const DesktopIcon('nav-diagnostics', size: 16),
-                      label: Text(strings.openTroubleshooting),
-                    ),
-                ],
-              ),
-          ],
+                    if (page.onOpenDevices != null)
+                      TextButton.icon(
+                        key: const Key('home-view-all-devices'),
+                        onPressed: page.onOpenDevices,
+                        label: Text(strings.openDevices),
+                        icon: const DesktopIcon('nav-devices', size: 16),
+                      ),
+                    // The desktop shell already keeps diagnostics in the
+                    // toolbar or status footer, including compact windows.
+                    if (page.showHeader && page.onOpenTroubleshooting != null)
+                      TextButton.icon(
+                        key: const Key('home-offline-troubleshooting'),
+                        onPressed: page.onOpenTroubleshooting,
+                        icon: const DesktopIcon('nav-diagnostics', size: 16),
+                        label: Text(strings.openTroubleshooting),
+                      ),
+                  ],
+                ),
+            ],
+          ),
         );
       },
     );
@@ -671,14 +1312,22 @@ class _DesktopConnection extends StatelessWidget {
   ) async {
     final rooms = store.parallelRooms;
     final room = scope.roomId;
+    final sessionRevision = store.sessionRevision;
+    final noticeScope = AppNoticeScope.ownerOf(context);
     if (room == null || rooms.session(room)?.revision != scope.ownerRevision) {
       return;
     }
     final result = await rooms.disconnect(room);
-    if (!context.mounted || result.ok) return;
+    if (!context.mounted ||
+        result.ok ||
+        store.sessionRevision != sessionRevision ||
+        rooms.session(room)?.revision != scope.ownerRevision) {
+      return;
+    }
     final strings = AppStringsScope.of(context);
     showAppNotice(
       context,
+      scope: noticeScope,
       content: Text(
         RoomStrings.forLanguage(strings.appLanguage)
             .runtimeText(result.message),
@@ -907,20 +1556,16 @@ class _DesktopGhostDanger extends StatelessWidget {
 class _DesktopOnlineDevices extends StatelessWidget {
   const _DesktopOnlineDevices({
     required this.peers,
+    required this.rows,
     required this.onOpenDevices,
-    required this.onOpenPeer,
-    required this.onDiagnostics,
-    required this.scopeLabels,
     required this.hasCurrentData,
     required this.hasLastKnownDevices,
     this.scopePicker,
   });
 
   final List<NetworkPeerSnapshot> peers;
+  final List<Widget> rows;
   final VoidCallback? onOpenDevices;
-  final VoidCallback? Function(NetworkPeerSnapshot) onOpenPeer;
-  final ValueChanged<NetworkPeerSnapshot> onDiagnostics;
-  final bool scopeLabels;
   final bool hasCurrentData;
   final bool hasLastKnownDevices;
   final Widget? scopePicker;
@@ -1026,20 +1671,7 @@ class _DesktopOnlineDevices extends StatelessWidget {
             const DesktopDeviceListHeader(showCopy: true),
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final item in peers)
-                  DesktopDeviceRow(
-                    key: ValueKey(item.identity),
-                    item: item,
-                    rowKey: Key('home-device-row-${item.identity}'),
-                    showCopy: true,
-                    scopeLabel: scopeLabels
-                        ? item.roomName ?? strings.homeCurrentNetwork
-                        : null,
-                    onOpen: onOpenPeer(item),
-                    onDiagnostics: () => onDiagnostics(item),
-                  ),
-              ],
+              children: rows,
             ),
           ],
         ],

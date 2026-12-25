@@ -36,11 +36,17 @@ const Map<String, String> wakeStringsJa = {
   'disabled': 'この対象は無効になっています。',
   'removeNamed': '「{0}」を削除しますか？',
   'availOnline': 'デバイスはオンラインです。',
-  'availReady': 'リモート起動可能',
+  'availReady': '起動リクエストを送信可能',
   'availMissingMac': 'デバイスはオフラインで、有線アダプターが未登録です。先に対象デバイスでリモート起動を有効にしてください。',
   'availMissingAgent': 'デバイスはオフラインで、利用可能な LAN エージェントがありません。',
   'jobQueued': 'LAN エージェントの応答待ち…',
   'jobClaimed': 'エージェントが Wake パケットを送信中…',
+  'errPermissionDenied': 'このネットワークの起動設定を管理する権限がありません。',
+  'errAgentUnavailable':
+      '選択した LAN エージェントは利用できません。更新して利用可能なエージェントを確認し、再試行してください。',
+  'errContextChanged':
+      'アクティブなネットワークまたはルームが変更されました。このダイアログを閉じて、リモート起動を開き直してください。',
+  'powerUnknownHint': '対象の現在の電源状態と起動能力は不明です。S3 スリープ、明示的な S4 休止、S5 シャットダウンからの起動はいずれも対象のハードウェア、ファームウェア、ネットワークアダプターに依存します。対象の実際の電源状態で起動できるか確認してください。',
   'errAuthExpired': '続行するには再度サインインしてください。',
   'errHttpsRequired': 'リモート起動には HTTPS のコントロールサーバーが必要です。',
   'errUnsupported': 'このコントロールサーバーはリモート起動に対応していません。',

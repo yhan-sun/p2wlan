@@ -240,12 +240,18 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
     bool isCurrent() =>
         widget.item.identity == identity &&
         widget.item.peer.virtualIp.trim() == address;
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: address));
-      if (!mounted || !isCurrent()) return;
+      if (!mounted ||
+          !isCurrent() ||
+          (scope != null && AppNoticeScope.ownerOf(context) != scope)) {
+        return;
+      }
       if (!widget.showCopy || widget.catalog) {
         showAppNotice(
           context,
+          scope: scope,
           content: Text(AppStringsScope.of(context).copied),
         );
         return;
@@ -256,11 +262,16 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         if (mounted) setState(() => _copiedAddress = null);
       });
     } on PlatformException {
-      if (!mounted || !isCurrent()) return;
+      if (!mounted ||
+          !isCurrent() ||
+          (scope != null && AppNoticeScope.ownerOf(context) != scope)) {
+        return;
+      }
       _copyFeedback?.cancel();
       if (_copiedAddress != null) setState(() => _copiedAddress = null);
       showAppNotice(
         context,
+        scope: scope,
         content: Text(AppStringsScope.of(context).copyIpFailed),
       );
     }

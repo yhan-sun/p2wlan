@@ -8,6 +8,7 @@ enum SubnetRoutingState {
   conflict,
   stale,
   offline,
+  unavailable,
   permissionError,
 }
 
@@ -49,7 +50,9 @@ class SubnetRoutingSnapshot {
       'waiting' || 'stale'
           when reason == 'gateway_offline' ||
               reason == 'subnet_gateway_offline' =>
-        SubnetRoutingState.offline,
+        SubnetRoutingState.unavailable,
+      'permission_error' when reason == 'subnet_gateway_offline' =>
+        SubnetRoutingState.unavailable,
       'waiting' => SubnetRoutingState.waiting,
       'conflict' => SubnetRoutingState.conflict,
       'permission_error' => SubnetRoutingState.permissionError,

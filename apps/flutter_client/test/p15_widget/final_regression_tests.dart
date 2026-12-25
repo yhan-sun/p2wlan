@@ -81,6 +81,43 @@ void _registerFinalRegressionTests() {
     });
   }
 
+  testWidgets(
+    'Windows onboarding drag surface is 48px and clears caption buttons',
+    (tester) async {
+      tester.view.physicalSize = const Size(700, 520);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = await _permissionStepStores(
+        tester,
+        preflight: elevationPreflight,
+      );
+      addTearDown(stores.dispose);
+      await tester.pumpWidget(
+        _localeHost(
+          tester,
+          'en',
+          OnboardingPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('windows'),
+            permissionCheck: () async => elevationPreflight,
+            onCompleted: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final drag = find.byKey(const Key('desktop-windows-drag-onboarding'));
+      expect(drag, findsOneWidget);
+      final rect = tester.getRect(drag);
+      expect(rect.top, 0);
+      expect(rect.height, AppTokens.desktopToolbarHeight);
+      expect(rect.right, closeTo(700 - WindowsWindowControls.width, 1));
+      final title = find.text('Grant local permissions');
+      expect(tester.getRect(title).top, greaterThan(rect.bottom));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   // --- Permission locale: Diagnostics Advanced ---
   testWidgets('Diagnostics Advanced platform permissions is locale-safe', (
     tester,
