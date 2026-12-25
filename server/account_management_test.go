@@ -44,7 +44,7 @@ func TestAccountManagementLifecycleAndRevocation(t *testing.T) {
 		Token:             readToken,
 		RegistrationToken: writeToken,
 		RegistrationActor: "operator-a",
-		DisconnectDevices: func(deviceIDs []string) {
+		DisconnectSessions: func(deviceIDs, _ []string) {
 			disconnected = append(disconnected, deviceIDs...)
 		},
 	})

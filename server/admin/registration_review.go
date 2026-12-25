@@ -159,8 +159,13 @@ func (s *Server) accountStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "account status update failed", "error_code": "account_status_failed"})
 		return
 	}
-	if change.Status != database.UserStatusActive && s.disconnectDevices != nil {
-		s.disconnectDevices(change.DeviceIDs)
+	if change.Status != database.UserStatusActive {
+		switch {
+		case s.disconnectSessions != nil:
+			s.disconnectSessions(change.DeviceIDs, change.RevokedCredentialIDs)
+		case s.disconnectDevices != nil:
+			s.disconnectDevices(change.DeviceIDs)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"success":             true,
