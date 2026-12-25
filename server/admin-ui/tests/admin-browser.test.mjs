@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { cleanupBrowserWork } from './browser-cleanup.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -154,9 +155,7 @@ test('admin console browser regression: contrast, keyboard, nested actions, resp
   let cdp
   t.after(async () => {
     try { cdp?.close() } catch { /* Already closed. */ }
-    chromeProcess.kill('SIGKILL')
-    await new Promise((resolve) => server.close(resolve))
-    rmSync(work, { recursive: true, force: true })
+    await cleanupBrowserWork({ child: chromeProcess, server, work })
   })
 
   const port = await waitFor(() => {
