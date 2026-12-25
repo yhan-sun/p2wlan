@@ -402,11 +402,8 @@ impl PeerConnection {
         }) {
             return &mut self.candidate_pairs[index];
         }
-        self.ensure_candidate_pair_with_source(
-            endpoint,
-            local_generation,
-            CandidatePairSource::Signaled,
-        )
+        let source = self.candidate_source_for_endpoint(endpoint);
+        self.ensure_candidate_pair_with_source(endpoint, local_generation, source)
     }
 
     fn ensure_candidate_pair_with_source(
