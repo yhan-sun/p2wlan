@@ -16,6 +16,7 @@ Future<void> showWakeCatalog(
   required WakeStrings strings,
   required String networkId,
   bool includeDevices = false,
+  WakeApi? api,
 }) => showDialog<void>(
   context: context,
   animationStyle: AppMotion.dialogStyleOf(context),
@@ -24,6 +25,7 @@ Future<void> showWakeCatalog(
     strings: strings,
     networkId: networkId,
     includeDevices: includeDevices,
+    api: api,
   ),
 );
 
@@ -33,12 +35,14 @@ class _WakeCatalog extends StatefulWidget {
     required this.strings,
     required this.networkId,
     required this.includeDevices,
+    this.api,
   });
 
   final SettingsStore settingsStore;
   final WakeStrings strings;
   final String networkId;
   final bool includeDevices;
+  final WakeApi? api;
 
   @override
   State<_WakeCatalog> createState() => _WakeCatalogState();
@@ -46,6 +50,8 @@ class _WakeCatalog extends StatefulWidget {
 
 class _WakeCatalogState extends State<_WakeCatalog> {
   late final AppSettings _settings;
+  late final String _sessionKey;
+  late final String _networkId;
   late final WakeApi _api;
   bool _valid = true;
   bool _busy = true;
@@ -60,24 +66,28 @@ class _WakeCatalogState extends State<_WakeCatalog> {
   void initState() {
     super.initState();
     _settings = widget.settingsStore.settings;
-    _api = WakeApi(server: _settings.controlServer, token: _settings.authToken);
+    _sessionKey = accountSessionKey(_settings);
+    _networkId = _settings.networkId;
+    _api =
+        widget.api ??
+        WakeApi(server: _settings.controlServer, token: _settings.authToken);
     widget.settingsStore.addListener(_settingsChanged);
     unawaited(_load());
   }
 
   void _settingsChanged() {
-    if (!_valid ||
-        accountSessionKey(widget.settingsStore.settings) ==
-            accountSessionKey(_settings)) {
-      return;
-    }
+    if (!_valid) return;
+    final next = widget.settingsStore.settings;
+    final sameAccount = accountSessionKey(next) == _sessionKey;
+    final sameNetwork = next.networkId == _networkId;
+    if (sameAccount && sameNetwork) return;
     _api.close();
     setState(() {
       _valid = false;
       _busy = false;
       _devices = [];
       _manual = [];
-      _error = 'auth_expired';
+      _error = sameAccount ? 'context_changed' : 'auth_expired';
     });
   }
 
@@ -253,7 +263,9 @@ class _WakeCatalogState extends State<_WakeCatalog> {
           !const {
             'https_required',
             'unsupported',
+            'wake_forbidden',
             'auth_expired',
+            'context_changed',
           }.contains(_error))
         FilledButton(onPressed: _edit, child: Text(_s.add)),
     ],

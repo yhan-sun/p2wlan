@@ -152,6 +152,7 @@ class _DesktopTransportSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final current = state._desktopTransportOverrides;
+    final largeText = MediaQuery.textScalerOf(context).scale(13) > 18;
     return _SettingsGroup(
       title: strings.transportOverridesTitle,
       children: [
@@ -167,6 +168,7 @@ class _DesktopTransportSection extends StatelessWidget {
           trailing: AppSelect<FecOverride>(
             key: const ValueKey('settings-transport-fec'),
             width: 248,
+            expanded: largeText,
             menuTitle: strings.transportFec,
             value: current.fec,
             options: [
@@ -200,6 +202,7 @@ class _DesktopTransportSection extends StatelessWidget {
           trailing: AppSelect<CompressionOverride>(
             key: const ValueKey('settings-transport-compression'),
             width: 248,
+            expanded: largeText,
             menuTitle: strings.transportCompression,
             value: current.compression,
             options: [
@@ -231,6 +234,7 @@ class _DesktopTransportSection extends StatelessWidget {
           trailing: AppSelect<QosOverride>(
             key: const ValueKey('settings-transport-qos'),
             width: 248,
+            expanded: largeText,
             menuTitle: strings.transportQos,
             value: current.qos,
             options: [

@@ -46,7 +46,8 @@ class _RoomHomeOverview extends StatelessWidget {
     if (health?.criticalTasks.any((task) => task.error != null) == true) {
       return strings.issueCriticalTaskDetail;
     }
-    if (scope.snapshot?.relaySelection.lastError?.isNotEmpty == true) {
+    if (scope.snapshot?.relayConnected != true &&
+        scope.snapshot?.relaySelection.lastError?.isNotEmpty == true) {
       return strings.issueRelayDetail;
     }
     if (scope.state == NetworkDisplayState.attention) {

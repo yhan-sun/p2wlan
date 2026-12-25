@@ -25,10 +25,25 @@ def digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError(f"duplicate JSON key: {key}")
+        value[key] = item
+    return value
+
+
 def read_metadata(path: Path, errors: list[str]) -> dict[str, Any] | None:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8")
+    except (OSError, UnicodeError):
+        errors.append(f"invalid artifact metadata {path.name}")
+        return None
+    try:
+        value = json.loads(text, object_pairs_hook=reject_duplicate_json_keys)
+    except (json.JSONDecodeError, ValueError) as exc:
         errors.append(f"invalid artifact metadata {path.name}: {exc}")
         return None
     if not isinstance(value, dict):
@@ -66,13 +81,23 @@ def main() -> int:
         checksum = args.directory / checksum_name
         if checksum_name not in files:
             continue
-        fields = checksum.read_text(encoding="utf-8").strip().split()
         target = checksum_name.removesuffix(".sha256")
-        if len(fields) < 2 or fields[1].lstrip("*") != target:
+        try:
+            raw = checksum.read_bytes()
+            text = raw.decode("utf-8")
+        except (OSError, UnicodeError):
+            errors.append(f"invalid checksum record: {checksum_name}")
+            continue
+        lines = text.splitlines()
+        if len(lines) != 1:
+            errors.append(f"invalid checksum record: {checksum_name}")
+            continue
+        match = re.fullmatch(r"([0-9a-f]{64}) [ *]" + re.escape(target), lines[0])
+        if match is None:
             errors.append(f"invalid checksum record: {checksum_name}")
         elif target not in files:
             errors.append(f"checksum target is missing: {target}")
-        elif fields[0] != digest(args.directory / target):
+        elif match.group(1) != digest(args.directory / target):
             errors.append(f"checksum mismatch: {checksum_name}")
 
     for name, (platform, arch) in PRIMARY.items():

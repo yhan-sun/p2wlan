@@ -341,3 +341,72 @@ async fn genuine_unavailable_path_retains_original_feedback_but_not_tuning_recor
         assert_no_feedback(&mut feedback);
     }
 }
+
+fn tcp_fin_ack_packet() -> Vec<u8> {
+    let size: u16 = 40;
+    let protocol = 6u8;
+    let mut ip = vec![0u8; usize::from(size)];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&size.to_be_bytes());
+    ip[6..8].copy_from_slice(&0x4000u16.to_be_bytes());
+    ip[8] = 64;
+    ip[9] = protocol;
+    ip[12..20].copy_from_slice(&[10, 20, 0, 1, 10, 20, 0, 2]);
+    let checksum = internet_checksum(&ip[..20]);
+    ip[10..12].copy_from_slice(&checksum.to_be_bytes());
+    ip[20..24].copy_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+    ip[24..28].copy_from_slice(&[0x9a, 0xbc, 0x00, 0x01]);
+    ip[28..32].copy_from_slice(&0u32.to_be_bytes());
+    ip[32] = 0x50;
+    ip[33] = 0x11; // FIN | ACK, no payload
+    ip[34..36].copy_from_slice(&4096u16.to_be_bytes());
+    let mut pseudo = ip[12..20].to_vec();
+    pseudo.extend_from_slice(&[0, protocol]);
+    pseudo.extend_from_slice(&(size - 20).to_be_bytes());
+    pseudo.extend_from_slice(&ip[20..]);
+    let tcp_checksum = internet_checksum(&pseudo);
+    ip[36..38].copy_from_slice(&tcp_checksum.to_be_bytes());
+    ip
+}
+
+#[tokio::test]
+async fn net07_generation_change_local_queue_loss_does_not_inject_host_unreachable() {
+    let ctx = context(true).await;
+    let mut feedback = ctx.peers.subscribe_local_mtu_feedback();
+    let now = Instant::now();
+    let mut queue = PeerPendingQueue::new();
+    queue.queue.enabled = true;
+    queue.wait_generation = Some(ctx.peers.current_network_generation_sync());
+    let packet = tcp_fin_ack_packet();
+    queue.enqueue(PendingPacket::plain(
+        RawRequestDelivery::from(outbound(packet.clone(), now)).mark_tun_read(),
+    ));
+    ctx.peers
+        .advance_network_generation("net07-generation-change")
+        .await;
+    let (_, queue) = process_peer_queue(PEER.into(), queue, ctx.clone()).await;
+    assert!(!queue.has_work());
+    let losses = ctx.peers.outbound_loss_stats().await;
+    assert_eq!(losses.drops[REASON_OUTBOUND_GENERATION_CHANGED].packets, 1);
+    assert_no_feedback(&mut feedback);
+}
+
+#[tokio::test]
+async fn net07_delivery_deadline_local_loss_does_not_inject_host_unreachable() {
+    let ctx = context(true).await;
+    let mut feedback = ctx.peers.subscribe_local_mtu_feedback();
+    let now = Instant::now();
+    let mut queue = PeerPendingQueue::new();
+    queue.queue.enabled = true;
+    queue.wait_generation = Some(ctx.peers.current_network_generation_sync());
+    queue.delivery_deadline = Some(now - Duration::from_millis(1));
+    let packet = tcp_fin_ack_packet();
+    queue.enqueue(PendingPacket::plain(
+        RawRequestDelivery::from(outbound(packet.clone(), now)).mark_tun_read(),
+    ));
+    let (_, queue) = process_peer_queue(PEER.into(), queue, ctx.clone()).await;
+    assert!(!queue.has_work());
+    let losses = ctx.peers.outbound_loss_stats().await;
+    assert_eq!(losses.drops[REASON_OUTBOUND_DELIVERY_DEADLINE].packets, 1);
+    assert_no_feedback(&mut feedback);
+}

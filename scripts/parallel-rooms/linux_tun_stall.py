@@ -266,6 +266,11 @@ def measure(harness, lab, groups, report: dict, out: Path, snapshots: dict, slot
         owner.resume(echo_end)
     details["paused_request_window"] = contract.paused_request_window(entries[0], owner.evidence)
     collect_probe(entries[0], probe, path, bind, target, capture)
+    # Keep the 100ms fresh-request grid off the daemon's 1s keepalive ACK
+    # boundary. A legitimate keepalive ACK holding the network epoch gate must
+    # not deterministically collide with the fresh burst and erase the strict
+    # original full128 kernel-read evidence; the evidence assertions are unchanged.
+    time.sleep(0.05)
     probe, path, bind, target, capture = start_probe(entries[1], fresh_prepared, deferred_pipe=True)
     collect_probe(entries[1], probe, path, bind, target, capture)
     details["echo_exit"] = harness.wait_child(echo, echo_end / 1_000_000_000)

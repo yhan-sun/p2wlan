@@ -502,8 +502,14 @@ List<DiagnosticIssue> _buildIssues({
     );
   }
 
+  // Relay selection history is not a current fault while the relay transport
+  // is connected, and stale snapshots are already represented by the stale
+  // issue instead of replaying point-in-time path errors as current.
   final relayError = snapshot.relaySelection.lastError?.trim();
-  if (relayError != null && relayError.isNotEmpty) {
+  if (!snapshotStale &&
+      !snapshot.relayConnected &&
+      relayError != null &&
+      relayError.isNotEmpty) {
     issues.add(
       DiagnosticIssue(
         title: strings.issueRelayTitle,
@@ -518,7 +524,7 @@ List<DiagnosticIssue> _buildIssues({
   final pathWarnings = snapshot.peers
       .where((peer) => peer.lastError != null)
       .length;
-  if (pathWarnings > 0) {
+  if (!snapshotStale && pathWarnings > 0) {
     issues.add(
       DiagnosticIssue(
         title: strings.devicesNeedPathReview(pathWarnings),

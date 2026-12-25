@@ -482,3 +482,78 @@ async fn critical_answer_dispatches_while_hh_waits_for_full_candidate_lane_capac
     drop(receipts);
     server.task.abort();
 }
+
+#[tokio::test]
+async fn candidate_publication_fence_rejects_same_hash_newer_snapshot_version() {
+    let peers = Arc::new(crate::peer::PeerManager::new(test_config()));
+    peers
+        .add_peer(&PeerInfo {
+            node_id: "peer".into(),
+            public_key: "peer-key".into(),
+            endpoint: "192.0.2.1:41000".into(),
+            virtual_ip: "10.20.0.9".into(),
+            online: true,
+            ..PeerInfo::default()
+        })
+        .await;
+    let snapshots = Arc::new(RwLock::new(None));
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let (version, hash) = {
+        let snapshot = snapshots.read().await;
+        let snapshot = snapshot.as_ref().unwrap();
+        (snapshot.version, snapshot.hash)
+    };
+    let fence = CandidatePublicationFence::new(
+        peers.clone(),
+        Some(snapshots.clone()),
+        "peer".into(),
+        peers.current_network_generation_sync(),
+        peers.peer_session_generation_sync("peer").unwrap(),
+        hash,
+    );
+    assert!(fence.is_current().await);
+    // Same candidate hash and same peer/network lifecycle, but a newer
+    // authoritative snapshot version: the old publication must be rejected.
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let newer = snapshots.read().await.as_ref().unwrap().version;
+    assert!(newer > version);
+    assert!(!fence.is_current().await);
+
+    // Same generation and same snapshot version/owner before replacement:
+    // only the UDP publication owner changes (generation is not bumped).
+    let udp = crate::UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(1);
+    let current_version = snapshots.read().await.as_ref().unwrap().version;
+    let owned = CandidatePublicationFence::new(
+        peers.clone(),
+        Some(snapshots.clone()),
+        "peer".into(),
+        peers.current_network_generation_sync(),
+        peers.peer_session_generation_sync("peer").unwrap(),
+        hash,
+    )
+    .with_endpoint(
+        crate::control::EndpointPublicationFence::new(&udp, &peers),
+        Some(current_version),
+    );
+    assert!(owned.is_current().await);
+    assert!(udp.clear_inbound_publication_owner_if_matches(1));
+    assert!(
+        !owned.is_current().await,
+        "same hash/version and generation must still reject a replaced UDP publication owner"
+    );
+}

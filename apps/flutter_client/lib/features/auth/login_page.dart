@@ -67,6 +67,10 @@ class _LoginPageState extends State<LoginPage> {
   late final bool _ownsControlApi;
   late final PlatformCapabilities _capabilities;
 
+  bool get _usesWindowsWindowControls =>
+      !kIsWeb &&
+      (_capabilities.platform ?? Platform.operatingSystem) == 'windows';
+
   var _register = false;
   var _submitting = false;
   var _showPassword = false;
@@ -197,8 +201,11 @@ class _LoginPageState extends State<LoginPage> {
                   top: 0,
                   left: 0,
                   right: WindowsWindowControls.width,
-                  height: 52,
-                  child: DragToMoveArea(child: SizedBox.expand()),
+                  height: AppTokens.desktopToolbarHeight,
+                  child: DragToMoveArea(
+                    key: Key('desktop-windows-drag-login'),
+                    child: SizedBox.expand(),
+                  ),
                 ),
               SafeArea(
                 minimum: EdgeInsets.only(
@@ -636,7 +643,10 @@ class _LoginPageState extends State<LoginPage> {
         identical(settingsStore, widget.settingsStore) &&
         statusStore.sessionRevision == sessionRevision &&
         settingsStore.settings.authToken == startingSettings.authToken &&
-        settingsStore.settings.controlServer == startingSettings.controlServer;
+        settingsStore.settings.controlServer ==
+            startingSettings.controlServer &&
+        settingsStore.settings.networkId == startingSettings.networkId;
+    final focusBeforeSubmit = FocusManager.instance.primaryFocus;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _submitting = true);
     var acceptedAuthResponse = false;
@@ -677,7 +687,9 @@ class _LoginPageState extends State<LoginPage> {
       bool authenticatedSessionIsCurrent() =>
           mounted &&
           widget.settingsStore.settings.authToken == session.token &&
-          widget.settingsStore.settings.controlServer == session.controlServer;
+          widget.settingsStore.settings.controlServer ==
+              session.controlServer &&
+          widget.settingsStore.settings.networkId == startingSettings.networkId;
       if (!authenticatedSessionIsCurrent()) return;
       await widget.statusStore.refresh();
       if (authenticatedSessionIsCurrent()) widget.onAuthenticated();
@@ -699,6 +711,7 @@ class _LoginPageState extends State<LoginPage> {
                   _LoginBannerKind.credentialRestoreFailed,
                 )
               : _SubmissionFailure.error(error),
+          restoreFocus: focusBeforeSubmit,
         );
       }
     } finally {
@@ -738,7 +751,20 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  void _presentError(_SubmissionFailure failure) {
+  bool _isWithinLogin(BuildContext focusContext) {
+    if (focusContext.widget is LoginPage) return true;
+    var found = false;
+    focusContext.visitAncestorElements((element) {
+      if (element.widget is LoginPage) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  void _presentError(_SubmissionFailure failure, {FocusNode? restoreFocus}) {
     if (!mounted) return;
     setState(() {
       _submissionError = failure;
@@ -752,14 +778,20 @@ class _LoginPageState extends State<LoginPage> {
           ModalRoute.of(context)?.isCurrent == false) {
         return;
       }
-      if (failure.isCredentialFailure &&
-          AppTokens.isDesktopPlatform(Theme.of(target).platform) &&
-          FocusScope.of(context).focusedChild == null) {
-        _passwordController.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: _passwordController.text.length,
-        );
-        _passwordFocus.requestFocus();
+      if (FocusScope.of(context).focusedChild == null) {
+        if (failure.isCredentialFailure) {
+          _passwordController.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _passwordController.text.length,
+          );
+          _passwordFocus.requestFocus();
+        } else if (failure.restoresKeyboardFocus &&
+            restoreFocus != null &&
+            restoreFocus.context != null &&
+            restoreFocus.canRequestFocus &&
+            _isWithinLogin(restoreFocus.context!)) {
+          restoreFocus.requestFocus();
+        }
       }
       Scrollable.ensureVisible(
         target,
@@ -912,6 +944,15 @@ class _SubmissionFailure {
   bool get isCredentialFailure =>
       kind == null && loginErrorKindOf(error!) == LoginErrorKind.authentication;
 
+  bool get restoresKeyboardFocus =>
+      kind == null &&
+      switch (loginErrorKindOf(error!)) {
+        LoginErrorKind.authentication ||
+        LoginErrorKind.network ||
+        LoginErrorKind.timeout => true,
+        _ => false,
+      };
+
   bool get isFormFailure =>
       kind == null &&
       loginErrorScopeOf(loginErrorKindOf(error!)) == LoginErrorScope.form;
@@ -955,6 +996,16 @@ _LoginError _errorTextFor(AppStrings strings, Object error) {
         title: strings.loginErrorNetworkTitle,
         body: strings.loginErrorNetworkBody,
       );
+    case LoginErrorKind.tls:
+      return _LoginError(
+        title: strings.loginErrorTlsTitle,
+        body: strings.loginErrorTlsBody,
+      );
+    case LoginErrorKind.permissionDenied:
+      return _LoginError(
+        title: strings.loginFailedTitle,
+        body: strings.runtimeControlPermissionDenied,
+      );
     case LoginErrorKind.timeout:
       return _LoginError(
         title: strings.loginErrorNetworkTitle,
@@ -979,8 +1030,6 @@ _LoginError _errorTextFor(AppStrings strings, Object error) {
       return _LoginError(title: strings.loginErrorUnknownTitle);
   }
 }
-
-bool get _usesWindowsWindowControls => !kIsWeb && Platform.isWindows;
 
 class _LoginError {
   const _LoginError({required this.title, this.body});

@@ -746,8 +746,17 @@ class _P2WlanShellState extends State<P2WlanShell> {
         showHeader: showPageHeader,
         desktopOverviewHeader: settingsOverviewHeader,
         desktopDetailAction: settingsDetailRefresh,
+        desktopDetailDragSurface: _usesWindowsChrome
+            ? const DragToMoveArea(
+                child: SizedBox(
+                  key: Key('desktop-windows-drag-top'),
+                  height: AppTokens.desktopToolbarHeight,
+                  width: double.infinity,
+                ),
+              )
+            : null,
         desktopDetailTopInset: _usesWindowsChrome
-            ? AppTokens.desktopToolbarHeight
+            ? AppTokens.space16
             : AppTokens.space20,
       ),
     };

@@ -252,8 +252,11 @@ FIXTURE
             'deploy/selfhost/compose.production.yml': b'services: {}\n',
             'deploy/selfhost/compose.build.yml': b'services: {builder: {build: {context: "${P2WLAN_BUILD_CONTEXT}"}}}\n',
             'server/Dockerfile': b'FROM scratch\n',
+            'server/.dockerignore': b'.git\n',
             'server/go.mod': b'module example.test/server\n',
             'server/go.sum': b'',
+            'server/admin-ui/package.json': b'{"name":"fixture"}\n',
+            'server/admin-ui/package-lock.json': b'{"lockfileVersion":3}\n',
         }
         self.source_metadata = dict(schema_version=1, version=VERSION, source_sha=COMMIT, context='server')
         self.pack_source()
@@ -275,8 +278,10 @@ FIXTURE
     def releases(self, values, page=1):
         (self.path / f'releases-{page}.json').write_text(json.dumps(values))
 
-    def pack(self, *, bad_inner=False, duplicate=None, symlink=None):
+    def pack(self, *, bad_inner=False, duplicate=None, symlink=None, duplicate_key=False):
         raw = json.dumps(self.manifest).encode()
+        if duplicate_key:
+            raw = ('{"version":"server-v8.8.8",' + raw.decode().lstrip()[1:]).encode()
         self.members['SERVER-IMAGE.json'] = raw
         digest = '0' * 64 if bad_inner else hashlib.sha256(raw).hexdigest()
         self.members['SERVER-IMAGE.json.sha256'] = f'{digest}  SERVER-IMAGE.json\n'.encode()
@@ -323,10 +328,12 @@ FIXTURE
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         (self.downloads / (NATIVE_ARCHIVE + '.sha256')).write_text(f'{digest}  {NATIVE_ARCHIVE}\n')
 
-    def pack_source(self, *, bad_inner=False, duplicate=None, symlink=None, extra=None, altered=None):
+    def pack_source(self, *, bad_inner=False, duplicate=None, symlink=None, extra=None, altered=None, duplicate_key=False):
         metadata = dict(self.source_metadata,
                         files={name: hashlib.sha256(data).hexdigest() for name, data in self.source_members.items()})
         raw = json.dumps(metadata).encode()
+        if duplicate_key:
+            raw = ('{"version":"server-v8.8.8",' + raw.decode().lstrip()[1:]).encode()
         digest = '0' * 64 if bad_inner else hashlib.sha256(raw).hexdigest()
         content = dict(self.source_members)
         content.update({'SERVER-SOURCE.json': raw,
@@ -507,6 +514,32 @@ FIXTURE
                 self.assertNotIn('Traceback', result.stderr)
                 self.assert_installer_not_run()
                 self.source_metadata[key] = old
+
+    def test_source_requires_official_build_files_and_unique_metadata_keys(self):
+        for relative in ('server/.dockerignore', 'server/admin-ui/package.json', 'server/admin-ui/package-lock.json'):
+            with self.subTest(relative=relative):
+                saved = self.source_members.pop(relative)
+                self.pack_source()
+                result = self.run_bootstrap('--docker-mode', 'build')
+                self.source_members[relative] = saved
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assert_installer_not_run()
+        self.pack_source(duplicate_key=True)
+        result = self.run_bootstrap('--docker-mode', 'build')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assert_installer_not_run()
+        self.pack()
+        result = self.run_bootstrap('--dry-run')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_image_metadata_duplicate_json_keys_fail_before_installer(self):
+        self.pack(duplicate_key=True)
+        result = self.run_bootstrap()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('Traceback', result.stderr)
+        self.assert_installer_not_run()
 
     def test_source_build_prepares_only_missing_buildx_on_an_existing_engine(self):
         self.env['BOOTSTRAP_NO_BUILDX'] = '1'

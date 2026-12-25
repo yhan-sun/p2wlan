@@ -20,6 +20,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   static const _sampleInterval = Duration(milliseconds: 200);
 
   Timer? _sampleTimer;
+  final FocusNode _dialogFocus = FocusNode(debugLabel: 'SpeedTestDialog');
   int? _sampleRunId;
   int? _observedRunId;
   var _disposed = false;
@@ -64,6 +65,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
   void dispose() {
     _disposed = true;
     _sampleTimer?.cancel();
+    _dialogFocus.dispose();
     widget.statusStore.removeListener(_handleStatusChanged);
     widget.statusStore.speedTestActivity.removeListener(_handleStatusChanged);
     if (_runningForPeer) {
@@ -221,6 +223,10 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     }
     unawaited(widget.statusStore.runSpeedTest(_currentPeer));
     _syncSamplingTimer();
+    // The focused start action becomes disabled while the run is pending.
+    // Keep keyboard focus inside the modal route instead of returning it to
+    // the page behind the dialog.
+    _dialogFocus.requestFocus();
   }
 
   @override
@@ -247,7 +253,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
         cappedElapsed.inMilliseconds / _testDuration.inMilliseconds;
     final chartSamples = _telemetry.samples;
 
-    return _MobileSpeedTestDialogFrame(
+    final frame = _MobileSpeedTestDialogFrame(
       strings: strings,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -379,6 +385,13 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
         ],
       ),
     );
+    return Focus(
+      focusNode: _dialogFocus,
+      canRequestFocus: true,
+      skipTraversal: true,
+      includeSemantics: false,
+      child: frame,
+    );
   }
 
   Widget _buildDesktopDialog(BuildContext context) {
@@ -404,7 +417,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final horizontal = width < 560 ? AppTokens.space14 : AppTokens.space20;
     void close() => Navigator.of(context).pop();
 
-    return Dialog(
+    final dialog = Dialog(
       key: const Key('node-speedtest-dialog'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
       clipBehavior: Clip.antiAlias,
@@ -647,6 +660,13 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
           ),
         ),
       ),
+    );
+    return Focus(
+      focusNode: _dialogFocus,
+      canRequestFocus: true,
+      skipTraversal: true,
+      includeSemantics: false,
+      child: dialog,
     );
   }
 

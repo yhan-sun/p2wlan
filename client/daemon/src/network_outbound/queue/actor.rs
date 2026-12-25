@@ -203,7 +203,7 @@ pub(super) fn merge_peer_work(
         };
     let (mut count, mut bytes) = (0usize, 0usize);
     while let Some(packet) = newer.pop_front() {
-        let (dropped, dropped_bytes) = completed.enqueue(packet);
+        let (dropped, dropped_bytes) = completed.enqueue_merge(packet);
         count = count.saturating_add(dropped.len());
         bytes = bytes.saturating_add(dropped_bytes);
         for mut packet in dropped {

@@ -416,6 +416,7 @@ class ControlApi {
         }
         throw ControlApiException(
           _zhSupportLogUploadError(serverError, response.statusCode),
+          code: _authErrorCode(serverError, response.statusCode),
         );
       }
       final decoded = text.trim().isEmpty
@@ -426,7 +427,10 @@ class ControlApi {
           : <String, dynamic>{};
       final uploadId = body['upload_id']?.toString().trim() ?? '';
       if (uploadId.isEmpty || body['success'] == false) {
-        throw const ControlApiException('控制服务器没有返回日志上传编号');
+        throw const ControlApiException(
+          '控制服务器没有返回日志上传编号',
+          code: ControlApiErrorCode.invalidResponse,
+        );
       }
       final instances = body['instances'] is num
           ? (body['instances'] as num).toInt()
@@ -441,15 +445,27 @@ class ControlApi {
     } on ControlApiException {
       rethrow;
     } on TimeoutException {
-      throw ControlApiException('日志上传超时：${endpoint.origin}');
+      throw ControlApiException(
+        '日志上传超时：${endpoint.origin}',
+        code: ControlApiErrorCode.networkTimeout,
+      );
     } on SocketException catch (error) {
-      throw ControlApiException(_zhNetworkError(error, endpoint));
+      throw _controlNetworkException(error, endpoint);
     } on HandshakeException {
-      throw ControlApiException('控制服务器 TLS 握手失败：${endpoint.origin}');
+      throw ControlApiException(
+        '控制服务器 TLS 握手失败：${endpoint.origin}',
+        code: ControlApiErrorCode.networkTls,
+      );
     } on FormatException {
-      throw const ControlApiException('控制服务器返回了无法解析的日志上传结果');
+      throw const ControlApiException(
+        '控制服务器返回了无法解析的日志上传结果',
+        code: ControlApiErrorCode.invalidResponse,
+      );
     } on HttpException {
-      throw ControlApiException('无法连接控制服务器：${endpoint.origin}。请确认服务端已更新并正在运行。');
+      throw ControlApiException(
+        '无法连接控制服务器：${endpoint.origin}。请确认服务端已更新并正在运行。',
+        code: ControlApiErrorCode.networkUnreachable,
+      );
     }
   }
 
@@ -747,6 +763,7 @@ enum ControlApiErrorCode {
   serverUnsupported,
   rateLimited,
   authentication,
+  permissionDenied,
   accountExists,
   registrationFailed,
   validation,
@@ -821,9 +838,8 @@ String _zhAuthError(
 }
 
 ControlApiErrorCode _authErrorCode(String? message, [int? statusCode]) {
-  if (statusCode == 401 || statusCode == 403) {
-    return ControlApiErrorCode.authentication;
-  }
+  if (statusCode == 401) return ControlApiErrorCode.authentication;
+  if (statusCode == 403) return ControlApiErrorCode.permissionDenied;
   if (statusCode == 404) return ControlApiErrorCode.serverUnsupported;
   if (statusCode == 409) return ControlApiErrorCode.accountExists;
   if (statusCode == 413) return ControlApiErrorCode.payloadTooLarge;
@@ -832,6 +848,12 @@ ControlApiErrorCode _authErrorCode(String? message, [int? statusCode]) {
   if (normalized.contains('rate limit')) return ControlApiErrorCode.rateLimited;
   if (normalized.contains('registration failed')) {
     return ControlApiErrorCode.registrationFailed;
+  }
+  if (normalized.contains('permission') ||
+      normalized.contains('forbidden') ||
+      normalized.contains('access denied') ||
+      normalized.contains('当前账号没有权限')) {
+    return ControlApiErrorCode.permissionDenied;
   }
   if (normalized.contains('invalid credentials') ||
       normalized.contains('invalid email') ||

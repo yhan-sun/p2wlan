@@ -508,17 +508,24 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
 
   Future<void> _copy() async {
     final revision = ++_copyRevision;
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: widget.virtualIp));
     } on PlatformException {
       if (!mounted || revision != _copyRevision) return;
+      if (scope != null && AppNoticeScope.ownerOf(context) != scope) return;
       _resetCopy?.cancel();
       setState(() => _copied = false);
       final strings = AppStringsScope.of(context);
-      showAppNotice(context, content: Text(strings.copyFailedRetry));
+      showAppNotice(
+        context,
+        scope: scope,
+        content: Text(strings.copyFailedRetry),
+      );
       return;
     }
     if (!mounted || revision != _copyRevision) return;
+    if (scope != null && AppNoticeScope.ownerOf(context) != scope) return;
     _resetCopy?.cancel();
     setState(() => _copied = true);
     _resetCopy = Timer(AppTokens.durationCopyFeedback, () {

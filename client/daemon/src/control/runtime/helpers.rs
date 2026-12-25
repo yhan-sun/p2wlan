@@ -1,3 +1,13 @@
+fn endpoint_publication_is_current(
+    fence: Option<&crate::control::EndpointPublicationFence>,
+) -> bool {
+    fence.is_none_or(crate::control::EndpointPublicationFence::is_current)
+}
+
+fn endpoint_publication_superseded() -> DaemonError {
+    DaemonError::ControlPlane("endpoint publication superseded by a newer socket or network".into())
+}
+
 fn has_control_credential(config: &Config) -> bool {
     !config.control.auth_token.trim().is_empty()
         || !config.control.device_credential.trim().is_empty()

@@ -418,11 +418,14 @@ class _SettingsValue extends StatelessWidget {
         IconButton(
           tooltip: AppStringsScope.of(context).copy,
           onPressed: () async {
+            final strings = AppStringsScope.of(context);
+            final scope = AppNoticeScope.ownerOf(context);
             await Clipboard.setData(ClipboardData(text: value));
             if (context.mounted) {
               showAppNotice(
                 context,
-                content: Text(AppStringsScope.of(context).copied),
+                scope: scope,
+                content: Text(strings.copied),
               );
             }
           },

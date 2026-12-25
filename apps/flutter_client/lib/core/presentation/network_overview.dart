@@ -54,13 +54,16 @@ class NetworkOverview {
 
   factory NetworkOverview.read(StatusStore store) {
     final key = (
-      store.overviewRevision,
+      store.sessionRevision,
       store.snapshot,
       store.healthReachable,
       store.snapshotStale,
       store.statusSnapshotTimedOut,
       store.primaryNetworkId,
       store.primaryStartingNetworkId,
+      store.peerTrafficRevision,
+      store.peerTransferSampleAt,
+      store.peerTransferIntervalStartAt,
       store.settingsStore.settings,
       _roomSignature(store.parallelRooms),
     );

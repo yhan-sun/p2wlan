@@ -708,6 +708,13 @@ async fn refresh_candidate_cache_for_maintenance_signal(
 ) -> Option<(Vec<String>, HashMap<String, String>)> {
     let refresh_guard = candidate_refresh_lock.lock().await;
     let udp = udp_transport.read().await.clone()?;
+    let gather_fence = crate::candidate_refresh::CandidateGatherFence::capture(
+        &refresh_guard,
+        &udp,
+        peers,
+        candidate_snapshot,
+    )
+    .await;
     let stun_servers = runtime_stun_servers.read().await.clone();
     if stun_servers.is_empty() {
         return None;
@@ -723,9 +730,6 @@ async fn refresh_candidate_cache_for_maintenance_signal(
             return None;
         }
     };
-
-    let nat_publication = peers.update_nat_profile(report.nat_profile.clone()).await;
-    *nat_profile.write().await = Some(report.nat_profile.clone());
 
     let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
     let include_host_candidate = peers.gather_host_candidates().await;
@@ -779,22 +783,43 @@ async fn refresh_candidate_cache_for_maintenance_signal(
         || previous_candidate_sources != candidate_sources
         || previous_network_identity != next_network_identity;
 
-    if changed {
-        publish_candidate_snapshot_to_store(
-            candidate_snapshot,
-            candidates.clone(),
-            candidate_sources.clone(),
-            next_network_identity.clone(),
-        )
-        .await;
-        *local_candidates.write().await = candidates.clone();
-        *local_candidate_sources.write().await = candidate_sources.clone();
-        *local_network_identity.write().await = next_network_identity;
-        if should_advance_generation {
-            peers
-                .advance_network_generation("pre-signal UDP network identity changed")
-                .await;
+    drop(refresh_guard);
+    let commit = match crate::candidate_refresh::commit_candidate_gather(
+        &gather_fence,
+        &udp,
+        peers,
+        candidate_snapshot,
+        nat_profile,
+        local_candidates,
+        local_candidate_sources,
+        local_network_identity,
+        report.nat_profile.clone(),
+        changed.then(|| {
+            (
+                candidates.clone(),
+                candidate_sources.clone(),
+                next_network_identity.clone(),
+            )
+        }),
+        should_advance_generation.then_some("pre-signal UDP network identity changed"),
+    )
+    .await
+    {
+        Ok(commit) => commit,
+        Err(crate::candidate_refresh::CandidateGatherCommitFailure::Stale(reason)) => {
+            debug!(
+                "Pre-signal UDP candidate refresh discarded after fence changed for {reason}: {reason:?}"
+            );
+            return None;
         }
+        Err(crate::candidate_refresh::CandidateGatherCommitFailure::LockContentionDeadline) => {
+            debug!("Pre-signal UDP candidate refresh discarded after commit lock deadline for {reason}");
+            return None;
+        }
+    };
+    let nat_publication = commit.nat_publication;
+    let publication_fence = commit.endpoint_fence;
+    if changed {
         info!(
             "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?})",
             candidates.len(),
@@ -804,18 +829,18 @@ async fn refresh_candidate_cache_for_maintenance_signal(
     }
 
     if let Some(endpoint) = control_udp_endpoint_from_candidates(&candidates, &candidate_sources) {
-        drop(refresh_guard);
         let nat_type = report
             .nat_profile
             .control_label_with_generation_and_observation(
                 nat_publication.generation,
                 nat_publication.observation,
             );
-        if let Err(err) = control.update_endpoint(&endpoint, &nat_type).await {
+        if let Err(err) = control
+            .update_endpoint_fenced(&endpoint, &nat_type, publication_fence)
+            .await
+        {
             warn!("Failed to publish pre-signal UDP endpoint '{endpoint}': {err}");
         }
-    } else {
-        drop(refresh_guard);
     }
 
     Some((candidates, candidate_sources))

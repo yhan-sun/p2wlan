@@ -150,7 +150,7 @@ class VisibilityDeadlineTests(unittest.TestCase):
             [ci_ok, nat_pending], gates.GateVisibilityError('known run vanished'), [ci_fail, nat_ok],
         ]
         with patch.object(gates, '_client', return_value=client), \
-             patch.object(gates.time, 'monotonic', side_effect=[0, 1, 2]) as clock, \
+             patch.object(gates.time, 'monotonic', side_effect=[0, 1, 2, 3, 4]) as clock, \
              patch.object(gates.time, 'sleep') as sleep, \
              patch('sys.stdout', new_callable=io.StringIO) as out, \
              patch('sys.stderr', new_callable=io.StringIO) as err:
@@ -158,7 +158,7 @@ class VisibilityDeadlineTests(unittest.TestCase):
                                  'NAT Topology Required', '--timeout-seconds', '10', '--poll-seconds', '1'])
         self.assertEqual(result, 1)
         self.assertEqual(client.runs_for.call_count, 3)
-        self.assertEqual((clock.call_count, sleep.call_count), (3, 2))
+        self.assertEqual((clock.call_count, sleep.call_count), (5, 2))
         self.assertNotIn('PASS required gates', out.getvalue())
         self.assertIn('CI Required: fail', err.getvalue())
 
@@ -169,16 +169,18 @@ class VisibilityDeadlineTests(unittest.TestCase):
             [pending], gates.GateVisibilityError('gap one'), gates.GateVisibilityError('gap two'),
         ]
         with patch.object(gates, '_client', return_value=client), \
-             patch.object(gates.time, 'monotonic', side_effect=[10, 10.1, 11, 13]) as clock, \
+             patch.object(gates.time, 'monotonic', side_effect=[10, 10.1, 11, 11.1, 12.0]) as clock, \
              patch.object(gates.time, 'sleep') as sleep, \
              patch('sys.stdout', new_callable=io.StringIO) as out, \
              patch('sys.stderr', new_callable=io.StringIO) as err:
             result = gates.main(['--sha', SHA, '--require', 'CI Required',
                                  '--timeout-seconds', '2', '--poll-seconds', '1'])
         self.assertEqual(result, 1)
-        self.assertEqual(client.runs_for.call_count, 3)
-        self.assertEqual((clock.call_count, sleep.call_count), (4, 2))
-        self.assertIn('api_error: gap two', err.getvalue())
+        self.assertEqual(client.runs_for.call_count, 2)
+        self.assertEqual((clock.call_count, sleep.call_count), (5, 2))
+        self.assertEqual([round(call.args[0], 5) for call in sleep.call_args_list], [1, 0.9])
+        self.assertIn('api_error: gap one', err.getvalue())
+        self.assertIn('deadline reached', err.getvalue())
         self.assertNotIn('PASS required gates', out.getvalue())
 
 

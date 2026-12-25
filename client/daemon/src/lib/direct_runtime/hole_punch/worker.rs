@@ -77,6 +77,13 @@ async fn spawn_hole_punch_task_with_lifecycle(
     invocation_shutdown_rx: Option<tokio::sync::watch::Receiver<bool>>,
     publication_fence: Option<Arc<crate::control::CandidatePublicationFence>>,
 ) {
+    let udp = match publication_fence
+        .as_ref()
+        .and_then(|fence| fence.endpoint_publication_identity())
+    {
+        Some((owner, generation)) => udp.with_probe_publication_identity(owner, generation),
+        None => udp,
+    };
     if punch_invocation_is_cancelled(invocation_shutdown_rx.as_ref()) {
         return;
     }

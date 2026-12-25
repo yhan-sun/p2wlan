@@ -3,6 +3,7 @@
 
 import argparse
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -37,7 +38,13 @@ def deployment_path(volume: Path, name: str, mounts: dict[Path, str]) -> Path:
     target = root / name
     if target in mounts:
         raise ValueError("deployment directory is a separate mount; use its mount point explicitly")
-    if target.is_symlink() or (target.exists() and not target.is_dir()):
+    # Only a missing target is safe to create. Path predicates can suppress
+    # permission errors, so inspect the entry directly without following links.
+    try:
+        mode = target.lstat().st_mode
+    except FileNotFoundError:
+        return target
+    if not stat.S_ISDIR(mode):
         raise ValueError("deployment directory must not be a symlink or regular file")
     return target
 

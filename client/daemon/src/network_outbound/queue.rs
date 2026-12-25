@@ -55,13 +55,12 @@ impl QueueLossReason {
     /// a UDP application or poison a concurrent transport's error state.
     fn emits_unreachable(self) -> bool {
         match self {
-            Self::QueueFull | Self::QosExpired | Self::BackpressureExpired => false,
-            Self::GenerationChanged
-            | Self::WorkerStopped
-            | Self::DirectOnly
-            | Self::StartupExpired
-            | Self::Offline
-            | Self::DeliveryExpired => true,
+            Self::QueueFull
+            | Self::QosExpired
+            | Self::BackpressureExpired
+            | Self::GenerationChanged
+            | Self::DeliveryExpired => false,
+            Self::WorkerStopped | Self::DirectOnly | Self::StartupExpired | Self::Offline => true,
         }
     }
 }
@@ -337,8 +336,26 @@ impl PeerPendingQueue {
     }
 
     /// Park a packet in the bounded queue. A higher class can displace older
-    /// traffic from a lower class. Charge evictions to the original queue.
-    fn enqueue(&mut self, mut packet: PendingPacket) -> (Vec<PendingPacket>, usize) {
+    /// traffic from a lower class. Live ingress preserves the freshness
+    /// policy (a full same-class lane drops its oldest packet); the merge path
+    /// uses `enqueue_merge` to protect already-admitted same-class FIFO order.
+    fn enqueue(&mut self, packet: PendingPacket) -> (Vec<PendingPacket>, usize) {
+        self.enqueue_with_eviction_policy(packet, false)
+    }
+
+    /// Merge completed flush work ahead of newer live arrivals. Equal-class
+    /// arrivals may not displace already-admitted packets; only strictly
+    /// lower-priority lanes are evictable, and a failure to make enough room
+    /// rejects the arriving packet without wasting lower-priority packets.
+    fn enqueue_merge(&mut self, packet: PendingPacket) -> (Vec<PendingPacket>, usize) {
+        self.enqueue_with_eviction_policy(packet, true)
+    }
+
+    fn enqueue_with_eviction_policy(
+        &mut self,
+        mut packet: PendingPacket,
+        protect_same_lane: bool,
+    ) -> (Vec<PendingPacket>, usize) {
         let packet_len = packet.stored_bytes();
         let capture = self.resource_capture.as_ref().map(|c| c.lease.capture());
         if packet_len > MAX_PENDING_BYTES_PER_PEER {
@@ -352,13 +369,33 @@ impl PeerPendingQueue {
             capture,
             crate::dataplane_resources::ResidencyStage::PendingFifo,
         );
+        if self.queue.len() >= MAX_PENDING_PACKETS_PER_PEER
+            || self.bytes.saturating_add(packet_len) > MAX_PENDING_BYTES_PER_PEER
+        {
+            let need_packets = self
+                .queue
+                .len()
+                .saturating_add(1)
+                .saturating_sub(MAX_PENDING_PACKETS_PER_PEER);
+            let need_bytes = self
+                .bytes
+                .saturating_add(packet_len)
+                .saturating_sub(MAX_PENDING_BYTES_PER_PEER);
+            let (evictable_packets, evictable_bytes) =
+                self.queue.evictable_totals(&packet, protect_same_lane);
+            if evictable_packets < need_packets || evictable_bytes < need_bytes {
+                self.note_fec_capacity_pressure(&packet);
+                packet.relocate_residency(crate::dataplane_resources::ResidencyStage::DiscardBatch);
+                return (vec![packet], packet_len);
+            }
+        }
         let mut dropped_packets = Vec::new();
         let mut dropped_bytes = 0usize;
         while !self.queue.is_empty()
             && (self.queue.len() >= MAX_PENDING_PACKETS_PER_PEER
                 || self.bytes.saturating_add(packet_len) > MAX_PENDING_BYTES_PER_PEER)
         {
-            if let Some(old) = self.queue.evict_for(&packet) {
+            if let Some(old) = self.queue.evict_for(&packet, protect_same_lane) {
                 let mut old = self.finish_pop(old);
                 self.note_fec_capacity_pressure(&old);
                 old.relocate_residency(crate::dataplane_resources::ResidencyStage::DiscardBatch);

@@ -72,6 +72,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
       (option) => option.value == widget.value,
     );
     final enabled = widget.onChanged != null;
+    final largeText = MediaQuery.textScalerOf(context).scale(13) > 18;
 
     return Builder(
       builder: (anchorContext) {
@@ -145,7 +146,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
               Expanded(
                 child: Text(
                   selected.label,
-                  maxLines: 1,
+                  maxLines: largeText ? 3 : 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.left,
                   style: TextStyle(

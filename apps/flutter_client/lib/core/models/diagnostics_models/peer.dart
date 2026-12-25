@@ -19,6 +19,8 @@ class PeerSnapshot {
     required this.remoteRelayLatencyMs,
     required this.state,
     required this.activePath,
+    this.activePathType,
+    this.activePathTypeReported = false,
     required this.directType,
     required this.isRelay,
     required this.bytesSent,
@@ -54,6 +56,13 @@ class PeerSnapshot {
   final int? remoteRelayLatencyMs;
   final String state;
   final String? activePath;
+
+  /// Daemon's explicit active-route type (e.g. `udp_direct`, `relay`).
+  /// When the daemon emits the field as `null`, it explicitly says there is no
+  /// active path; selector or historical confirmation evidence must not
+  /// override that.
+  final String? activePathType;
+  final bool activePathTypeReported;
   final String directType;
   final bool isRelay;
   final int bytesSent;
@@ -85,6 +94,7 @@ class PeerSnapshot {
 
   factory PeerSnapshot.fromJson(JsonMap json) {
     final selectionJson = _mapOrNull(json['current_path_selection']);
+    final activePathTypeReported = json.containsKey('active_path_type');
     return PeerSnapshot(
       nodeId: _string(json['node_id']),
       deviceName: _string(json['device_name']),
@@ -102,6 +112,8 @@ class PeerSnapshot {
       remoteRelayLatencyMs: _intOrNull(json['remote_relay_latency_ms']),
       state: _string(json['state'], 'unknown'),
       activePath: _nullableString(json['active_path']),
+      activePathType: _nullableString(json['active_path_type']),
+      activePathTypeReported: activePathTypeReported,
       directType: _string(json['direct_type'], 'unknown'),
       isRelay: _bool(json['is_relay']),
       bytesSent: _counterOrNull(json['bytes_sent']) ?? 0,
@@ -130,6 +142,15 @@ class PeerSnapshot {
 
   String get path {
     if (!online) return 'offline';
+    // A daemon-reported null/empty active_path_type is explicit "no active
+    // route"; do not let a stale selector or historical confirmation claim a
+    // usable Direct/Relay path over it.
+    if (activePathTypeReported &&
+        (activePathType == null ||
+            activePathType!.trim().isEmpty ||
+            activePath == null)) {
+      return 'probing';
+    }
     // A daemon state/selection is not a usable path until the corresponding
     // encrypted evidence is present. Fail closed so a relay reconnect or a
     // candidate probe cannot be rendered as an established connection.
@@ -241,8 +262,12 @@ class PeerSnapshot {
   String? get lastError {
     if (warning case final warning?) return warning;
     return switch (path) {
+      // Only the active path's own fresh error is a current path fault. A
+      // fallback path's historical error (for example Direct failing before a
+      // verified Relay took over) must not be presented as a current Relay
+      // failure.
       'direct' => direct.visibleLastError,
-      'relay' => relay.visibleLastError ?? direct.visibleLastError,
+      'relay' => relay.visibleLastError,
       _ => direct.visibleLastError ?? relay.visibleLastError,
     };
   }
@@ -291,6 +316,13 @@ class PathHealthSnapshot {
 
   String? get visibleLastError {
     if (_isNetworkGenerationRefresh(lastErrorCode, lastError)) return null;
+    final successAge = lastSuccessAgeMs;
+    final failureAge = lastFailureAgeMs;
+    if (successAge != null && failureAge != null && successAge <= failureAge) {
+      // The latest successful sample is newer (or same instant) than the
+      // last failure: that error is historical, not a current fault.
+      return null;
+    }
     return lastError;
   }
 

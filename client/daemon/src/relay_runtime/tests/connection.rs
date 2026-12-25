@@ -736,3 +736,40 @@ impl FakeRenewalQueue {
         }
     }
 }
+
+#[test]
+fn relay_route_monitor_commits_confirmed_baseline_after_report() {
+    let original = vec!["default:en0:192.168.1.1".to_string()];
+    let replacement = vec!["default:en1:192.168.2.1".to_string()];
+    let mut monitor = RelayRouteMonitor::new(original.clone());
+    assert!(monitor.observe(replacement.clone()).is_none());
+    assert_eq!(
+        monitor.observe(replacement.clone()),
+        Some(replacement.clone())
+    );
+    // A persistent monitor must not report the now-current route again.
+    assert!(monitor.observe(replacement.clone()).is_none());
+    assert!(monitor.observe(original.clone()).is_none());
+    assert_eq!(monitor.observe(original.clone()), Some(original));
+}
+
+#[tokio::test]
+async fn wait_for_android_network_change_returns_latest_queued_edge() {
+    let (tx, rx) = tokio::sync::broadcast::channel(16);
+    let rx = std::sync::Arc::new(tokio::sync::Mutex::new(rx));
+    for (generation, hash) in [(40, "old-service"), (1, "middle"), (2, "newest")] {
+        tx.send(crate::AndroidNetworkChangeHint {
+            kotlin_network_generation: generation,
+            network_identity_hash: hash.into(),
+        })
+        .unwrap();
+    }
+    let hint = wait_for_android_network_change(Some(rx.clone()))
+        .await
+        .expect("queued edge");
+    assert_eq!(hint.kotlin_network_generation, 2);
+    assert_eq!(hint.network_identity_hash, "newest");
+    assert!(crate::android_network_change::take_latest(&rx)
+        .await
+        .is_none());
+}

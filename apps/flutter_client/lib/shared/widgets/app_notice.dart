@@ -5,31 +5,116 @@ import 'package:flutter/material.dart';
 import '../../app/app_tokens.dart';
 import 'app_motion.dart';
 
-final _activeNotices = Expando<VoidCallback>();
+class _NoticeHandle {
+  _NoticeHandle(this.overlay, this.owner, this.scope, this.remove);
+  final OverlayState overlay;
+  final Object? owner;
+  final Object? scope;
+  final VoidCallback remove;
+}
+
+final _activeNotices = Expando<_NoticeHandle>();
+final _activeNoticeHandles = <_NoticeHandle>{};
+
+/// Scopes app notices to the current account/session/view owner.
+///
+/// Changing [owner] dismisses notices captured under the previous owner, so a
+/// prompt from account A cannot remain visible to account B or survive logout.
+/// Same-owner rebuilds/refreshes keep their notices.
+class AppNoticeScope extends StatefulWidget {
+  const AppNoticeScope({super.key, required this.owner, required this.child});
+
+  final Object? owner;
+  final Widget child;
+
+  static Object? ownerOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<_AppNoticeScopeData>()?.owner;
+
+  @override
+  State<AppNoticeScope> createState() => _AppNoticeScopeState();
+}
+
+class _AppNoticeScopeData extends InheritedWidget {
+  const _AppNoticeScopeData({required this.owner, required super.child});
+  final Object? owner;
+  @override
+  bool updateShouldNotify(_AppNoticeScopeData oldWidget) =>
+      owner != oldWidget.owner;
+}
+
+class _AppNoticeScopeState extends State<AppNoticeScope> {
+  @override
+  void didUpdateWidget(AppNoticeScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.owner != widget.owner) {
+      _dismissAppNotices((handle) => handle.scope != widget.owner);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _AppNoticeScopeData(owner: widget.owner, child: widget.child);
+}
+
+void _dismissAppNotices(bool Function(_NoticeHandle handle) test) {
+  for (final handle in _activeNoticeHandles.where(test).toList()) {
+    handle.remove();
+  }
+}
+
+/// Dismisses active notices, optionally only those tagged with [owner].
+void clearAppNotices({Object? owner}) {
+  if (owner == null) {
+    _dismissAppNotices((_) => true);
+  } else {
+    _dismissAppNotices((handle) => handle.owner == owner);
+  }
+}
 
 /// Displays a single non-modal notification near the upper center.
+///
+/// [scope] is the owner captured when an async action started; if the visible
+/// scope has since changed, the stale completion is dropped. [owner] is an
+/// optional finer tag (for example a room view token) used by
+/// [clearAppNotices].
 void showAppNotice(
   BuildContext context, {
   required Widget content,
   Duration duration = const Duration(seconds: 4),
+  Object? owner,
+  Object? scope,
 }) {
   if (!context.mounted) return;
+  final currentScope = AppNoticeScope.ownerOf(context);
+  if (scope != null && currentScope != null && scope != currentScope) return;
+  final noticeScope = scope ?? currentScope;
+  final noticeOwner = owner ?? noticeScope;
   final overlay = Navigator.of(context, rootNavigator: true).overlay!;
   // Replacement is immediate, so rapid notices never retain outgoing trees.
-  _activeNotices[overlay]?.call();
+  _activeNotices[overlay]?.remove();
   final noticeKey = GlobalKey<_NoticeState>();
   late final OverlayEntry entry;
-  late final VoidCallback remove;
+  late final _NoticeHandle handle;
   var removed = false;
-  remove = () {
+  remove() {
     if (removed) return;
     removed = true;
     noticeKey.currentState?._cancel();
-    if (_activeNotices[overlay] == remove) _activeNotices[overlay] = null;
+    if (identical(_activeNotices[overlay], handle)) {
+      _activeNotices[overlay] = null;
+    }
+    _activeNoticeHandles.remove(handle);
     entry
       ..remove()
       ..dispose();
-  };
+  }
+
+  void onDisposed() {
+    if (identical(_activeNotices[overlay], handle)) {
+      _activeNotices[overlay] = null;
+    }
+    _activeNoticeHandles.remove(handle);
+  }
 
   entry = OverlayEntry(
     builder: (_) => _Notice(
@@ -37,9 +122,12 @@ void showAppNotice(
       content: content,
       duration: duration,
       remove: remove,
+      onDisposed: onDisposed,
     ),
   );
-  _activeNotices[overlay] = remove;
+  handle = _NoticeHandle(overlay, noticeOwner, noticeScope, remove);
+  _activeNoticeHandles.add(handle);
+  _activeNotices[overlay] = handle;
   overlay.insert(entry);
 }
 
@@ -49,10 +137,12 @@ class _Notice extends StatefulWidget {
     required this.content,
     required this.duration,
     required this.remove,
+    required this.onDisposed,
   });
   final Widget content;
   final Duration duration;
   final VoidCallback remove;
+  final VoidCallback onDisposed;
   @override
   State<_Notice> createState() => _NoticeState();
 }
@@ -113,6 +203,7 @@ class _NoticeState extends State<_Notice> with SingleTickerProviderStateMixin {
   void dispose() {
     _timer?.cancel();
     _controller.dispose();
+    widget.onDisposed();
     super.dispose();
   }
 

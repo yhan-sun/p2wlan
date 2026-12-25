@@ -297,7 +297,10 @@ class _OnboardingPageState extends State<OnboardingPage> {
                   left: 0,
                   right: WindowsWindowControls.width,
                   height: AppTokens.desktopToolbarHeight,
-                  child: DragToMoveArea(child: SizedBox.expand()),
+                  child: DragToMoveArea(
+                    key: Key('desktop-windows-drag-onboarding'),
+                    child: SizedBox.expand(),
+                  ),
                 ),
               SafeArea(
                 minimum: EdgeInsets.only(
@@ -502,9 +505,11 @@ class _OnboardingPageState extends State<OnboardingPage> {
       },
     );
   }
-}
 
-bool get _usesWindowsOnboardingChrome => !kIsWeb && Platform.isWindows;
+  bool get _usesWindowsOnboardingChrome =>
+      !kIsWeb &&
+      (widget.capabilities?.platform ?? Platform.operatingSystem) == 'windows';
+}
 
 class _OnboardingStepper extends StatelessWidget {
   const _OnboardingStepper({

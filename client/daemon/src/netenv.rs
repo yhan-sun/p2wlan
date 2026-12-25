@@ -22,6 +22,11 @@ use std::time::{Duration, Instant};
 #[path = "netenv/route_watch.rs"]
 pub(crate) mod route_watch;
 
+mod network_signature;
+
+#[cfg(target_os = "windows")]
+mod windows;
+
 #[cfg(any(
     target_os = "macos",
     all(target_os = "linux", not(target_env = "ohos"))
@@ -667,9 +672,6 @@ fn capture_direct_route_snapshot(excluded: &[String]) -> DirectRouteSnapshot {
         }
     }
     if let Some(interface) = &physical_route_interface {
-        for prefix in p2pnet_nat::ice::interface_route_prefixes(interface) {
-            signature.push(format!("address:{interface}:{prefix}"));
-        }
         #[cfg(target_os = "linux")]
         if let Ok(changes) = std::fs::read_to_string(
             std::path::Path::new("/sys/class/net")
@@ -695,15 +697,32 @@ fn capture_direct_route_snapshot(excluded: &[String]) -> DirectRouteSnapshot {
         .map(|(interface, _)| interface.clone());
     signature.extend(ipv6_route.signature_entries);
     if let Some((interface, gateway)) = &ipv6_route.physical_path {
-        if physical_route_interface.as_deref() != Some(interface.as_str()) {
-            for prefix in p2pnet_nat::ice::interface_route_prefixes(interface) {
-                signature.push(format!("address:{interface}:{prefix}"));
-            }
-        }
         signature.push(format!(
             "physical_v6:{interface}:{}",
             gateway.as_deref().unwrap_or_default()
         ));
+    }
+    #[cfg(unix)]
+    {
+        let mut observed_interfaces = public_route_interfaces.clone();
+        observed_interfaces.extend(ipv6_route.public_interfaces.iter().cloned());
+        if let Some(interface) = &physical_route_interface {
+            observed_interfaces.push(interface.clone());
+        }
+        if let Some((interface, _)) = &ipv6_route.physical_path {
+            observed_interfaces.push(interface.clone());
+        }
+        network_signature::append_unix_addresses(
+            &mut signature,
+            default_route_interface.as_deref(),
+            physical_route_interface.as_deref(),
+            &observed_interfaces,
+            excluded,
+        );
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(windows_signature) = windows::network_signature(excluded) {
+        signature.extend(windows_signature);
     }
     signature.sort();
     signature.dedup();
@@ -731,6 +750,10 @@ struct CapturedIpv6Route {
     capture_iface: Option<String>,
     tun_capture: bool,
     signature_entries: Vec<String>,
+    // Only the Unix address-signature path reads this capture field; Windows
+    // still populates it as part of the shared cross-platform route snapshot.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    public_interfaces: Vec<String>,
 }
 
 #[cfg(any(
@@ -873,16 +896,24 @@ fn capture_ipv6_route_snapshot(excluded: &[String]) -> CapturedIpv6Route {
             .map(|(interface, _)| interface.clone());
         let capture_iface = probed_virtual.chain(unscoped_virtual).next();
         let physical_path = select_physical_macos_ipv6_route(
-            default_v6_path,
+            default_v6_path.clone(),
             &probe_v6_paths,
             &inet6_defaults,
             p2pnet_nat::ice::interface_has_candidate_ipv6,
         );
+        let mut public_interfaces = probe_v6_paths
+            .iter()
+            .map(|(interface, _)| interface.clone())
+            .collect::<Vec<_>>();
+        if let Some((interface, _)) = &default_v6_path {
+            public_interfaces.push(interface.clone());
+        }
         CapturedIpv6Route {
             physical_path,
             tun_capture: capture_iface.is_some(),
             capture_iface,
             signature_entries,
+            public_interfaces,
         }
     }
 
@@ -927,11 +958,16 @@ fn capture_ipv6_route_snapshot(excluded: &[String]) -> CapturedIpv6Route {
                     })
             })
             .or(physical_probe_path);
+        let mut public_interfaces = public_v6_ifaces;
+        if let Some((interface, _)) = &default_v6_path {
+            public_interfaces.push(interface.clone());
+        }
         CapturedIpv6Route {
             physical_path,
             tun_capture: capture_iface.is_some(),
             capture_iface,
             signature_entries,
+            public_interfaces,
         }
     }
 
@@ -957,6 +993,7 @@ fn capture_ipv6_route_snapshot(excluded: &[String]) -> CapturedIpv6Route {
             tun_capture: capture_iface.is_some(),
             capture_iface,
             signature_entries,
+            public_interfaces: public_v6_ifaces,
         }
     }
 
@@ -972,6 +1009,7 @@ fn capture_ipv6_route_snapshot(excluded: &[String]) -> CapturedIpv6Route {
             capture_iface: None,
             tun_capture: false,
             signature_entries,
+            public_interfaces: Vec::new(),
         }
     }
 }

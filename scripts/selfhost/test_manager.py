@@ -149,6 +149,13 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Relay TLS certificate/key are not configured as readable files', result.stdout)
 
+    def test_upgrade_recovery_documentation_matches_schema_migration_behavior(self):
+        doc = (ROOT / 'docs/guides/upgrade-and-recovery.md').read_text()
+        self.assertIn('数据库 schema 未变化', doc)
+        self.assertIn('数据库 schema 已变化', doc)
+        self.assertIn('.recovery-required', doc)
+        self.assertNotIn('将数据库与服务版本恢复至本次升级前的快照', doc)
+
     def test_backup_restore_and_rollback_contracts_are_explicit(self):
         manager = (ROOT/'scripts/p2wlan-server').read_text()
         self.assertIn('p2wlan-db" --source "$db_path" --output', manager)

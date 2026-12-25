@@ -326,9 +326,13 @@ class GateTransientRequestError(GateRequestError):
     """Temporary metadata transport failure; no result may authorize a merge."""
 
 
+class GateDeadlineError(GateRequestError):
+    """The global command deadline was reached while querying metadata."""
+
+
 def _transient_transport(error: Exception) -> bool:
     if isinstance(error, urllib.error.HTTPError):
-        return error.code in {500, 502, 503, 504}
+        return error.code in {429, 500, 502, 503, 504}
     reason = error.reason if isinstance(error, urllib.error.URLError) else error
     return isinstance(reason, TimeoutError) or (
         isinstance(reason, OSError)
@@ -1111,19 +1115,37 @@ MAX_PAGES = 20  # 20 * 100 = 2000 runs/jobs; more than any real commit produces.
 
 
 class GitHubClient:
-    def __init__(self, repo: str, token: str, *, api: str = "https://api.github.com", retries: int = 3):
+    def __init__(
+        self,
+        repo: str,
+        token: str,
+        *,
+        api: str = "https://api.github.com",
+        retries: int = 3,
+        deadline: float | None = None,
+    ):
         self.repo = repo
         self.token = token
         self.api = api.rstrip("/")
         self.retries = retries
+        self.deadline = deadline
         self._job_cache: dict[tuple[int, int], tuple[JobResult, ...]] = {}
         self._visibility_scope: tuple[str, frozenset[str] | None] | None = None
         self._observed_run_keys: frozenset[tuple[int, str, str]] = frozenset()
+
+    def _remaining_budget(self) -> float | None:
+        deadline = getattr(self, "deadline", None)
+        if deadline is None:
+            return None
+        return deadline - time.monotonic()
 
     def _paginate(self, path: str, key: str, params: Mapping[str, str]) -> list[dict]:
         items: list[dict] = []
         page = 1
         while True:
+            remaining = self._remaining_budget()
+            if remaining is not None and remaining <= 0:
+                raise GateDeadlineError(f"deadline reached before GET {path} page {page}")
             query = dict(params, per_page="100", page=str(page))
             url = f"{self.api}{path}?{urllib.parse.urlencode(query)}"
             request = urllib.request.Request(
@@ -1136,20 +1158,62 @@ class GitHubClient:
                 },
             )
             last_error: Exception | None = None
-            transient_only = True
+            payload = None
+            succeeded = False
             for attempt in range(self.retries):
+                remaining = self._remaining_budget()
+                if remaining is not None and remaining <= 0:
+                    raise GateDeadlineError(
+                        f"deadline reached before GET {path} page {page} attempt {attempt + 1}"
+                    )
+                request_timeout = 30 if remaining is None else min(30.0, remaining)
                 try:
-                    with urllib.request.urlopen(request, timeout=30) as response:
+                    with urllib.request.urlopen(request, timeout=request_timeout) as response:
                         payload = json.loads(response.read().decode("utf-8"))
+                    succeeded = True
                     break
                 except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as error:
                     last_error = error
-                    transient_only = transient_only and _transient_transport(error)
+                    if not _transient_transport(error):
+                        raise GateRequestError(
+                            f"GET {path} page {page} failed with permanent error: {error}"
+                        ) from error
+                    if isinstance(error, urllib.error.HTTPError) and error.code == 429:
+                        # A secondary rate limit is temporary, but hammering it
+                        # with inner retries only burns the remaining API budget.
+                        # Defer to the caller's bounded poll wait instead.
+                        remaining = self._remaining_budget()
+                        if remaining is not None and remaining <= 0:
+                            raise GateDeadlineError(
+                                f"deadline reached after HTTP 429 on GET {path} page {page}"
+                            ) from error
+                        raise GateTransientRequestError(
+                            f"GET {path} page {page} rate limited (HTTP 429): {error}"
+                        ) from error
                     if attempt + 1 < self.retries:
-                        time.sleep(2 * (attempt + 1))
-            else:
-                kind = GateTransientRequestError if transient_only and last_error is not None else GateRequestError
-                raise kind(f"GET {path} page {page} failed after {self.retries} attempts: {last_error}")
+                        delay = 2 * (attempt + 1)
+                        remaining = self._remaining_budget()
+                        if remaining is not None:
+                            if remaining <= 0:
+                                raise GateDeadlineError(
+                                    f"deadline reached during GET {path} page {page} retry"
+                                ) from error
+                            if remaining <= delay:
+                                raise GateDeadlineError(
+                                    f"deadline leaves no time for {delay}s retry backoff on GET {path} page {page}"
+                                ) from error
+                        time.sleep(delay)
+            if not succeeded:
+                remaining = self._remaining_budget()
+                if remaining is not None and remaining <= 0:
+                    raise GateDeadlineError(
+                        f"deadline reached after failed GET {path} page {page}: {last_error}"
+                    )
+                if last_error is None:
+                    raise GateRequestError(f"GET {path} page {page} made no attempts")
+                raise GateTransientRequestError(
+                    f"GET {path} page {page} failed after {self.retries} attempts: {last_error}"
+                )
 
             if not isinstance(payload, dict):
                 raise GateRequestError(f"GET {path} page {page} returned a non-object body")
@@ -1450,9 +1514,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     deadline = time.monotonic() + args.timeout_seconds
+    client.deadline = deadline
     last_line = ""
     transient_errors = 0
+    last_error: Exception | None = None
+    last_findings: list[GateFinding] | None = None
+    after_sleep = False
     while True:
+        if after_sleep:
+            if time.monotonic() >= deadline:
+                if last_findings is not None:
+                    print(f"FAIL required gates for {args.sha}: timed out waiting", file=sys.stderr)
+                    for finding in last_findings:
+                        print(f"- {finding.render()}", file=sys.stderr)
+                else:
+                    print(
+                        f"FAIL required gates for {args.sha}: api_error: {last_error} (deadline reached)",
+                        file=sys.stderr,
+                    )
+                return 1
+            after_sleep = False
         try:
             runs = client.runs_for(args.sha, required_workflows=required_workflows)
             transient_errors = 0
@@ -1487,6 +1568,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 findings += satisfied
             else:
                 findings = evaluate(args.require, runs, head_sha=args.sha)
+        except GateDeadlineError as error:
+            print(f"FAIL required gates for {args.sha}: timed out: {error}", file=sys.stderr)
+            return 1
         except (GateVisibilityError, GateTransientRequestError) as error:
             # No previous finding is reused. Bounded fresh metadata attempts;
             # persistent API/visibility failures terminate explicitly rather
@@ -1500,16 +1584,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 1
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
                 print(f"FAIL required gates for {args.sha}: api_error: {error}", file=sys.stderr)
                 return 1
-            time.sleep(args.poll_seconds)
+            last_error = error
+            last_findings = None
+            time.sleep(min(args.poll_seconds, deadline - now))
+            after_sleep = True
             continue
         except GateRequestError as error:
             # A query that cannot be completed is an API error, not a pass.
             print(f"FAIL required gates for {args.sha}: api_error: {error}", file=sys.stderr)
             return 1
 
+        last_findings = list(findings)
+        last_error = None
         line = " | ".join(finding.render() for finding in findings)
         if line != last_line:
             print(f"required gate status for {args.sha}: {line}")
@@ -1526,12 +1616,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"- {finding.render()}", file=sys.stderr)
             return 1
 
-        if time.monotonic() >= deadline:
+        now = time.monotonic()
+        if now >= deadline:
             print(f"FAIL required gates for {args.sha}: timed out waiting", file=sys.stderr)
             for finding in findings:
                 print(f"- {finding.render()}", file=sys.stderr)
             return 1
-        time.sleep(args.poll_seconds)
+        time.sleep(min(args.poll_seconds, deadline - now))
+        after_sleep = True
 
 
 if __name__ == "__main__":

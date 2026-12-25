@@ -1436,18 +1436,25 @@ impl UdpTransport {
                 ),
             )
             .await;
-        self.peers
-            .record_fresh_mapping_with_socket(
+        if !self
+            .commit_fresh_mapping_for_publication(
                 peer_id,
-                p2pnet_nat::mapping::PortModel::clone(&model),
-                predicted_ports.clone(),
-                local_endpoint,
-                socket_index,
-                public_ip,
-                punch_generation,
-                network_generation,
+                crate::peer::LocalFreshMapping {
+                    punch_generation,
+                    network_generation,
+                    socket_local_endpoint: local_endpoint,
+                    socket_index,
+                    model: p2pnet_nat::mapping::PortModel::clone(&model),
+                    predicted_ports: predicted_ports.clone(),
+                    public_ip,
+                    created_at: Instant::now(),
+                },
+                cancellation,
             )
-            .await;
+            .await
+        {
+            return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
+        }
 
         self.peers
             .record_direct_event(
