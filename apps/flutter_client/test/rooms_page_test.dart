@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -536,6 +537,7 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: theme ?? ThemeData(platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
@@ -4034,6 +4036,67 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'UI20 room member confirm narrow 200 percent en-dark and zh-light screenshots',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final dark in [true, false]) {
+        final english = dark;
+        final api = await pump(
+          tester,
+          languageCode: english ? 'en-US' : 'zh-CN',
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+          theme: (dark ? AppTheme.darkTheme : AppTheme.lightTheme).copyWith(
+            platform: TargetPlatform.macOS,
+          ),
+        );
+        final settingsLabel = english ? 'Room settings' : '房间设置';
+        final settingsFinder = find.text(settingsLabel);
+        await tester.ensureVisible(settingsFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(settingsFinder);
+        await tester.pumpAndSettle();
+        final membersFinder = find.textContaining(
+          english ? 'Manage members ·' : '成员管理 ·',
+        );
+        await tester.ensureVisible(membersFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(membersFinder);
+        await tester.pumpAndSettle();
+        final manage = find.byTooltip(english ? 'Manage member 阿明' : '管理成员 阿明');
+        await tester.ensureVisible(manage);
+        await tester.pumpAndSettle();
+        await tester.tap(manage);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(english ? 'Remove member' : '移除成员'));
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+        await saveUi06bScreenshot(
+          tester,
+          dark
+              ? 'ui20-room-member-narrow-200-en-dark'
+              : 'ui20-room-member-narrow-200-zh-light',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(
+          api.calls.where((call) => call.startsWith('DELETE')),
+          isEmpty,
+          reason: 'Escape must cancel without removing the member',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     },
   );
 }
