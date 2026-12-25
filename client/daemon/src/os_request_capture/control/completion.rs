@@ -23,9 +23,19 @@ pub(super) async fn next_line(
                 // it; notifications never rebuild this read future or change
                 // its absolute end, partial input or byte budget.
                 biased;
-                _ = session.full_completion_ready() => session.complete_pending_fulls(),
+                _ = session.full_completion_ready() => {
+                    if !session.contended_retry_pending() {
+                        session.complete_pending_fulls();
+                    }
+                },
                 result = &mut read => return result,
-                _ = session.full_metadata_released(), if session.metadata_completion_pending() => {
+                _ = session.full_metadata_released(), if session.metadata_completion_pending()
+                    && !session.contended_retry_pending() => {
+                    session.complete_pending_fulls();
+                },
+                // Bounded retry only while the original slot is open; the
+                // original window/deadline remains the sole expiry authority.
+                _ = tokio::time::sleep(std::time::Duration::from_millis(1)), if session.contended_retry_pending() => {
                     session.complete_pending_fulls();
                 }
             }

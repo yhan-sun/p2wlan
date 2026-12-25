@@ -12,6 +12,8 @@ type Check<T> = Result<T, Outcome>;
 pub(super) mod completion;
 pub(super) mod completion_gate;
 #[cfg(all(unix, test))]
+mod contended_retry_tests;
+#[cfg(all(unix, test))]
 mod epoch_guard_tests;
 mod frozen_sources;
 mod selection;

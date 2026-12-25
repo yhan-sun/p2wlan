@@ -99,7 +99,8 @@ struct CompletionClaim {
 impl CompletionClaim {
     fn finish(mut self, result: NativeFrameOutcome) {
         // Only this reservation can reach the original native transaction.
-        // Every refusal is terminal too; later metadata cannot enter it again.
+        // Terminal refusals stay immutable; pre-commit peer lock contention is
+        // deferred by complete() before this method is called.
         let duplicate = self.state.outcome.set(result).is_err();
         self.state.phase.store(TERMINAL, Ordering::Release);
         self.released = true;
@@ -139,6 +140,26 @@ impl Drop for CompletionClaim {
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CompletionAction {
+    Terminal,
+    RetryContended,
+}
+
+pub(super) fn completion_action(outcome: &Outcome) -> CompletionAction {
+    if matches!(outcome, Outcome::Contended(_)) {
+        CompletionAction::RetryContended
+    } else {
+        CompletionAction::Terminal
+    }
+}
+
+enum Complete {
+    Ready(NativeFrameOutcome),
+    Pending,
+    Contended,
 }
 
 struct PreparedCompletion {
@@ -274,10 +295,13 @@ impl NativeCompletionBatch {
             }
         };
         for prepared in self.requests {
-            if let Some(result) = complete(scope, &prepared.source) {
-                prepared.claim.finish(result);
-            } else {
-                prepared.claim.not_ready();
+            match complete(scope, &prepared.source) {
+                Complete::Ready(result) => prepared.claim.finish(result),
+                Complete::Pending => prepared.claim.not_ready(),
+                Complete::Contended => {
+                    prepared.claim.not_ready();
+                    scope.pending_full.request_retry();
+                }
             }
         }
     }
@@ -296,14 +320,11 @@ impl CaptureSession {
     }
 }
 
-fn complete(
-    scope: &Arc<CaptureSession>,
-    source: &FrozenRequestSources,
-) -> Option<NativeFrameOutcome> {
+fn complete(scope: &Arc<CaptureSession>, source: &FrozenRequestSources) -> Complete {
     let candidate = match OriginalKernelExchange::capture(scope, source) {
         Ok(Some(candidate)) => candidate,
-        Ok(None) => return None,
-        Err(reason) => return Some(NativeFrameOutcome::failure(reason)),
+        Ok(None) => return Complete::Pending,
+        Err(reason) => return Complete::Ready(NativeFrameOutcome::failure(reason)),
     };
     let mut result = NativeFrameOutcome::failure(unknown());
     if result
@@ -319,7 +340,7 @@ fn complete(
             .try_reserve(candidate.skipped.len())
             .is_err()
     {
-        return Some(result);
+        return Complete::Ready(result);
     }
     result
         .read_ordinals
@@ -348,12 +369,21 @@ fn complete(
             committed: &mut result.committed,
             commit_ns: &mut result.commit_ns,
         };
-        result.outcome = peers.try_commit_original_kernel_exchange(
+        let outcome = peers.try_commit_original_kernel_exchange(
             &owners,
             &candidate,
             &mut once,
             &mut result.owner_check,
         );
+        if completion_action(&outcome) == CompletionAction::RetryContended {
+            // Pre-commit try-lock contention is provisional scheduling, not a
+            // terminal refusal. The existing metadata actor retries this open
+            // slot at bounded intervals only while the unchanged original write
+            // window and capture lifetime remain live; expiry becomes the
+            // existing structured Stale(OriginalWindow)/ControlNotReady result.
+            return Complete::Contended;
+        }
+        result.outcome = outcome;
     }
-    Some(result)
+    Complete::Ready(result)
 }

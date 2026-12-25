@@ -706,9 +706,19 @@ impl CaptureSession {
 
     #[cfg(unix)]
     pub(super) async fn snapshot_control(
-        &self,
+        self: &Arc<Self>,
         end: tokio::time::Instant,
     ) -> Result<ReadSnapshot, CaptureFailure> {
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        while self.contended_retry_pending() && tokio::time::Instant::now() < end {
+            self.complete_pending_fulls();
+            if !self.contended_retry_pending() {
+                break;
+            }
+            let retry =
+                (tokio::time::Instant::now() + std::time::Duration::from_millis(1)).min(end);
+            let _ = tokio::time::sleep_until(retry).await;
+        }
         let buffers = snapshot::SnapshotBuffers::prepare();
         let state = self.state.lock_until(end).await?;
         let captured = self.capture_snapshot_with_buffers(&state, buffers)?;

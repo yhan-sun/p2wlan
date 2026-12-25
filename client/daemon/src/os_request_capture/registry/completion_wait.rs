@@ -4,7 +4,7 @@ use super::{CaptureFailure, CaptureSession, Protocol};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod failure;
 
@@ -99,6 +99,11 @@ impl CaptureSession {
                 let current = self.native_terminal_revision.load(Ordering::Acquire);
                 if current != observed || self.full_completion_pending() {
                     observed = current;
+                    break;
+                }
+                if self.contended_retry_pending() {
+                    let retry = (tokio::time::Instant::now() + Duration::from_millis(1)).min(end);
+                    let _ = tokio::time::sleep_until(retry).await;
                     break;
                 }
                 // Without new terminal rows or pending Full markers, a

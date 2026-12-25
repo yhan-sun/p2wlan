@@ -11,6 +11,7 @@ pub(super) struct CompletionSignal {
     pending: AtomicBool,
     window_pending: AtomicBool,
     terminal_pending: AtomicBool,
+    retry_pending: AtomicBool,
     ready: Notify,
 }
 
@@ -20,6 +21,7 @@ impl CompletionSignal {
             pending: AtomicBool::new(false),
             window_pending: AtomicBool::new(false),
             terminal_pending: AtomicBool::new(false),
+            retry_pending: AtomicBool::new(false),
             ready: Notify::new(),
         }
     }
@@ -52,16 +54,29 @@ impl CompletionSignal {
         self.ready.notify_one();
     }
 
+    pub(super) fn request_retry(&self) {
+        // Transient pre-commit peer lock contention is not terminal evidence.
+        // Keep the open slot retryable inside the unchanged original window.
+        self.retry_pending.store(true, Ordering::Release);
+        self.ready.notify_one();
+    }
+
+    pub(super) fn retry_pending(&self) -> bool {
+        self.retry_pending.load(Ordering::Acquire)
+    }
+
     fn metadata_pending(&self) -> bool {
         self.pending.load(Ordering::Acquire)
             || self.window_pending.load(Ordering::Acquire)
             || self.terminal_pending.load(Ordering::Acquire)
+            || self.retry_pending.load(Ordering::Acquire)
     }
 
     pub(super) fn clear(&self) {
         self.pending.store(false, Ordering::Release);
         self.window_pending.store(false, Ordering::Release);
         self.terminal_pending.store(false, Ordering::Release);
+        self.retry_pending.store(false, Ordering::Release);
     }
 }
 
@@ -105,6 +120,10 @@ impl CaptureSession {
         self.pending_full.metadata_pending()
     }
 
+    pub(in crate::os_request_capture) fn contended_retry_pending(&self) -> bool {
+        self.pending_full.retry_pending()
+    }
+
     pub(in crate::os_request_capture) fn complete_pending_fulls(self: &Arc<Self>) {
         if !self.metadata_completion_pending() || !self.is_live(std::time::Instant::now()) {
             return;
@@ -145,7 +164,11 @@ impl CaptureSession {
             .pending_full
             .terminal_pending
             .swap(false, Ordering::AcqRel);
-        if window_pending || terminal_pending {
+        let retry_pending = self
+            .pending_full
+            .retry_pending
+            .swap(false, Ordering::AcqRel);
+        if window_pending || terminal_pending || retry_pending {
             let missing = !self.read_complete.load(Ordering::Acquire)
                 || !self.full_complete.load(Ordering::Acquire)
                 || !self.inbound_complete.load(Ordering::Acquire);
@@ -154,7 +177,7 @@ impl CaptureSession {
             // eligibility and rejects missing provenance before owner/once.
             for (flow, source) in self.sources.flows.iter().enumerate() {
                 for (slot, request) in source.requests.iter().enumerate() {
-                    if missing || (window_pending && request.window.is_some()) {
+                    if missing || ((window_pending || retry_pending) && request.window.is_some()) {
                         self.prepare_original_frames(flow, &[slot], &mut completion);
                     }
                 }
