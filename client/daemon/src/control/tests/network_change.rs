@@ -264,16 +264,14 @@ async fn simultaneous_android_and_route_edges_keep_one_wake_and_fence_old_regist
     let changes = ControlNetworkChanges::default();
     assert!(changes.observe_confirmed_route(vec!["route:b".to_string()]));
     let route_old = changes.snapshot();
-    assert!(
-        changes.observe(AndroidNetworkChangeHint {
-            kotlin_network_generation: 8,
-            network_identity_hash: "android-b".into(),
-        }) == false
-    );
+    assert!(!changes.observe(AndroidNetworkChangeHint {
+        kotlin_network_generation: 8,
+        network_identity_hash: "android-b".into(),
+    }));
     let (latest, changed) = changes.begin_registration();
     assert!(changed);
     let latest = latest.expect("latest edge must exist");
-    assert!(latest.is_confirmed_route() == false);
+    assert!(!latest.is_confirmed_route());
     assert!(latest.requires_http_rebuild());
     assert!(!changes.commit_if_current(&route_old, || {}));
     assert!(changes.commit_if_current(&Some(changes.snapshot().unwrap()), || {}));
