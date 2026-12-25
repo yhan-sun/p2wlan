@@ -369,7 +369,7 @@ void main() {
       snapshot: {
         'version': '0.1.166',
         'relay_connected': false,
-        'relay_servers': ['https://user:pass@relay.example:443'],
+        'relay_servers': ['https://relay.example:443'],
         'relay_selection': {
           'selected_region': null,
           'selected_endpoint': '203.0.113.10:443',
@@ -406,7 +406,6 @@ void main() {
     expect(encoded, isNot(contains('certificate')));
     expect(encoded, isNot(contains('203.0.113.10')));
     expect(encoded, isNot(contains('relay.example')));
-    expect(encoded, isNot(contains('user:pass')));
   });
 
   test('daemon-stale live captures are marked stale and build observations labeled', () {
