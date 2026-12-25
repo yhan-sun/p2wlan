@@ -555,7 +555,7 @@ const Map<String, String> appStringsEn = {
       'Administrator authorization was cancelled. Start P2WLAN again to retry.',
   'administratorLaunchFailed': 'Could not start with administrator permissions. Check permissions and try again.',
   'clientDaemonBuildMismatch': 'The client and local service versions do not match. Reinstall a matching package.',
-  'windowsPidMarkerFailed': 'Could not verify whether the background service started. Check the startup log.',
+  'windowsPidMarkerFailed': 'Could not verify the process identity of the Windows background service. Check the startup log.',
   'daemonExitedDuringStartup': 'The local service exited before finishing startup. Check the startup log for details.',
   'daemonStartupConfigInvalid': 'Invalid startup settings. Check your server URL, virtual IP, listen address, MTU, and relay options.',
   'daemonBinaryLoadFailed': 'p2wlan-daemon or one of its libraries could not load. Reinstall the complete package.',
@@ -734,7 +734,7 @@ const Map<String, String> appStringsEn = {
   'settingsSubtitleAccountNetwork':
       'Credentials, control plane, and network identity.',
   'loginErrorUnknownTitle': 'Sign in failed. Please try again.',
-  'daemonStartupTimeout': 'The daemon did not become ready before the startup timeout. Check the startup log.',
+  'daemonStartupTimeout': 'The daemon did not become ready before the startup timeout. If the control server uses HTTPS, confirm its certificate is issued by a publicly trusted CA (the daemon Control HTTPS/WSS does not load system or self-signed CAs). Check the startup log for the stage and failure code.',
   'daemonRestartedReinstall': 'Daemon restarted to reinstall overlay routes.',
   'removeDeviceOfflineHint': 'If it is only temporarily offline, leave it. When it returns, it moves to the end of the online devices.',
   'settingsSaveFailed': 'Could not save settings. Please try again.',

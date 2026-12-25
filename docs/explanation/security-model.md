@@ -29,6 +29,6 @@
 
 ## 运维边界
 
-- 生产环境使用 HTTPS/WSS 接入 Control，并使用 TLS 接入 Relay。Android 的 TCP/TLS 与 QUIC Relay 使用内置公有根证书（与 Control WSS 同源），并保留系统和显式配置的 CA；其他平台保留原有系统与显式 CA 信任策略。这两种加密 Relay 传输均校验证书链、主机名和有效期，私有或自签 CA 仍需客户端信任对应 CA。
+- 生产环境使用 HTTPS/WSS 接入 Control，并使用 TLS 接入 Relay。daemon 的 Control HTTP/WSS 只使用内置公有根证书，不加载系统根或自签 CA；私有或自签 Control 证书无法通过校验，Control 入口需使用公网受信任证书。Relay 的 TCP/TLS 与 QUIC 传输校验服务端证书链、主机名和有效期，使用系统根证书并支持桌面配置 `relay.ca_cert_path`（Android 额外加入内置公有根）；Relay 的 CA 配置只影响 Relay，不适用于 Control。
 - Relay 撤权 feed 按配置间隔轮询，保留 24 小时凭据/JTI 撤权记录；feed 不可用或超过 `3 × 轮询间隔 + 10 秒` 未成功同步时，Relay readiness 失败、拒绝新票据认证并关闭票据认证的中继连接。已建立的 Direct WireGuard 会话是设备间端到端路径，不经过 Control/Relay，不会被服务端主动终止。
 - 本地日志在打包上传前会执行关键字与敏感字段脱敏，仅用于授权支持排查。

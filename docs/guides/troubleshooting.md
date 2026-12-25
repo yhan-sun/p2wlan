@@ -34,7 +34,9 @@ curl -vk --max-time 10 https://example.com:6667/health
 nc -vz example.com 6669
 ```
 
-若使用自签证书，请让客户端信任 `config/relay-ca.crt`；浏览器提示证书不受信任时先确认是否已完成 CA 配置。
+- **Control 与 Relay 的证书信任不同**：daemon 的 Control HTTP/WSS 只信任内置公有根证书，不加载系统根或自签 CA；Control 使用自签名/私有 CA 时，即使系统已信任该 CA，daemon 仍会握手失败，通常表现为启动等待并最终超时。Control 入口需使用公网受信任证书。Relay 才加载系统根证书并支持桌面配置 `relay.ca_cert_path`；Windows 开机服务的机器级配置不接受该字段，见 [Windows 远程开机](remote-wake.md)。
+- **Windows 启动失败的区分**：`PID_MARKER_FAILED`/“无法确认后台服务的进程身份”是 UAC 提权后 Win32 进程身份校验失败，不是 Control 证书问题；UAC 取消或授权失败属于 UAC 阶段；Control 证书校验失败不会改变进程身份结果，通常表现为 daemon 启动超时。
+- 若 Relay 使用自签证书，请让 Relay 客户端信任 `config/relay-ca.crt`（桌面配置路径或系统证书存储）；浏览器提示证书不受信任时先确认是否已完成 CA 配置。不要用自签 Control 证书代替公网受信任的 Control 入口证书。
 
 当宿主机 nginx 已被既有站点占用时，交互安装器会在确认后才接管，不会静默覆盖配置；若需保留原站点，可为 P2WLAN 分配单独子域名（`--edge-mode nginx --panel-domain p2wlan.example.com`），或使用 `--edge-mode external` 手动并入反代规则。
 
