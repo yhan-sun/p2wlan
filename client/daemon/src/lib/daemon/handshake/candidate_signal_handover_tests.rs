@@ -62,6 +62,30 @@ mod candidate_signal_handover_tests {
     }
 
     #[tokio::test]
+    async fn snapshot_bound_peer_reflexive_uses_locked_committed_snapshot_version() {
+        let (daemon, udp) = fixture().await;
+        let before = daemon.cached_candidate_snapshot().await.unwrap();
+        let mut work = observation(&daemon, &udp);
+        work.endpoint_fence = Some(EndpointPublicationFence::with_snapshot(
+            &udp,
+            &daemon.peers,
+            &daemon.candidate_snapshot,
+            Some(before.version),
+        ));
+        let (changed, selected) = daemon
+            .add_local_peer_reflexive_candidate(&work)
+            .await
+            .expect(
+            "snapshot-bound peer-reflexive must not self-reject while holding the snapshot writer",
+        );
+        assert!(changed);
+        assert!(selected.candidates.contains(&work.observed_endpoint));
+        let after = daemon.cached_candidate_snapshot().await.unwrap();
+        assert_eq!(after.version, before.version + 1);
+        assert!(after.candidates.contains(&work.observed_endpoint));
+    }
+
+    #[tokio::test]
     async fn peer_reflexive_waits_cannot_cross_local_publication() {
         for wait_for_snapshot in [false, true] {
             let (daemon, udp) = fixture().await;

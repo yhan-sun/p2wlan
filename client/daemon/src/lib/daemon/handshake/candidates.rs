@@ -170,8 +170,9 @@ impl Daemon {
         let epoch_gate = self.peers.network_epoch_gate();
         let _epoch = epoch_gate.try_lock().ok()?;
         let publication = self.udp_transport_publication.inner.state.try_lock().ok()?;
+        let snapshot_version = snapshot.as_ref().map(|lease| lease.version);
         if PUBLICATION_FENCE_ENFORCED
-            && (!endpoint_fence.is_current()
+            && (!endpoint_fence.is_current_with_snapshot_version(snapshot_version)
                 || publication.current_owner != Some(UdpTransportOwner(endpoint_fence.owner()))
                 || !self
                     .peers

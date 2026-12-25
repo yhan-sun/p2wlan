@@ -1028,15 +1028,18 @@ impl EndpointPublicationFence {
         self.generation
     }
 
-    pub(crate) fn is_current(&self) -> bool {
+    fn publication_identity_is_current(&self) -> bool {
         let (Some(owner), Some(peers)) = (self.publication_owner.upgrade(), self.peers.upgrade())
         else {
             return false;
         };
-        if self.owner == 0
-            || owner.load(std::sync::atomic::Ordering::Acquire) != self.owner
-            || peers.current_network_generation_sync() != self.generation
-        {
+        self.owner != 0
+            && owner.load(std::sync::atomic::Ordering::Acquire) == self.owner
+            && peers.current_network_generation_sync() == self.generation
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        if !self.publication_identity_is_current() {
             return false;
         }
         if let Some(snapshot_store) = self.snapshot_store.as_ref() {
@@ -1050,6 +1053,22 @@ impl EndpointPublicationFence {
                 return false;
             };
             if snapshot.as_ref().map(|lease| lease.version) != self.snapshot_version {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Check the publication identity and committed snapshot version when the
+    /// caller already holds the candidate snapshot writer guard. Re-acquiring
+    /// the same store with `try_read` inside that guard would always fail and
+    /// turn every snapshot-bound peer-reflexive observation into a Retry.
+    pub(crate) fn is_current_with_snapshot_version(&self, snapshot_version: Option<u64>) -> bool {
+        if !self.publication_identity_is_current() {
+            return false;
+        }
+        if let Some(snapshot_store) = self.snapshot_store.as_ref() {
+            if snapshot_store.upgrade().is_none() || self.snapshot_version != snapshot_version {
                 return false;
             }
         }
