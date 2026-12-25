@@ -261,7 +261,8 @@
     "shared_contracts": {
       "checks": [
         "rust",
-        "go"
+        "go",
+        "flutter_analyze"
       ],
       "description": "跨端共享 fixtures"
     },

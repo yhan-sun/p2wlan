@@ -189,6 +189,21 @@ class ReleaseWhitelistClassificationTests(unittest.TestCase):
                 self.assertIn("selfhost", plan["checks"])
                 self.assertIn("windows_server_bundle", plan["checks"])
 
+    def test_shared_desktop_transport_fixture_triggers_both_contract_ends(self):
+        fixture = "contracts/fixtures/desktop_transport_launch.json"
+        plan = plan_for_path(fixture)
+        self.assertFalse(plan["fallback"], plan["fallback_reason"])
+        self.assertIn("rust", plan["checks"])
+        self.assertIn("flutter_analyze", plan["checks"])
+        self.assertNotIn("flutter_android", plan["checks"])
+        actual = pr_triggered([fixture])
+        self.assertEqual(actual, {"CI", "Flutter Client", "Repository Policy"})
+        flutter_job = job_block("Flutter Client", "analyze-test")
+        self.assertIn("flutter_analyze", flutter_job)
+        self.assertIn("flutter test", flutter_job)
+        rust_job = job_block("CI", "rust")
+        self.assertIn("run_cargo_test.py", rust_job)
+
 
 class ReleaseWhitelistExecutionTests(unittest.TestCase):
     def test_each_release_whitelist_file_has_non_skipped_test_job(self):
