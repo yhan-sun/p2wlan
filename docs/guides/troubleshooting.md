@@ -4,8 +4,11 @@
 
 | 现象 | 检查要点 |
 | --- | --- |
-| 无法登录 | 核对 Control 地址、系统时间、HTTPS 证书，先用 `curl` 验证 `/health` 是否正常返回 |
+| 无法登录 | 核对 Control 地址、系统时间、HTTPS 证书，先用 `curl` 验证 `/health` 是否正常返回；账号被禁用/封禁时 Control 返回 403 `account_disabled` 或 `account_banned` |
 | 登录成功但看不到设备 | 检查房间成员权限与设备审批状态，确认本机 daemon 已正常启动并建好虚拟网卡 |
+| 被管理员恢复后仍无法连接或必须重新登录 | 禁用/封禁会撤销旧 JWT、全部设备凭据和 Relay Ticket，恢复不会复活旧凭据；用原密码重新登录，并让客户端重新登记设备凭据/重新取得 Relay Ticket，旧配置不会自动恢复 |
+| 管理台看不到禁用/恢复/封禁，或写操作返回 401/404 | 配置独立 `CONTROL_REGISTRATION_ADMIN_TOKEN` 与 `CONTROL_REGISTRATION_ADMIN_NAME`（须与只读 `CONTROL_ADMIN_TOKEN` 不同）并重启 Control；只读令牌不能写账号状态，操作日志通过只读管理令牌查看 |
+| 禁用账号后 Relay 仍短时可用或直连仍通 | 检查 Relay 的 `RELAY_REVOCATION_POLL_INTERVAL`、撤权 feed 凭据和 `/readyz`；中继连接在 feed 同步后关闭，feed 不可用或过期时 Relay 拒绝新票据并关闭票据认证连接；已建立的 Direct WireGuard 直连不经过 Control/Relay，不会被服务端主动终止 |
 | 启动提示运行目录权限失败 | 查看客户端启动日志与默认运行目录属主，确认旧实例已退出且未使用符号链接 |
 | `/health` 正常但 `/status` 返回 401 | 核对诊断 Token 文件读取权限，避免不同配置或实例共用运行/日志目录；刷新状态确认 |
 | 只能走 Relay，无法 Direct | 核对双方 NAT 类型、`p2wlan status --json` 中的候选与路径原因码，以及 UDP 防火墙规则 |

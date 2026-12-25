@@ -94,6 +94,11 @@ func main() {
 		BuildVersion:         buildVersion,
 		BuildCommit:          buildCommit,
 		StartedAt:            startedAt,
+		DisconnectDevices: func(deviceIDs []string) {
+			for _, id := range deviceIDs {
+				hub.Disconnect(id)
+			}
+		},
 	})
 	if err != nil {
 		log.Fatalf("Invalid admin console configuration: %v", err)

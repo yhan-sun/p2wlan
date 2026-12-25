@@ -158,5 +158,8 @@ func (db *DB) DecideRegistration(ctx context.Context, id, actor, code string, ap
 	if _, err := tx.ExecContext(ctx, "DELETE FROM registration_decisions WHERE seq <= (SELECT max(seq)-10000 FROM registration_decisions)"); err != nil {
 		return err
 	}
+	if err := insertAdminAuditTx(ctx, tx, actor, "registration."+result, id, result, now); err != nil {
+		return err
+	}
 	return tx.Commit()
 }

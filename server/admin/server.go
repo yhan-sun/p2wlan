@@ -54,18 +54,23 @@ type Config struct {
 	BuildVersion         string
 	BuildCommit          string
 	StartedAt            time.Time
+	// DisconnectDevices is invoked after a committed disable/ban transition
+	// with the bounded list of that account's device IDs. It closes live
+	// control WebSockets; HTTP and Relay authorization are enforced separately.
+	DisconnectDevices func([]string)
 }
 
 type Server struct {
-	registration *registrationReviewer
-	store        Store
-	tokenHash    [sha256.Size]byte
-	password     *passwordLogin
-	enabled      bool
-	buildVersion string
-	buildCommit  string
-	startedAt    time.Time
-	files        http.Handler
+	registration      *registrationReviewer
+	store             Store
+	tokenHash         [sha256.Size]byte
+	password          *passwordLogin
+	enabled           bool
+	buildVersion      string
+	buildCommit       string
+	startedAt         time.Time
+	files             http.Handler
+	disconnectDevices func([]string)
 }
 
 func New(store Store, config Config) (*Server, error) {
@@ -97,15 +102,16 @@ func New(store Store, config Config) (*Server, error) {
 		startedAt = time.Now()
 	}
 	return &Server{
-		registration: reviewer,
-		store:        store,
-		tokenHash:    sha256.Sum256([]byte(token)),
-		password:     password,
-		enabled:      token != "",
-		buildVersion: strings.TrimSpace(config.BuildVersion),
-		buildCommit:  strings.TrimSpace(config.BuildCommit),
-		startedAt:    startedAt,
-		files:        http.FileServer(http.FS(webRoot)),
+		registration:      reviewer,
+		store:             store,
+		tokenHash:         sha256.Sum256([]byte(token)),
+		password:          password,
+		enabled:           token != "",
+		buildVersion:      strings.TrimSpace(config.BuildVersion),
+		buildCommit:       strings.TrimSpace(config.BuildCommit),
+		startedAt:         startedAt,
+		files:             http.FileServer(http.FS(webRoot)),
+		disconnectDevices: config.DisconnectDevices,
 	}, nil
 }
 
@@ -141,14 +147,22 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/v1/connection-health", s.requireAdmin(s.connectionHealth))
 	mux.HandleFunc("GET /admin/api/v1/connection-trends", s.requireAdmin(s.connectionTrends))
 	mux.HandleFunc("GET /admin/api/v1/runtime", s.requireAdmin(s.runtime))
+	_, auditAvailable := s.store.(auditLogStore)
 	mux.HandleFunc("GET /admin/api/v1/registration-options", s.requireAdmin(func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]bool{"review_enabled": s.registration != nil})
+		writeJSON(w, http.StatusOK, map[string]bool{
+			"review_enabled":        s.registration != nil,
+			"account_write_enabled": s.registration != nil && s.registration.accounts != nil,
+			"audit_enabled":         auditAvailable,
+		})
 	}))
+	mux.HandleFunc("GET /admin/api/v1/audit", s.requireAdmin(s.audit))
 	if review := s.registration; review != nil {
 		mux.HandleFunc("GET /admin/api/v1/registration-applications", review.requireReviewer(review.queue))
 		mux.HandleFunc("POST /admin/api/v1/registration-applications/{id}", review.requireReviewer(review.decide))
+		mux.HandleFunc("POST /admin/api/v1/accounts/{id}/status", review.requireReviewer(s.accountStatus))
 	} else {
 		mux.HandleFunc("GET /admin/api/v1/registration-applications", http.NotFound)
+		mux.HandleFunc("POST /admin/api/v1/accounts/{id}/status", http.NotFound)
 	}
 	mux.HandleFunc("GET /admin/", s.serveConsole)
 }

@@ -62,6 +62,8 @@ export interface AdminRoom {
   created_at: number
 }
 
+export type AccountStatus = 'active' | 'disabled' | 'banned'
+
 export interface AdminAccount {
   id: string
   username: string
@@ -72,6 +74,22 @@ export interface AdminAccount {
   room_count: number
   last_seen: number
   created_at: number
+  status?: AccountStatus | string
+}
+
+export interface AdminAuditEvent {
+  seq: number
+  actor: string
+  action: string
+  target_id: string
+  result: string
+  created_at: number
+}
+
+export interface RegistrationOptions {
+  review_enabled: boolean
+  account_write_enabled?: boolean
+  audit_enabled?: boolean
 }
 
 export interface AdminAccountDetail {

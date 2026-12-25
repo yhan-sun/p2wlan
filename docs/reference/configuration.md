@@ -8,8 +8,8 @@
 | DB_PATH | SQLite 文件路径，不是目录；相对路径相对于服务工作目录。 |
 | JWT_SECRET | 每个部署独立随机值，持续保存；改变会使现有账号会话失效。 |
 | CONTROL_REGISTRATION_MODE | 未设置时默认 `open`，允许公开注册；设为 `approval` 时提交审核申请，设为 `closed` 时拒绝新申请；现有账号仍可登录。显式设置为空或其他值会阻止 Control 启动。 |
-| CONTROL_REGISTRATION_ADMIN_TOKEN | 独立审批 Bearer 令牌，32–256 个字符（建议 `openssl rand -hex 32`），必须与 `CONTROL_ADMIN_TOKEN` 不同。启用 `approval` 时必填。 |
-| CONTROL_REGISTRATION_ADMIN_NAME | 审批操作的审计身份标签（1–32 个字符）；配置审批令牌时必填。标签对应令牌，勿多人共用同一身份。 |
+| CONTROL_REGISTRATION_ADMIN_TOKEN | 独立管理员写操作 Bearer 令牌，32–256 个字符（建议 `openssl rand -hex 32`），必须与 `CONTROL_ADMIN_TOKEN` 不同。用于管理台注册审批和管理台的账号禁用/恢复/封禁；启用 `approval` 或需要管理台账号写操作时必填；未配置时相关写接口返回 404，界面不显示写入口。 |
+| CONTROL_REGISTRATION_ADMIN_NAME | 管理员写操作的审计身份标签（1–32 个字符）；配置写令牌时必填。标签对应令牌，勿多人共用同一身份。 |
 | CONTROL_ADMIN_TOKEN | 管理控制台凭据；`p2wlan-config` 默认生成独立 256-bit 随机值。为空时 `/admin` 与 `/admin/*` 返回 404；手工配置时至少 32 个字符，只用于 `/admin/api/v1/*` 的 Bearer 认证，不能复用 JWT_SECRET 或 Relay 凭据。 |
 | CONTROL_ADMIN_USERNAME | 可选的管理台登录名，1–64 个 ASCII 字母、数字、点、下划线或短横线，首字符为字母或数字。与密码哈希成对配置。 |
 | CONTROL_ADMIN_PASSWORD_HASH | `p2wlan-config --admin-user` 从标准输入读取密码后写入的 bcrypt 哈希，使用无填充 Base64URL 编码。管理台启用时生效。 |
@@ -17,16 +17,26 @@
 | RELAY_CATALOG_JSON | 每项包含唯一 region、audience 和客户端可访问的 tls:// endpoint。 |
 | RELAY_TICKET_SIGNER_KEY_FILE / RELAY_TICKET_SIGNER_KID | Control 的 Ed25519 PKCS#8 PEM 签票私钥文件和 key id，必须成对配置；私钥不分发给 Relay。 |
 | RELAY_TICKET_SIGNER_JSON | 内联签名配置；生成器使用 `{"active":{"kid":"…","private_key":"…"}}`，其中私钥值为十六进制 seed。与文件方式选择一种；此值按私钥保护。 |
-| RELAY_TICKET_TTL | Relay ticket 的短期有效期，不是账号 token 的有效期。 |
+| RELAY_TICKET_TTL | Relay ticket 的短期有效期，默认 5 分钟，允许 30 秒至 15 分钟，不是账号 token 的有效期；Relay 允许 30 秒时钟偏差。 |
+| RELAY_REVOCATION_POLL_INTERVAL | Relay 轮询 Control 撤权 feed 的间隔，默认 30 秒（`p2wlan-config` 生成的部署默认 5 秒），必须大于 0。feed 不可用或超过 `3 × 间隔 + 10 秒` 未成功同步时，Relay readiness 失败、拒绝新票据认证并关闭票据认证的中继连接。 |
 | RELAY_REVOCATION_FEED_TOKEN | Control 与 Relay 之间独立的撤权凭据。 |
 
 原生部署和 Docker Compose 均从私有 `control.env` 读取 `CONTROL_REGISTRATION_MODE`。修改后，原生部署重启 Control，Docker Compose 重新创建 Control 容器以重新读取环境变量。关闭注册后，`POST /api/v1/register` 返回 HTTP 403 与 `registration_closed`；不会停用现有账号、撤销已签发凭据或受理审批申请。
 
-审批模式下，使用支持审批的 Flutter 客户端或 CLI 注册。HTTP 202 返回申请编号和一次显示的审批码，不发放登录凭据。容量为 100 个待审申请，申请 7 天过期。申请人通过可信渠道向管理员提供编号和审批码，管理员确认身份后在管理台「账号」页使用独立审批令牌批准或拒绝。批准后用原有账号密码登录；服务不会发送验证邮件。审计界面显示最近 100 条结果，数据库保留最近 10,000 条，不包含邮箱、密码或审批码。审批令牌仍配置时，可处理切换模式前提交的申请。若申请人遗失审批码，管理员可拒绝该申请，申请人再重新提交。
+审批模式下，使用支持审批的 Flutter 客户端或 CLI 注册。HTTP 202 返回申请编号和一次显示的审批码，不发放登录凭据。容量为 100 个待审申请，申请 7 天过期。申请人通过可信渠道向管理员提供编号和审批码，管理员确认身份后在管理台「账号」页使用独立写令牌批准或拒绝。批准后用原有账号密码登录；服务不会发送验证邮件。管理台显示最近 100 条审批结果和操作日志，数据库保留最近 10,000 条，不包含邮箱、密码或审批码。写令牌仍配置时，可处理切换模式前提交的申请。若申请人遗失审批码，管理员可拒绝该申请，申请人再重新提交。
+
+### 账号状态与撤销行为
+
+- 管理台账号列表和详情显示账号状态：`active`（正常）、`disabled`（已禁用）、`banned`（已封禁）。禁用、恢复和封禁通过 `POST /admin/api/v1/accounts/{id}/status`（动作 `disable`、`restore`、`ban`）执行，只接受独立写令牌；只读管理令牌不能写账号状态。成功返回新状态与撤销设备/凭据计数，不返回凭据内容。重复或不允许的状态转换返回 409，动作无效返回 400，账号不存在返回 404。数据库写入或事务失败返回 503 且整次操作回滚，不改变状态、凭据、Relay 撤权或审计记录；未配置写令牌时接口返回 404。
+- 状态机：正常→禁用、正常/禁用→封禁、禁用/封禁→正常。每次转换递增账号的 `auth_epoch`。禁用或封禁在同一事务内：撤销该账号**所有设备的所有设备凭据**、为这些凭据写入 Relay 凭据撤权记录、为已记录签发的 Relay Ticket 写入 JTI 撤权记录、清除设备在线与 endpoint、写入脱敏操作审计；事务提交后关闭该账号设备的 Control WebSocket。恢复只把状态设回正常并再次递增 `auth_epoch`，不会恢复旧设备凭据、旧 JWT 或 Relay 撤权记录，也不会清除已签发 Ticket 的 JTI 撤权。恢复后用户可用原密码重新登录，但必须重新取得设备凭据和 Relay Ticket；旧登录令牌、旧设备凭据和旧 Ticket 不会重新生效。
+- Control 的每次请求都校验账号状态与 JWT 中的 `auth_epoch`；禁用或封禁后的下一次 Control HTTP/WebSocket 鉴权即被拒绝，已进入处理中的请求不会中途取消。若 Control 读取账号存储失败，则按 fail-closed 返回 503，不把无法校验的令牌放行。Relay 通过独立撤权 feed 获取凭据与 JTI 记录，按 `RELAY_REVOCATION_POLL_INTERVAL` 同步；同步后拒绝已撤销 Ticket，并关闭使用已撤销凭据或 JTI 的既有中继连接。feed 不可用或过期时 Relay readiness 失败、拒绝新票据认证并关闭票据认证的中继连接。
+- Relay Ticket 由 Control 签发时记录 JTI 与账号/设备/凭据归属，数据库保留 24 小时撤权记录；`RELAY_TICKET_TTL` 默认 5 分钟、最长 15 分钟。升级前未记录 JTI 的极旧票据不在按票据记录撤销的范围内；不带 `credential_id` 的旧版票据仍遵守 Relay 现有兼容规则，只在其设备或 JTI 被单独撤销时拒绝，最长在票据 TTL 内自然过期。
+- 已建立且不经过 Control/Relay 的 Direct WireGuard 对等会话不由 Control 主动终止；账号禁用/封禁会切断 Control 会话并让 Relay 中继连接在 feed 同步后失效，但不能远程清除设备间已有的直连加密会话。需要立即终止这类设备间业务时，应同时停止对应客户端/daemon 或断开其网络。
+- 升级迁移自动为 `users` 增加 `status`（默认 `active`）和 `auth_epoch`（默认 0），并创建操作日志与已签发 Relay Ticket 记录表；既有正常账号可继续登录。升级前签发且未携带 `auth_epoch` 的用户 JWT 按 epoch 0 兼容，在账号首次状态转换前仍有效；账号首次禁用/恢复/封禁后，这类旧令牌和旧 epoch 令牌都会被拒绝。旧审批决定会回填到统一操作日志。备份和恢复保留账号状态、epoch、撤权记录和日志；回滚到不识别新列的旧版本前必须恢复升级前数据库快照。
 
 未配置或留空 `LOG_UPLOAD_DIR` 时，Control 在 `DB_PATH` 为绝对路径的情况下使用数据库父目录下的 `log-uploads`；`DB_PATH` 缺失或为相对路径时，兼容默认仍为进程工作目录下的 `data/log-uploads`。固定归档的 manager 使用显式绝对路径，避免旧服务缺少工作目录配置时把支持包存到其他位置。该回退不接管不可写目录，也不改变已配置的日志路径。
 
-`CONTROL_ADMIN_TOKEN` 用于开启同一 Control 地址下的运维管理台的只读访问及 Admin API（如 `/admin/api/v1/connections` 等）；生产公网环境建议配合 HTTPS 反向代理启用。`p2wlan-config` 与 `p2wlan-server init` 默认会为新部署生成独立的随机令牌并写入受保护的 `control.env`；早期升级而来的部署也可通过 `p2wlan-server setup` 自动补齐，不使用审批模式时，清空管理台和审批令牌并重启 Control 即可关闭管理台。
+`CONTROL_ADMIN_TOKEN` 用于开启同一 Control 地址下的运维管理台的只读访问及只读 Admin API（如 `/admin/api/v1/connections`、`/admin/api/v1/audit` 等）；生产公网环境建议配合 HTTPS 反向代理启用。`p2wlan-config` 与 `p2wlan-server init` 默认会为新部署生成独立的随机只读管理令牌并写入受保护的 `control.env`；早期升级而来的部署也可通过 `p2wlan-server setup` 自动补齐。审批和账号状态写操作还需要独立的 `CONTROL_REGISTRATION_ADMIN_TOKEN` 与 `CONTROL_REGISTRATION_ADMIN_NAME`。不使用管理台时，清空只读管理令牌与写令牌并重启 Control 即可关闭管理台。
 
 Control 信令服务在 WebSocket `ready` 帧中向客户端声明 `path_telemetry_v1` 能力；客户端同样支持该能力时，启用基于信令长连接的路径遥测通道（并在不可用时自动降级为 HTTP POST `/api/v1/telemetry/paths`）。
 

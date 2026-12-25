@@ -185,7 +185,7 @@ func (db *DB) AdminAccountsSnapshot(ctx context.Context, query, cursorRaw string
 	items := make([]rowItem, 0, min(limit+1, total))
 	for rows.Next() {
 		var current rowItem
-		if err := rows.Scan(&current.rowID, &current.item.ID, &current.item.Username, &current.item.Email, &current.item.DeviceCount, &current.item.OnlineDevices, &current.item.NetworkCount, &current.item.RoomCount, &current.item.LastSeen, &current.item.CreatedAt); err != nil {
+		if err := rows.Scan(&current.rowID, &current.item.ID, &current.item.Username, &current.item.Email, &current.item.DeviceCount, &current.item.OnlineDevices, &current.item.NetworkCount, &current.item.RoomCount, &current.item.LastSeen, &current.item.CreatedAt, &current.item.Status); err != nil {
 			return nil, fmt.Errorf("scan cursor admin account: %w", err)
 		}
 		items = append(items, current)

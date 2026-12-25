@@ -62,18 +62,18 @@ func RequireAnyAuth(authService *Service, db interface {
 
 			// Fall back to user JWT without making it depend on device storage.
 			credentialErr := err
-			userClaims, err := authService.ValidateToken(tokenStr)
-			if err == nil {
+			userClaims, userErr := authService.ValidateToken(tokenStr)
+			if userErr == nil {
 				ctx := context.WithValue(r.Context(), UserClaimsKey, userClaims)
 				next(w, r.WithContext(ctx))
 				return
 			}
 
-			if !credentialRejected(credentialErr) {
+			if errors.Is(userErr, ErrAuthUnavailable) || !credentialRejected(credentialErr) {
 				WriteAuthenticationUnavailable(w)
 				return
 			}
-			http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+			writeUserTokenRejection(w, userErr)
 		}
 	}
 }

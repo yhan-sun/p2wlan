@@ -40,6 +40,16 @@ func (db *DB) ValidateDeviceCredential(token string) (*DeviceCredential, *Device
 	if err != nil {
 		return nil, nil, fmt.Errorf("read credential device: %w", err)
 	}
+	var accountStatus string
+	if err := db.QueryRow(`SELECT status FROM users WHERE id = ?`, device.UserID).Scan(&accountStatus); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, ErrInvalidDeviceCredential
+		}
+		return nil, nil, fmt.Errorf("read credential account: %w", err)
+	}
+	if accountStatus != UserStatusActive {
+		return nil, nil, ErrInvalidDeviceCredential
+	}
 	if strings.HasPrefix(device.NetworkID, "room-") {
 		allowed, err := db.UserHasNetworkAccess(device.UserID, device.NetworkID)
 		if err != nil {

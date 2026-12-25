@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/yhan-sun/p2wlan/server/database"
@@ -19,8 +20,17 @@ type registrationReviewStore interface {
 	DecideRegistration(context.Context, string, string, string, bool) error
 }
 
+type accountAdminStore interface {
+	SetAccountStatus(context.Context, string, string, string) (*database.AccountStatusChange, error)
+}
+
+type auditLogStore interface {
+	AdminAuditEvents(context.Context, int) ([]database.AdminAuditEvent, error)
+}
+
 type registrationReviewer struct {
 	store     registrationReviewStore
+	accounts  accountAdminStore
 	tokenHash [sha256.Size]byte
 	actor     string
 }
@@ -44,9 +54,12 @@ func newRegistrationReviewer(store Store, config Config) (*registrationReviewer,
 	if !ok {
 		return nil, errors.New("registration review store is required")
 	}
-	return &registrationReviewer{store: reviews, actor: actor, tokenHash: sha256.Sum256([]byte(token))}, nil
+	accounts, _ := store.(accountAdminStore)
+	return &registrationReviewer{store: reviews, accounts: accounts, actor: actor, tokenHash: sha256.Sum256([]byte(token))}, nil
 }
 
+// requireReviewer guards both registration review and account status writes
+// with the independent write credential, never the read-only admin token.
 func (review *registrationReviewer) requireReviewer(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		setBrowserSecurityHeaders(w)
@@ -101,4 +114,87 @@ func (review *registrationReviewer) decide(w http.ResponseWriter, r *http.Reques
 	default:
 		writeJSON(w, 500, map[string]string{"error": fmt.Sprintf("unable to %s application", req.Decision)})
 	}
+}
+
+func (s *Server) accountStatus(w http.ResponseWriter, r *http.Request) {
+	review := s.registration
+	if review == nil || review.accounts == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "account management unavailable", "error_code": "account_management_unavailable"})
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" || len(id) > 128 || strings.ContainsAny(id, "\x00\r\n") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account id", "error_code": "account_invalid"})
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account action", "error_code": "account_action_invalid"})
+		return
+	}
+	req.Action = strings.TrimSpace(req.Action)
+	switch req.Action {
+	case database.AccountActionDisable, database.AccountActionRestore, database.AccountActionBan:
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account action", "error_code": "account_action_invalid"})
+		return
+	}
+	ctx, cancel := adminReadRequestContext(r)
+	defer cancel()
+	change, err := review.accounts.SetAccountStatus(ctx, id, review.actor, req.Action)
+	switch {
+	case err == nil:
+	case errors.Is(err, database.ErrAccountActionInvalid):
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid account action", "error_code": "account_action_invalid"})
+		return
+	case errors.Is(err, database.ErrAccountNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "account not found", "error_code": "account_not_found"})
+		return
+	case errors.Is(err, database.ErrAccountStatusConflict):
+		writeJSON(w, http.StatusConflict, map[string]string{"error": "account status conflict", "error_code": "account_status_conflict"})
+		return
+	default:
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "account status update failed", "error_code": "account_status_failed"})
+		return
+	}
+	if change.Status != database.UserStatusActive && s.disconnectDevices != nil {
+		s.disconnectDevices(change.DeviceIDs)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"success":             true,
+		"account_id":          change.AccountID,
+		"status":              change.Status,
+		"revoked_devices":     change.RevokedDevices,
+		"revoked_credentials": change.RevokedCredentials,
+	})
+}
+
+func (s *Server) audit(w http.ResponseWriter, r *http.Request) {
+	store, ok := s.store.(auditLogStore)
+	if !ok {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "audit log unavailable", "error_code": "audit_unavailable"})
+		return
+	}
+	limit := 100
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed < 1 || parsed > 200 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid audit limit", "error_code": "audit_limit_invalid"})
+			return
+		}
+		limit = parsed
+	}
+	ctx, cancel := adminReadRequestContext(r)
+	defer cancel()
+	events, err := store.AdminAuditEvents(ctx, limit)
+	if err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "audit log unavailable", "error_code": "audit_unavailable"})
+		return
+	}
+	if events == nil {
+		events = []database.AdminAuditEvent{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }

@@ -13,6 +13,7 @@ import { AccountMark, CursorPagination, DataTable, Panel, ResourceEmptyState, fo
 import type { AdminAccount } from '../../types'
 import { ResourceListFallback, ResourceListStatus, resourceListPhase, resourceListRefresh, useResourcePageReset } from '../resources/ResourceListState'
 import { RegistrationReview } from './RegistrationReview'
+import { accountStatusClass, accountStatusLabel } from './accountStatus'
 const PAGE_SIZE = 25
 
 export function AccountsPage() {
@@ -32,6 +33,7 @@ export function AccountsPage() {
 
   const columns = useMemo<ColumnDef<AdminAccount, unknown>[]>(() => [
     { id: 'account', header: '账号', cell: ({ row }) => <div className="identity-cell resource-account-identity"><AccountMark account={row.original} /><div><Link className="identity-link resource-name" title={row.original.username} to={`/accounts/${encodeURIComponent(row.original.id)}`} state={accountReturnState(location)}>{row.original.username}</Link><span className="resource-secondary" title={row.original.email}>{row.original.email}</span></div></div> },
+    { id: 'status', header: '账号状态', cell: ({ row }) => <span className={`account-status-badge ${accountStatusClass(row.original.status)}`}>{accountStatusLabel(row.original.status)}</span> },
     { id: 'devices', header: '设备', cell: ({ row }) => <div className="resource-device-count"><span><strong>{row.original.online_devices}</strong><span> / {row.original.device_count}</span></span><small>{tr('在线 / 总数')}</small></div> },
     { accessorKey: 'network_count', header: '网络' },
     { accessorKey: 'room_count', header: '房间' },

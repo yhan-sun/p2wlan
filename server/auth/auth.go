@@ -24,6 +24,10 @@ var (
 	ErrInvalidCredentials = errors.New("invalid email or password")
 	ErrInvalidToken       = errors.New("invalid or expired token")
 	ErrUnauthorized       = errors.New("unauthorized")
+	ErrSessionRevoked     = errors.New("account session revoked")
+	ErrAccountDisabled    = errors.New("account disabled")
+	ErrAccountBanned      = errors.New("account banned")
+	ErrAuthUnavailable    = errors.New("authentication unavailable")
 )
 
 // Match the registration bcrypt cost even when an account does not exist.
@@ -47,8 +51,9 @@ func NewService(secret string, db *database.DB) *Service {
 
 // Claims represents JWT claims.
 type Claims struct {
-	UserID string `json:"user_id"`
-	Email  string `json:"email"`
+	UserID    string `json:"user_id"`
+	Email     string `json:"email"`
+	AuthEpoch int64  `json:"auth_epoch,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -65,6 +70,15 @@ func (s *Service) Login(identifier, password string) (string, *database.User, er
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
 		return "", nil, ErrInvalidCredentials
+	}
+	switch user.Status {
+	case database.UserStatusActive:
+	case database.UserStatusDisabled:
+		return "", nil, ErrAccountDisabled
+	case database.UserStatusBanned:
+		return "", nil, ErrAccountBanned
+	default:
+		return "", nil, fmt.Errorf("%w: unsupported account status", ErrAuthUnavailable)
 	}
 
 	token, err := s.generateToken(user)
@@ -110,6 +124,27 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 	claims, ok := token.Claims.(*Claims)
 	if !ok || !token.Valid {
 		return nil, ErrInvalidToken
+	}
+	if s.db != nil {
+		user, err := s.db.GetUserByID(claims.UserID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrInvalidToken
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: read account", ErrAuthUnavailable)
+		}
+		switch user.Status {
+		case database.UserStatusActive:
+		case database.UserStatusDisabled:
+			return nil, ErrAccountDisabled
+		case database.UserStatusBanned:
+			return nil, ErrAccountBanned
+		default:
+			return nil, fmt.Errorf("%w: unsupported account status", ErrAuthUnavailable)
+		}
+		if claims.AuthEpoch != user.AuthEpoch {
+			return nil, ErrSessionRevoked
+		}
 	}
 
 	return claims, nil
@@ -159,7 +194,11 @@ func (s *Service) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 
 		claims, err := s.ValidateToken(tokenStr)
 		if err != nil {
-			http.Error(w, `{"error":"invalid token"}`, http.StatusUnauthorized)
+			if errors.Is(err, ErrAuthUnavailable) {
+				WriteAuthenticationUnavailable(w)
+				return
+			}
+			writeUserTokenRejection(w, err)
 			return
 		}
 
@@ -167,6 +206,22 @@ func (s *Service) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 		ctx := context.WithValue(r.Context(), UserClaimsKey, claims)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func writeUserTokenRejection(w http.ResponseWriter, err error) {
+	code := "invalid_token"
+	switch {
+	case errors.Is(err, ErrAccountDisabled):
+		code = "account_disabled"
+	case errors.Is(err, ErrAccountBanned):
+		code = "account_banned"
+	case errors.Is(err, ErrSessionRevoked):
+		code = "session_revoked"
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusUnauthorized)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid token", "error_code": code})
 }
 
 // GetDeviceClaims extracts device claims from the request context.
@@ -189,8 +244,9 @@ func GetClaims(ctx context.Context) (*Claims, error) {
 
 func (s *Service) generateToken(user *database.User) (string, error) {
 	claims := &Claims{
-		UserID: user.ID,
-		Email:  user.Email,
+		UserID:    user.ID,
+		Email:     user.Email,
+		AuthEpoch: user.AuthEpoch,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(7 * 24 * time.Hour)), // 7 days
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

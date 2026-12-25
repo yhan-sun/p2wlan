@@ -9,6 +9,8 @@ import { tr } from '../../i18n'
 import { connectionLink, readAccountReturn, resourceOriginState, usePageState, useResourceTabState } from '../../pageState'
 import { QueryStatus, useAutoRefresh } from '../../refresh'
 import { AccountMark, ErrorBlock, PendingBlock, ResourceTabs } from '../../shared/console'
+import { AccountStatusControls } from './AccountStatusControls'
+import { accountStatusClass, accountStatusLabel } from './accountStatus'
 import { DevicesPage } from '../devices/DevicesPage'
 import { NetworksPage } from '../networks/NetworksPage'
 import { RelationshipsPage } from '../relationships/RelationshipsPage'
@@ -30,9 +32,10 @@ export function AccountDetailPage() {
     {detail.isPending ? <PendingBlock queries={[detail]} label="正在加载账号…" /> : detail.error && !account ? <ErrorBlock error={detail.error} onRetry={() => { void detail.refetch() }} /> : account ? <>
       <section className="account-hero">
         <AccountMark account={account} size="large" />
-        <div className="account-hero-copy"><span className="account-color-label" style={{ '--account-mark-color': accountColor(account.id) } as CSSProperties}>{tr('ACCOUNT')}</span><h2>{account.username}</h2><p>{account.email}</p><span className="value-with-action"><code>{account.id}</code><CopyValue value={account.id} label="复制账号 ID" /></span></div>
+        <div className="account-hero-copy"><span className="account-color-label" style={{ '--account-mark-color': accountColor(account.id) } as CSSProperties}>{tr('ACCOUNT')}</span><h2>{account.username}</h2><p>{account.email}</p><span className="value-with-action"><code>{account.id}</code><CopyValue value={account.id} label="复制账号 ID" /></span><span className={`account-status-badge ${accountStatusClass(account.status)}`}>{tr('账号状态')}: {accountStatusLabel(account.status)}</span></div>
         <div className="account-hero-stats"><div><strong>{account.device_count}</strong><span>{tr('设备')}</span></div><div><strong className="positive-text">{account.online_devices}</strong><span>{tr('在线')}</span></div><div><strong>{account.network_count}</strong><span>{tr('网络')}</span></div><div><strong>{account.room_count}</strong><span>{tr('房间')}</span></div></div>
       </section>
+      <AccountStatusControls account={account} />
       <ResourceTabs id="account-resources" label="账号资源" value={tab} onChange={setTab} tabs={[
         { value: 'topology', label: tr('关系') }, { value: 'devices', label: `${tr('设备')} ${account.device_count}` }, { value: 'networks', label: `${tr('全部网络')} ${account.network_count}` }, { value: 'rooms', label: `${tr('房间网络')} ${account.room_count}` },
       ]} />
