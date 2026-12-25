@@ -281,7 +281,13 @@ class _CommandLine extends StatelessWidget {
           ),
           IconButton(
             tooltip: strings.copy,
-            onPressed: () => Clipboard.setData(ClipboardData(text: command)),
+            onPressed: () async {
+              await _copyDiagnosticsText(
+                context,
+                command,
+                success: strings.copied,
+              );
+            },
             icon: const Icon(Icons.copy_all_outlined, size: 17),
           ),
         ],

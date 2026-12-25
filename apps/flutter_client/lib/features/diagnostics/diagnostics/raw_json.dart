@@ -114,17 +114,14 @@ class _RawJsonState extends State<_RawJson> {
 
   Future<void> _copy(String raw) async {
     final strings = AppStringsScope.of(context);
-    final scope = AppNoticeScope.ownerOf(context);
-    await Clipboard.setData(ClipboardData(text: raw));
-    if (!mounted) return;
-    if (scope != null && AppNoticeScope.ownerOf(context) != scope) return;
-    setState(() => _copied = true);
-    showAppNotice(
+    final copied = await _copyDiagnosticsText(
       context,
-      scope: scope,
-      content: Text(strings.copiedDiagnosticsJson),
+      raw,
+      success: strings.copiedDiagnosticsJson,
       duration: const Duration(seconds: 2),
     );
+    if (!mounted || !copied) return;
+    setState(() => _copied = true);
     await Future<void>.delayed(const Duration(seconds: 2));
     if (mounted) {
       setState(() => _copied = false);

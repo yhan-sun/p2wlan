@@ -273,13 +273,10 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
 
   Future<void> _copyLogs(String content) async {
     final strings = AppStringsScope.of(context);
-    final scope = AppNoticeScope.ownerOf(context);
-    await Clipboard.setData(ClipboardData(text: content));
-    if (!mounted) return;
-    showAppNotice(
+    await _copyDiagnosticsText(
       context,
-      scope: scope,
-      content: Text(strings.logExcerptCopied),
+      content,
+      success: strings.logExcerptCopied,
     );
   }
 }
