@@ -1312,14 +1312,22 @@ class _DesktopConnection extends StatelessWidget {
   ) async {
     final rooms = store.parallelRooms;
     final room = scope.roomId;
+    final sessionRevision = store.sessionRevision;
+    final noticeScope = AppNoticeScope.ownerOf(context);
     if (room == null || rooms.session(room)?.revision != scope.ownerRevision) {
       return;
     }
     final result = await rooms.disconnect(room);
-    if (!context.mounted || result.ok) return;
+    if (!context.mounted ||
+        result.ok ||
+        store.sessionRevision != sessionRevision ||
+        rooms.session(room)?.revision != scope.ownerRevision) {
+      return;
+    }
     final strings = AppStringsScope.of(context);
     showAppNotice(
       context,
+      scope: noticeScope,
       content: Text(
         RoomStrings.forLanguage(strings.appLanguage)
             .runtimeText(result.message),

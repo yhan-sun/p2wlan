@@ -131,6 +131,7 @@ extension _SettingsPageActions on _SettingsPageState {
     _diagnosticsError = null;
     _formError = null;
     _formErrorCategory = null;
+    _logUploadError = null;
     _fieldErrors.clear();
   }
 
@@ -501,12 +502,20 @@ extension _SettingsPageActions on _SettingsPageState {
   Future<void> _openUpdateRelease(UpdateCheckResult result) async {
     final update = result.update;
     if (update == null) return;
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    final noticeScope = AppNoticeScope.ownerOf(context);
     final opened = await _updateService.openRelease(update);
-    if (!opened && mounted) {
+    if (!opened &&
+        mounted &&
+        accountSessionKey(widget.settingsStore.settings) == accountSession) {
       final strings = AppStrings.fromCode(
         widget.settingsStore.settings.languageCode,
       );
-      showAppNotice(context, content: Text(strings.updateOpenFailed));
+      showAppNotice(
+        context,
+        scope: noticeScope,
+        content: Text(strings.updateOpenFailed),
+      );
     }
   }
 
@@ -631,6 +640,12 @@ extension _SettingsPageActions on _SettingsPageState {
     Future<void> Function() save,
   ) async {
     if (_saving) return;
+    final saveRun = ++_saveRun;
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    bool current() =>
+        mounted &&
+        saveRun == _saveRun &&
+        accountSessionKey(widget.settingsStore.settings) == accountSession;
     _updateState(() {
       _saving = true;
       _immediateSaved = null;
@@ -639,8 +654,10 @@ extension _SettingsPageActions on _SettingsPageState {
     });
     try {
       await save();
+      if (!current()) return;
       _updateState(() => _immediateSaved = preference);
     } catch (_) {
+      if (!current()) return;
       _updateState(() {
         _immediateError = AppStrings.fromCode(
           widget.settingsStore.settings.languageCode,
@@ -648,7 +665,7 @@ extension _SettingsPageActions on _SettingsPageState {
         _failedPreference = (preference, save);
       });
     } finally {
-      _updateState(() => _saving = false);
+      if (current()) _updateState(() => _saving = false);
     }
   }
 

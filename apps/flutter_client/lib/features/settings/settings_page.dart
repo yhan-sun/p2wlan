@@ -361,6 +361,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _observedAccountSession = accountSessionKey(
           widget.settingsStore.settings,
         );
+        clearAppNotices();
+        _clearAccountBoundFeedback();
         _reloadDraftsFromSettings();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _notifyDirty();
@@ -402,7 +404,10 @@ class _SettingsPageState extends State<SettingsPage> {
         _activeSaveRun == _saveRun &&
         _activeSaveTargetAccountSession == accountSession) {
       // This page's own Account & Connection save transitioned the session.
-      // Its completion resets only that category and keeps other drafts.
+      // Its completion resets only that category and keeps other drafts, but
+      // feedback/notices from the previous account must still disappear.
+      clearAppNotices();
+      _clearAccountBoundFeedback();
       return;
     }
     _saveRun += 1;
@@ -412,9 +417,8 @@ class _SettingsPageState extends State<SettingsPage> {
     _activeSaveRun = null;
     _restartPhase = LocalConnectionRestartPhase.idle;
     _restartOwner = null;
-    _immediateSaved = null;
-    _immediateError = null;
-    _failedPreference = null;
+    clearAppNotices();
+    _clearAccountBoundFeedback();
     _reloadDraftsFromSettings();
     if (mounted) {
       _detailViewNotifier.value += 1;
@@ -422,6 +426,17 @@ class _SettingsPageState extends State<SettingsPage> {
         if (mounted) _notifyDirty();
       });
     }
+  }
+
+  void _clearAccountBoundFeedback() {
+    _logUploadError = null;
+    _immediateSaved = null;
+    _immediateError = null;
+    _failedPreference = null;
+    _diagnosticsError = null;
+    _formError = null;
+    _formErrorCategory = null;
+    _fieldErrors.clear();
   }
 
   _SettingsStatusProjection _statusProjection(StatusStore store) {
@@ -721,7 +736,10 @@ class _SettingsPageState extends State<SettingsPage> {
         // Provide the page's own string scope so shared widgets (rows, save
         // bar, root, rail) resolve to the same locale as the page state, even
         // when the surrounding host scope differs.
-        return AppStringsScope(strings: strings, child: _buildBody(strings));
+        return AppNoticeScope(
+          owner: accountSessionKey(widget.settingsStore.settings),
+          child: AppStringsScope(strings: strings, child: _buildBody(strings)),
+        );
       },
     );
   }

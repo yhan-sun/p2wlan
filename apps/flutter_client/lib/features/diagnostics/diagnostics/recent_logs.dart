@@ -253,13 +253,14 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
 
   Future<void> _openLogs() async {
     final strings = AppStringsScope.of(context);
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await (widget.openLogs ?? _openLogsDefault)();
     } catch (_) {
       if (!mounted) return;
       showAppNotice(
         context,
-
+        scope: scope,
         content: Text(
           '${strings.cannotOpenLogsTitle}\n${strings.cannotOpenLogsDetail}',
         ),
@@ -267,14 +268,19 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
       return;
     }
     if (!mounted) return;
-    showAppNotice(context, content: Text(strings.logsOpened));
+    showAppNotice(context, scope: scope, content: Text(strings.logsOpened));
   }
 
   Future<void> _copyLogs(String content) async {
     final strings = AppStringsScope.of(context);
+    final scope = AppNoticeScope.ownerOf(context);
     await Clipboard.setData(ClipboardData(text: content));
     if (!mounted) return;
-    showAppNotice(context, content: Text(strings.logExcerptCopied));
+    showAppNotice(
+      context,
+      scope: scope,
+      content: Text(strings.logExcerptCopied),
+    );
   }
 }
 

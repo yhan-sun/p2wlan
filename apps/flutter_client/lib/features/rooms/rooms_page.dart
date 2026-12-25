@@ -111,6 +111,14 @@ class RoomsPageState extends State<RoomsPage> {
   Duration? _scheduledInterval;
   final _roomViewRevision = ValueNotifier<int>(0);
   int _generation = 0;
+  Object _noticeOwner = Object();
+
+  void _resetRoomNoticeOwner() {
+    final previous = _noticeOwner;
+    _noticeOwner = Object();
+    clearAppNotices(owner: previous);
+  }
+
   String? _openedInitialDevice;
   bool _deviceOpenScheduled = false;
   DateTime? _lastRoomRefreshAt;
@@ -352,6 +360,7 @@ class RoomsPageState extends State<RoomsPage> {
         authenticationFailureRevision == _authenticationFailureRevision &&
         isCurrent();
     final selected = _selectedId;
+    final selectedBeforeLoad = _selectedId;
     try {
       final rooms = await _api.list();
       if (!refreshIsCurrent()) return;
@@ -446,6 +455,7 @@ class RoomsPageState extends State<RoomsPage> {
         if (errors.isEmpty && invitesError == null) _authenticationError = null;
         _error = null;
       });
+      if (_selectedId != selectedBeforeLoad) _resetRoomNoticeOwner();
       if (roster != null && _canConnect) {
         unawaited(_loadLocalIdentity(roster.room));
       }
@@ -582,30 +592,36 @@ class RoomsPageState extends State<RoomsPage> {
       return;
     }
     final isCurrent = _sessionGuard();
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
     _generation++;
     setState(() {
       _busy = true;
       _operationError = null;
     });
     try {
-      await operation(isCurrent);
-      if (isCurrent() && success != null) _notify(success);
+      await operation(current);
+      if (current() && success != null) _notify(success, owner: owner);
     } catch (error) {
-      if (isCurrent()) {
-        if (!_recordAuthenticationError(error, isCurrent)) {
+      if (current()) {
+        if (!_recordAuthenticationError(error, current)) {
           setState(() => _operationError = _message(error));
         }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (isCurrent() && _authenticationError == null) {
+    if (current() && _authenticationError == null) {
       await _refreshAfterChange();
     }
   }
 
-  void _notify(String message) {
-    showAppNotice(context, content: Text(message));
+  void _notify(String message, {Object? owner}) {
+    showAppNotice(
+      context,
+      owner: owner ?? _noticeOwner,
+      content: Text(message),
+    );
   }
 
   bool _snapshotStale(DiagnosticsSnapshot snapshot) =>
@@ -621,15 +637,17 @@ class RoomsPageState extends State<RoomsPage> {
 
   Future<bool> _copyText(String value, {String? success}) async {
     final isCurrent = _sessionGuard();
-    if (!isCurrent()) return false;
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
+    if (!current()) return false;
     try {
       await Clipboard.setData(ClipboardData(text: value));
     } catch (_) {
-      if (isCurrent()) _notify(_s("复制失败，请手动选择并复制"));
+      if (current()) _notify(_s("复制失败，请手动选择并复制"), owner: owner);
       return false;
     }
-    if (!isCurrent()) return false;
-    if (success != null) _notify(success);
+    if (!current()) return false;
+    if (success != null) _notify(success, owner: owner);
     return true;
   }
 
@@ -671,6 +689,8 @@ class RoomsPageState extends State<RoomsPage> {
       return null;
     }
     final isCurrent = _sessionGuard();
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
     final result = await showDialog<List<String>>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
@@ -679,11 +699,11 @@ class RoomsPageState extends State<RoomsPage> {
         fields: fields,
         description: description,
         strings: _strings,
-        isCurrent: isCurrent,
+        isCurrent: current,
         onSubmit: onSubmit == null
             ? null
             : (values) async {
-                if (!isCurrent()) return;
+                if (!current()) return;
                 if (_busy) {
                   throw RoomException(
                     _s('另一项房间操作仍在进行，请稍后重试。'),
@@ -694,9 +714,9 @@ class RoomsPageState extends State<RoomsPage> {
                 _generation++;
                 setState(() => _busy = true);
                 try {
-                  await onSubmit(values, isCurrent);
+                  await onSubmit(values, current);
                 } catch (error) {
-                  if (isCurrent()) _recordAuthenticationError(error, isCurrent);
+                  if (current()) _recordAuthenticationError(error, current);
                   rethrow;
                 } finally {
                   if (mounted) setState(() => _busy = false);
@@ -704,12 +724,12 @@ class RoomsPageState extends State<RoomsPage> {
               },
       ),
     );
-    if (!isCurrent()) return null;
+    if (!current()) return null;
     if (result != null && onSubmit != null) {
-      if (success != null) _notify(success);
-      if (isCurrent()) await _refreshAfterChange();
+      if (success != null) _notify(success, owner: owner);
+      if (current()) await _refreshAfterChange();
     }
-    return isCurrent() ? result : null;
+    return current() ? result : null;
   }
 
   _RoomField get _passwordField => _RoomField(
@@ -1159,6 +1179,7 @@ class RoomsPageState extends State<RoomsPage> {
   Future<void> _selectRoom(String id) async {
     final isCurrent = _sessionGuard();
     if (!isCurrent()) return;
+    if (_selectedId != id) _resetRoomNoticeOwner();
     setState(() {
       _selectedId = id;
       _roster = _rosters[id];
@@ -3457,6 +3478,7 @@ class RoomsPageState extends State<RoomsPage> {
     onPressed: _busy
         ? null
         : () {
+            _resetRoomNoticeOwner();
             setState(() {
               _selectedId = null;
               _roster = null;

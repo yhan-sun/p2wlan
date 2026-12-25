@@ -198,8 +198,13 @@ class _ManualCommandCardState extends State<_ManualCommandCard> {
   }
 
   Future<void> _copy(BuildContext context, AppStrings strings) async {
+    final scope = AppNoticeScope.ownerOf(context);
     await Clipboard.setData(ClipboardData(text: widget.command));
     if (!context.mounted) return;
-    showAppNotice(context, content: Text(strings.copiedLaunchCommand));
+    showAppNotice(
+      context,
+      scope: scope,
+      content: Text(strings.copiedLaunchCommand),
+    );
   }
 }

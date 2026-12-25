@@ -5,6 +5,7 @@ part of '../diagnostics_page.dart';
 /// reaches the clipboard.
 Future<void> _copySummary(BuildContext context, StatusStore statusStore) async {
   final strings = AppStringsScope.of(context);
+  final scope = AppNoticeScope.ownerOf(context);
   final snapshot = _currentDiagnosticSnapshot(statusStore);
   final health = snapshot?.health;
   final links = DiagnosticLinks.fromSnapshot(snapshot);
@@ -25,5 +26,9 @@ Future<void> _copySummary(BuildContext context, StatusStore statusStore) async {
   final safeSummary = redactSensitive(lines.join('\n'));
   await Clipboard.setData(ClipboardData(text: safeSummary));
   if (!context.mounted) return;
-  showAppNotice(context, content: Text(strings.diagnosticsSummaryCopied));
+  showAppNotice(
+    context,
+    scope: scope,
+    content: Text(strings.diagnosticsSummaryCopied),
+  );
 }

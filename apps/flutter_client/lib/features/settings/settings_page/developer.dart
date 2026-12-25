@@ -367,6 +367,7 @@ class _DeveloperSection extends StatelessWidget {
                   child: TextButton.icon(
                     key: const Key('settings-copy-build-details'),
                     onPressed: () async {
+                      final scope = AppNoticeScope.ownerOf(context);
                       await Clipboard.setData(
                         ClipboardData(
                           text: copyDetails
@@ -375,7 +376,11 @@ class _DeveloperSection extends StatelessWidget {
                         ),
                       );
                       if (context.mounted) {
-                        showAppNotice(context, content: Text(strings.copied));
+                        showAppNotice(
+                          context,
+                          scope: scope,
+                          content: Text(strings.copied),
+                        );
                       }
                     },
                     icon: const Icon(Icons.copy_outlined, size: 18),
