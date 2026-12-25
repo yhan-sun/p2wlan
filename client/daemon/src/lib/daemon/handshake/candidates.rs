@@ -1,3 +1,5 @@
+use crate::control::EndpointPublicationFence;
+
 impl Daemon {
     /// Build the optional signaling context for fresh-mapping punch
     /// generations.  Present whenever the UDP transport, control plane and
@@ -94,7 +96,8 @@ impl Daemon {
         self.wait_for_local_candidate_set().await
     }
 
-    async fn add_local_peer_reflexive_candidate(&self, observed_endpoint: &str) -> bool {
+    #[cfg(test)]
+    async fn add_local_peer_reflexive_candidate_unfenced(&self, observed_endpoint: &str) -> bool {
         let _refresh_guard = self.candidate_refresh_lock.lock().await;
         let current = self.cached_candidate_snapshot().await;
         let mut candidates = current
@@ -141,6 +144,63 @@ impl Daemon {
                 false
             }
         }
+    }
+
+    /// Bounded, fenced peer-reflexive candidate mutation. Writer acquisition
+    /// has a fixed deadline and all identity gates are tried only after local
+    /// writers; mutation is synchronous and raw policy stays in the one
+    /// authoritative snapshot store.
+    async fn add_local_peer_reflexive_candidate(
+        &self,
+        work: &PendingPeerReflexive,
+    ) -> Option<(bool, CandidateSignalSet)> {
+        const PUBLICATION_FENCE_ENFORCED: bool = true;
+        let endpoint_fence = work.endpoint_fence.as_ref()?;
+        let peer_session = work.peer_session_generation?;
+        let prepared = tokio::time::timeout(Duration::from_millis(100), async {
+            let refresh = self.candidate_refresh_lock.lock().await;
+            let snapshot = self.candidate_snapshot.write().await;
+            let candidates = self.local_candidates.write().await;
+            let sources = self.local_candidate_sources.write().await;
+            (refresh, snapshot, candidates, sources)
+        })
+        .await
+        .ok()?;
+        let (_refresh, mut snapshot, mut candidates_mirror, mut sources_mirror) = prepared;
+        let epoch_gate = self.peers.network_epoch_gate();
+        let _epoch = epoch_gate.try_lock().ok()?;
+        let publication = self.udp_transport_publication.inner.state.try_lock().ok()?;
+        if PUBLICATION_FENCE_ENFORCED
+            && (!endpoint_fence.is_current()
+                || publication.current_owner != Some(UdpTransportOwner(endpoint_fence.owner()))
+                || !self
+                    .peers
+                    .peer_session_is_current_sync(&work.from_node_id, peer_session))
+        {
+            return None;
+        }
+        let current = snapshot.as_mut()?;
+        let changed = match add_peer_reflexive_candidate_to_set(
+            &work.observed_endpoint,
+            &mut current.candidates,
+            &mut current.candidate_sources,
+        ) {
+            Ok(changed) => changed,
+            Err(err) => {
+                warn!("Ignoring invalid relay-assisted peer-reflexive endpoint: {err}");
+                return None;
+            }
+        };
+        if changed {
+            current.version = current.version.saturating_add(1);
+            current.hash = candidate_set_hash(&current.candidates, &current.candidate_sources);
+            *candidates_mirror = current.candidates.clone();
+            *sources_mirror = current.candidate_sources.clone();
+        }
+        Some((
+            changed,
+            CandidateSignalSet::from_snapshot(current.clone(), endpoint_fence.clone()),
+        ))
     }
 
     async fn publish_current_candidates_to_peer(
@@ -193,6 +253,12 @@ impl Daemon {
             return;
         }
 
+        let candidate_version = self
+            .candidate_snapshot
+            .read()
+            .await
+            .as_ref()
+            .map(|snapshot| snapshot.version);
         let publication = crate::control::CandidatePublicationFence::new_lifecycle_replay(
             self.peers.clone(),
             self.candidate_snapshot.clone(),
@@ -201,6 +267,18 @@ impl Daemon {
             peer_session,
             candidate_set_hash(&candidates, &candidate_sources),
         );
+        let publication = match candidate_version {
+            Some(version) => {
+                let endpoint = crate::control::EndpointPublicationFence::with_snapshot(
+                    &udp,
+                    &self.peers,
+                    &self.candidate_snapshot,
+                    Some(version),
+                );
+                publication.with_endpoint(endpoint, Some(version))
+            }
+            None => publication,
+        };
         if !publication.is_current().await {
             return;
         }
@@ -332,6 +410,18 @@ impl Daemon {
             }
         }
         let refreshed = self.refresh_local_candidates_core(udp, reason).await?;
+        let snapshot_version = self
+            .candidate_snapshot
+            .read()
+            .await
+            .as_ref()
+            .map(|snapshot| snapshot.version);
+        let publication_fence = crate::control::EndpointPublicationFence::with_snapshot(
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+            snapshot_version,
+        );
         if let Some(endpoint) = control_udp_endpoint_from_candidates(&refreshed.0, &refreshed.1) {
             let nat_type = self
                 .nat_profile
@@ -351,8 +441,11 @@ impl Daemon {
             // follows this refresh.
             match tokio::time::timeout(
                 Duration::from_millis(PRE_SIGNAL_ENDPOINT_PUBLISH_BUDGET_MS),
-                self.control
-                    .update_endpoint_for_handshake(&endpoint, &nat_type),
+                self.control.update_endpoint_for_handshake_fenced(
+                    &endpoint,
+                    &nat_type,
+                    publication_fence,
+                ),
             )
             .await
             {
@@ -387,6 +480,13 @@ impl Daemon {
                 return Some(leased);
             }
         }
+        let gather_fence = crate::candidate_refresh::CandidateGatherFence::capture(
+            &_refresh_guard,
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+        )
+        .await;
         let stun_servers = self.runtime_stun_servers.read().await.clone();
         if stun_servers.is_empty() {
             return None;
@@ -402,11 +502,6 @@ impl Daemon {
                 return None;
             }
         };
-
-        self.peers
-            .update_nat_profile(report.nat_profile.clone())
-            .await;
-        *self.nat_profile.write().await = Some(report.nat_profile.clone());
 
         let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
         let include_host_candidate = self.peers.gather_host_candidates().await;
@@ -477,52 +572,53 @@ impl Daemon {
         let new_hash = candidate_set_hash(&candidates, &candidate_sources);
         let old_candidate_count = previous_candidates.len();
         let new_candidate_count = candidates.len();
-        let real_change = change_reason != "no_change" && change_reason != "order_only";
-
-        if candidate_refresh_requires_commit(real_change, should_advance_generation) {
-            // The committed set becomes the shared snapshot lease: every
-            // signaling path for the next TTL reuses it without a live gather.
-            self.publish_candidate_snapshot(
+        // The committed set becomes the shared snapshot lease only through
+        // the same fenced transaction as the periodic refresh. A stale
+        // pre-signal gather must never overwrite a newer snapshot/profile or
+        // advance the generation after its transport/owner was replaced.
+        drop(_refresh_guard);
+        let _commit = match crate::candidate_refresh::commit_candidate_gather(
+            &gather_fence,
+            udp,
+            &self.peers,
+            &self.candidate_snapshot,
+            &self.nat_profile,
+            &self.local_candidates,
+            &self.local_candidate_sources,
+            &self.local_network_identity,
+            report.nat_profile.clone(),
+            Some((
                 candidates.clone(),
                 candidate_sources.clone(),
                 next_network_identity.clone(),
-            )
-            .await;
-            *self.local_candidates.write().await = candidates.clone();
-            *self.local_candidate_sources.write().await = candidate_sources.clone();
-            *self.local_network_identity.write().await = next_network_identity.clone();
-            if should_advance_generation {
-                self.peers
-                    // A replaced physical/public identity is a true network
-                    // handover.  Fully invalidate the old Direct proof so
-                    // the imminent signal cannot be suppressed as an
-                    // already-healthy Direct path.
-                    .advance_network_generation("pre-signal UDP network identity changed")
-                    .await;
+            )),
+            should_advance_generation.then_some("pre-signal UDP network identity changed"),
+        )
+        .await
+        {
+            Ok(commit) => commit,
+            Err(crate::candidate_refresh::CandidateGatherCommitFailure::Stale(reason)) => {
+                debug!(
+                    "Pre-signal UDP candidate refresh discarded after fence changed for {reason}: {reason:?}"
+                );
+                return None;
             }
-            info!(
-                "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
-                candidates.len(),
-                report.nat_profile.mapping_behavior,
-                report.nat_profile.public_endpoint
-            );
-            debug!(
-                "Pre-signal UDP candidate set diff for {reason}: changed_reason={change_reason} old_candidates={previous_candidates:?} new_candidates={candidates:?}"
-            );
-        } else {
-            debug!(
-                "Pre-signal UDP candidate refresh for {reason} kept the existing {} candidates (old_hash={old_hash} new_hash={new_hash} changed_reason={change_reason})",
-                candidates.len()
-            );
-            // Even an unchanged gather refreshes the lease so later signals
-            // reuse this snapshot instead of gathering again.
-            self.publish_candidate_snapshot(
-                candidates.clone(),
-                candidate_sources.clone(),
-                next_network_identity,
-            )
-            .await;
-        }
+            Err(crate::candidate_refresh::CandidateGatherCommitFailure::LockContentionDeadline) => {
+                debug!(
+                    "Pre-signal UDP candidate refresh discarded after commit lock deadline for {reason}"
+                );
+                return None;
+            }
+        };
+        info!(
+            "Pre-signal UDP candidates refreshed for {reason}; {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
+            candidates.len(),
+            report.nat_profile.mapping_behavior,
+            report.nat_profile.public_endpoint
+        );
+        debug!(
+            "Pre-signal UDP candidate set diff for {reason}: changed_reason={change_reason} old_candidates={previous_candidates:?} new_candidates={candidates:?}"
+        );
 
         Some((candidates, candidate_sources))
     }
@@ -551,8 +647,30 @@ impl Daemon {
                 fresh_prediction,
                 frozen_targets,
                 false,
+                None,
             )
             .await;
+    }
+
+    async fn start_hole_punch_at_with_publication_fence(
+        &self,
+        node_id: &str,
+        punch_at_ms: Option<u64>,
+        fresh_prediction: Option<FreshPredictionId>,
+        frozen_targets: Option<Vec<SocketAddr>>,
+        invocation_shutdown_rx: watch::Receiver<bool>,
+        publication_fence: Option<Arc<control::CandidatePublicationFence>>,
+    ) -> HolePunchStartOutcome {
+        let _ = invocation_shutdown_rx;
+        self.start_hole_punch_at_with_lock_policy(
+            node_id,
+            punch_at_ms,
+            fresh_prediction,
+            frozen_targets,
+            false,
+            publication_fence,
+        )
+        .await
     }
 
     /// Candidate work is polled cooperatively by the control-event loop. It
@@ -571,6 +689,7 @@ impl Daemon {
             fresh_prediction,
             frozen_targets,
             true,
+            None,
         )
         .await
     }
@@ -582,6 +701,7 @@ impl Daemon {
         fresh_prediction: Option<FreshPredictionId>,
         frozen_targets: Option<Vec<SocketAddr>>,
         non_queuing_peer_commit: bool,
+        publication_fence: Option<Arc<control::CandidatePublicationFence>>,
     ) -> HolePunchStartOutcome {
         let Some(udp) = self.udp_transport.read().await.clone() else {
             debug!("UDP transport is not ready; skipping hole punch for {node_id}");
@@ -694,7 +814,7 @@ impl Daemon {
             .recommended_punch_attempts(self.config.network.punch_attempts)
             .await;
         let signal = self.hole_punch_signal_context().await;
-        spawn_hole_punch_task(
+        spawn_hole_punch_task_with_lifecycle(
             udp,
             peers,
             self.punch_attempts.clone(),
@@ -705,6 +825,8 @@ impl Daemon {
             signal,
             fresh_prediction,
             frozen_targets,
+            None,
+            publication_fence,
         )
         .await;
         HolePunchStartOutcome::Started
@@ -732,3 +854,6 @@ pub(crate) fn relay_first_candidate_shortcut(
         None
     }
 }
+
+#[cfg(test)]
+include!("candidate_signal_handover_tests.rs");

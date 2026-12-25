@@ -1,6 +1,9 @@
 pub(super) struct UdpCandidateRefreshContext {
     pub(super) udp: UdpTransport,
     pub(super) stun_servers: Vec<SocketAddr>,
+    pub(super) stun_server_specs: Vec<String>,
+    pub(super) udp_observer_specs: Vec<String>,
+    pub(super) runtime_stun_servers: Arc<RwLock<Vec<SocketAddr>>>,
     pub(super) stun_timeout: Duration,
     pub(super) udp_advertise: Option<String>,
     pub(super) upnp_enabled: bool,
@@ -163,10 +166,69 @@ struct VolatileCandidatePublish {
     network_generation: u64,
 }
 
+/// Resolve raw STUN/observer source specifications for an empty refresh
+/// context. The startup resolution is intentionally bounded and may produce
+/// an empty list when the network/DNS is not ready yet; the refresh worker
+/// retries the original configured specs on later periodic ticks so a
+/// temporarily empty STUN list does not permanently freeze Direct discovery.
+async fn resolve_stun_sources(
+    stun_server_specs: &[String],
+    udp_observer_specs: &[String],
+    stun_timeout: Duration,
+) -> Vec<SocketAddr> {
+    let (resolved_stun, resolved_observers) = tokio::join!(
+        crate::parse_stun_servers(stun_server_specs, stun_timeout),
+        async {
+            if udp_observer_specs.is_empty() {
+                Ok(Vec::new())
+            } else {
+                crate::parse_stun_servers(udp_observer_specs, stun_timeout).await
+            }
+        },
+    );
+    let mut resolved = resolved_stun.unwrap_or_default();
+    for observer in resolved_observers.unwrap_or_default() {
+        if !resolved.contains(&observer) {
+            resolved.push(observer);
+        }
+    }
+    resolved
+}
+
+/// Commit an empty-source recovery only while holding the authoritative
+/// shared write lock and after rechecking the exact publication owner and
+/// network generation that authorised the resolution.
+async fn commit_recovered_stun_sources(
+    runtime_stun_servers: &Arc<RwLock<Vec<SocketAddr>>>,
+    recovered: Vec<SocketAddr>,
+    expected_owner: u64,
+    expected_generation: u64,
+    current_identity: impl Fn() -> (u64, u64),
+) -> Option<Vec<SocketAddr>> {
+    if recovered.is_empty() {
+        return None;
+    }
+    let mut runtime_servers = runtime_stun_servers.write().await;
+    if current_identity() != (expected_owner, expected_generation) {
+        return None;
+    }
+    // The shared runtime list is authoritative. If another current writer
+    // populated it while our resolver was awaiting, retain that newer set
+    // instead of replacing it with this older parse.
+    if !runtime_servers.is_empty() {
+        return Some(runtime_servers.clone());
+    }
+    *runtime_servers = recovered.clone();
+    Some(recovered)
+}
+
 pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContext) {
     let UdpCandidateRefreshContext {
         udp,
-        stun_servers,
+        mut stun_servers,
+        stun_server_specs,
+        udp_observer_specs,
+        runtime_stun_servers,
         stun_timeout,
         udp_advertise,
         upnp_enabled,
@@ -315,6 +377,40 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             continue;
         }
 
+        if stun_servers.is_empty() {
+            let publication_owner = udp.inbound_publication_owner();
+            let network_generation = peers.current_network_generation_sync();
+            let recovered =
+                resolve_stun_sources(&stun_server_specs, &udp_observer_specs, stun_timeout).await;
+            // Acquire the shared write authority before rechecking identity.
+            // Waiting for this lock can itself span a network generation or
+            // publication owner change; a stale parse must never overwrite the
+            // new owner's authoritative STUN set.
+            let committed = commit_recovered_stun_sources(
+                &runtime_stun_servers,
+                recovered,
+                publication_owner,
+                network_generation,
+                || {
+                    (
+                        udp.inbound_publication_owner(),
+                        peers.current_network_generation_sync(),
+                    )
+                },
+            )
+            .await;
+            if let Some(committed) = committed {
+                stun_servers = committed;
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "stun_sources_recovered",
+                    count = stun_servers.len(),
+                    network_generation,
+                    "Recovered/retained current STUN/observer sources inside candidate refresh"
+                );
+            }
+        }
+
         let gather_fence = {
             let refresh_guard = candidate_refresh_lock.lock().await;
             CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &candidate_snapshot).await
@@ -412,7 +508,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         };
         // Full discovery deliberately leaves this scheduling policy untouched
         // until its originating snapshot has passed the commit fence.
-        udp.apply_candidate_report_socket_pool_policy(&report);
         let (mut candidates, mut candidate_sources) = candidate_endpoints_from_report(&report);
         debug!(
             target: "p2wlan_daemon::candidate_refresh",
@@ -425,20 +520,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             candidate_count = candidates.len(),
             "UDP candidate refresh gather completed"
         );
-        // A periodic gather is the only path that creates new `o=` NAT
-        // evidence. Its returned version must travel with this exact report;
-        // the endpoint heartbeat later reuses the committed label unchanged.
-        let nat_publication = peers.update_nat_profile(report.nat_profile.clone()).await;
-        let profile_changed = {
-            let mut current_profile = nat_profile.write().await;
-            if current_profile.as_ref() == Some(&report.nat_profile) {
-                false
-            } else {
-                *current_profile = Some(report.nat_profile.clone());
-                true
-            }
-        };
-
         let include_host_candidate = peers.gather_host_candidates().await;
         let advertised_endpoint = udp.local_addr().ok().and_then(|local_addr| {
             advertised_udp_endpoint(
@@ -506,6 +587,93 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             }
         }
 
+        let previous_snapshot = candidate_snapshot.read().await.clone();
+        let previous_candidates = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.candidates.clone())
+            .unwrap_or_default();
+        let previous_candidate_sources = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.candidate_sources.clone())
+            .unwrap_or_default();
+        let next_network_identity = prepare_signal_candidates_and_network_identity(
+            &previous_candidates,
+            &previous_candidate_sources,
+            &mut candidates,
+            &mut candidate_sources,
+        );
+        let previous_network_identity = previous_snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.network_identity.clone())
+            .unwrap_or_default();
+        let should_advance_generation =
+            network_identity_changed(&previous_network_identity, &next_network_identity);
+        let public_candidate_readiness_changed = public_candidate_readiness_changed(
+            &previous_candidates,
+            &previous_candidate_sources,
+            &candidates,
+            &candidate_sources,
+        );
+
+        let change_reason = candidate_set_change_reason(
+            &previous_candidates,
+            &candidates,
+            &previous_candidate_sources,
+            &candidate_sources,
+        );
+        let old_hash = candidate_set_hash(&previous_candidates, &previous_candidate_sources);
+        let new_hash = candidate_set_hash(&candidates, &candidate_sources);
+        let old_candidate_count = previous_candidates.len();
+        let new_candidate_count = candidates.len();
+        let real_change = change_reason != "no_change" && change_reason != "order_only";
+        let requires_commit =
+            candidate_refresh_requires_commit(real_change, should_advance_generation);
+        let snapshot_update = requires_commit.then(|| {
+            (
+                candidates.clone(),
+                candidate_sources.clone(),
+                next_network_identity.clone(),
+            )
+        });
+        drop(refresh_guard);
+        let commit = match commit_candidate_gather(
+            &gather_fence,
+            &udp,
+            &peers,
+            &candidate_snapshot,
+            &nat_profile,
+            &local_candidates,
+            &local_candidate_sources,
+            &local_network_identity,
+            report.nat_profile.clone(),
+            snapshot_update,
+            should_advance_generation.then_some("UDP network identity changed"),
+        )
+        .await
+        {
+            Ok(commit) => commit,
+            Err(CandidateGatherCommitFailure::Stale(reason)) => {
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "candidate_gather_commit_discarded",
+                    reason,
+                    "Discarding discovery after its candidate/transport/publication identity changed while waiting to commit"
+                );
+                continue;
+            }
+            Err(CandidateGatherCommitFailure::LockContentionDeadline) => {
+                debug!(
+                    target: "p2wlan_daemon::candidate_refresh",
+                    event = "candidate_gather_commit_lock_deadline",
+                    "Discarding discovery after candidate commit lock acquisition exceeded its bounded deadline"
+                );
+                continue;
+            }
+        };
+        udp.apply_candidate_report_socket_pool_policy(&report);
+        let nat_publication = commit.nat_publication;
+        let profile_changed = commit.profile_changed;
+        let endpoint_fence = commit.endpoint_fence;
         // The Gather cadence is a state machine, not a one-shot startup
         // smoothing.  An intermittent UDP blackhole can flip the profile to
         // `UdpBlocked` (or lose the public mapping) after startup already
@@ -566,45 +734,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 );
             }
         }
-        let previous_snapshot = candidate_snapshot.read().await.clone();
-        let previous_candidates = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.candidates.clone())
-            .unwrap_or_default();
-        let previous_candidate_sources = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.candidate_sources.clone())
-            .unwrap_or_default();
-        let next_network_identity = prepare_signal_candidates_and_network_identity(
-            &previous_candidates,
-            &previous_candidate_sources,
-            &mut candidates,
-            &mut candidate_sources,
-        );
-        let previous_network_identity = previous_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.network_identity.clone())
-            .unwrap_or_default();
-        let should_advance_generation =
-            network_identity_changed(&previous_network_identity, &next_network_identity);
-        let public_candidate_readiness_changed = public_candidate_readiness_changed(
-            &previous_candidates,
-            &previous_candidate_sources,
-            &candidates,
-            &candidate_sources,
-        );
-
-        let change_reason = candidate_set_change_reason(
-            &previous_candidates,
-            &candidates,
-            &previous_candidate_sources,
-            &candidate_sources,
-        );
-        let old_hash = candidate_set_hash(&previous_candidates, &previous_candidate_sources);
-        let new_hash = candidate_set_hash(&candidates, &candidate_sources);
-        let old_candidate_count = previous_candidates.len();
-        let new_candidate_count = candidates.len();
-        let real_change = change_reason != "no_change" && change_reason != "order_only";
         if !candidate_refresh_requires_commit(real_change, should_advance_generation) {
             if profile_changed || nat_publication.observation_advanced {
                 debug!(
@@ -628,10 +757,12 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                     );
                 let publish_result = if allow_loopback_stun_endpoint {
                     control
-                        .update_endpoint_for_handshake(&endpoint, &nat_type)
+                        .update_endpoint_for_handshake_fenced(&endpoint, &nat_type, endpoint_fence)
                         .await
                 } else {
-                    control.update_endpoint(&endpoint, &nat_type).await
+                    control
+                        .update_endpoint_fenced(&endpoint, &nat_type, endpoint_fence)
+                        .await
                 };
                 if let Err(err) = publish_result {
                     warn!("Failed to publish refreshed UDP NAT profile '{endpoint}': {err}");
@@ -645,20 +776,6 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             );
             continue;
         }
-
-        publish_candidate_snapshot_to_store(
-            &candidate_snapshot,
-            candidates.clone(),
-            candidate_sources.clone(),
-            next_network_identity.clone(),
-        )
-        .await;
-        // These mirrors remain for legacy diagnostics and readiness checks;
-        // all coherent candidate/source/identity reads use the committed
-        // snapshot above.
-        *local_candidates.write().await = candidates.clone();
-        *local_candidate_sources.write().await = candidate_sources.clone();
-        *local_network_identity.write().await = next_network_identity.clone();
 
         info!(
             "UDP candidates changed after network update; refreshed {} candidates (mapping={:?}, public={:?}, old_hash={old_hash}, new_hash={new_hash}, changed_reason={change_reason}, old_candidate_count={old_candidate_count}, new_candidate_count={new_candidate_count})",
@@ -676,19 +793,7 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         )
         .or(advertised_endpoint)
         .unwrap_or_default();
-        if should_advance_generation {
-            peers
-                // `network_identity_changed` only becomes true when an
-                // existing physical/public identity was replaced.  That is
-                // a real handover, not ordinary candidate churn: carrying a
-                // confirmed Direct pair into the new generation would make
-                // the fan-out below skip the offer/punch that must rebuild
-                // the path on the new network.
-                .advance_network_generation("UDP network identity changed")
-                .await;
-        }
         let publication_generation = peers.current_network_generation_sync();
-        drop(refresh_guard);
 
         // A pending volatile publication belongs to the old candidate state.
         // Do not allow it to reappear after a generation or public-readiness
@@ -717,10 +822,12 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 );
             let publish_result = if allow_loopback_stun_endpoint {
                 control
-                    .update_endpoint_for_handshake(&endpoint, &nat_type)
+                    .update_endpoint_for_handshake_fenced(&endpoint, &nat_type, endpoint_fence)
                     .await
             } else {
-                control.update_endpoint(&endpoint, &nat_type).await
+                control
+                    .update_endpoint_fenced(&endpoint, &nat_type, endpoint_fence)
+                    .await
             };
             if let Err(err) = publish_result {
                 warn!("Failed to publish refreshed UDP endpoint '{endpoint}': {err}");
@@ -913,16 +1020,34 @@ pub(super) async fn publish_local_candidates_to_known_peers(
         let reason = reason.to_string();
         fanout_workers.spawn(async move {
             let _permit = permit;
+            let snapshot_store = signal
+                .as_ref()
+                .map(|signal| signal.candidate_snapshot.clone());
+            let candidate_version = if let Some(store) = snapshot_store.as_ref() {
+                store.read().await.as_ref().map(|snapshot| snapshot.version)
+            } else {
+                None
+            };
             let publication_fence = crate::control::CandidatePublicationFence::new(
                 peers.clone(),
-                signal
-                    .as_ref()
-                    .map(|signal| signal.candidate_snapshot.clone()),
+                snapshot_store.clone(),
                 peer_id.clone(),
                 publication_generation,
                 publication_peer_session_generation,
                 publication_hash,
             );
+            let publication_fence = match (snapshot_store.as_ref(), candidate_version) {
+                (Some(store), Some(version)) => {
+                    let endpoint = crate::control::EndpointPublicationFence::with_snapshot(
+                        &udp,
+                        &peers,
+                        store,
+                        Some(version),
+                    );
+                    publication_fence.with_endpoint(endpoint, Some(version))
+                }
+                _ => publication_fence,
+            };
             // The roster and Direct-health decisions above can age while a
             // worker waits for the bounded fan-out permit. The same fence is
             // checked again inside the per-peer control worker before HTTP.
@@ -982,5 +1107,145 @@ pub(super) async fn publish_local_candidates_to_known_peers(
         if let Err(error) = result {
             debug!(?error, "background candidate fan-out worker stopped");
         }
+    }
+}
+
+#[cfg(test)]
+mod refresh_stun_recovery_tests {
+    use super::resolve_stun_sources;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+
+    fn addr(value: &str) -> SocketAddr {
+        value.parse().expect("socket addr")
+    }
+
+    #[tokio::test]
+    async fn empty_stun_refresh_recovers_configured_loopback_sources() {
+        let stun = vec!["127.0.0.1:3478".to_string()];
+        let observers = vec!["127.0.0.1:3479".to_string(), "127.0.0.1:3478".to_string()];
+        let resolved = resolve_stun_sources(&stun, &observers, Duration::from_millis(50)).await;
+        assert_eq!(
+            resolved,
+            vec![addr("127.0.0.1:3478"), addr("127.0.0.1:3479")]
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_v4_refresh_recovers_configured_ipv6_source_fixture() {
+        let resolved =
+            resolve_stun_sources(&["[::1]:3478".to_string()], &[], Duration::from_millis(50)).await;
+        assert_eq!(resolved, vec![addr("[::1]:3478")]);
+    }
+
+    #[tokio::test]
+    async fn disabled_or_clear_stun_sources_stay_empty() {
+        for spec in ["off", "none", "false", "disabled"] {
+            let resolved = resolve_stun_sources(
+                &[spec.to_string()],
+                &["127.0.0.1:3479".to_string()],
+                Duration::from_millis(50),
+            )
+            .await;
+            assert_eq!(
+                resolved,
+                vec![addr("127.0.0.1:3479")],
+                "stun spec {spec} is disabled but configured observer remains usable"
+            );
+        }
+        let resolved =
+            resolve_stun_sources(&["off".to_string()], &[], Duration::from_millis(50)).await;
+        assert!(resolved.is_empty());
+    }
+
+    use super::commit_recovered_stun_sources;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use tokio::sync::RwLock;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn blocked_runtime_stun_write_rechecks_generation_and_owner_before_commit() {
+        for mutate_generation in [true, false] {
+            let runtime = Arc::new(RwLock::new(Vec::new()));
+            let owner = Arc::new(AtomicU64::new(7));
+            let generation = Arc::new(AtomicU64::new(3));
+            let held = runtime.write().await;
+            let runtime_task = runtime.clone();
+            let owner_task = owner.clone();
+            let generation_task = generation.clone();
+            let commit = tokio::spawn(async move {
+                commit_recovered_stun_sources(
+                    &runtime_task,
+                    vec![addr("127.0.0.1:3478")],
+                    7,
+                    3,
+                    || {
+                        (
+                            owner_task.load(Ordering::Acquire),
+                            generation_task.load(Ordering::Acquire),
+                        )
+                    },
+                )
+                .await
+            });
+            // Let the spawned task reach the blocked write-lock await.
+            tokio::task::yield_now().await;
+            if mutate_generation {
+                generation.store(4, Ordering::Release);
+            } else {
+                owner.store(8, Ordering::Release);
+            }
+            drop(held);
+            assert!(commit.await.expect("commit task").is_none());
+            assert!(
+                runtime.read().await.is_empty(),
+                "stale parse must not overwrite after owner/generation changed while waiting for write lock"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelled_recovery_during_runtime_write_wait_does_not_commit() {
+        let runtime = Arc::new(RwLock::new(Vec::new()));
+        let held = runtime.write().await;
+        let runtime_task = runtime.clone();
+        let task = tokio::spawn(async move {
+            commit_recovered_stun_sources(&runtime_task, vec![addr("127.0.0.1:3478")], 7, 3, || {
+                (7, 3)
+            })
+            .await
+        });
+        tokio::task::yield_now().await;
+        task.abort();
+        let _ = task.await;
+        drop(held);
+        assert!(
+            runtime.read().await.is_empty(),
+            "cancelled refresh worker must not publish recovered sources"
+        );
+    }
+
+    #[tokio::test]
+    async fn current_authoritative_runtime_stun_set_is_not_overwritten() {
+        let runtime = Arc::new(RwLock::new(vec![addr("127.0.0.1:3479")]));
+        let committed =
+            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
+                .await;
+        assert_eq!(committed, Some(vec![addr("127.0.0.1:3479")]));
+        assert_eq!(
+            *runtime.read().await,
+            vec![addr("127.0.0.1:3479")],
+            "authoritative runtime value must win over an older parse"
+        );
+    }
+
+    #[tokio::test]
+    async fn matching_empty_authority_commits_recovered_sources() {
+        let runtime = Arc::new(RwLock::new(Vec::new()));
+        let committed =
+            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
+                .await;
+        assert_eq!(committed, Some(vec![addr("127.0.0.1:3478")]));
+        assert_eq!(*runtime.read().await, vec![addr("127.0.0.1:3478")]);
     }
 }

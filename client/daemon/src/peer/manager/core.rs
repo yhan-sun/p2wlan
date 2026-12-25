@@ -1,3 +1,13 @@
+#[derive(Debug)]
+pub(crate) enum NatProfileFencedUpdate {
+    Applied {
+        publication: NatProfilePublication,
+        capabilities_changed: bool,
+    },
+    Busy,
+    Stale,
+}
+
 impl PeerManager {
     pub(crate) fn configured_tun_mtu(&self) -> u32 {
         self.config.tun_mtu()
@@ -570,12 +580,57 @@ impl PeerManager {
     /// heartbeats never call this method and therefore replay, rather than
     /// manufacture, the last observation sequence.
     pub async fn update_nat_profile(&self, profile: NatProfile) -> NatProfilePublication {
+        let (publication, capabilities_changed) = {
+            let mut current = self.local_nat_profile.write().await;
+            self.update_nat_profile_locked(&mut current, profile)
+        };
+        if capabilities_changed {
+            self.clear_hard_hard_sessions_before_profile_generation(publication.generation)
+                .await;
+        }
+        publication
+    }
+
+    /// Nonblocking fenced NAT profile commit used by the candidate transaction.
+    /// All candidate snapshot/mirror write guards are already held by the
+    /// caller; this method only uses `try_write`, never waits for another lock,
+    /// and writes nothing unless the generation and external identity are
+    /// current.  `Busy` lets the caller release every guard and retry outside
+    /// the locked section; `Stale` is a terminal fence rejection.
+    pub(crate) fn try_update_nat_profile_fenced<F>(
+        &self,
+        profile: NatProfile,
+        expected_network_generation: u64,
+        still_current: F,
+    ) -> NatProfileFencedUpdate
+    where
+        F: FnOnce() -> bool,
+    {
+        let Ok(mut current) = self.local_nat_profile.try_write() else {
+            return NatProfileFencedUpdate::Busy;
+        };
+        if self.current_network_generation_sync() != expected_network_generation || !still_current()
+        {
+            return NatProfileFencedUpdate::Stale;
+        }
+        let (publication, capabilities_changed) =
+            self.update_nat_profile_locked(&mut current, profile);
+        NatProfileFencedUpdate::Applied {
+            publication,
+            capabilities_changed,
+        }
+    }
+
+    fn update_nat_profile_locked(
+        &self,
+        current: &mut Option<NatProfile>,
+        profile: NatProfile,
+    ) -> (NatProfilePublication, bool) {
         let live_observation = profile
             .observations
             .iter()
             .any(|observation| observation.mapped_address.is_some());
         let (profile_generation, capabilities_changed, observation) = {
-            let mut current = self.local_nat_profile.write().await;
             let substantive_same = current.as_ref().is_some_and(|curr| {
                 curr.local_addr == profile.local_addr
                     && curr.udp_blocked == profile.udp_blocked
@@ -637,14 +692,14 @@ impl PeerManager {
             prediction_window = capabilities.prediction_window,
             "updated local NAT capability evidence"
         );
-        if capabilities_changed {
-            self.clear_hard_hard_sessions(None).await;
-        }
-        NatProfilePublication {
-            generation: profile_generation,
-            observation,
-            observation_advanced: observation.is_some(),
-        }
+        (
+            NatProfilePublication {
+                generation: profile_generation,
+                observation,
+                observation_advanced: observation.is_some(),
+            },
+            capabilities_changed,
+        )
     }
 
     pub(crate) fn current_local_profile_generation_sync(&self) -> u64 {
@@ -1314,10 +1369,39 @@ impl PeerManager {
     /// generation.
     pub async fn advance_network_generation(&self, reason: impl Into<String>) -> u64 {
         let reason = reason.into();
+        match self.advance_network_generation_inner(reason, None).await {
+            Some(generation) => generation,
+            None => self.current_network_generation_sync(),
+        }
+    }
+
+    /// Advance only when the generation observed by the caller is still the
+    /// authoritative one.  The expected check and the increment happen under
+    /// the same epoch gate and generation writer, so a concurrent handover can
+    /// neither be double-advanced nor let an old commit advance the new state.
+    pub(crate) async fn advance_network_generation_if_current(
+        &self,
+        expected_generation: u64,
+        reason: impl Into<String>,
+    ) -> Option<u64> {
+        self.advance_network_generation_inner(reason.into(), Some(expected_generation))
+            .await
+    }
+
+    async fn advance_network_generation_inner(
+        &self,
+        reason: String,
+        expected_generation: Option<u64>,
+    ) -> Option<u64> {
         let epoch_gate = self.network_epoch_gate();
         let _epoch_gate = epoch_gate.lock().await;
         let generation = {
             let mut generation = self.network_generation.write().await;
+            if expected_generation.is_some_and(|expected| {
+                self.current_network_generation_sync() != expected || *generation != expected
+            }) {
+                return None;
+            }
             *generation = generation.saturating_add(1);
             // Keep the lock-free mirror in the same critical section: the UDP
             // socket-state checks read it without awaiting.
@@ -1373,7 +1457,8 @@ impl PeerManager {
         }
         self.clear_all_fresh_mappings("network_generation_changed")
             .await;
-        self.clear_hard_hard_sessions(None).await;
+        self.clear_hard_hard_sessions_before_network_generation(generation)
+            .await;
 
         info!(
             "Local network generation advanced to {generation}: {reason}; opened {direct_reclaim_count} Direct reclaim window(s)"
@@ -1389,7 +1474,7 @@ impl PeerManager {
                 relay_confirmation_cancellation_count
             )),
         );
-        generation
+        Some(generation)
     }
 
     /// Install the daemon-owned short transaction that retires handshake
@@ -1488,7 +1573,8 @@ impl PeerManager {
         drop(conns);
         self.clear_all_fresh_mappings("candidate_refresh_generation_changed")
             .await;
-        self.clear_hard_hard_sessions(None).await;
+        self.clear_hard_hard_sessions_before_network_generation(generation)
+            .await;
 
         info!(
             "Local network generation advanced to {generation}: {reason}; retained {retained_confirmed_direct_count} confirmed direct path(s); opened {direct_reclaim_count} Direct reclaim window(s)"

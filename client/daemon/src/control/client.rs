@@ -514,20 +514,18 @@ impl ControlClient {
             // after a stable network-route change.
             let base_url = normalize_http_base_url(&config.control.server_url);
             let wake_enabled = remote_wake::enabled(config, &base_url);
-            let (http, candidate_http) = if wake_enabled {
-                route_aware_control_http_clients_with_wake(
+            let route_notifier = Some(network_change::ControlRouteChangeNotifier::new(
+                network_changes.clone(),
+                cmd_tx.clone(),
+            ));
+            let (http, candidate_http) =
+                route_aware_control_http_clients_with_wake_and_route_notifier(
                     config.control.proxy_mode,
                     &config.control.server_url,
                     Some(server_clock.clone()),
-                    true,
-                )
-            } else {
-                route_aware_control_http_clients(
-                    config.control.proxy_mode,
-                    &config.control.server_url,
-                    Some(server_clock.clone()),
-                )
-            };
+                    wake_enabled,
+                    route_notifier,
+                );
             let wake_task = wake_enabled.then(|| {
                 tokio::spawn(remote_wake::run(
                     remote_wake::Profile::new(config),
@@ -798,11 +796,33 @@ impl ControlClient {
 
     /// Send our updated endpoint to the control server.
     pub async fn update_endpoint(&self, endpoint: &str, nat_type: &str) -> Result<()> {
+        self.update_endpoint_with_fence(endpoint, nat_type, None)
+            .await
+    }
+
+    /// Retain the candidate gatherer's socket/network identity while queued.
+    pub(crate) async fn update_endpoint_fenced(
+        &self,
+        endpoint: &str,
+        nat_type: &str,
+        publication_fence: crate::control::EndpointPublicationFence,
+    ) -> Result<()> {
+        self.update_endpoint_with_fence(endpoint, nat_type, Some(publication_fence))
+            .await
+    }
+
+    async fn update_endpoint_with_fence(
+        &self,
+        endpoint: &str,
+        nat_type: &str,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
+    ) -> Result<()> {
         let (response_tx, response_rx) = oneshot::channel();
         self.cmd_tx
             .send(ControlCommand::UpdateEndpoint {
                 endpoint: endpoint.to_string(),
                 nat_type: nat_type.to_string(),
+                publication_fence,
                 response_tx,
             })
             .map_err(|_| DaemonError::ControlPlane("command channel closed".into()))?;
@@ -821,11 +841,33 @@ impl ControlClient {
         endpoint: &str,
         nat_type: &str,
     ) -> Result<()> {
+        self.update_endpoint_for_handshake_with_fence(endpoint, nat_type, None)
+            .await
+    }
+
+    /// Recheck the candidate gatherer's identity at the handshake HTTP boundary.
+    pub(crate) async fn update_endpoint_for_handshake_fenced(
+        &self,
+        endpoint: &str,
+        nat_type: &str,
+        publication_fence: crate::control::EndpointPublicationFence,
+    ) -> Result<()> {
+        self.update_endpoint_for_handshake_with_fence(endpoint, nat_type, Some(publication_fence))
+            .await
+    }
+
+    async fn update_endpoint_for_handshake_with_fence(
+        &self,
+        endpoint: &str,
+        nat_type: &str,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
+    ) -> Result<()> {
         let (response_tx, response_rx) = oneshot::channel();
         self.critical_ctrl_tx
             .send(CriticalControlCommand::UpdateEndpoint {
                 endpoint: endpoint.to_string(),
                 nat_type: nat_type.to_string(),
+                publication_fence,
                 response_tx,
             })
             .await
