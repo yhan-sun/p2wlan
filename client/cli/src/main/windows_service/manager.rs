@@ -1,7 +1,7 @@
 #[path = "scm.rs"]
 mod scm;
 
-use super::ServiceCommand;
+use super::{validate_machine_relay_ca, ServiceCommand};
 use p2pnet_daemon::incarnation::{read_boot_incarnation, INCARNATION_FILE_NAME};
 use p2pnet_daemon::windows_service_paths::{self as paths, ServicePaths};
 use p2pnet_daemon::{same_windows_device, Config, WindowsIdentityLease};
@@ -49,9 +49,7 @@ fn machine_config(path: &Path) -> Result<Config, String> {
             "请先使用 HTTPS 控制面启动所选配置并等待设备凭据签发，再停止桌面 daemon 后迁移".into(),
         );
     }
-    if config.relay.ca_cert_path.is_some() {
-        return Err("迁移前请移除用户配置中的自定义 Relay CA 文件路径，或继续使用桌面模式".into());
-    }
+    validate_machine_relay_ca(config.relay.ca_cert_path.as_deref())?;
     config.control.auth_token.clear();
     config.network.overlay_start_gate_file = None;
     config.diagnostics.enabled = true;

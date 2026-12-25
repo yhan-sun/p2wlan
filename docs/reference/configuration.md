@@ -119,7 +119,7 @@ Windows、macOS 和 Linux 桌面客户端可在「设置 → 高级网络 → �
 | `wake.proxy_interface` | 可选。限定发送魔术包使用的本地接口，例如 `br-lan`。未配置时使用符合条件的局域网接口。 |
 | `wake.allow_remote` | 默认 `false`。设为 `true` 后，Windows daemon 使用设备凭据登记可用的有线网卡 MAC。关闭后，daemon 连到 Control 时撤销登记。 |
 
-修改后重启对应 daemon。使用 `p2wlan wake proxy on` 启用代理，使用 `p2wlan config set wake-allow-remote true` 启用目标登记。代理限流按 daemon 进程计算，每分钟最多八个发包任务，对同一 MAC 至少间隔五秒。Control 另外限制每个网络和目标的活跃任务数量。Windows 服务使用 `%ProgramData%\p2wlan\` 下的机器级配置。配置权限、硬件准备和 LAN 测试见 [Windows 远程开机](../guides/remote-wake.md)。
+修改后重启对应 daemon。使用 `p2wlan wake proxy on` 启用代理，使用 `p2wlan config set wake-allow-remote true` 启用目标登记。代理限流按 daemon 进程计算，每分钟最多八个发包任务，对同一 MAC 至少间隔五秒。Control 另外限制每个网络和目标的活跃任务数量。Windows 服务使用 `%ProgramData%\p2wlan\` 下的机器级配置，且不接受 `relay.ca_cert_path`；Control 的 HTTPS/WSS 也只信任内置公有根证书。配置权限、硬件准备和 LAN 测试见 [Windows 远程开机](../guides/remote-wake.md)，证书信任差异见[安全模型](../explanation/security-model.md)。
 
 ## 客户端路径策略
 

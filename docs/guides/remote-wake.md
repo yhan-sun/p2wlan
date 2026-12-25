@@ -66,6 +66,8 @@ p2wlan wake target remove TARGET_ID
 
 每台 Windows 主机的 P2WLAN 服务使用一份机器级配置，默认迁移个人设备身份。也可用全局 `--config` 指定一个已经登记的独立配置。服务校验机器配置并取得本地身份后报告运行，随后启动网络并加载 Wintun。设备在线状态以 Control 为准。如果 BitLocker 按策略要求预启动 PIN，需先在目标机完成解锁。
 
+机器级配置不保留用户配置里的 `relay.ca_cert_path`：`service install --migrate-identity` 遇到该字段会直接拒绝，不会自动删除或改写用户或机器配置。服务模式下 Relay 需使用公网受信任的证书；需要自定义 Relay CA 文件路径（包括自签 Relay）时请继续使用桌面模式。daemon 的 Control HTTP/WSS 只信任内置公有根证书，不加载系统或自签 CA，因此 Control 入口必须使用公网受信任证书，不能使用自签 Control 证书配开机服务。
+
 交互客户端的远程开机开关随该客户端的 daemon 重启生效。调整服务的配置时，先在管理员终端运行 `.\p2wlan.exe service uninstall` 停止服务，再对 `%ProgramData%\p2wlan\p2wlan-config.json` 使用 `--config` 保存设置，最后用原用户配置重新安装服务。
 
 设备凭据沿用 Control 的 30 天有效期。凭据失效后，先卸载服务，用原用户配置在交互客户端登录、联网并取得新凭据，再停止该实例并重新执行 `service install --migrate-identity`。服务会更新同一设备的凭据并保留机器级设置。

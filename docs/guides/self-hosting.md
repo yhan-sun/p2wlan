@@ -93,7 +93,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 3. **获取最新发布版本。** 脚本在首个符合要求的页面选择发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
-6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
+6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供 Relay 客户端信任；不用于 Control HTTPS/WSS 客户端）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
 7. **确认内部端口。** Control 内部 HTTP 默认 `18080`、Relay 健康检查默认 `18082`，Relay 端口默认 `18081`。Docker 还确认 Relay 发布绑定 IP，公网默认 `0.0.0.0`。Docker 的网页入口默认使用 TCP 80 和 443，可以在公网部署摘要选 `3` 更改；已有部署还可在摘要选 `4` 更改 Relay/Control 主机端口，公网部署可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换。原生部署的 Control 监听 loopback。
 8. **选择执行方式并确认摘要。** 启动方式选 `1` 安装并启动、`2` 只准备，默认 `1`。摘要列出固定版本、目录、Relay、端口、TLS 文件和执行方式，Docker 还列出源码身份或显式选择的镜像身份，不显示秘密；最后选 `1` 确认、`2` 重填、`0`／`q` 取消。已有部署保留凭据、证书和数据库；重填只调整允许的端口、HTTPS 入口与执行选项。
 9. **设置管理员账号。** 支持账号登录的服务端版本在首次交互部署确认后询问管理员账号（默认 `admin`）并要求两次隐藏输入密码。密码为 12–72 个 UTF-8 字节，配置文件保存加盐哈希。升级沿用已有凭据。无人值守安装默认使用独立管理令牌。
@@ -101,7 +101,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，并识别本部署正在运行的 Control、Relay 和网页入口。Relay 或 Control 主机端口被其他服务占用时，安装器直接提示输入新的 Relay/Control 端口，并在写入配置前重新检测；不会等到 `docker compose up` 才以绑定失败退出。网页端口冲突沿用菜单处理：选 `1` 可以保留原网站并给 P2WLAN 换端口。例如选 HTTP `8080` 和 HTTPS `8443` 后，后台地址为 `https://你的域名:8443/admin/`。公网访问需要在防火墙和云安全组放行选定的端口。无人值守部署遇到 Relay/Control 冲突时会在构建前退出并提示可用的 `--relay-endpoint`／`--control-port` 参数；网页端口可传 `--http-port 8080 --https-port 8443`。如果 80/443 已由现有 nginx 使用，可使用 `--edge-mode nginx` 让脚本接管一个专用站点，或用 `--edge-mode external` 只停止 edge、由你维护代理。
 
-也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。宿主 nginx 模式在构建或拉取前检查 TCP 80/443 的实际监听者；只有确认由 nginx 持有的端口才可共用，其他服务保持不变，可选择内置 edge 使用备用端口（例如 8080/8443）。如果上次宿主 nginx 部署失败且尚未生成受管理站点，重新运行时可用 `--edge-mode builtin --http-port 8080 --https-port 8443` 切换，同时保留现有证书和配置。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书的客户端需要信任生成的 CA。
+也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。宿主 nginx 模式在构建或拉取前检查 TCP 80/443 的实际监听者；只有确认由 nginx 持有的端口才可共用，其他服务保持不变，可选择内置 edge 使用备用端口（例如 8080/8443）。如果上次宿主 nginx 部署失败且尚未生成受管理站点，重新运行时可用 `--edge-mode builtin --http-port 8080 --https-port 8443` 切换，同时保留现有证书和配置。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书时，Relay 客户端需要信任生成的 `config/relay-ca.crt`；daemon 的 Control HTTP/WSS 只信任内置公有根证书，不加载系统或自签 CA，因此 Control 的 HTTPS 入口仍需使用公网受信任证书。
 
 ### 自动配置宿主机 nginx（80/443）
 
@@ -239,7 +239,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
 在部署目录执行 `sudo docker compose ps`、`sudo docker compose logs -f` 或 `sudo docker compose down` 管理服务；默认安装会启动服务，再次运行会读取已有配置并等待服务健康。不要删除 `config/data/` 来更新服务，也不要在日志或工单中公开 `.env` 和服务配置内容。
 
-首次安装会将证书与私钥复制为 `config/tls.crt` 和 `config/tls.key`。自签名模式另外生成 `config/relay-ca.crt`：客户端需要把它加入信任，或在客户端 JSON 配置里将 `relay.ca_cert_path` 指向该文件；未信任时 Relay TLS 校验失败，浏览器访问面板也会提示证书不受信任。自动申请模式下，`certbot.timer` 在到期前续期，`/etc/letsencrypt/renewal-hooks/` 中的钩子会停用 edge、更新这两个文件、重启 Relay 并恢复 edge，无需手工操作；可用 `sudo certbot renew --dry-run` 验证续期链路。自带证书模式不会自动续期：替换部署目录中的这两个文件并保持原 UID/GID 和 `0600` 权限，执行 `sudo docker compose restart relay`，需要面板同步时再 `sudo docker compose restart edge`。
+首次安装会将证书与私钥复制为 `config/tls.crt` 和 `config/tls.key`。自签名模式另外生成 `config/relay-ca.crt`：桌面客户端可在 JSON 配置中把 `relay.ca_cert_path` 指向该文件，或使用已由系统证书存储信任的 Relay CA；该字段只影响 Relay，不适用于 Control HTTPS/WSS（Control 只信任内置公有根证书）。未信任时 Relay TLS 校验失败，浏览器访问面板也会提示证书不受信任。Windows 开机服务的机器级配置不接受 `relay.ca_cert_path`，限制见 [Windows 远程开机](remote-wake.md)。自动申请模式下，`certbot.timer` 在到期前续期，`/etc/letsencrypt/renewal-hooks/` 中的钩子会停用 edge、更新这两个文件、重启 Relay 并恢复 edge，无需手工操作；可用 `sudo certbot renew --dry-run` 验证续期链路。自带证书模式不会自动续期：替换部署目录中的这两个文件并保持原 UID/GID 和 `0600` 权限，执行 `sudo docker compose restart relay`，需要面板同步时再 `sudo docker compose restart edge`。
 
 ### 原生 systemd 交互安装
 

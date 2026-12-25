@@ -53,6 +53,28 @@ try {
     @{ version = 1; incarnation = 123; last_boot_epoch_ms = 123 } | ConvertTo-Json |
         Set-Content -LiteralPath (Join-Path $sourceDir 'incarnation.json') -Encoding utf8NoBOM
 
+    $relayCaConfig = Join-Path $sourceDir 'p2wlan-relay-ca-config.json'
+    $relayCaSource = Get-Content -LiteralPath $config -Raw | ConvertFrom-Json
+    $relayCaSource.relay.ca_cert_path = (Join-Path $sourceDir 'relay-ca.crt')
+    $relayCaSource | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $relayCaConfig -Encoding utf8NoBOM
+    $PSNativeCommandUseErrorActionPreference = $false
+    try {
+        $rejection = & $cli --config $relayCaConfig service install --migrate-identity 2>&1 | Out-String
+        $rejectionExit = $LASTEXITCODE
+    } finally {
+        $PSNativeCommandUseErrorActionPreference = $true
+    }
+    if ($rejectionExit -eq 0) {
+        throw 'Windows service install unexpectedly accepted relay.ca_cert_path.'
+    }
+    if ($rejection -notmatch 'relay\.ca_cert_path') {
+        throw "Windows service install did not explain the relay.ca_cert_path restriction: $rejection"
+    }
+    $status = & $cli service status --json | ConvertFrom-Json
+    if ($status.installed) {
+        throw 'Rejected relay CA installation left a registered service.'
+    }
+
     $counterPath = Join-Path $machine 'incarnation.json'
     foreach ($attempt in 1..2) {
         & $cli --config $config service install --migrate-identity | Out-Null

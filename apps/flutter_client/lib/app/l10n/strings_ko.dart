@@ -540,7 +540,8 @@ const Map<String, String> appStringsKo = {
   'administratorLaunchFailed': '관리자 권한으로 시작할 수 없습니다. 권한을 확인하고 다시 시도하세요.',
   'clientDaemonBuildMismatch':
       '클라이언트와 로컬 서비스 버전이 일치하지 않습니다. 동일한 패키지를 다시 설치하세요.',
-  'windowsPidMarkerFailed': '백그라운드 서비스가 시작되었는지 확인하지 못했습니다. 시작 로그를 확인하세요.',
+  'windowsPidMarkerFailed':
+      'Windows 백그라운드 서비스의 프로세스 ID를 확인하지 못했습니다. 시작 로그를 확인하세요.',
   'daemonExitedDuringStartup':
       '시작이 완료되기 전에 서비스가 종료되었습니다. 시작 로그에서 세부 정보를 확인하세요.',
   'daemonStartupConfigInvalid':
@@ -715,8 +716,7 @@ const Map<String, String> appStringsKo = {
       '이 플랫폼에서는 로컬 노드를 실행하지 않으므로 이러한 매개변수가 적용되지 않습니다.',
   'settingsSubtitleAccountNetwork': '로그인 자격 증명, 컨트롤 플레인 및 네트워크 식별자.',
   'loginErrorUnknownTitle': '로그인에 실패했습니다. 다시 시도해 주세요.',
-  'daemonStartupTimeout':
-      '시작 제한 시간 내에 데몬이 준비되지 않았습니다. 시작 로그의 단계 및 실패 코드를 확인하세요.',
+  'daemonStartupTimeout': '시작 제한 시간 내에 데몬이 준비되지 않았습니다. 제어 서버가 HTTPS를 사용하는 경우 인증서가 공개적으로 신뢰되는 CA에서 발급되었는지 확인하세요(daemon의 Control HTTPS/WSS는 시스템 CA나 자체 서명 CA를 로드하지 않습니다). 시작 로그의 단계 및 실패 코드를 확인하세요.',
   'daemonRestartedReinstall': '오버레이 경로를 다시 설치하기 위해 데몬을 재시작했습니다.',
   'removeDeviceOfflineHint':
       '일시적으로 오프라인인 경우 제거할 필요가 없습니다. 다시 온라인 상태가 되면 온라인 기기 목록 끝에 표시됩니다.',

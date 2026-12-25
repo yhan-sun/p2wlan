@@ -539,7 +539,8 @@ const Map<String, String> appStringsJa = {
   'administratorLaunchFailed': '管理者権限での起動に失敗しました。権限を確認して再試行してください。',
   'clientDaemonBuildMismatch':
       'クライアントとローカルサービスのバージョンが一致しません。同じパッケージを再インストールしてください。',
-  'windowsPidMarkerFailed': 'バックグラウンドサービスが起動したか確認できませんでした。起動ログを確認してください。',
+  'windowsPidMarkerFailed':
+      'Windows バックグラウンドサービスのプロセス ID を確認できませんでした。起動ログを確認してください。',
   'daemonExitedDuringStartup': 'サービスが起動完了前に終了しました。起動ログを確認してください。',
   'daemonStartupConfigInvalid':
       '起動設定が正しくありません。サーバー、仮想 IP、待受アドレス、MTU、リレー設定を確認してください。',
@@ -712,8 +713,7 @@ const Map<String, String> appStringsJa = {
   'advancedNetworkInactiveHint': 'このプラットフォームではローカルノードが有効でないため、これらの設定は適用されません。',
   'settingsSubtitleAccountNetwork': '認証情報、コントロールプレーン、ネットワーク識別子。',
   'loginErrorUnknownTitle': 'サインインに失敗しました。もう一度お試しください。',
-  'daemonStartupTimeout':
-      '起動タイムアウトまでにデーモンが準備完了になりませんでした。起動ログの段階と失敗コードを確認してください。',
+  'daemonStartupTimeout': '起動タイムアウトまでにデーモンが準備完了になりませんでした。Control サーバーが HTTPS を使う場合は、証明書が公的に信頼された CA で発行されているか確認してください（daemon の Control HTTPS/WSS はシステム CA や自己署名 CA を読み込みません）。起動ログの段階と失敗コードを確認してください。',
   'daemonRestartedReinstall': 'オーバーレイ経路を再適用するためにデーモンを再起動しました。',
   'removeDeviceOfflineHint':
       '一時的なオフラインであれば削除する必要はありません。オンラインに復帰するとオンラインデバイス一覧の末尾に表示されます。',
