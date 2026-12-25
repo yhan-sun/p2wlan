@@ -778,6 +778,28 @@ else:
         self.assertEqual(before_relay.split('RELAY_BIND=')[0], relay.split('RELAY_BIND=')[0])
         self.assertIn('proxy_pass http://control:18080;', (config / 'edge/nginx.conf').read_text())
 
+    def test_existing_relay_port_change_updates_optional_udp_bind(self):
+        self.existing_public_deployment()
+        relay_path = self.target / 'config' / 'relay.env'
+        original = relay_path.read_text()
+        relay_path.write_text(original + 'RELAY_UDP_BIND=:18081\n')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        relay = relay_path.read_text()
+        expected = original.replace('RELAY_BIND=:18081', 'RELAY_BIND=:38081') + 'RELAY_UDP_BIND=:38081\n'
+        self.assertEqual(relay, expected)
+
+    def test_existing_relay_port_change_keeps_empty_udp_bind_disabled(self):
+        self.existing_public_deployment()
+        relay_path = self.target / 'config' / 'relay.env'
+        original = relay_path.read_text()
+        relay_path.write_text(original + 'RELAY_UDP_BIND=\n')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        relay = relay_path.read_text()
+        expected = original.replace('RELAY_BIND=:18081', 'RELAY_BIND=:38081') + 'RELAY_UDP_BIND=\n'
+        self.assertEqual(relay, expected)
+
     def test_relay_port_change_recreates_services_and_reloads_rewritten_configuration(self):
         self.existing_public_deployment()
         self.log.unlink(missing_ok=True)

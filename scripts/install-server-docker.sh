@@ -923,6 +923,8 @@ def rewrite_existing_ports(config, settings, *, advertised_host, old_control, ol
     relay_updates = {
         'RELAY_BIND': bind_with_port(relay_values['RELAY_BIND'], new_relay),
     }
+    if relay_values.get('RELAY_UDP_BIND', '').strip():
+        relay_updates['RELAY_UDP_BIND'] = bind_with_port(relay_values['RELAY_UDP_BIND'], new_relay)
     if 'RELAY_REVOCATION_FEED_URL' in relay_values:
         relay_updates['RELAY_REVOCATION_FEED_URL'] = url_with_port(
             relay_values['RELAY_REVOCATION_FEED_URL'], new_control)
