@@ -122,13 +122,30 @@ class FnosVolumeTests(unittest.TestCase):
         self.assertIn("fnOS volume check failed", err)
         self.assertNotIn("Traceback", err)
 
+    def test_target_lookup_permission_error_propagates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            volume = Path(temp).resolve()
+            target = volume / "p2wlan"
+            original = Path.lstat
+
+            def deny_target(path):
+                if path == target:
+                    raise PermissionError(errno.EACCES, "Permission denied", str(path))
+                return original(path)
+
+            with mock.patch.object(Path, "lstat", deny_target):
+                with self.assertRaises(PermissionError):
+                    fnos_volume.deployment_path(volume, "p2wlan", {volume: "btrfs"})
+
     @unittest.skipIf(os.name == "nt", "POSIX directory permission semantics")
     def test_permission_denied_volume_fails_closed(self):
         with tempfile.TemporaryDirectory() as temp:
             volume = Path(temp).resolve()
             volume.chmod(0o000)
             try:
-                with self.assertRaises(OSError):
+                if os.access(volume, os.X_OK):
+                    self.skipTest("process can traverse mode 000 directories")
+                with self.assertRaises(PermissionError):
                     fnos_volume.deployment_path(volume, "p2wlan", {volume: "btrfs"})
             finally:
-                volume.chmod(0o755)
+                volume.chmod(0o700)
