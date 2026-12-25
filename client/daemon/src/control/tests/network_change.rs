@@ -232,3 +232,53 @@ async fn backoff_wait_times_out_false_without_duplicate_route_edge() {
     assert!(started.elapsed() >= Duration::from_secs(5));
     let _ = changes.take_pending(true);
 }
+
+#[tokio::test(start_paused = true)]
+async fn simultaneous_android_and_route_edges_keep_one_wake_and_fence_old_registration() {
+    // Android edge queues the single wake; a confirmed route edge arriving
+    // before consumption must still replace the authoritative latest identity.
+    let changes = ControlNetworkChanges::default();
+    let android_old = changes.snapshot();
+    assert!(changes.observe(AndroidNetworkChangeHint {
+        kotlin_network_generation: 7,
+        network_identity_hash: "android-a".into(),
+    }));
+    assert!(
+        !changes.observe_confirmed_route(vec!["route:a".to_string()]),
+        "a pending Android wake must not be duplicated by a simultaneous route edge"
+    );
+    let (latest, changed) = changes.begin_registration();
+    assert!(changed);
+    let latest = latest.expect("latest edge must exist");
+    assert!(latest.is_confirmed_route());
+    assert!(!latest.requires_http_rebuild());
+    assert!(
+        !changes.commit_if_current(&android_old, || {}),
+        "old Android snapshot must not commit after the simultaneous route edge"
+    );
+    assert!(changes.commit_if_current(&Some(changes.snapshot().unwrap()), || {}));
+    assert!(!changes.observe_confirmed_route(vec!["route:a".to_string()]));
+
+    // Reverse order: confirmed route first, then Android hint; the latest
+    // Android edge still requires the pre-rebuild HTTP pool path.
+    let changes = ControlNetworkChanges::default();
+    assert!(changes.observe_confirmed_route(vec!["route:b".to_string()]));
+    let route_old = changes.snapshot();
+    assert!(
+        changes.observe(AndroidNetworkChangeHint {
+            kotlin_network_generation: 8,
+            network_identity_hash: "android-b".into(),
+        }) == false
+    );
+    let (latest, changed) = changes.begin_registration();
+    assert!(changed);
+    let latest = latest.expect("latest edge must exist");
+    assert!(latest.is_confirmed_route() == false);
+    assert!(latest.requires_http_rebuild());
+    assert!(!changes.commit_if_current(&route_old, || {}));
+    assert!(changes.commit_if_current(&Some(changes.snapshot().unwrap()), || {}));
+    assert!(
+        changes.take_pending(true).is_none(),
+        "begin_registration already consumed the simultaneous latest edge"
+    );
+}

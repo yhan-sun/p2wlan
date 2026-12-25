@@ -1132,6 +1132,13 @@ mod refresh_stun_recovery_tests {
     }
 
     #[tokio::test]
+    async fn empty_v4_refresh_recovers_configured_ipv6_source_fixture() {
+        let resolved =
+            resolve_stun_sources(&["[::1]:3478".to_string()], &[], Duration::from_millis(50)).await;
+        assert_eq!(resolved, vec![addr("[::1]:3478")]);
+    }
+
+    #[tokio::test]
     async fn disabled_or_clear_stun_sources_stay_empty() {
         for spec in ["off", "none", "false", "disabled"] {
             let resolved = resolve_stun_sources(
@@ -1195,6 +1202,27 @@ mod refresh_stun_recovery_tests {
                 "stale parse must not overwrite after owner/generation changed while waiting for write lock"
             );
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn cancelled_recovery_during_runtime_write_wait_does_not_commit() {
+        let runtime = Arc::new(RwLock::new(Vec::new()));
+        let held = runtime.write().await;
+        let runtime_task = runtime.clone();
+        let task = tokio::spawn(async move {
+            commit_recovered_stun_sources(&runtime_task, vec![addr("127.0.0.1:3478")], 7, 3, || {
+                (7, 3)
+            })
+            .await
+        });
+        tokio::task::yield_now().await;
+        task.abort();
+        let _ = task.await;
+        drop(held);
+        assert!(
+            runtime.read().await.is_empty(),
+            "cancelled refresh worker must not publish recovered sources"
+        );
     }
 
     #[tokio::test]
