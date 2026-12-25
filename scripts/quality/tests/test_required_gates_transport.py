@@ -19,13 +19,13 @@ def run(conclusion='success'):
 
 
 class GateTransportControls(unittest.TestCase):
-    def query_error(self, errors):
+    def query_error(self, errors, *, expected_attempts=3):
         client = gates.GitHubClient('owner/repo', 'fixture-secret', retries=3)
         with patch.object(gates.urllib.request, 'urlopen', side_effect=errors) as query, patch.object(gates.time, 'sleep'):
             try:
                 client._paginate('/fixture', 'workflow_runs', {})
             except gates.GateRequestError as error:
-                self.assertEqual(query.call_count, 3)
+                self.assertEqual(query.call_count, expected_attempts)
                 return error
         self.fail('transport failure cannot produce metadata success')
 
@@ -46,14 +46,14 @@ class GateTransportControls(unittest.TestCase):
         self.assertIsInstance(error, gates.GateTransientRequestError)
         self.assertIsInstance(error, gates.GateRequestError)
 
-    def test_authentication_error_is_permanent_even_if_later_errors_are_502(self):
-        error = self.query_error([self.http(403), self.http(502), self.http(502)])
+    def test_authentication_error_is_permanent_and_fails_fast(self):
+        error = self.query_error([self.http(403), self.http(502), self.http(502)], expected_attempts=1)
         self.assertNotIsInstance(error, gates.GateTransientRequestError)
         result, client, sleep, _, _ = self.cli([error])
         self.assertEqual(result, 1); self.assertEqual(client.runs_for.call_count, 1); sleep.assert_not_called()
 
     def test_malformed_JSON_is_not_reclassified_as_network_pending(self):
-        error = self.query_error([io.BytesIO(b'{invalid') for _ in range(3)])
+        error = self.query_error([io.BytesIO(b'{invalid') for _ in range(3)], expected_attempts=1)
         self.assertNotIsInstance(error, gates.GateTransientRequestError)
 
     def test_timeout_is_typed_as_temporary_transport_failure(self):
@@ -62,7 +62,7 @@ class GateTransportControls(unittest.TestCase):
 
     def test_fresh_complete_same_head_success_required_after_transport_failure(self):
         result, client, sleep, out, _ = self.cli([gates.GateTransientRequestError('fixture'), [run()]])
-        self.assertEqual(result, 0); self.assertEqual(client.runs_for.call_count, 2); sleep.assert_called_once_with(20)
+        self.assertEqual(result, 0); self.assertEqual(client.runs_for.call_count, 2); sleep.assert_called_once_with(1)
         self.assertIn('metadata pending', out); self.assertIn('PASS required gates', out)
 
     def test_original_deadline_still_fails_closed_with_no_success(self):

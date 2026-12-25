@@ -1780,21 +1780,41 @@ def select_released_image(image, expected):
 
 
 def manifest(path, requested=None):
-    checksum = path.with_name(path.name + '.sha256').read_text().strip()
+    try:
+        checksum = path.with_name(path.name + '.sha256').read_text().strip()
+    except (OSError, UnicodeError):
+        fail('image manifest checksum mismatch')
     match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-IMAGE.json', checksum)
     if not match or hashlib.sha256(path.read_bytes()).hexdigest() != match[1].lower():
         fail('image manifest checksum mismatch')
-    data = json.loads(path.read_text())
-    if data.get('schema_version') != 1 or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', data.get('version', '')):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                fail('server image manifest contains duplicate keys')
+            result[key] = value
+        return result
+    try:
+        data = json.loads(path.read_text(), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, ValueError):
+        fail('invalid server image manifest')
+    if not isinstance(data, dict) or data.get('schema_version') != 1 or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', data.get('version', '')):
         fail('invalid server image manifest version')
     if requested and data['version'] != requested:
         fail('image manifest does not match requested version')
     if not re.fullmatch(r'[a-f0-9]{40}', data.get('source_sha', '')):
         fail('image manifest requires an exact source SHA')
-    validate_reference(data.get('image'))
+    image_reference = data.get('image')
+    validate_reference(image_reference)
+    if data.get('digest') != image_reference.split('@', 1)[1]:
+        fail('image manifest digest does not match image reference')
+    if data.get('platforms') != ['linux/amd64', 'linux/arm64']:
+        fail('image manifest platforms are invalid')
     return data
 
-SOURCE_REQUIRED = {'server/Dockerfile', 'server/go.mod', 'server/go.sum', 'scripts/install-server-docker.sh',
+SOURCE_REQUIRED = {'server/Dockerfile', 'server/.dockerignore', 'server/go.mod', 'server/go.sum',
+                   'server/admin-ui/package.json', 'server/admin-ui/package-lock.json',
+                   'scripts/install-server-docker.sh',
                    'deploy/selfhost/compose.production.yml', 'deploy/selfhost/compose.build.yml'}
 SOURCE_METADATA = {'SERVER-SOURCE.json', 'SERVER-SOURCE.json.sha256'}
 
@@ -1861,7 +1881,11 @@ def verified_source(raw, resources, *, copy=True, exact=False):
     root = root.resolve()
     metadata_bytes, metadata_hash, _ = source_read(root, 'SERVER-SOURCE.json', 1024 * 1024, capture=True)
     checksum, _, _ = source_read(root, 'SERVER-SOURCE.json.sha256', 1024, capture=True)
-    match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', checksum.decode().strip())
+    try:
+        checksum_text = checksum.decode().strip()
+    except UnicodeError:
+        fail('source manifest checksum mismatch')
+    match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', checksum_text)
     if not match or metadata_hash != match[1].lower():
         fail('source manifest checksum mismatch')
     def unique_object(pairs):

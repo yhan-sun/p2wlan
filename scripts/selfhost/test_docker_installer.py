@@ -38,12 +38,48 @@ class DockerInstallerTests(unittest.TestCase):
         self.nginx_dir.mkdir()
         self.acme_webroot = self.path / 'acme-webroot'
         self.log = self.path / 'docker-calls.jsonl'
+        self.ss_log = self.path / 'ss-calls.log'
+        self.ss_listeners = self.path / 'ss-listeners.txt'
         self.script = self.path / 'install-server-docker.sh'
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DOCKER_FIXTURE_LOG=str(self.log), DOCKER_FIXTURE_IMAGE=IMAGE,
                         DOCKER_FIXTURE_ID=IMAGE_ID, DOCKER_FIXTURE_COMMIT=COMMIT,
+                        SS_FIXTURE_LOG=str(self.ss_log), SS_FIXTURE_LISTENERS=str(self.ss_listeners),
                         P2WLAN_NGINX_SITE_DIR=str(self.nginx_dir),
-                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot))
+                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot),
+                        PYTHONPATH=str(self.path))
+        self.executable(self.bin / 'ss', '#!' + sys.executable + '\n' + r'''
+import os, re, sys
+args = sys.argv[1:]
+with open(os.environ['SS_FIXTURE_LOG'], 'a') as log:
+    log.write(' '.join(args) + '\n')
+ports = set()
+for arg in args:
+    match = re.fullmatch(r'sport = :(\d+)', arg)
+    if match:
+        ports.add(int(match.group(1)))
+fixture = os.environ.get('SS_FIXTURE_LISTENERS')
+if not fixture or not os.path.isfile(fixture):
+    sys.exit(0)
+for raw in open(fixture):
+    raw = raw.strip()
+    if not raw:
+        continue
+    port_text, line = raw.split(None, 1)
+    if ports and int(port_text) not in ports:
+        continue
+    print(line)
+''')
+        # Never let privileged-port checks reach the host socket table or force a
+        # real bind attempt in tests: route 80/443 probes through the isolated ss.
+        (self.path / 'sitecustomize.py').write_text('''import errno, socket
+original_bind = socket.socket.bind
+def bind(sock, addr):
+    if isinstance(addr, tuple) and len(addr) > 1 and isinstance(addr[1], int) and 0 < addr[1] < 1024:
+        raise PermissionError(errno.EACCES, 'isolated privileged port check')
+    return original_bind(sock, addr)
+socket.socket.bind = bind
+''')
         self.executable(self.bin / 'docker', '#!' + sys.executable + '\n' + r'''
 import json, os, pathlib, sys, urllib.parse
 args = sys.argv[1:]
@@ -236,6 +272,15 @@ else:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
 
+    def simulate_host_listener(self, port, line):
+        self.ss_listeners.write_text(f'{port} {line}\n')
+
+    def clear_host_listeners(self):
+        self.ss_listeners.unlink(missing_ok=True)
+
+    def host_ss_calls(self):
+        return self.ss_log.read_text().splitlines() if self.ss_log.exists() else []
+
     def assert_not_deployed(self):
         self.assertFalse(self.target.exists())
         for call in self.calls():
@@ -248,8 +293,11 @@ else:
         directory = self.path / name
         files = {
             'server/Dockerfile': (ROOT / 'server/Dockerfile').read_bytes(),
+            'server/.dockerignore': b'.git\n',
             'server/go.mod': b'module example.test/server\n',
             'server/go.sum': b'',
+            'server/admin-ui/package.json': b'{"name":"fixture"}\n',
+            'server/admin-ui/package-lock.json': b'{"lockfileVersion":3}\n',
             'server/main.go': b'package main\nfunc main() {}\n',
             'scripts/install-server-docker.sh': (ROOT / 'scripts/install-server-docker.sh').read_bytes(),
             'deploy/selfhost/compose.production.yml': (ROOT / 'deploy/selfhost/compose.production.yml').read_bytes(),
@@ -282,7 +330,9 @@ else:
     def manifest(self, *, commit=COMMIT, checksum=True):
         path = self.path / 'SERVER-IMAGE.json'
         path.write_text(json.dumps({'schema_version': 1, 'version': 'server-v9.9.9',
-                                    'source_sha': commit, 'image': IMAGE}))
+                                    'source_sha': commit, 'image': IMAGE,
+                                    'digest': IMAGE.split('@', 1)[1],
+                                    'platforms': ['linux/amd64', 'linux/arm64']}))
         digest = hashlib.sha256(path.read_bytes()).hexdigest() if checksum else '0' * 64
         (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{digest}  SERVER-IMAGE.json\n')
 
@@ -674,6 +724,27 @@ else:
         self.log.unlink(missing_ok=True)
         return container
 
+    def test_isolated_ss_fixture_handles_443_occupancy_and_keeps_port_conflict_protection(self):
+        self.existing_public_deployment()
+        before = (self.target / '.env').read_bytes()
+        self.log.unlink(missing_ok=True)
+        self.simulate_host_listener(443, 'LISTEN 0 4096 127.0.0.2:443 0.0.0.0:*')
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('主机 TCP 443 已被占用', result.stderr)
+        self.assertEqual(before, (self.target / '.env').read_bytes())
+        self.assertTrue(any('sport = :443' in call for call in self.host_ss_calls()))
+        calls = [call['args'] for call in self.calls()]
+        self.assertFalse(any(
+            args[:1] in (['stop'], ['pull'], ['run'])
+            or (args[:1] == ['compose'] and ('up' in args or 'build' in args) and '--help' not in args)
+            for args in calls
+        ))
+        self.clear_host_listeners()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['args'][:1] == ['stop'] for call in self.calls()))
+
     def test_unattended_relay_port_conflict_fails_before_building_with_a_new_port_hint(self):
         self.existing_public_deployment()
         self.published_container({'18081/tcp': [{'HostPort': '18081', 'HostIp': '0.0.0.0'}]})
@@ -922,6 +993,76 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call['args'][:1] == ['run'] and '--output' in call['args'] for call in self.calls()))
         self.assertFalse((self.target / 'config/control.env').exists())
+
+    def test_adjacent_manifest_requires_digest_platforms_and_unique_keys_before_docker(self):
+        self.manifest()
+        path = self.path / 'SERVER-IMAGE.json'
+        original = json.loads(path.read_text())
+        cases = {
+            'missing_digest_platforms': {key: value for key, value in original.items() if key not in ('digest', 'platforms')},
+            'wrong_digest': {**original, 'digest': 'sha256:' + 'f' * 64},
+            'wrong_platforms': {**original, 'platforms': ['linux/arm64']},
+        }
+        for label, metadata in cases.items():
+            with self.subTest(label=label):
+                path.write_text(json.dumps(metadata))
+                checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--dev-localhost', '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.target.exists())
+        raw = '{"schema_version": 1, "version": "server-v8.8.8", ' + path.read_text().lstrip()[1:]
+        path.write_text(raw)
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+        result = self.run_installer('--dev-localhost', '--no-start', image=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_source_manifest_requires_official_build_files(self):
+        for relative in ('server/.dockerignore', 'server/admin-ui/package.json', 'server/admin-ui/package-lock.json'):
+            with self.subTest(relative=relative):
+                source = self.source_bundle(name='missing-' + relative.rsplit('/', 1)[-1])
+                (source / relative).unlink()
+                metadata = json.loads((source / 'SERVER-SOURCE.json').read_text())
+                metadata['files'].pop(relative)
+                self.write_source_manifest(source, metadata)
+                result = self.run_installer('--source', str(source), '--dev-localhost', '--dry-run', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_not_deployed()
+
+    def test_existing_deployment_release_evidence_failure_stops_before_service_change(self):
+        first = self.run_installer('--dev-localhost', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        environment = (self.target / '.env').read_bytes()
+        runtime = (self.target / 'compose.yml').read_bytes()
+        config = self.target / 'config'
+        files_before = {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()}
+        calls_before = len(self.calls())
+        path = self.path / 'SERVER-IMAGE.json'
+        self.manifest()
+        original = json.loads(path.read_text())
+        cases = {
+            'checksum': None,
+            'digest': json.dumps({**original, 'digest': 'sha256:' + 'f' * 64}),
+            'platforms': json.dumps({**original, 'platforms': ['linux/arm64']}),
+        }
+        for label, raw in cases.items():
+            with self.subTest(label=label):
+                if raw is None:
+                    path.write_text(json.dumps(original))
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{"0" * 64}  SERVER-IMAGE.json\n')
+                else:
+                    path.write_text(raw)
+                    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--manifest', str(path), '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls()[calls_before:], [])
+                self.assertEqual((self.target / '.env').read_bytes(), environment)
+                self.assertEqual((self.target / 'compose.yml').read_bytes(), runtime)
+                self.assertEqual(files_before, {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()})
 
     def test_fixed_version_downloads_only_its_checksum_bound_image_manifest(self):
         self.manifest()

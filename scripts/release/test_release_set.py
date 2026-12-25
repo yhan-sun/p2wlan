@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from prepare_distribution import verify_pairs
 from release_assets import OPENWRT_PRIMARY
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,6 +135,99 @@ class ReleaseSetTests(unittest.TestCase):
                 result = self.verify()
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{field}=", result.stdout)
+
+    def test_duplicate_or_mixed_checksum_records_fail(self) -> None:
+        target = "p2wlan-linux-x64-cli.tar.gz"
+        path = self.root / f"{target}.sha256"
+        original = path.read_text(encoding="utf-8")
+        digest = sha256(self.root / target)
+        cases = {
+            "duplicate_target": f"{digest}  {target}\n{'0' * 64}  {target}\n",
+            "mixed_extra_target": f"{digest}  {target}\n{'1' * 64}  other-file.tar.gz\n",
+            "trailing_field": f"{digest}  {target} extra\n",
+        }
+        for label, content in cases.items():
+            with self.subTest(label=label):
+                path.write_text(content, encoding="utf-8")
+                result = self.verify()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("invalid checksum record", result.stdout)
+        path.write_text(original, encoding="utf-8")
+
+    def _checksum_cross_tool_release(self, target: str) -> dict:
+        return {
+            "assets": [
+                {"name": target, "digest": "sha256:" + sha256(self.root / target)},
+                {"name": f"{target}.sha256", "digest": "sha256:" + sha256(self.root / f"{target}.sha256")},
+            ]
+        }
+
+    def test_checksum_valid_formats_are_accepted_by_both_validators(self) -> None:
+        target = "p2wlan-linux-x64-cli.tar.gz"
+        path = self.root / f"{target}.sha256"
+        original = path.read_bytes()
+        digest = sha256(self.root / target)
+        valid_formats = {
+            "space_space_lf": f"{digest}  {target}\n".encode(),
+            "space_star_lf": f"{digest} *{target}\n".encode(),
+            "space_space_crlf": f"{digest}  {target}\r\n".encode(),
+        }
+        for label, content in valid_formats.items():
+            with self.subTest(label=label):
+                path.write_bytes(content)
+                result = self.verify()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                verify_pairs(self.root, self._checksum_cross_tool_release(target))
+        path.write_bytes(original)
+
+    def test_malformed_checksum_and_invalid_metadata_fail_without_content_leak(self) -> None:
+        target = "p2wlan-linux-x64-cli.tar.gz"
+        path = self.root / f"{target}.sha256"
+        original = path.read_bytes()
+        digest = sha256(self.root / target)
+        malformed = {
+            "multi_star": f"{digest} **{target}\n".encode(),
+            "invalid_utf8": b"\xff\xfe" + f"{digest}  {target}\n".encode(),
+            "duplicate_record": f"{digest}  {target}\n{digest}  {target}\n".encode(),
+        }
+        for label, content in malformed.items():
+            with self.subTest(label=label):
+                path.write_bytes(content)
+                result = self.verify()
+                combined = result.stdout + result.stderr
+                self.assertNotEqual(result.returncode, 0, combined)
+                self.assertIn("FAIL release set", result.stdout)
+                self.assertIn(f"invalid checksum record: {path.name}", result.stdout)
+                self.assertNotIn("Traceback", combined)
+                self.assertNotIn("**", combined)
+                self.assertNotIn(digest, combined)
+                with self.assertRaises((ValueError, UnicodeError)):
+                    verify_pairs(self.root, self._checksum_cross_tool_release(target))
+        path.write_bytes(original)
+        metadata = self.root / "p2wlan-android-arm64-release.apk.metadata.json"
+        metadata_original = metadata.read_bytes()
+        metadata.write_bytes(b"\xff\xfe" + metadata_original)
+        result = self.verify()
+        combined = result.stdout + result.stderr
+        metadata.write_bytes(metadata_original)
+        self.assertNotEqual(result.returncode, 0, combined)
+        self.assertIn("FAIL release set", result.stdout)
+        self.assertIn(f"invalid artifact metadata {metadata.name}", result.stdout)
+        self.assertNotIn("Traceback", combined)
+        self.assertNotIn("codec", combined)
+
+    def test_duplicate_metadata_json_keys_fail(self) -> None:
+        path = self.root / "p2wlan-android-arm64-release.apk.metadata.json"
+        raw = path.read_text(encoding="utf-8")
+        marker = '"platform": "android"'
+        self.assertIn(marker, raw)
+        path.write_text(
+            raw.replace(marker, '"platform": "ios",\n  ' + marker, 1),
+            encoding="utf-8",
+        )
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate JSON key", result.stdout)
 
 
 class PlatformApplicationIdentityTests(unittest.TestCase):

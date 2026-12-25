@@ -580,11 +580,22 @@ def verify_native(archive, output, requested, arch):
             target.chmod(0o755 if name in executables else 0o600)
     print('Verified native ' + requested + ' source=' + metadata['commit'] + ' arch=' + arch)
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key: ' + key)
+        result[key] = value
+    return result
+
 def verify_source(archive, output, requested):
     metadata_names = {'SERVER-SOURCE.json', 'SERVER-SOURCE.json.sha256'}
     fixed = {'scripts/install-server-docker.sh', 'deploy/selfhost/compose.production.yml',
              'deploy/selfhost/compose.build.yml'}
-    required = fixed | {'server/Dockerfile', 'server/go.mod', 'server/go.sum'}
+    required = fixed | {
+        'server/Dockerfile', 'server/.dockerignore', 'server/go.mod', 'server/go.sum',
+        'server/admin-ui/package.json', 'server/admin-ui/package-lock.json',
+    }
 
     def safe_name(name):
         path = PurePosixPath(name)
@@ -612,11 +623,14 @@ def verify_source(archive, output, requested):
         if not metadata_names.issubset(files):
             raise ValueError('source deployment metadata is missing')
         raw = bundle.extractfile(files['SERVER-SOURCE.json']).read()
-        checksum = bundle.extractfile(files['SERVER-SOURCE.json.sha256']).read().decode().strip()
+        try:
+            checksum = bundle.extractfile(files['SERVER-SOURCE.json.sha256']).read().decode().strip()
+        except UnicodeError:
+            raise ValueError('source manifest checksum mismatch') from None
         match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', checksum)
         if not match or hashlib.sha256(raw).hexdigest() != match[1].lower():
             raise ValueError('source manifest checksum mismatch')
-        metadata = json.loads(raw)
+        metadata = json.loads(raw, object_pairs_hook=unique_object)
         if (metadata.get('schema_version') != 1 or metadata.get('version') != requested
                 or metadata.get('context') != 'server'
                 or not re.fullmatch(r'[a-f0-9]{40}', metadata.get('source_sha', ''))):
@@ -675,11 +689,14 @@ def verify(archive, output, requested, method, arch):
     if set(content) != set(limits):
         raise ValueError('Docker deployment archive is incomplete')
     manifest_bytes = content['SERVER-IMAGE.json']
-    checksum = content['SERVER-IMAGE.json.sha256'].decode().strip()
+    try:
+        checksum = content['SERVER-IMAGE.json.sha256'].decode().strip()
+    except UnicodeError:
+        raise ValueError('image manifest checksum mismatch') from None
     match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-IMAGE.json', checksum)
     if not match or hashlib.sha256(manifest_bytes).hexdigest() != match[1].lower():
         raise ValueError('image manifest checksum mismatch')
-    metadata = json.loads(manifest_bytes)
+    metadata = json.loads(manifest_bytes, object_pairs_hook=unique_object)
     if metadata.get('schema_version') != 1 or metadata.get('version') != requested:
         raise ValueError('Docker archive does not match the selected server version')
     if not re.fullmatch(r'[a-f0-9]{40}', metadata.get('source_sha', '')):
