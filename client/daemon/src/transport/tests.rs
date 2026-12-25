@@ -4812,4 +4812,59 @@ mod tests {
             0
         );
     }
+
+    #[tokio::test]
+    async fn replay_committed_responder_session_is_already_promoted_with_one_active_owner() {
+        let (mut remote_session, local_session) = establish_sessions();
+        let (transport, _encrypted_rx) = WireGuardTransport::new();
+        let token = "responder-replay-token".to_string();
+        assert_eq!(
+            transport
+                .stage_responder_session("peer-a", token.clone(), local_session)
+                .await,
+            ResponderSessionStage::Staged { had_active: false }
+        );
+        assert_eq!(
+            transport.commit_responder_session("peer-a", &token).await,
+            ResponderSessionCommit::ActivatedInitial
+        );
+        let first_packet = vec![0x11, 0x22, 0x33, 0x44];
+        let first_wire = remote_session.encrypt_to_bytes(&first_packet).unwrap();
+        let first_inbound = transport
+            .decrypt_inbound_with_source(&first_wire)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first_inbound.packet.packet, first_packet);
+        assert_eq!(first_inbound.source.peer_id(), "peer-a");
+
+        assert_eq!(
+            transport.commit_responder_session("peer-a", &token).await,
+            ResponderSessionCommit::AlreadyPromoted
+        );
+        assert!(!transport.discard_responder_session("peer-a", &token).await);
+        let replay_wire = first_wire.clone();
+        assert!(transport
+            .decrypt_inbound_with_source(&replay_wire)
+            .await
+            .is_err());
+
+        let next_packet = vec![0x55, 0x66, 0x77];
+        let next_wire = remote_session.encrypt_to_bytes(&next_packet).unwrap();
+        let next_inbound = transport
+            .decrypt_inbound_with_source(&next_wire)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next_inbound.packet.packet, next_packet);
+        assert_eq!(next_inbound.source.peer_id(), "peer-a");
+        assert_eq!(
+            next_inbound.source.session_instance(),
+            first_inbound.source.session_instance()
+        );
+        assert_eq!(
+            transport.commit_responder_session("peer-a", &token).await,
+            ResponderSessionCommit::AlreadyPromoted
+        );
+    }
 }

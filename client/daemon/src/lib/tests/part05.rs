@@ -196,6 +196,189 @@ async fn dual_end_direct_validation_converges_without_tun_or_user_traffic() {
     wg_b_worker.abort();
 }
 
+/// Same dual-end encrypted validation exchange, but over the dedicated IPv6
+/// UDP sockets. This walks the real path: IPv6 endpoint observation ->
+/// `resolve_send_socket_with_lease_for_endpoint` -> IPv6 validation request ->
+/// IPv6 inbound reader + WireGuard decrypt -> IPv6 validation ACK ->
+/// generation-bound Direct promotion on both sides.
+#[tokio::test]
+async fn dual_end_direct_validation_converges_over_ipv6_udp() {
+    let a_identity = NodeIdentity::generate();
+    let b_identity = NodeIdentity::generate();
+    let a_public_key = hex::encode(a_identity.public_key());
+    let b_public_key = hex::encode(b_identity.public_key());
+    let mut a_initiator = HandshakeInitiator::new(a_identity, b_identity.public_key(), None);
+    let initiation = a_initiator.create_initiation().unwrap();
+    let mut b_responder = HandshakeResponder::new(b_identity, None);
+    let (response, b_local_keys) = b_responder
+        .consume_initiation_and_respond(&initiation)
+        .unwrap();
+    let a_local_keys = a_initiator.consume_response(&response).unwrap();
+
+    let peers_a = Arc::new(PeerManager::new(
+        Config::generate_default("https://ctrl.test", "net1").unwrap(),
+    ));
+    let peers_b = Arc::new(PeerManager::new(
+        Config::generate_default("https://ctrl.test", "net1").unwrap(),
+    ));
+    peers_a
+        .add_peer(&control::PeerInfo {
+            capabilities: crate::control::PeerCapabilities::default(),
+            registration_seq: 0,
+            node_id: "node-b".to_string(),
+            device_name: String::new(),
+            app_version: String::new(),
+            public_key: b_public_key.clone(),
+            endpoint: String::new(),
+            nat_type: "Unknown".to_string(),
+            virtual_ip: "10.20.0.2".to_string(),
+            online: true,
+            last_seen: 0,
+            relay_rtt_ms: None,
+        })
+        .await;
+    peers_b
+        .add_peer(&control::PeerInfo {
+            capabilities: crate::control::PeerCapabilities::default(),
+            registration_seq: 0,
+            node_id: "node-a".to_string(),
+            device_name: String::new(),
+            app_version: String::new(),
+            public_key: a_public_key.clone(),
+            endpoint: String::new(),
+            nat_type: "Unknown".to_string(),
+            virtual_ip: "10.20.0.1".to_string(),
+            online: true,
+            last_seen: 0,
+            relay_rtt_ms: None,
+        })
+        .await;
+
+    let (udp_inbound_tx_a, udp_inbound_rx_a) = mpsc::channel(64);
+    let udp_a = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers_a.clone())
+        .await
+        .unwrap()
+        .with_inbound_channel(udp_inbound_tx_a.clone());
+    let udp_a_worker = tokio::spawn(udp_a.clone().run_inbound(udp_inbound_tx_a));
+    let (inbound_tx_a, _inbound_rx_a) = mpsc::channel(64);
+    let (wg_a, _encrypted_rx_a) = WireGuardTransport::new();
+    wg_a.add_session("node-b", TransportSession::new(a_local_keys))
+        .await;
+    let wg_a_worker = {
+        let wg = wg_a.clone();
+        let peers = peers_a.clone();
+        let udp = udp_a.clone();
+        tokio::spawn(async move {
+            let _ = wg
+                .run_inbound_with_peers(udp_inbound_rx_a, inbound_tx_a, Some(peers), Some(udp))
+                .await;
+        })
+    };
+
+    let (udp_inbound_tx_b, udp_inbound_rx_b) = mpsc::channel(64);
+    let (wg_b, _encrypted_rx_b) = WireGuardTransport::new();
+    wg_b.add_session("node-a", TransportSession::new(b_local_keys))
+        .await;
+    let udp_b_base = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers_b.clone())
+        .await
+        .unwrap()
+        .with_wireguard_transport(wg_b.clone())
+        .with_inbound_channel(udp_inbound_tx_b.clone());
+    let trigger_udp_b = udp_b_base.clone();
+    let trigger_peers_b = peers_b.clone();
+    let trigger_wg_b = wg_b.clone();
+    let udp_b = udp_b_base.with_validation_trigger(Arc::new(move |observation| {
+        let udp = trigger_udp_b.clone();
+        let peers = trigger_peers_b.clone();
+        let wg = trigger_wg_b.clone();
+        tokio::spawn(async move {
+            run_direct_encrypted_validation(observation, udp, peers, wg, "10.20.0.2").await;
+        });
+    }));
+    let udp_b_addr = udp_b
+        .ipv6_local_addr()
+        .expect("IPv6 UDP socket must be bound for mixed-family control");
+    assert!(udp_b_addr.is_ipv6());
+    assert!(udp_a.ipv6_local_addr().is_some());
+    let udp_b_worker = tokio::spawn(udp_b.clone().run_inbound(udp_inbound_tx_b));
+    let (inbound_tx_b, _inbound_rx_b) = mpsc::channel(64);
+    let wg_b_worker = {
+        let wg = wg_b.clone();
+        let peers = peers_b.clone();
+        let udp = udp_b.clone();
+        tokio::spawn(async move {
+            let _ = wg
+                .run_inbound_with_peers(udp_inbound_rx_b, inbound_tx_b, Some(peers), Some(udp))
+                .await;
+        })
+    };
+
+    run_direct_encrypted_validation(
+        PeerReflexiveObservation {
+            peer_id: "node-b".to_string(),
+            observed_endpoint: udp_b_addr,
+        },
+        udp_a.clone(),
+        peers_a.clone(),
+        wg_a.clone(),
+        "10.20.0.1",
+    )
+    .await;
+
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if peers_a.is_direct("node-b").await && peers_b.is_direct("node-a").await {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both sides must converge to Direct over IPv6 validation traffic");
+
+    let diagnostics_a = peers_a.diagnostics().await;
+    let validation_ack = diagnostics_a[0]
+        .direct_events
+        .iter()
+        .find(|event| event.stage == "direct_validation_ack_received")
+        .expect("the initiator must record the matched IPv6 validation ACK");
+    assert_eq!(
+        validation_ack.socket_index,
+        Some(crate::udp::IPV6_SOCKET_INDEX),
+        "the promotion ACK must be bound to the dedicated IPv6 socket"
+    );
+    assert!(validation_ack.detail.contains("socket_index=2048"));
+    let diagnostics_b = peers_b.diagnostics().await;
+    assert!(diagnostics_b[0]
+        .direct_events
+        .iter()
+        .any(|event| event.stage == "direct_validation_request_received"));
+    for (label, diagnostics) in [("initiator", diagnostics_a), ("responder", diagnostics_b)] {
+        let events = &diagnostics[0].direct_events;
+        let request = events
+            .iter()
+            .find(|event| event.stage == "direct_validation_request_sent")
+            .unwrap_or_else(|| panic!("{label} must send its own IPv6 validation request"));
+        let ack = events
+            .iter()
+            .find(|event| event.stage == "direct_validation_ack_received")
+            .unwrap_or_else(|| panic!("{label} must consume its own IPv6 validation ACK"));
+        let promoted = events
+            .iter()
+            .find(|event| event.stage == "direct_validation_promoted")
+            .unwrap_or_else(|| panic!("{label} promotion must be tied to IPv6 validation"));
+        assert_eq!(request.validation_session_id, ack.validation_session_id);
+        assert_eq!(ack.validation_session_id, promoted.validation_session_id);
+        assert_eq!(ack.endpoint, promoted.endpoint);
+        assert_eq!(ack.socket_index, promoted.socket_index);
+    }
+
+    udp_a_worker.abort();
+    udp_b_worker.abort();
+    wg_a_worker.abort();
+    wg_b_worker.abort();
+}
+
 /// A request that is already on the wire keeps its ACK lease while newer
 /// observations from the same reachability class update the next target. A
 /// delayed but valid ACK must therefore still promote Direct instead of
@@ -3310,4 +3493,122 @@ async fn withdrawn_validation_registry_rejects_late_scheduler_observation() {
         .await,
         crate::udp::DirectValidationSessionStart::IgnoredInactive
     ));
+}
+
+#[tokio::test]
+async fn punch_first_send_deviation_stays_in_punch_clock_domain() {
+    let peers = Arc::new(PeerManager::new(
+        Config::generate_default("https://ctrl.test", "net1").unwrap(),
+    ));
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = receiver.local_addr().unwrap();
+    peers
+        .add_peer(&control::PeerInfo {
+            capabilities: crate::control::PeerCapabilities::default(),
+            registration_seq: 0,
+            node_id: "node-clock-domain".to_string(),
+            device_name: String::new(),
+            app_version: "0.1.25".to_string(),
+            public_key: "pk".to_string(),
+            endpoint: endpoint.to_string(),
+            nat_type: "Unknown".to_string(),
+            virtual_ip: "10.20.0.2".to_string(),
+            online: true,
+            last_seen: 0,
+            relay_rtt_ms: None,
+        })
+        .await;
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap()
+        .with_local_node_id("node-a");
+    let deduplicator = PunchAttemptDeduplicator::default();
+    let punch_at_ms = unix_time_millis().saturating_add(400);
+    spawn_peer_reflexive_micro_window(
+        udp,
+        peers.clone(),
+        deduplicator,
+        "node-clock-domain".to_string(),
+        vec![endpoint],
+        Some(punch_at_ms),
+        "clock_domain_test",
+    )
+    .await;
+    let mut detail = None;
+    timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(connection) = peers.get_connection("node-clock-domain").await {
+                if let Some(event) = connection
+                    .direct_events
+                    .iter()
+                    .find(|event| event.stage == "peer_reflexive_micro_window_first_packet_sent")
+                {
+                    detail = Some(event.detail.clone());
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("micro-window must record its physical first-packet send");
+    let detail = detail.expect("first-packet detail must be present");
+    let raw = detail
+        .split("first_send_deviation_ms=")
+        .nth(1)
+        .and_then(|tail| tail.split_whitespace().next())
+        .expect("first_send_deviation_ms must be logged");
+    let deviation = raw
+        .strip_prefix("Some(")
+        .and_then(|value| value.strip_suffix(')'))
+        .and_then(|value| value.parse::<i128>().ok())
+        .unwrap_or_else(|| panic!("first_send_deviation_ms must be Some(i128), got {raw}"));
+    assert!(
+        deviation.abs() <= 2_000,
+        "first_send_deviation_ms must compare first send and punch_at in one clock domain, got {deviation} ({detail})"
+    );
+}
+
+#[test]
+fn punch_first_send_deviation_converts_without_mixing_clock_domains() {
+    // Wall dispatch at 1_800_000_000_000 ms, monotonic dispatch 12_345 ms.
+    // The actual UDP send report is monotonic 12_360 ms (15 ms later), so its
+    // wall-clock equivalent is 1_800_000_000_015 ms and a deadline of
+    // 1_800_000_000_030 ms is missed by 15 ms; the raw 12_360 - deadline is not
+    // a scheduling deviation.
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            Some(12_360),
+            Some(1_800_000_000_030),
+        ),
+        Some(-15)
+    );
+    assert_eq!(
+        crate::actual_first_send_wall_ms(1_800_000_000_000, 12_345, Some(12_360)),
+        Some(1_800_000_000_015)
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            Some(12_345),
+            Some(1_800_000_000_300),
+        ),
+        Some(-300)
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            None,
+            Some(1_800_000_000_030),
+        ),
+        None
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(1_800_000_000_000, 12_345, Some(12_360), None,),
+        None
+    );
 }
