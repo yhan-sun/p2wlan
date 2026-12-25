@@ -25,6 +25,7 @@ const navGroups: { label: string; items: { to: string; end?: boolean; icon: Cons
   ] },
   { label: '运维', items: [
     { to: '/connections', icon: 'diagnostics', label: '连接排障' },
+    { to: '/audit', icon: 'audit', label: '操作日志' },
     { to: '/system', icon: 'runtime', label: '运行状态' },
   ] },
 ]
@@ -36,6 +37,7 @@ function pageMeta(pathname: string): { title: string; eyebrow: string } {
   if (pathname === '/connections' || pathname === '/health') return { title: '连接排障', eyebrow: 'OPERATIONS' }
   if (pathname === '/devices') return { title: '设备', eyebrow: 'DEVICES' }
   if (pathname === '/networks') return { title: '网络与房间', eyebrow: 'NETWORK' }
+  if (pathname === '/audit') return { title: '管理员操作日志', eyebrow: 'OPERATIONS' }
   if (pathname === '/system') return { title: '运行状态', eyebrow: 'OPERATIONS' }
   return { title: '概览', eyebrow: 'OVERVIEW' }
 }

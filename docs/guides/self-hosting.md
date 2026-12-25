@@ -313,7 +313,7 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 
 `p2wlan-config` 会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；`p2wlan-server init` 只初始化控制面凭据并创建仍需补齐的 Relay 模板，不会自动生成 Relay 签票密钥、keyring 或 TLS。升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。升级已有部署只重启升级前处于活动状态的服务，原本停止的服务保持停止；需要启动时显式运行 `sudo p2wlan-server start --service control|relay|all`。
 
-支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；关闭审批模式、清除管理台和审批令牌并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
+支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；只读视图使用 `CONTROL_ADMIN_TOKEN` 或配置的管理员账号密码，注册审批和账号禁用/恢复/封禁还需要独立的 `CONTROL_REGISTRATION_ADMIN_TOKEN` 与 `CONTROL_REGISTRATION_ADMIN_NAME`（不能复用只读令牌）。清空管理台只读令牌和写令牌并重启 Control 后，`/admin` 入口关闭（返回 `404`）。请注意勿将管理令牌与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明和撤销传播边界见[运维指南](operations.md)与[配置参考](../reference/configuration.md)。
 
 Docker 构建使用 `deploy/selfhost/compose.build.yml` 的独立 builder，生产服务使用 `deploy/selfhost/compose.production.yml`；生产模板只运行已核验的本地镜像 ID 或显式固定镜像摘要，不包含 build。`deploy/selfhost/compose.yml` 保留给 CI 和开发验证。默认 Control 只发布到 loopback；运行容器以非 root、只读根文件系统和无额外 capability 运行。源码部署只构建已校验、绑定固定 tag 和提交的发布快照。
 
@@ -363,7 +363,7 @@ sudo env RELAY_TICKET_SIGNER_KEY_FILE=/etc/p2wlan/relay-signing.pem \
 
 从同一对配置分发：Control 保存 Ed25519 签名私钥，Relay 只需要其 key id 对应的 32 字节公钥。两台机器共享的是独立的 `RELAY_REVOCATION_FEED_TOKEN`，不分发 Control 的 JWT、管理台令牌或签名私钥到 Relay。
 
-将 Relay 的 `RELAY_REVOCATION_FEED_URL` 改为 Control 的可信 HTTPS 地址加 `/api/v1/relay/revocations`，并保证 Relay 可访问它；生成器的 loopback feed 地址只适合同机。Control catalog 中的 `region`、`audience` 必须与该 Relay 一致，`endpoint` 必须是客户端可访问且与 TLS 证书匹配的地址。票据中的设备与网络范围由 Control 签发，不能通过填写 keyring 扩大。已配置的撤权 feed 尚未同步或已过期时，Relay 不会通过 readiness 检查或接受新的票据认证。
+将 Relay 的 `RELAY_REVOCATION_FEED_URL` 改为 Control 的可信 HTTPS 地址加 `/api/v1/relay/revocations`，并保证 Relay 可访问它；生成器的 loopback feed 地址只适合同机。Control catalog 中的 `region`、`audience` 必须与该 Relay 一致，`endpoint` 必须是客户端可访问且与 TLS 证书匹配的地址。票据中的设备与网络范围由 Control 签发，不能通过填写 keyring 扩大。Control 在账号禁用/封禁时写入设备凭据和已签发 Ticket JTI 的撤权记录（保留 24 小时）；Relay 按 `RELAY_REVOCATION_POLL_INTERVAL` 同步（默认 30 秒，生成器默认 5 秒），并拒绝已撤销 Ticket、关闭对应中继连接。已配置的撤权 feed 尚未同步或超过 `3 × 间隔 + 10 秒` 未成功同步时，Relay 不会通过 readiness 检查、拒绝新的票据认证并关闭票据认证的中继连接；已建立的 Direct WireGuard 直连会话不经过 Relay，不会被服务端主动终止。
 
 ## 验证
 

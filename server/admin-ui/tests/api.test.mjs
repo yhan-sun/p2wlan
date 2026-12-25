@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { adminApi, api, clearAdminToken, getAdminToken, openAdminSession, setAdminToken, supportsPasswordLogin, verifyAdminToken } from '../src/api.ts'
+import { adminApi, api, clearAdminToken, getAdminToken, openAdminSession, setAccountStatus, setAdminToken, supportsPasswordLogin, verifyAdminToken } from '../src/api.ts'
 
 test('account login sends UTF-8 credentials only to the session endpoint and returns a separate bearer', async t => {
   setup(t)
@@ -179,6 +179,49 @@ test('revocation fences in-flight responses even when browser storage removal fa
   await assert.rejects(pending, { name: 'AbortError' })
   setAdminToken('new-token')
   assert.equal(getAdminToken(), 'new-token')
+})
+
+test('account status writes use only the independent write token and preserve the read session', async (t) => {
+  setup(t)
+  setAdminToken('read-only-session')
+  let seen
+  globalThis.fetch = async (url, init) => {
+    seen = { url, init }
+    return Response.json({ success: true, account_id: 'acct/1', status: 'disabled', revoked_devices: 2, revoked_credentials: 3 })
+  }
+  const result = await setAccountStatus('acct/1', 'disable', 'independent-write-token')
+  assert.equal(seen.url, '/admin/api/v1/accounts/acct%2F1/status')
+  assert.equal(seen.init.method, 'POST')
+  assert.equal(seen.init.headers.Authorization, 'Bearer independent-write-token')
+  assert.equal(seen.init.credentials, 'omit')
+  assert.equal(seen.init.cache, 'no-store')
+  assert.deepEqual(JSON.parse(seen.init.body), { action: 'disable' })
+  assert.equal(getAdminToken(), 'read-only-session')
+  assert.equal(result.revoked_credentials, 3)
+})
+
+test('account status write failures expose stable status/error without clearing the read session', async (t) => {
+  const state = setup(t)
+  setAdminToken('read-only-session')
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'account status conflict', error_code: 'account_status_conflict' }), { status: 409 })
+  await assert.rejects(setAccountStatus('acct-1', 'ban', 'independent-write-token'), { status: 409, message: 'account status conflict', code: 'account_status_conflict' })
+  assert.equal(getAdminToken(), 'read-only-session')
+  assert.equal(state.unauthorized(), 0)
+})
+
+test('audit log reads use the read-only admin session and forward cancellation', async (t) => {
+  setup(t)
+  setAdminToken('audit-session')
+  const controller = new AbortController()
+  let seen
+  globalThis.fetch = async (url, init) => {
+    seen = { url, init }
+    return Response.json({ events: [] })
+  }
+  await adminApi.auditEvents(100, controller.signal)
+  assert.equal(seen.url, '/admin/api/v1/audit?limit=100')
+  assert.equal(seen.init.headers.Authorization, 'Bearer audit-session')
+  assert.equal(seen.init.signal, controller.signal)
 })
 
 test('login verification forwards cancellation without creating a session', async (t) => {

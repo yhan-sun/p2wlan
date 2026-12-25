@@ -12,9 +12,9 @@ type PendingApplication = { id: string; email: string; expires_at: number }
 type ReviewDecision = { id: string; actor: string; result: 'approved' | 'rejected'; decided_at: number }
 
 const accounts = [
-  { id: 'acct-alice-1', username: 'alice', email: 'alice.one@example.test', device_count: 2, online_devices: 1, network_count: 1, room_count: 1, last_seen: 1700000000, created_at: 1690000000 },
-  { id: 'acct-alice-2', username: 'alice', email: 'alice.two@example.test', device_count: 1, online_devices: 0, network_count: 2, room_count: 0, last_seen: 1700001000, created_at: 1690001000 },
-  { id: 'acct-bob', username: 'bob', email: 'bob@example.test', device_count: 0, online_devices: 0, network_count: 0, room_count: 0, last_seen: 1700002000, created_at: 1690002000 },
+  { id: 'acct-alice-1', username: 'alice', email: 'alice.one@example.test', device_count: 2, online_devices: 1, network_count: 1, room_count: 1, last_seen: 1700000000, created_at: 1690000000, status: 'active' },
+  { id: 'acct-alice-2', username: 'alice', email: 'alice.two@example.test', device_count: 1, online_devices: 0, network_count: 2, room_count: 0, last_seen: 1700001000, created_at: 1690001000, status: 'disabled' },
+  { id: 'acct-bob', username: 'bob', email: 'bob@example.test', device_count: 0, online_devices: 0, network_count: 0, room_count: 0, last_seen: 1700002000, created_at: 1690002000, status: 'banned' },
 ]
 
 const state = {
@@ -33,11 +33,18 @@ const state = {
     { id: 'req-history-approved', actor: 'reviewer-history', result: 'approved', decided_at: 1700000100 },
     { id: 'req-history-rejected', actor: 'reviewer-history', result: 'rejected', decided_at: 1700000200 },
   ] as ReviewDecision[],
+  audit: [
+    { seq: 2, actor: 'operator-fixture', action: 'account.disable', target_id: 'acct-alice-2', result: 'disabled', created_at: 1700000300 },
+    { seq: 1, actor: 'reviewer-history', action: 'registration.approved', target_id: 'req-history-approved', result: 'approved', created_at: 1700000100 },
+  ],
+  accountStatusMode: 'ok' as 'ok' | 'unauthorized' | 'conflict' | 'serverError',
 }
 const calls = {
   decisions: [] as Array<{ id: string; body: { decision?: string; code?: string } }>,
   accountQueries: [] as Array<{ q: string; cursor: string }>,
+  accountStatuses: [] as Array<{ id: string; action: string; authorization: string }>,
   queueGets: 0,
+  auditGets: 0,
 }
 const deferredResolvers: Array<(mode: DecisionMode) => void> = []
 const queueResolvers: Array<(mode: 'ok' | 'serverError' | 'unauthorized') => void> = []
@@ -81,7 +88,29 @@ async function syntheticFetch(input: RequestInfo | URL, init: RequestInit = {}):
   }
   if (path === '/admin/api/v1/registration-options') {
     if (state.adminExpired) return json({ error: 'admin session expired' }, 401)
-    return json({ review_enabled: true })
+    return json({ review_enabled: true, account_write_enabled: true, audit_enabled: true })
+  }
+  if (path === '/admin/api/v1/audit') {
+    if (state.adminExpired) return json({ error: 'admin session expired' }, 401)
+    calls.auditGets += 1
+    return json({ events: state.audit.map((event) => ({ ...event })) })
+  }
+  const accountStatus = path.match(/^\/admin\/api\/v1\/accounts\/([^/]+)\/status$/)
+  if (accountStatus && method === 'POST') {
+    const id = decodeURIComponent(accountStatus[1])
+    const body = await new Response(init.body ?? '{}').json() as { action?: string }
+    const action = String(body.action ?? '')
+    calls.accountStatuses.push({ id, action, authorization: auth })
+    if (state.accountStatusMode === 'unauthorized' || state.reviewerExpired || auth !== `Bearer ${state.reviewerToken}`) return json({ error: 'writer authentication required' }, 401)
+    if (state.accountStatusMode === 'conflict') return json({ error: 'account status conflict', error_code: 'account_status_conflict' }, 409)
+    if (state.accountStatusMode === 'serverError') return json({ error: 'account status update failed', error_code: 'account_status_failed' }, 503)
+    const account = accounts.find((item) => item.id === id)
+    if (!account) return json({ error: 'account not found' }, 404)
+    const nextStatus = action === 'disable' ? 'disabled' : action === 'ban' ? 'banned' : action === 'restore' ? 'active' : ''
+    if (!nextStatus) return json({ error: 'invalid action' }, 400)
+    account.status = nextStatus
+    state.audit.unshift({ seq: 100 + calls.accountStatuses.length, actor: 'operator-fixture', action: `account.${action}`, target_id: id, result: nextStatus, created_at: 1700000500 })
+    return json({ success: true, account_id: id, status: nextStatus, revoked_devices: 2, revoked_credentials: 2 })
   }
   if (path === '/admin/api/v1/accounts') {
     if (state.adminExpired) return json({ error: 'admin session expired' }, 401)
@@ -98,6 +127,11 @@ async function syntheticFetch(input: RequestInfo | URL, init: RequestInit = {}):
     if (state.adminExpired) return json({ error: 'admin session expired' }, 401)
     const account = accounts.find((item) => item.id === decodeURIComponent(summary[1]))
     return account ? json({ account }) : json({ error: 'not found' }, 404)
+  }
+  if (summary && method === 'GET') {
+    if (state.adminExpired) return json({ error: 'admin session expired' }, 401)
+    const account = accounts.find((item) => item.id === decodeURIComponent(summary[1]))
+    return account ? json({ account, devices: [], networks: [], rooms: [] }) : json({ error: 'not found' }, 404)
   }
   if (path === '/admin/api/v1/registration-applications') {
     if (state.reviewerExpired || auth !== `Bearer ${state.reviewerToken}`) {

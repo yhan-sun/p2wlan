@@ -111,4 +111,15 @@ func TestRegistrationApprovalAcrossPublicAndAdminRoutes(t *testing.T) {
 			t.Fatal("missing audit record:", expected)
 		}
 	}
+	audit := req("GET", "/admin/api/v1/audit", reader, nil, 200).Body.String()
+	for _, expected := range []string{`"action":"registration.approved"`, `"action":"registration.rejected"`, `"actor":"reviewer-a"`} {
+		if !strings.Contains(audit, expected) {
+			t.Fatal("missing unified audit record:", expected)
+		}
+	}
+	for _, sensitive := range []string{email, password, code, deniedReceipt["approval_code"]} {
+		if strings.Contains(audit, sensitive) {
+			t.Fatal("unified audit leaked sensitive data:", sensitive)
+		}
+	}
 }

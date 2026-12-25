@@ -3,6 +3,7 @@ import type {
   AdminAccount,
   AdminAccountDetail,
   AdminAccountSummaryResponse,
+  AdminAuditEvent,
   AdminConnectionFilters,
   AdminConnectionHealth,
   AdminConnectionHealthFilters,
@@ -57,8 +58,9 @@ export function clearAdminToken(): void {
 
 async function parseError(response: Response) {
   try {
-    const payload = await response.json() as { error?: string; code?: string }
-    return new ApiError(response.status, payload.error || `HTTP ${response.status}`, typeof payload.code === 'string' ? payload.code : undefined)
+    const payload = await response.json() as { error?: string; code?: string; error_code?: string }
+    const code = typeof payload.code === 'string' ? payload.code : typeof payload.error_code === 'string' ? payload.error_code : undefined
+    return new ApiError(response.status, payload.error || `HTTP ${response.status}`, code)
   } catch {
     return new ApiError(response.status, `HTTP ${response.status}`)
   }
@@ -89,6 +91,30 @@ export async function openAdminSession(username: string, password: string, signa
   const { access_token } = await response.json()
   if (typeof access_token !== 'string' || !access_token) throw new Error('登录响应无效。')
   return access_token
+}
+
+export type AccountAction = 'disable' | 'restore' | 'ban'
+export interface AccountStatusResult {
+  success: boolean
+  account_id: string
+  status: string
+  revoked_devices: number
+  revoked_credentials: number
+}
+
+/** Account status writes use the independent write credential, never the read-only admin token. */
+export async function setAccountStatus(accountId: string, action: AccountAction, writeToken: string, signal?: AbortSignal): Promise<AccountStatusResult> {
+  const response = await fetch(`/admin/api/v1/accounts/${encodeURIComponent(accountId)}/status`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${writeToken}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+    signal,
+  })
+  if (!response.ok) throw await parseError(response)
+  return response.json() as Promise<AccountStatusResult>
 }
 
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -165,6 +191,7 @@ export const adminApi = {
   },
   account: (id: string, signal?: AbortSignal) => api<AdminAccountDetail>(`/accounts/${encodeURIComponent(id)}`, signal),
   accountSummary: (id: string, signal?: AbortSignal) => api<AdminAccountSummaryResponse>(`/accounts/${encodeURIComponent(id)}?view=summary`, signal),
+  auditEvents: (limit = 100, signal?: AbortSignal) => api<{ events: AdminAuditEvent[] }>(`/audit?limit=${limit}`, signal),
   topology: (accountId: string, signal?: AbortSignal) => api<AdminTopology>(`/accounts/${encodeURIComponent(accountId)}/topology`, signal),
   topologyNetwork: (networkId: string, nodeLimit = 600, signal?: AbortSignal) => {
     const params = new URLSearchParams({ network_id: networkId, node_limit: String(nodeLimit) })

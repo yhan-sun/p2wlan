@@ -18,10 +18,12 @@ sudo p2wlan-server doctor --service all
 
 ## 管理控制台
 
-在 Control 配置独立的 `CONTROL_ADMIN_TOKEN`（至少 32 个字符）并重启后，即可在同一 HTTPS 入口下的 `/admin/` 访问运维管理台；未配置时 `/admin` 返回 `404`。 管理凭据默认只读；注册审批必须额外配置独立审批令牌，详见[配置参考](../reference/configuration.md)。
+在 Control 配置独立的 `CONTROL_ADMIN_TOKEN`（至少 32 个字符）并重启后，即可在同一 HTTPS 入口下的 `/admin/` 访问运维管理台；未配置时 `/admin` 返回 `404`。管理台只读视图使用 `CONTROL_ADMIN_TOKEN` 或配置的管理员账号密码；注册审批和账号禁用/恢复/封禁必须额外配置独立的 `CONTROL_REGISTRATION_ADMIN_TOKEN` 与 `CONTROL_REGISTRATION_ADMIN_NAME`，只读令牌不能执行写操作，详见[配置参考](../reference/configuration.md)。
 
 - **登录与会话**：支持以配置的管理令牌或管理员账号密码登录，会话在当前标签页有效期 1 小时，Control 重启后需重新登录。
-- **概览与资源**：首页展示近期异常连接摘要；资源区按账号、设备、网络与房间分页浏览（支持游标分页与条件筛选），可按需展开账号与网络的成员/关系图（默认摘要视图按需加载，避免大图卡顿）。
+- **概览与资源**：首页展示近期异常连接摘要；资源区按账号、设备、网络与房间分页浏览（支持游标分页与条件筛选），可按需展开账号与网络的成员/关系图（默认摘要视图按需加载，避免大图卡顿）。账号列表和详情显示正常/已禁用/已封禁状态。
+- **账号访问控制**：在账号详情页输入独立写令牌后，可禁用、恢复或封禁账号；破坏性动作需要二次确认。禁用/封禁会撤销该账号所有设备的凭据、已签发 Relay Ticket 和 Control 会话，并关闭活动 Control WebSocket；恢复不会复活旧凭据或旧 Ticket，用户需要重新登录并登记新凭据。写请求被拒绝或冲突时，界面保留当前状态并提示刷新/重试。
+- **操作日志**：导航「运维 → 操作日志」只读查看管理员写操作记录（`GET /admin/api/v1/audit`），显示动作、执行者、目标 ID、结果和时间；记录不包含邮箱、密码、审批码、设备凭据或 Relay Ticket。数据库保留最近 10,000 条，审批记录与账号状态操作共用同一日志。
 
 ### 连接排障与健康趋势
 
@@ -39,6 +41,8 @@ sudo p2wlan-server doctor --service all
 
 > [!NOTE]
 > Relay 是正常的可用传输路径，不会单纯因为当前走 Relay 而触发故障告警。
+
+账号撤销的 Relay 传播取决于 `RELAY_REVOCATION_POLL_INTERVAL` 和撤权 feed 的可用性：feed 同步后 Relay 拒绝已撤销凭据/Ticket 并关闭对应中继连接；feed 不可用或过期时 Relay 按 fail-closed 拒绝新票据并关闭票据认证连接。已建立的 Direct WireGuard 直连会话不经过 Control/Relay，不会被服务端主动终止。
 
 ## 日志与证书
 
