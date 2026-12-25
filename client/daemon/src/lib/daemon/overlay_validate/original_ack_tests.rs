@@ -806,5 +806,10 @@ async fn pr212_equal_remote_request_on_other_socket_uses_verified_return_and_nat
     fixture::exercise_equal_remote_distinct_socket().await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r3a_real_ack_selected_return_identity_fill_generation_and_echo() -> Result<(), String> {
+    fixture::exercise_selected_return_identity_generation().await
+}
+
 #[path = "original_ack_tests/room_cases.rs"]
 mod room_cases;

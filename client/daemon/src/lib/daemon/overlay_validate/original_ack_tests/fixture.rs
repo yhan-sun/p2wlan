@@ -64,6 +64,9 @@ pub(super) use asymmetric_endpoint::{
     exercise_asymmetric_receive_socket, exercise_asymmetric_receive_socket_invalidation,
     exercise_equal_remote_distinct_socket,
 };
+#[path = "selected_return_identity.rs"]
+mod selected_return_identity;
+pub(super) use selected_return_identity::exercise_selected_return_identity_generation;
 #[path = "batch_publication.rs"]
 mod batch_publication;
 #[path = "network_change.rs"]
