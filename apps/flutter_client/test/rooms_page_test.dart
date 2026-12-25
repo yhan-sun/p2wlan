@@ -4040,6 +4040,139 @@ void main() {
   );
 
   testWidgets(
+    'UI21 room join dialog 5 languages 200% narrow traps Tab and restores focus on Escape',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const languages = ['zh-Hans', 'en', 'zh-Hant', 'ja', 'ko'];
+      for (final language in languages) {
+        final strings = RoomStrings.fromCode(language);
+        final api = await pump(
+          tester,
+          empty: true,
+          enterRoom: false,
+          languageCode: language,
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+        );
+        final joinLabel = strings.text('加入房间');
+        final trigger = find.ancestor(
+          of: find.text(joinLabel),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        );
+        await tester.ensureVisible(trigger);
+        await tester.pumpAndSettle();
+        var reached = false;
+        for (var i = 0; i < 80 && !reached; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          reached = _roomFocusWithin(tester, trigger);
+        }
+        expect(
+          reached,
+          isTrue,
+          reason: 'Tab must reach join trigger ($language)',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget, reason: 'join dialog ($language)');
+        expect(tester.takeException(), isNull, reason: 'overflow ($language)');
+        final confirm = find.text(strings.text('确认'));
+        expect(confirm, findsOneWidget);
+        expect(
+          tester.getRect(confirm).bottom,
+          lessThanOrEqualTo(844),
+          reason: 'confirm action must stay in viewport ($language)',
+        );
+        for (var i = 0; i < 8; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            _roomFocusWithin(tester, dialog),
+            isTrue,
+            reason: 'Tab escaped join dialog ($language step $i)',
+          );
+        }
+        for (var i = 0; i < 8; i++) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pump();
+          expect(
+            _roomFocusWithin(tester, dialog),
+            isTrue,
+            reason: 'Shift-Tab escaped join dialog ($language step $i)',
+          );
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing, reason: 'Escape closes join ($language)');
+        expect(
+          api.calls.where((call) => call.startsWith('join:')),
+          isEmpty,
+          reason: 'Escape must not join ($language)',
+        );
+        expect(
+          _roomFocusWithin(tester, trigger),
+          isTrue,
+          reason: 'Escape must restore join trigger focus ($language)',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+  testWidgets(
+    'UI21 leave confirmation 5 languages 200% narrow fits and Escape cancels safely',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const languages = ['zh-Hans', 'en', 'zh-Hant', 'ja', 'ko'];
+      for (final language in languages) {
+        final strings = RoomStrings.fromCode(language);
+        final api = await pump(
+          tester,
+          role: 'member',
+          controls: true,
+          languageCode: language,
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+          theme: language == 'en'
+              ? AppTheme.darkTheme.copyWith(platform: TargetPlatform.macOS)
+              : null,
+        );
+        final leave = find.text(strings.text('退出房间'));
+        await tester.ensureVisible(leave);
+        await tester.pumpAndSettle();
+        await tester.tap(leave);
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget, reason: 'leave dialog ($language)');
+        final confirm = find.text(strings.text('确认'));
+        expect(confirm, findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'overflow ($language)');
+        expect(
+          tester.getRect(confirm).bottom,
+          lessThanOrEqualTo(844),
+          reason: 'leave confirm must stay in viewport ($language)',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing, reason: 'Escape closes leave ($language)');
+        expect(
+          api.calls.where((call) => call.contains('/leave')),
+          isEmpty,
+          reason: 'Escape must not leave ($language)',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+  testWidgets(
     'UI20 room member confirm narrow 200 percent en-dark and zh-light screenshots',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
@@ -4099,4 +4232,120 @@ void main() {
       }
     },
   );
+  testWidgets(
+    'UI21 stress: room switching, repeated entry, and late join response stay bounded',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const secondId = 'room-1123456789abcdef0123456789abcdef';
+      int overlayEntries() => find
+          .byWidgetPredicate(
+            (widget) => widget.runtimeType.toString() == '_OverlayEntryWidget',
+          )
+          .evaluate()
+          .length;
+      var pageRebuilds = 0;
+      var subtreeRebuilds = 0;
+      bool underRooms(Element element) {
+        if (element.widget is RoomsPage) return true;
+        var found = false;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor.widget is RoomsPage) {
+            found = true;
+            return false;
+          }
+          return true;
+        });
+        return found;
+      }
+
+      final previousHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (element.widget is RoomsPage) pageRebuilds += 1;
+        if (underRooms(element)) subtreeRebuilds += 1;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousHook);
+
+      for (var round = 0; round < 4; round++) {
+        await pump(
+          tester,
+          enterRoom: false,
+          platform: TargetPlatform.macOS,
+          role: 'member',
+          canConnect: true,
+          snapshot: _snapshot(),
+          configureApi: (api) =>
+              api.pendingList = Completer<List<FriendRoom>>()
+                ..complete([
+                  for (final id in [_roomId, secondId])
+                    FriendRoom.fromJson({
+                      ..._room('member'),
+                      'id': id,
+                      'member_count': 2,
+                      'online_member_count': 1,
+                    }),
+                ]),
+        );
+        final card = find.byKey(
+          ValueKey('room-card-${round.isEven ? _roomId : secondId}'),
+        );
+        await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(overlayEntries(), greaterThan(0));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(overlayEntries(), 0);
+      }
+
+      final joinApi = await pump(
+        tester,
+        enterRoom: false,
+        platform: TargetPlatform.macOS,
+        configureApi: (api) => api.pendingJoin = Completer<FriendRoom>(),
+      );
+      await tester.tap(find.text('加入房间'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('房间号')), '87654321');
+      await tester.enterText(find.byKey(const ValueKey('房间密码')), 'password456');
+      await tester.tap(find.text('确认'));
+      await tester.pump();
+      expect(joinApi.calls.where((call) => call.startsWith('join:')), [
+        'join:87654321:password456:null',
+      ]);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(overlayEntries(), 0);
+      joinApi.pendingJoin!.complete(FriendRoom.fromJson(_room('member')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      expect(pageRebuilds, greaterThan(0));
+      expect(subtreeRebuilds, lessThan(20000));
+      // ignore: avoid_print
+      print(
+        'UI21 room stress rounds=4 joins=1 pageRebuilds=$pageRebuilds subtreeRebuilds=$subtreeRebuilds overlayAfterUnmount=${overlayEntries()}',
+      );
+    },
+  );
+}
+
+bool _roomFocusWithin(WidgetTester tester, Finder scope) {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) return false;
+  final scopeElement = tester.element(scope);
+  if (identical(focusContext, scopeElement)) return true;
+  var found = false;
+  focusContext.visitAncestorElements((element) {
+    if (identical(element, scopeElement)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }

@@ -87,6 +87,7 @@ part 'p15_widget/ui16_tests.dart';
 part 'p15_widget/ui17_tests.dart';
 part 'p15_widget/ui18_tests.dart';
 part 'p15_widget/ui20_tests.dart';
+part 'p15_widget/ui21_tests.dart';
 part 'p15_widget/helpers.dart';
 
 void main() {
@@ -121,4 +122,5 @@ void main() {
   _registerUi17Tests();
   _registerUi18Tests();
   _registerUi20Tests();
+  _registerUi21Tests();
 }

@@ -492,8 +492,11 @@ test('UI09 registration review and account management synthetic acceptance', { t
   assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), false)
   assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), true)
 
-  // UI20 high-risk visual acceptance: dark theme narrow 390 and 200% browser zoom
-  // (640x800 CSS at 2x device scale) in both locales, with real action controls.
+  // UI20 visual acceptance: dark theme narrow 390 and narrow + high-DPR
+  // (640x800 CSS with deviceScaleFactor=2, output 1280x1600) in both locales,
+  // with real action controls. Emulation.setDeviceMetricsOverride only narrows
+  // the layout viewport and raises DPR; visualViewport.scale stays 1. This is
+  // NOT evidence of real browser 200% zoom (corrected in UI21).
   for (const locale of ['zh-CN', 'en-US']) {
     for (const theme of ['light', 'dark']) {
       await evaluate(`localStorage.setItem('p2wlan-admin-theme', ${JSON.stringify(theme)}); localStorage.setItem('p2wlan-admin-locale', ${JSON.stringify(locale)}); true`)
@@ -508,6 +511,8 @@ test('UI09 registration review and account management synthetic acceptance', { t
       }
       await cdp.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 800, deviceScaleFactor: 2, mobile: false })
       await new Promise((resolve) => setTimeout(resolve, 350))
+      const metrics = await evaluate(`({ innerWidth: window.innerWidth, dpr: window.devicePixelRatio, visualScale: window.visualViewport?.scale ?? 1 })`)
+      assert.deepEqual(metrics, { innerWidth: 640, dpr: 2, visualScale: 1 }, '640 CSS + 2x DPR is narrow/high-DPI, not real browser zoom (visualViewport.scale must stay 1)')
       await waitFor(async () => (await evaluate(`document.documentElement.scrollWidth - window.innerWidth`)) <= 1, 5000)
       const actionsFit = await evaluate(`(() => {
         const buttons = [...document.querySelectorAll('.registration-list form.registration-actions button')]
@@ -516,16 +521,219 @@ test('UI09 registration review and account management synthetic acceptance', { t
           return rect.width > 0 && rect.left >= 0 && rect.right <= window.innerWidth + 1
         })
       })()`)
-      assert.equal(actionsFit, true, 'zoom 200% must keep registration actions inside the viewport')
+      assert.equal(actionsFit, true, '640 CSS at 2x device scale must keep registration actions inside the viewport')
       const reviewText = await evaluate(`document.querySelector('.registration-review').innerText`)
       assert.match(reviewText, locale === 'en-US' ? /Registration review/ : /注册审批/)
       assert.match(reviewText, locale === 'en-US' ? /Approve/ : /批准/)
       assert.match(reviewText, locale === 'en-US' ? /Reject/ : /拒绝/)
       await evaluate(`document.querySelector('.registration-review').scrollIntoView({ block: 'start' }); true`)
       await new Promise((resolve) => setTimeout(resolve, 100))
-      await capture(`registration-${locale.toLowerCase()}-200zoom-${theme}`, 1280, 1600)
+      await capture(`registration-${locale.toLowerCase()}-640css-2x-${theme}`, 1280, 1600)
     }
   }
   await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
   await evaluate(`localStorage.setItem('p2wlan-admin-theme', 'light'); true`)
+
+  // UI21 accessibility: AX roles/names, Tab/Shift-Tab focus ring, and Escape
+  // cancelling the reject confirmation even after focus leaves its inline group.
+  await evaluate(`localStorage.setItem('p2wlan-admin-locale', 'en-US'); true`)
+  await reload()
+  await openQueue()
+  await cdp.send('Accessibility.enable')
+  const ax = await cdp.send('Accessibility.getFullAXTree')
+  const axNodes = ax.nodes.filter((node) => !node.ignored)
+  const hasAx = (role, name) => axNodes.some((node) => node.role?.value === role && node.name?.value === name)
+  assert.ok(await hasAx('textbox', 'Approval code from applicant'), 'approval code input exposes accessible name')
+  assert.ok(await hasAx('button', 'Approve'), 'approve button exposes accessible name')
+  assert.ok(await hasAx('button', 'Reject'), 'reject button exposes accessible name')
+  assert.ok(await hasAx('button', 'Refresh'), 'refresh button exposes accessible name')
+  assert.ok(await hasAx('button', 'Lock'), 'lock button exposes accessible name')
+  assert.ok(axNodes.some((node) => node.role?.value === 'button' && /^(Copy|复制)$/.test(node.name?.value ?? '')), 'copy button exposes accessible name')
+
+  await evaluate(`document.querySelector('.registration-list > li:first-child form input[name="code"]').focus(); true`)
+  await pressKey('Tab', 'Tab', 9)
+  assert.equal(await evaluate(`document.activeElement?.textContent?.trim()`), 'Approve')
+  assert.equal(await evaluate(`Boolean(document.activeElement?.matches(':focus-visible'))`), true, 'keyboard focus shows focus-visible ring')
+  await pressKey('Tab', 'Tab', 9)
+  assert.equal(await evaluate(`document.activeElement?.textContent?.trim()`), 'Reject')
+  const shiftTab = async () => {
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 8 })
+    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9, modifiers: 8 })
+  }
+  await shiftTab()
+  assert.equal(await evaluate(`document.activeElement?.textContent?.trim()`), 'Approve')
+  await shiftTab()
+  assert.equal(await evaluate(`document.activeElement?.getAttribute('name')`), 'code')
+
+  const rejectTrigger = '.registration-list > li:first-child form.registration-actions button[type="button"]'
+  await evaluate(`document.querySelector(${JSON.stringify(rejectTrigger)}).focus(); true`)
+  await pressKey('Enter', 'Enter', 13)
+  await waitFor(() => evaluate(`Boolean(document.querySelector('.registration-list > li:first-child div.registration-actions'))`), 5000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:first-child div.registration-actions'))`), true, 'confirmation receives focus')
+  await pressKey('Tab', 'Tab', 9)
+  assert.equal(await evaluate(`document.activeElement?.textContent?.trim()`), 'Cancel')
+  await pressKey('Tab', 'Tab', 9)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:first-child div.registration-actions'))`), false, 'Tab can leave the inline confirmation')
+  await pressKey('Escape', 'Escape', 27)
+  await waitFor(() => evaluate(`!document.querySelector('.registration-list > li:first-child div.registration-actions')`), 3000)
+  assert.equal(await evaluate(`Boolean(document.activeElement?.closest('.registration-list > li:first-child form.registration-actions'))`), true, 'Escape from outside confirmation returns focus to its trigger')
+  assert.equal(await evaluate(`window.__ui09.calls.decisions.length`), 0)
+
+  // UI21: distinguish real browser zoom from narrow/high-DPR emulation, attempt
+  // keyboard zoom observably, and cover default/enlarged font settings.
+  const layoutMetrics = () => evaluate(`({ innerWidth: window.innerWidth, outerWidth: window.outerWidth, dpr: window.devicePixelRatio, visualScale: window.visualViewport?.scale ?? 1, visualWidth: window.visualViewport?.width ?? 0 })`)
+  const actionsReachable = () => evaluate(`(() => {
+    const controls = [...document.querySelectorAll('.registration-review input, .registration-review button')]
+    return controls.length > 0 && controls.every((control) => {
+      control.scrollIntoView({ block: 'center', inline: 'center' })
+      const rect = control.getBoundingClientRect()
+      return rect.width > 0 && rect.height > 0 && rect.left >= -1 && rect.right <= window.innerWidth + 1 && rect.top >= -1 && rect.bottom <= window.innerHeight + 1
+    })
+  })()`)
+  const beforeZoom = await layoutMetrics()
+  const zoomChord = async (modifiers, key, code, vk) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await cdp.send('Input.dispatchKeyEvent', { type, modifiers, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk })
+    }
+  }
+  await zoomChord(2, '+', 'Equal', 187)
+  await zoomChord(4, '+', 'Equal', 187)
+  await zoomChord(2, '=', 'Equal', 187)
+  await zoomChord(4, '=', 'Equal', 187)
+  await zoomChord(2, '+', 'NumpadAdd', 107)
+  const afterZoomShortcut = await layoutMetrics()
+  if (JSON.stringify(afterZoomShortcut) === JSON.stringify(beforeZoom)) {
+    t.diagnostic(`UI21 browser/keyboard zoom lookup: isolated headless Chrome metrics unchanged ${JSON.stringify(afterZoomShortcut)}; real browser 200% zoom is not observable here (640 CSS @2x only proves narrow + high-DPR)`)
+  } else {
+    assert.equal(await actionsReachable(), true, 'if browser/keyboard zoom changes metrics, actions must stay reachable')
+  }
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 })
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const pageScaled = await layoutMetrics()
+  assert.equal(pageScaled.visualScale, 2, 'page scale factor is pinch/page scale, observable via visualViewport.scale')
+  assert.equal(pageScaled.innerWidth, beforeZoom.innerWidth, 'page scale does not change the browser zoom/layout viewport')
+  assert.ok(pageScaled.visualWidth <= beforeZoom.visualWidth / 2 + 1, 'page scale narrows the visual viewport, not the browser zoom level')
+  await cdp.send('Emulation.resetPageScaleFactor')
+  await new Promise((resolve) => setTimeout(resolve, 100))
+
+  const fontSnapshot = () => evaluate(`(() => {
+    let probe = document.getElementById('ui21-font-probe')
+    if (!probe) {
+      probe = document.createElement('span')
+      probe.id = 'ui21-font-probe'
+      probe.style.fontSize = 'medium'
+      probe.textContent = 'medium'
+      document.body.appendChild(probe)
+    }
+    const review = document.querySelector('.registration-review')
+    const action = review?.querySelector('.registration-list button, .registration-actions button')
+    const input = review?.querySelector('input[name="code"]')
+    return {
+      medium: getComputedStyle(probe).fontSize,
+      body: getComputedStyle(document.body).fontSize,
+      action: action ? getComputedStyle(action).fontSize : null,
+      input: input ? getComputedStyle(input).fontSize : null,
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+    }
+  })()`)
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16, fixed: 13 } })
+  const baseFont = await fontSnapshot()
+  assert.equal(baseFont.medium, '16px', 'default browser font size baseline is observable')
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 32, fixed: 26 } })
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  const enlargedFont = await fontSnapshot()
+  assert.equal(enlargedFont.medium, '32px', 'browser default font size setting must apply to medium')
+  assert.ok(enlargedFont.overflow <= 1, `enlarged default font must not overflow horizontally: ${JSON.stringify(enlargedFont)}`)
+  assert.equal(await actionsReachable(), true, 'enlarged default font must keep controls reachable')
+  t.diagnostic(`UI21 admin font snapshot: baseline=${JSON.stringify(baseFont)} enlarged=${JSON.stringify(enlargedFont)}`)
+  await cdp.send('Page.setFontSizes', { fontSizes: { standard: 16, fixed: 13 } })
+
+  // Real enlarged-font preference (browser minimum font size 24) in a separate
+  // isolated profile. This enlarges explicit CSS px text, unlike default font size.
+  const minProfile = path.join(work, 'profile-minfont')
+  mkdirSync(path.join(minProfile, 'Default'), { recursive: true })
+  writeFileSync(path.join(minProfile, 'Default', 'Preferences'), JSON.stringify({ webkit: { webprefs: { minimum_font_size: 24, minimum_logical_font_size: 24 } } }))
+  const minChrome = spawn(chrome, [
+    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage', '--hide-scrollbars',
+    '--disable-extensions', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${minProfile}`,
+    '--window-size=1280,800', 'about:blank',
+  ], { stdio: 'ignore' })
+  let minCdp
+  try {
+    const minPort = await waitFor(() => {
+      const file = path.join(minProfile, 'DevToolsActivePort')
+      if (!existsSync(file)) return null
+      const [line] = readFileSync(file, 'utf8').split('\n')
+      return Number(line) || null
+    }, 15000)
+    const minTarget = await waitFor(async () => {
+      const list = await (await fetch(`http://127.0.0.1:${minPort}/json/list`)).json()
+      return list.find((entry) => entry.type === 'page' && entry.webSocketDebuggerUrl)
+    })
+    minCdp = connectCdp(minTarget.webSocketDebuggerUrl)
+    await minCdp.ready
+    await minCdp.send('Page.enable')
+    await minCdp.send('Runtime.enable')
+    const minEval = async (expression) => {
+      const result = await minCdp.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
+      return result.result.value
+    }
+    await minCdp.send('Page.navigate', { url: `${origin}/admin/accounts` })
+    await waitFor(() => minEval(`Boolean(document.querySelector('.registration-review'))`), 20000)
+    await minEval(`localStorage.setItem('p2wlan-admin-locale', 'en-US'); localStorage.setItem('p2wlan-admin-theme', 'light'); true`)
+    await minCdp.send('Page.navigate', { url: `${origin}/admin/accounts` })
+    await waitFor(() => minEval(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), 20000)
+    await minEval(`document.querySelector('.registration-review input[type="password"]').focus(); true`)
+    await minCdp.send('Input.insertText', { text: 'reviewer-fixture-token' })
+    await minEval(`document.querySelector('.registration-review form.registration-actions button[type="submit"]').click(); true`)
+    await waitFor(() => minEval(`Boolean(document.querySelector('.registration-list'))`), 10000)
+    await minEval(`document.querySelector('.registration-review details').open = true; true`)
+    const minFontLayout = async (width, height) => {
+      await minCdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await waitFor(() => minEval(`document.documentElement.scrollWidth - window.innerWidth <= 1`), 5000)
+      return minEval(`(() => {
+        const review = document.querySelector('.registration-review')
+        const codeInput = review.querySelector('.registration-list input[name="code"]')
+        const approve = review.querySelector('.registration-list form.registration-actions button[type="submit"]')
+        const controls = [...review.querySelectorAll('input, button')]
+        const reachable = controls.every((control) => {
+          control.scrollIntoView({ block: 'center', inline: 'center' })
+          const rect = control.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0 && rect.left >= -1 && rect.right <= window.innerWidth + 1 && rect.top >= -1 && rect.bottom <= window.innerHeight + 1
+        })
+        return {
+          overflow: document.documentElement.scrollWidth - window.innerWidth,
+          reachable,
+          inputFont: getComputedStyle(codeInput).fontSize,
+          buttonFont: getComputedStyle(approve).fontSize,
+          inputHeight: codeInput.getBoundingClientRect().height,
+          buttonHeight: approve.getBoundingClientRect().height,
+          innerWidth: window.innerWidth,
+        }
+      })()`)
+    }
+    const minWide = await minFontLayout(1280, 800)
+    assert.ok(parseFloat(minWide.buttonFont) >= 24 || parseFloat(minWide.inputFont) >= 24, `minimum font size 24 must enlarge admin text: ${JSON.stringify(minWide)}`)
+    assert.ok(minWide.overflow <= 1, `minimum font size 24 must not overflow horizontally at 1280: ${JSON.stringify(minWide)}`)
+    assert.equal(minWide.reachable, true, `minimum font size 24 must keep controls reachable at 1280: ${JSON.stringify(minWide)}`)
+    const minNarrow = await minFontLayout(390, 844)
+    assert.ok(minNarrow.overflow <= 1, `minimum font size 24 must not overflow horizontally at 390: ${JSON.stringify(minNarrow)}`)
+    assert.equal(minNarrow.reachable, true, `minimum font size 24 must keep controls reachable at 390: ${JSON.stringify(minNarrow)}`)
+    t.diagnostic(`UI21 minimum font size 24 layout: wide=${JSON.stringify(minWide)} narrow=${JSON.stringify(minNarrow)}`)
+    if (screenshotDir) {
+      await minCdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const shot = await minCdp.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+      writeFileSync(path.join(screenshotDir, 'registration-en-us-minfont24-390.png'), Buffer.from(shot.data, 'base64'))
+    }
+  } finally {
+    try { minCdp?.close() } catch { /* already closed */ }
+    if (minChrome.exitCode === null) {
+      const exited = new Promise((resolve) => minChrome.once('exit', resolve))
+      minChrome.kill('SIGKILL')
+      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1000))])
+    }
+  }
 })

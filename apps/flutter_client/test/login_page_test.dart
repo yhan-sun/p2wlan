@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
@@ -1967,6 +1969,219 @@ void main() {
     expect(tester.getRect(server).top, greaterThan(rect.bottom));
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'UI21 login mobile keyboard credential error keeps focus and retries once',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(
+        error: const ControlApiException(
+          'fixture rejection',
+          code: ControlApiErrorCode.authentication,
+        ),
+      );
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        platform: TargetPlatform.android,
+        textScale: 2,
+      );
+      final identifier = find.byKey(const ValueKey('login-identifier'));
+      final passwordFinder = find.byKey(const ValueKey('login-password'));
+      await tester.enterText(identifier, 'demo@example.com');
+      await tester.enterText(passwordFinder, 'wrong-pass');
+      final password = tester.widget<TextField>(passwordFinder);
+      password.focusNode!.requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(tester, () => api.authenticateCalls == 1);
+      await tester.pumpAndSettle();
+      expect(find.text('Incorrect email or password.'), findsOneWidget);
+      expect(
+        password.focusNode!.hasFocus,
+        isTrue,
+        reason: 'mobile error must keep keyboard focus for retry',
+      );
+      expect(
+        password.controller!.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 10),
+      );
+      await tester.enterText(passwordFinder, 'new-password');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(tester, () => api.authenticateCalls == 2);
+      await tester.pumpAndSettle();
+      expect(api.authenticateCalls, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'UI21 login language AppSelect threshold both sides and 5 languages 200% narrow',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      Future<void> pumpAt(double scale, String language) => _pumpLogin(
+        tester,
+        stores,
+        controlServer: 'https://control.example.com',
+        languageCode: language,
+        textScale: scale,
+        platform: TargetPlatform.macOS,
+      );
+      final languageSelect = find.byKey(
+        const ValueKey('login-language-select'),
+      );
+      Finder selectedLabel() =>
+          find.descendant(of: languageSelect, matching: find.byType(Text));
+      await pumpAt(1.38, 'en');
+      expect(tester.widget<Text>(selectedLabel()).maxLines, 1);
+      await pumpAt(1.39, 'en');
+      expect(tester.widget<Text>(selectedLabel()).maxLines, 3);
+      expect(tester.takeException(), isNull);
+      for (final code in ['en', 'zh-Hans', 'zh-Hant', 'ja', 'ko']) {
+        await pumpAt(2, code);
+        expect(
+          languageSelect,
+          findsOneWidget,
+          reason: 'language select ($code)',
+        );
+        final semantics = tester
+            .getSemantics(languageSelect)
+            .getSemanticsData();
+        final strings = AppStrings.fromCode(code);
+        expect(semantics.label, strings.language, reason: 'label ($code)');
+        expect(
+          semantics.value,
+          strings.languageLabel(code),
+          reason: 'value ($code)',
+        );
+        expect(semantics.hasAction(SemanticsAction.tap), isTrue);
+        final signIn = find.text(strings.signIn);
+        await tester.ensureVisible(signIn);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(signIn).right,
+          lessThanOrEqualTo(390.5),
+          reason: 'sign in reachable ($code)',
+        );
+        expect(tester.takeException(), isNull, reason: 'overflow ($code)');
+      }
+    },
+  );
+  testWidgets(
+    'UI21 login network error retries from keyboard and Tab/Shift-Tab stays in page',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final stores = (await tester.runAsync(_makeStores))!;
+      addTearDown(stores.dispose);
+      final api = _FakeControlApi(
+        error: const ControlApiException('无法连接控制服务器：无法连接'),
+      );
+      await _pumpLogin(
+        tester,
+        stores,
+        controlApi: api,
+        controlServer: 'https://control.example.com',
+        platform: TargetPlatform.android,
+        textScale: 2,
+      );
+      final serverKey = find.byKey(const ValueKey('login-server'));
+      final identifierKey = find.byKey(const ValueKey('login-identifier'));
+      final passwordKey = find.byKey(const ValueKey('login-password'));
+      final signInButton = find.ancestor(
+        of: find.text('Sign in'),
+        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+      );
+      final modeToggle = find.ancestor(
+        of: find.text('No account yet? Create one'),
+        matching: find.byWidgetPredicate((w) => w is ButtonStyleButton),
+      );
+      final languageSelect = find.byKey(
+        const ValueKey('login-language-select'),
+      );
+      final themeToggle = find.byKey(const ValueKey('login-theme-toggle'));
+      final showPassword = find.byTooltip('Show password');
+      final known = <String, Finder>{
+        'server': serverKey,
+        'identifier': identifierKey,
+        'password': passwordKey,
+        'signIn': signInButton,
+        'modeToggle': modeToggle,
+        'language': languageSelect,
+        'theme': themeToggle,
+        'showPassword': showPassword,
+      };
+      String focusedName() {
+        for (final entry in known.entries) {
+          if (entry.value.evaluate().isEmpty) continue;
+          if (_loginFocusWithin(tester, entry.value)) return entry.key;
+        }
+        final context = FocusManager.instance.primaryFocus?.context;
+        if (context == null) return 'null';
+        return 'other:${context.widget.runtimeType}';
+      }
+
+      final seen = <String>[];
+      for (var i = 0; i < 18; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        seen.add(focusedName());
+        expect(
+          _loginFocusWithin(tester, find.byType(LoginPage)),
+          isTrue,
+          reason: 'Tab escaped login page at step $i',
+        );
+      }
+      expect(seen, contains('server'));
+      expect(seen, contains('identifier'));
+      expect(seen, contains('password'));
+      expect(seen, contains('signIn'));
+      expect(seen, contains('language'));
+      expect(seen, contains('theme'));
+      expect(_loginFocusWithin(tester, find.byType(LoginPage)), isTrue);
+      for (var i = 0; i < 18; i++) {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pump();
+        expect(
+          _loginFocusWithin(tester, find.byType(LoginPage)),
+          isTrue,
+          reason: 'Shift-Tab escaped login page at step $i',
+        );
+      }
+
+      await tester.enterText(identifierKey, 'demo@example.com');
+      await tester.enterText(passwordKey, 'secret123');
+      final passwordField = tester.widget<TextField>(passwordKey);
+      passwordField.focusNode!.requestFocus();
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(tester, () => api.authenticateCalls == 1);
+      await tester.pumpAndSettle();
+      expect(find.text('Cannot reach control server'), findsOneWidget);
+      expect(
+        passwordField.focusNode!.hasFocus,
+        isTrue,
+        reason: 'network error must restore keyboard focus for retry',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _waitFor(tester, () => api.authenticateCalls == 2);
+      await tester.pumpAndSettle();
+      expect(api.authenticateCalls, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Future<void> _pumpLogin(
@@ -2232,4 +2447,20 @@ class _OfflineDiagnosticsApi implements DiagnosticsApi {
 
   @override
   void close() {}
+}
+
+bool _loginFocusWithin(WidgetTester tester, Finder scope) {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) return false;
+  final scopeElement = tester.element(scope);
+  if (identical(focusContext, scopeElement)) return true;
+  var found = false;
+  focusContext.visitAncestorElements((element) {
+    if (identical(element, scopeElement)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }
