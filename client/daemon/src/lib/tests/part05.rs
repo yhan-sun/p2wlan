@@ -3568,3 +3568,47 @@ async fn punch_first_send_deviation_stays_in_punch_clock_domain() {
         "first_send_deviation_ms must compare first send and punch_at in one clock domain, got {deviation} ({detail})"
     );
 }
+
+#[test]
+fn punch_first_send_deviation_converts_without_mixing_clock_domains() {
+    // Wall dispatch at 1_800_000_000_000 ms, monotonic dispatch 12_345 ms.
+    // The actual UDP send report is monotonic 12_360 ms (15 ms later), so its
+    // wall-clock equivalent is 1_800_000_000_015 ms and a deadline of
+    // 1_800_000_000_030 ms is missed by 15 ms; the raw 12_360 - deadline is not
+    // a scheduling deviation.
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            Some(12_360),
+            Some(1_800_000_000_030),
+        ),
+        Some(-15)
+    );
+    assert_eq!(
+        crate::actual_first_send_wall_ms(1_800_000_000_000, 12_345, Some(12_360)),
+        Some(1_800_000_000_015)
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            Some(12_345),
+            Some(1_800_000_000_300),
+        ),
+        Some(-300)
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(
+            1_800_000_000_000,
+            12_345,
+            None,
+            Some(1_800_000_000_030),
+        ),
+        None
+    );
+    assert_eq!(
+        crate::punch_first_send_deviation_ms(1_800_000_000_000, 12_345, Some(12_360), None,),
+        None
+    );
+}

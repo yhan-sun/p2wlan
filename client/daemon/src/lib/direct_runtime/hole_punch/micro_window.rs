@@ -226,6 +226,7 @@ async fn spawn_peer_reflexive_micro_window_fenced(
         }
 
         let dispatch_at_ms = session.mark_first_send_started();
+        let dispatch_monotonic_ms = crate::udp::monotonic_millis();
         let cancellation = session.cancellation_handle();
         let mut send_result = None;
         let outcome = run_owned_punch_session_with_deadline(
@@ -285,9 +286,18 @@ async fn spawn_peer_reflexive_micro_window_fenced(
             }
             PunchSessionOutcome::Completed => match send_result {
                 Some(Ok(report)) => {
-                    let first_send_deviation_ms = report
-                        .first_send_at_ms
-                        .map(|actual| i128::from(actual) - i128::from(punch_at_ms));
+                    let actual_first_send_at_ms = report.first_send_at_ms;
+                    let actual_first_send_at_unix_ms = crate::actual_first_send_wall_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                    );
+                    let first_send_deviation_ms = crate::punch_first_send_deviation_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                        Some(punch_at_ms),
+                    );
                     let socket_index = report.per_socket_sent.first().map(|(index, _)| *index);
                     let per_socket_sent = report
                         .per_socket_sent
@@ -304,8 +314,7 @@ async fn spawn_peer_reflexive_micro_window_fenced(
                         Some(targets.len()),
                         Some(report.packets_sent),
                         format!(
-                            "origin={origin} session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} actual_first_send_at_ms={:?} first_send_deviation_ms={first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
-                            report.first_send_at_ms,
+                            "origin={origin} session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} dispatch_monotonic_ms={dispatch_monotonic_ms} actual_first_send_at_ms={actual_first_send_at_ms:?} actual_first_send_at_unix_ms={actual_first_send_at_unix_ms:?} first_send_deviation_ms={first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
                         ),
                     ).await;
                     peers.record_direct_event_for_generation_with_socket(
