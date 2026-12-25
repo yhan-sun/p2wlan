@@ -750,6 +750,9 @@ struct CapturedIpv6Route {
     capture_iface: Option<String>,
     tun_capture: bool,
     signature_entries: Vec<String>,
+    // Only the Unix address-signature path reads this capture field; Windows
+    // still populates it as part of the shared cross-platform route snapshot.
+    #[cfg_attr(not(unix), allow(dead_code))]
     public_interfaces: Vec<String>,
 }
 
