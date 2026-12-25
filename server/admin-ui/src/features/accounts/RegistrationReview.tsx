@@ -70,6 +70,17 @@ function ReviewPanel() {
     returnFocusId.current = null
     if (id) rejectTriggers.current.get(id)?.focus()
   }, [confirm])
+  useEffect(() => {
+    if (!confirm) return
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault()
+        cancelConfirm(confirm)
+      }
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [confirm, busy])
 
   function openConfirm(id: string) {
     returnFocusId.current = null
