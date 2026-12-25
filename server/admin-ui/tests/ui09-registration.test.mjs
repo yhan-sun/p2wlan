@@ -491,4 +491,41 @@ test('UI09 registration review and account management synthetic acceptance', { t
   assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review .registration-list'))`), false, 'late GET must not reopen locked queue')
   assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review [role="alert"]'))`), false)
   assert.equal(await evaluate(`Boolean(document.querySelector('.registration-review input[type="password"]'))`), true)
+
+  // UI20 high-risk visual acceptance: dark theme narrow 390 and 200% browser zoom
+  // (640x800 CSS at 2x device scale) in both locales, with real action controls.
+  for (const locale of ['zh-CN', 'en-US']) {
+    for (const theme of ['light', 'dark']) {
+      await evaluate(`localStorage.setItem('p2wlan-admin-theme', ${JSON.stringify(theme)}); localStorage.setItem('p2wlan-admin-locale', ${JSON.stringify(locale)}); true`)
+      await reload()
+      await openQueue()
+      assert.equal(await evaluate(`document.documentElement.dataset.theme`), theme)
+      if (theme === 'dark') {
+        await setViewport(390, 844)
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        await waitFor(async () => (await evaluate(`document.documentElement.scrollWidth - window.innerWidth`)) <= 1, 5000)
+        await capture(`registration-${locale.toLowerCase()}-390-dark`, 390, 844)
+      }
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width: 640, height: 800, deviceScaleFactor: 2, mobile: false })
+      await new Promise((resolve) => setTimeout(resolve, 350))
+      await waitFor(async () => (await evaluate(`document.documentElement.scrollWidth - window.innerWidth`)) <= 1, 5000)
+      const actionsFit = await evaluate(`(() => {
+        const buttons = [...document.querySelectorAll('.registration-list form.registration-actions button')]
+        return buttons.length > 0 && buttons.every((button) => {
+          const rect = button.getBoundingClientRect()
+          return rect.width > 0 && rect.left >= 0 && rect.right <= window.innerWidth + 1
+        })
+      })()`)
+      assert.equal(actionsFit, true, 'zoom 200% must keep registration actions inside the viewport')
+      const reviewText = await evaluate(`document.querySelector('.registration-review').innerText`)
+      assert.match(reviewText, locale === 'en-US' ? /Registration review/ : /注册审批/)
+      assert.match(reviewText, locale === 'en-US' ? /Approve/ : /批准/)
+      assert.match(reviewText, locale === 'en-US' ? /Reject/ : /拒绝/)
+      await evaluate(`document.querySelector('.registration-review').scrollIntoView({ block: 'start' }); true`)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await capture(`registration-${locale.toLowerCase()}-200zoom-${theme}`, 1280, 1600)
+    }
+  }
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`localStorage.setItem('p2wlan-admin-theme', 'light'); true`)
 })
