@@ -2,7 +2,7 @@
 //! scheduling only: the unchanged PeerManager transaction alone consumes once.
 use super::frozen_sources::{FrozenFlowSources, FrozenRequestSources};
 use super::*;
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::OnceLock;
 
 const OPEN: u8 = 0;
@@ -12,6 +12,7 @@ const TERMINAL: u8 = 4;
 
 struct SlotState {
     phase: AtomicU8,
+    retry_requested: AtomicBool,
     outcome: OnceLock<NativeFrameOutcome>,
 }
 
@@ -21,6 +22,7 @@ impl NativeFrameSlot {
     pub(in crate::os_request_capture::registry) fn new() -> Self {
         Self(Arc::new(SlotState {
             phase: AtomicU8::new(OPEN),
+            retry_requested: AtomicBool::new(false),
             outcome: OnceLock::new(),
         }))
     }
@@ -38,7 +40,14 @@ impl NativeFrameSlot {
         Self(self.0.clone())
     }
 
-    fn claim(&self, scope: &Arc<CaptureSession>) -> Option<CompletionClaim> {
+    pub(in crate::os_request_capture::registry) fn retry_pending(&self) -> bool {
+        self.0.outcome.get().is_none() && self.0.retry_requested.load(Ordering::Acquire)
+    }
+
+    fn claim(&self, scope: &Arc<CaptureSession>, retry: bool) -> Option<CompletionClaim> {
+        if self.0.retry_requested.load(Ordering::Acquire) != retry {
+            return None;
+        }
         match self
             .0
             .phase
@@ -47,6 +56,7 @@ impl NativeFrameSlot {
             Ok(_) => Some(CompletionClaim {
                 state: self.0.clone(),
                 scope: Arc::downgrade(scope),
+                retry,
                 released: false,
             }),
             Err(CLAIMED) => {
@@ -74,6 +84,7 @@ impl NativeFrameSlot {
         make: impl FnOnce() -> NativeFrameOutcome,
     ) -> &NativeFrameOutcome {
         let result = self.0.outcome.get_or_init(make);
+        self.0.retry_requested.store(false, Ordering::Release);
         self.0.phase.store(TERMINAL, Ordering::Release);
         result
     }
@@ -93,6 +104,7 @@ impl From<Option<NativeFrameOutcome>> for NativeFrameSlot {
 struct CompletionClaim {
     state: Arc<SlotState>,
     scope: Weak<CaptureSession>,
+    retry: bool,
     released: bool,
 }
 
@@ -102,6 +114,7 @@ impl CompletionClaim {
         // Terminal refusals stay immutable; pre-commit peer lock contention is
         // deferred by complete() before this method is called.
         let duplicate = self.state.outcome.set(result).is_err();
+        self.state.retry_requested.store(false, Ordering::Release);
         self.state.phase.store(TERMINAL, Ordering::Release);
         self.released = true;
         if let Some(scope) = self.scope.upgrade() {
@@ -115,16 +128,36 @@ impl CompletionClaim {
         self.state.phase.store(OPEN, Ordering::Release);
         self.released = true;
         if let Some(scope) = self.scope.upgrade() {
-            scope.pending_full.defer_window_until_unlock();
+            if self.retry {
+                scope.pending_full.request_retry_if_pending();
+            } else {
+                scope.pending_full.defer_window_until_unlock();
+            }
         }
     }
     fn not_ready(mut self) {
         let previous = self.state.phase.swap(OPEN, Ordering::AcqRel);
         self.released = true;
-        if previous == CLAIMED_WITH_WAKE {
-            if let Some(scope) = self.scope.upgrade() {
+        if let Some(scope) = self.scope.upgrade() {
+            if previous == CLAIMED_WITH_WAKE && !self.retry {
                 scope.pending_full.request_window();
             }
+            if self.retry {
+                scope.pending_full.request_retry();
+            }
+        }
+    }
+    fn contended(mut self) {
+        // Pre-commit try-lock contention keeps the slot open and schedules a
+        // fixed retry due point. No terminal outcome or side effect exists yet.
+        self.state.retry_requested.store(true, Ordering::Release);
+        let previous = self.state.phase.swap(OPEN, Ordering::AcqRel);
+        self.released = true;
+        if let Some(scope) = self.scope.upgrade() {
+            if previous == CLAIMED_WITH_WAKE {
+                scope.pending_full.request_window();
+            }
+            scope.pending_full.request_retry();
         }
     }
 }
@@ -136,7 +169,11 @@ impl Drop for CompletionClaim {
             // the existing metadata actor. No terminal native check is retried.
             self.state.phase.store(OPEN, Ordering::Release);
             if let Some(scope) = self.scope.upgrade() {
-                scope.pending_full.request_window();
+                if self.retry {
+                    scope.pending_full.request_retry();
+                } else {
+                    scope.pending_full.request_window();
+                }
             }
         }
     }
@@ -184,7 +221,7 @@ impl NativeCompletionBatch {
             unstable: false,
         }
     }
-    fn prepare(&mut self, scope: &Arc<CaptureSession>, flow: usize, slot: usize) {
+    fn prepare(&mut self, scope: &Arc<CaptureSession>, flow: usize, slot: usize, retry: bool) {
         if !self.begin(scope) {
             return;
         }
@@ -196,7 +233,7 @@ impl NativeCompletionBatch {
         else {
             return;
         };
-        let Some(claim) = original.credit.claim(scope) else {
+        let Some(claim) = original.credit.claim(scope, retry) else {
             return;
         };
         let sources =
@@ -298,16 +335,30 @@ impl NativeCompletionBatch {
             match complete(scope, &prepared.source) {
                 Complete::Ready(result) => prepared.claim.finish(result),
                 Complete::Pending => prepared.claim.not_ready(),
-                Complete::Contended => {
-                    prepared.claim.not_ready();
-                    scope.pending_full.request_retry();
-                }
+                Complete::Contended => prepared.claim.contended(),
             }
         }
     }
 }
 
 impl CaptureSession {
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn test_native_terminal(
+        &self,
+        flow: usize,
+        slot: usize,
+    ) -> Option<(String, bool, Option<u64>, bool)> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let credit = &state.flows.get(flow)?.requests.get(slot)?.native_credit;
+        let outcome = credit.as_ref()?;
+        Some((
+            format!("{:?}", outcome.outcome),
+            outcome.committed,
+            outcome.commit_ns,
+            credit.retry_pending(),
+        ))
+    }
+
     pub(in crate::os_request_capture::registry) fn prepare_original_frames(
         self: &Arc<Self>,
         flow: usize,
@@ -315,12 +366,42 @@ impl CaptureSession {
         batch: &mut NativeCompletionBatch,
     ) {
         for &slot in slots {
-            batch.prepare(self, flow, slot);
+            batch.prepare(self, flow, slot, false);
+        }
+    }
+
+    pub(in crate::os_request_capture::registry) fn prepare_original_frames_retry(
+        self: &Arc<Self>,
+        flow: usize,
+        slots: &[usize],
+        batch: &mut NativeCompletionBatch,
+    ) {
+        for &slot in slots {
+            batch.prepare(self, flow, slot, true);
         }
     }
 }
 
 fn complete(scope: &Arc<CaptureSession>, source: &FrozenRequestSources) -> Complete {
+    #[cfg(all(unix, test))]
+    if let Some(step) = scope.test_completion_step(source.flow_index, source.slot) {
+        return match step {
+            super::super::TestCompletionStep::Contended => Complete::Contended,
+            super::super::TestCompletionStep::Ready {
+                outcome,
+                owner_check,
+                committed,
+                commit_ns,
+            } => {
+                let mut result = NativeFrameOutcome::failure(unknown());
+                result.outcome = outcome;
+                result.owner_check = owner_check;
+                result.committed = committed;
+                result.commit_ns = commit_ns;
+                Complete::Ready(result)
+            }
+        };
+    }
     let candidate = match OriginalKernelExchange::capture(scope, source) {
         Ok(Some(candidate)) => candidate,
         Ok(None) => return Complete::Pending,

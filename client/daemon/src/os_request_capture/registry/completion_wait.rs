@@ -4,7 +4,7 @@ use super::{CaptureFailure, CaptureSession, Protocol};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 mod failure;
 
@@ -74,6 +74,14 @@ impl CaptureSession {
                 self.prepare_original_frames(index, &[0, 1, 2, 3, 4, 5, 6, 7], &mut completion);
             }
             completion.finish(self);
+            if self.contended_retry_pending() && self.contended_retry_due().is_none() {
+                self.pending_full.request_retry_if_pending();
+            }
+            if let Some(due) = self.contended_retry_due() {
+                if tokio::time::Instant::now() >= due {
+                    self.complete_contended_retries();
+                }
+            }
             if flow.all_native_outcomes_present() {
                 if tokio::time::Instant::now() >= end {
                     return Err(CaptureFailure::ControlNotReady);
@@ -101,10 +109,15 @@ impl CaptureSession {
                     observed = current;
                     break;
                 }
-                if self.contended_retry_pending() {
-                    let retry = (tokio::time::Instant::now() + Duration::from_millis(1)).min(end);
-                    let _ = tokio::time::sleep_until(retry).await;
-                    break;
+                if let Some(due) = self.contended_retry_due() {
+                    let wake = due.min(end);
+                    tokio::select! {
+                        biased;
+                        _ = tokio::time::sleep_until(wake) => break,
+                        _ = self.full_completion_ready() => break,
+                        _ = self.full_metadata_released() => {},
+                    }
+                    continue;
                 }
                 // Without new terminal rows or pending Full markers, a
                 // metadata release notification does not repeat the lookup.

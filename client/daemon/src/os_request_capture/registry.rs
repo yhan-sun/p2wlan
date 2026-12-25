@@ -70,6 +70,21 @@ pub(crate) use ingress::{KernelCaptureRuntime, KernelIngressBinding};
 #[cfg(any(target_os = "linux", all(unix, test)))]
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(all(unix, test))]
+pub(crate) enum TestCompletionStep {
+    Contended,
+    Ready {
+        outcome: crate::overlay_requests::OverlayCreditOutcome,
+        owner_check: &'static str,
+        committed: bool,
+        commit_ns: Option<u64>,
+    },
+}
+
+#[cfg(all(unix, test))]
+pub(crate) type TestCompletionCallback =
+    Box<dyn FnMut(usize, usize) -> Option<TestCompletionStep> + Send + 'static>;
+
 pub(crate) struct CaptureSession {
     #[cfg(unix)]
     owner: u64,
@@ -103,6 +118,8 @@ pub(crate) struct CaptureSession {
     clock_scope: Option<NativeClockScope>,
     #[cfg(any(target_os = "linux", all(unix, test)))]
     sources: native::source_index::SourceIndex,
+    #[cfg(all(unix, test))]
+    test_completion: std::sync::Mutex<Option<TestCompletionCallback>>,
     // Only the sole descriptor actor installs original window metadata.
     // Packet read/retention never locks this disjoint partition.
     #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -359,6 +376,8 @@ impl CaptureSession {
             producer_scope: plan.producer_scope,
             clock_scope: NativeClockScope::capture(),
             sources,
+            #[cfg(all(unix, test))]
+            test_completion: std::sync::Mutex::new(None),
             state,
             window_commands,
             system_write_state,
@@ -437,6 +456,30 @@ impl CaptureSession {
         self.connections_trace.deactivate();
         #[cfg(any(target_os = "linux", all(unix, test)))]
         self.emit_trace.deactivate();
+    }
+
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn install_test_completion(
+        &self,
+        callback: TestCompletionCallback,
+    ) {
+        *self
+            .test_completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(callback);
+    }
+
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn test_completion_step(
+        &self,
+        flow: usize,
+        slot: usize,
+    ) -> Option<TestCompletionStep> {
+        let mut callback = self
+            .test_completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        callback.as_mut()?.as_mut()(flow, slot)
     }
 
     pub(super) fn bind_system_device(&self, device: &Arc<DeviceLease>) -> bool {
@@ -711,13 +754,37 @@ impl CaptureSession {
     ) -> Result<ReadSnapshot, CaptureFailure> {
         #[cfg(any(target_os = "linux", all(unix, test)))]
         while self.contended_retry_pending() && tokio::time::Instant::now() < end {
-            self.complete_pending_fulls();
+            if self.normal_completion_pending() {
+                self.complete_pending_fulls();
+            }
             if !self.contended_retry_pending() {
                 break;
             }
-            let retry =
-                (tokio::time::Instant::now() + std::time::Duration::from_millis(1)).min(end);
-            let _ = tokio::time::sleep_until(retry).await;
+            if self.contended_retry_due().is_none() {
+                self.pending_full.request_retry_if_pending();
+            }
+            let Some(due) = self.contended_retry_due() else {
+                break;
+            };
+            let now = tokio::time::Instant::now();
+            if now >= due {
+                self.complete_contended_retries();
+                continue;
+            }
+            let wake = due.min(end);
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(wake) => {
+                    if tokio::time::Instant::now() >= due {
+                        self.complete_contended_retries();
+                    }
+                },
+                _ = self.full_completion_ready() => {
+                    if self.normal_completion_pending() {
+                        self.complete_pending_fulls();
+                    }
+                },
+            }
         }
         let buffers = snapshot::SnapshotBuffers::prepare();
         let state = self.state.lock_until(end).await?;
