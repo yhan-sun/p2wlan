@@ -16,6 +16,11 @@ pub(in crate::os_request_capture::registry) struct FlowSources {
     pub(super) inbound_invalid: Arc<AtomicBool>,
     pub(in crate::os_request_capture::registry) requests: Vec<RequestSources>,
 }
+impl RequestSources {
+    pub(in crate::os_request_capture::registry) fn retry_pending(&self) -> bool {
+        self.credit.retry_pending()
+    }
+}
 impl FlowSources {
     pub(in crate::os_request_capture::registry) fn all_native_outcomes_present(&self) -> bool {
         self.requests.iter().all(|request| request.credit.is_some())

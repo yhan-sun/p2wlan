@@ -74,6 +74,11 @@ impl CaptureSession {
                 self.prepare_original_frames(index, &[0, 1, 2, 3, 4, 5, 6, 7], &mut completion);
             }
             completion.finish(self);
+            if let Some(due) = self.contended_retry_due() {
+                if tokio::time::Instant::now() >= due {
+                    self.complete_contended_retries();
+                }
+            }
             if flow.all_native_outcomes_present() {
                 if tokio::time::Instant::now() >= end {
                     return Err(CaptureFailure::ControlNotReady);
@@ -100,6 +105,16 @@ impl CaptureSession {
                 if current != observed || self.full_completion_pending() {
                     observed = current;
                     break;
+                }
+                if let Some(due) = self.contended_retry_due() {
+                    let wake = due.min(end);
+                    tokio::select! {
+                        biased;
+                        _ = tokio::time::sleep_until(wake) => break,
+                        _ = self.full_completion_ready() => break,
+                        _ = self.full_metadata_released() => {},
+                    }
+                    continue;
                 }
                 // Without new terminal rows or pending Full markers, a
                 // metadata release notification does not repeat the lookup.
