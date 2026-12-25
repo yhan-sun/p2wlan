@@ -760,9 +760,6 @@ impl CaptureSession {
             if !self.contended_retry_pending() {
                 break;
             }
-            if self.contended_retry_due().is_none() {
-                self.pending_full.request_retry_if_pending();
-            }
             let Some(due) = self.contended_retry_due() else {
                 break;
             };

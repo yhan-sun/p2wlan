@@ -9,12 +9,18 @@ use tokio::sync::Notify;
 
 const CONTENDED_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1);
 
+#[derive(Default)]
+struct RetryState {
+    pending: bool,
+    due: Option<tokio::time::Instant>,
+    generation: u64,
+}
+
 pub(super) struct CompletionSignal {
     pending: AtomicBool,
     window_pending: AtomicBool,
     terminal_pending: AtomicBool,
-    retry_pending: AtomicBool,
-    retry_due: std::sync::Mutex<Option<tokio::time::Instant>>,
+    retry: std::sync::Mutex<RetryState>,
     ready: Notify,
     retry_ready: Notify,
 }
@@ -25,8 +31,7 @@ impl CompletionSignal {
             pending: AtomicBool::new(false),
             window_pending: AtomicBool::new(false),
             terminal_pending: AtomicBool::new(false),
-            retry_pending: AtomicBool::new(false),
-            retry_due: std::sync::Mutex::new(None),
+            retry: std::sync::Mutex::new(RetryState::default()),
             ready: Notify::new(),
             retry_ready: Notify::new(),
         }
@@ -60,49 +65,74 @@ impl CompletionSignal {
         self.ready.notify_one();
     }
 
-    fn schedule_retry_due(&self) -> bool {
-        let mut due = self.retry_due.lock().unwrap_or_else(|e| e.into_inner());
-        if due.is_some() {
-            return false;
-        }
-        *due = Some(tokio::time::Instant::now() + CONTENDED_RETRY_DELAY);
-        true
+    fn lock_retry(&self) -> std::sync::MutexGuard<'_, RetryState> {
+        self.retry.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(super) fn request_retry(&self) {
         // Transient pre-commit peer lock contention is not terminal evidence.
         // Keep the open slot retryable inside the unchanged original window.
-        // The fixed due point persists across descriptor command boundaries and
-        // unrelated notifications; only the existing capture/window deadline
-        // can end it.
-        self.retry_pending.store(true, Ordering::Release);
-        if self.schedule_retry_due() {
+        // The fixed due point and its pending flag share one lock/generation;
+        // a concurrent attempt can never clear a newer request or split them.
+        let notify = {
+            let mut state = self.lock_retry();
+            state.generation = state.generation.wrapping_add(1);
+            state.pending = true;
+            if state.due.is_some() {
+                false
+            } else {
+                state.due = Some(tokio::time::Instant::now() + CONTENDED_RETRY_DELAY);
+                true
+            }
+        };
+        if notify {
             self.retry_ready.notify_one();
         }
     }
 
     pub(super) fn request_retry_if_pending(&self) {
-        self.retry_pending.store(true, Ordering::Release);
-        if self.schedule_retry_due() {
+        // Only re-arm an attempt that is already pending. A poisoned metadata
+        // clear can turn pending off; this must not resurrect that scope.
+        let notify = {
+            let mut state = self.lock_retry();
+            if !state.pending || state.due.is_some() {
+                false
+            } else {
+                state.due = Some(tokio::time::Instant::now() + CONTENDED_RETRY_DELAY);
+                true
+            }
+        };
+        if notify {
             self.retry_ready.notify_one();
         }
     }
 
     pub(super) fn retry_pending(&self) -> bool {
-        self.retry_pending.load(Ordering::Acquire)
+        self.lock_retry().pending
     }
 
     pub(super) fn retry_due(&self) -> Option<tokio::time::Instant> {
-        *self.retry_due.lock().unwrap_or_else(|e| e.into_inner())
+        self.lock_retry().due
     }
 
-    pub(super) fn clear_retry_due(&self) {
-        *self.retry_due.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    pub(super) fn take_retry_due(&self) -> Option<u64> {
+        let mut state = self.lock_retry();
+        let generation = state.due.take().map(|_| state.generation)?;
+        Some(generation)
+    }
+
+    pub(super) fn clear_retry_if_generation(&self, expected: u64) {
+        let mut state = self.lock_retry();
+        if state.generation == expected {
+            state.pending = false;
+            state.due = None;
+        }
     }
 
     pub(super) fn clear_retry(&self) {
-        self.retry_pending.store(false, Ordering::Release);
-        self.clear_retry_due();
+        let mut state = self.lock_retry();
+        state.pending = false;
+        state.due = None;
     }
 
     pub(super) fn normal_pending(&self) -> bool {
@@ -111,16 +141,16 @@ impl CompletionSignal {
             || self.terminal_pending.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     fn metadata_pending(&self) -> bool {
-        self.normal_pending() || self.retry_pending.load(Ordering::Acquire)
+        self.normal_pending() || self.lock_retry().pending
     }
 
     pub(super) fn clear(&self) {
         self.pending.store(false, Ordering::Release);
         self.window_pending.store(false, Ordering::Release);
         self.terminal_pending.store(false, Ordering::Release);
-        self.retry_pending.store(false, Ordering::Release);
-        self.clear_retry_due();
+        self.clear_retry();
     }
 }
 
@@ -160,6 +190,7 @@ impl CaptureSession {
         self.pending_full.pending.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
     pub(in crate::os_request_capture) fn metadata_completion_pending(&self) -> bool {
         self.pending_full.metadata_pending()
     }
@@ -220,16 +251,24 @@ impl CaptureSession {
             self.pending_full.clear_retry();
             return;
         }
-        self.pending_full.clear_retry_due();
+        let Some(generation) = self.pending_full.take_retry_due() else {
+            return;
+        };
         let completion = self.prepare_contended_retries();
         completion.finish(self);
-        if !self.has_contended_retries() {
-            self.pending_full.clear_retry();
-        } else if self.contended_retry_pending() {
+        let has_retries = self.has_contended_retries();
+        #[cfg(all(unix, test))]
+        retry_scan_probe_for_test();
+        if has_retries {
             // A poisoned metadata begin clears the signal; never re-arm that
             // failed scope into a timer loop. Normal contention/Pending paths
             // keep the signal and establish one new fixed due point.
             self.pending_full.request_retry_if_pending();
+        } else {
+            // Never overwrite a concurrent producer's request_retry. Only the
+            // exact generation observed when this attempt consumed the due
+            // point may be cleared; split flag/due clearing is impossible now.
+            self.pending_full.clear_retry_if_generation(generation);
         }
     }
 
@@ -287,10 +326,7 @@ impl CaptureSession {
         self: &Arc<Self>,
     ) -> super::native::completion::NativeCompletionBatch {
         let mut completion = super::native::completion::NativeCompletionBatch::new();
-        if !self.contended_retry_pending()
-            || !self.is_live(std::time::Instant::now())
-            || !completion.begin(self)
-        {
+        if !self.is_live(std::time::Instant::now()) || !completion.begin(self) {
             return completion;
         }
         for (flow, source) in self.sources.flows.iter().enumerate() {
@@ -301,6 +337,26 @@ impl CaptureSession {
             }
         }
         completion
+    }
+}
+
+#[cfg(all(unix, test))]
+thread_local! {
+    static RETRY_SCAN_PROBE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(all(unix, test))]
+pub(super) fn on_next_retry_scan_for_test(probe: impl FnOnce() + 'static) {
+    RETRY_SCAN_PROBE.with(|slot| {
+        assert!(slot.borrow_mut().replace(Box::new(probe)).is_none());
+    });
+}
+
+#[cfg(all(unix, test))]
+fn retry_scan_probe_for_test() {
+    if let Some(probe) = RETRY_SCAN_PROBE.with(|slot| slot.borrow_mut().take()) {
+        probe();
     }
 }
 

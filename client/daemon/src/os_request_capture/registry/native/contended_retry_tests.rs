@@ -328,6 +328,28 @@ async fn contended_retry_keeps_signal_open_until_retry_state_is_terminal() {
 }
 
 #[tokio::test]
+async fn retry_request_between_scan_and_clear_is_not_overwritten() {
+    let (setup, _parent) = scope("udp").await;
+    let session = setup.session.clone();
+    setup.session.pending_full.request_retry();
+    super::super::full_completion::on_next_retry_scan_for_test(move || {
+        let producer = session.clone();
+        std::thread::spawn(move || producer.pending_full.request_retry())
+            .join()
+            .unwrap();
+    });
+    // The scan observed no slot, then a concurrent producer requested retry
+    // before the consumer could clear. The request must survive unchanged.
+    setup.session.complete_contended_retries();
+    assert!(setup.session.contended_retry_pending());
+    assert!(setup.session.contended_retry_due().is_some());
+    // No slot is pending now; the next attempt may clear only its own generation.
+    setup.session.complete_contended_retries();
+    assert!(!setup.session.contended_retry_pending());
+    assert_eq!(setup.session.contended_retry_due(), None);
+}
+
+#[tokio::test]
 async fn contended_retry_wait_is_bounded_by_original_deadline_without_new_credit() {
     let (setup, _parent) = scope("tcp").await;
     setup.session.pending_full.request_retry();

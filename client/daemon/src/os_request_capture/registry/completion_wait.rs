@@ -74,9 +74,6 @@ impl CaptureSession {
                 self.prepare_original_frames(index, &[0, 1, 2, 3, 4, 5, 6, 7], &mut completion);
             }
             completion.finish(self);
-            if self.contended_retry_pending() && self.contended_retry_due().is_none() {
-                self.pending_full.request_retry_if_pending();
-            }
             if let Some(due) = self.contended_retry_due() {
                 if tokio::time::Instant::now() >= due {
                     self.complete_contended_retries();
