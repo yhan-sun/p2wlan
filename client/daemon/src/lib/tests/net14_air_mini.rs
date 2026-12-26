@@ -1117,3 +1117,339 @@ async fn air_mini_real_loopback_probe_ack_bidirectional_business_without_lan_fas
     let _ = forwarder_b.await;
     let _ = queue_worker_b.await;
 }
+
+/// Offline replay of the field hotspot handover event order through the
+/// production route-confirmation, peer lifecycle, candidate fencing,
+/// Direct promotion and network-outbound queue path.
+#[tokio::test]
+async fn hotspot_event_replay_reaches_first_bidirectional_business_without_restart() {
+    use crate::peer::CandidateSetApplyResult;
+
+    // 1. Confirmed-route event replay. The interface address stays the same
+    // while the default route changes; a transient empty route view must not
+    // confirm the switch. Two fresh matching non-empty samples do.
+    let wifi_route = vec![
+        "default:en0:192.168.1.1".to_string(),
+        "address:en0:192.168.1.50/24".to_string(),
+    ];
+    let hotspot_route = vec![
+        "default:en0:172.20.10.1".to_string(),
+        "address:en0:192.168.1.50/24".to_string(),
+    ];
+    let mut route_confirmation = RouteChangeConfirmation::new(wifi_route.clone());
+    assert_eq!(route_confirmation.observe(wifi_route.clone()), None);
+    assert_eq!(route_confirmation.observe(Vec::new()), None);
+    assert_eq!(route_confirmation.observe(hotspot_route.clone()), None);
+    // A second temporary no-route sample interrupts the first pending change;
+    // recovery still requires two fresh matching observations.
+    assert_eq!(route_confirmation.observe(Vec::new()), None);
+    assert_eq!(route_confirmation.observe(hotspot_route.clone()), None);
+    assert_eq!(
+        route_confirmation.observe(hotspot_route.clone()),
+        Some(hotspot_route.clone()),
+        "same-interface address with a changed default route must confirm handover"
+    );
+    // A temporary no-route gap after confirmation followed by recovery of the
+    // now-current route must not manufacture another handover generation.
+    assert_eq!(route_confirmation.observe(Vec::new()), None);
+    assert_eq!(route_confirmation.observe(hotspot_route.clone()), None);
+    assert_eq!(route_confirmation.observe(hotspot_route), None);
+
+    let air_identity = NodeIdentity::generate();
+    let mini_identity = NodeIdentity::generate();
+    let air_peers = Arc::new(PeerManager::new(config_for(&air_identity, AIR_ID, 1)));
+    let mini_peers = Arc::new(PeerManager::new(config_for(&mini_identity, MINI_ID, 1)));
+    let air_public_key = hex::encode(air_identity.public_key());
+    let mini_public_key = hex::encode(mini_identity.public_key());
+
+    let old_mini_sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let old_air_sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let old_mini_endpoint = old_mini_sink.local_addr().unwrap();
+    let old_air_endpoint = old_air_sink.local_addr().unwrap();
+
+    let mut air_peer_old = peer_info(
+        MINI_ID,
+        MINI_VIP,
+        old_mini_endpoint,
+        &mini_public_key,
+        MINI_HINT,
+    );
+    air_peer_old.registration_seq = 1;
+    let mut mini_peer_old = peer_info(AIR_ID, AIR_VIP, old_air_endpoint, &air_public_key, AIR_HINT);
+    mini_peer_old.registration_seq = 1;
+    air_peers.add_peer(&air_peer_old).await;
+    mini_peers.add_peer(&mini_peer_old).await;
+    air_peers
+        .add_candidates_with_sources(
+            MINI_ID,
+            &[old_mini_endpoint.to_string()],
+            &HashMap::from([(old_mini_endpoint.to_string(), "stun_observed".to_string())]),
+        )
+        .await;
+    mini_peers
+        .add_candidates_with_sources(
+            AIR_ID,
+            &[old_air_endpoint.to_string()],
+            &HashMap::from([(old_air_endpoint.to_string(), "stun_observed".to_string())]),
+        )
+        .await;
+    air_peers
+        .record_direct_success(MINI_ID, Some(old_mini_endpoint))
+        .await;
+    mini_peers
+        .record_direct_success(AIR_ID, Some(old_air_endpoint))
+        .await;
+    let old_air_generation = air_peers.current_network_generation().await;
+    let old_connection = air_peers.get_connection(MINI_ID).await.unwrap();
+    assert!(
+        old_connection.online,
+        "old connection is still shown online"
+    );
+    assert_eq!(old_connection.direct_generation, old_air_generation);
+    let old_mini_peer_session = mini_peers.peer_session_generation_sync(AIR_ID).unwrap();
+
+    // 2. The confirmed network route change eventually rebinds UDP and advances
+    // the local network generation (production run_udp_direct_task_with_binder
+    // performs this after a replacement bind). The old Control connection
+    // remains online, but its old Direct generation is revoked.
+    let new_generation = air_peers
+        .advance_network_generation("udp_transport_rebind after confirmed route change")
+        .await;
+    assert_eq!(new_generation, old_air_generation + 1);
+    let connection_after_change = air_peers.get_connection(MINI_ID).await.unwrap();
+    assert!(
+        connection_after_change.online,
+        "stale Control online state must not be mistaken for a usable path"
+    );
+    assert_ne!(connection_after_change.direct_generation, new_generation);
+    assert!(air_peers.direct_reclaim_active(MINI_ID).await);
+
+    // 3. Candidate and re-registration arrive out of order on Mini's view of
+    // Air: the new candidate signal arrives first, while the roster still has
+    // Air's old online registration. The later registration snapshot rotates
+    // the peer session and fences the old candidate revision.
+    let air_business_sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let new_air_endpoint = air_business_sink.local_addr().unwrap();
+    let new_air_candidate = vec![new_air_endpoint.to_string()];
+    let new_air_sources =
+        HashMap::from([(new_air_endpoint.to_string(), "stun_observed".to_string())]);
+    assert_eq!(
+        mini_peers
+            .add_candidates_with_metadata(AIR_ID, &new_air_candidate, &new_air_sources, 2, None,)
+            .await,
+        CandidateSetApplyResult::Applied
+    );
+
+    let mut air_peer_reregistered = mini_peer_old.clone();
+    air_peer_reregistered.registration_seq = 2;
+    air_peer_reregistered.endpoint = new_air_endpoint.to_string();
+    air_peer_reregistered.last_seen = 1;
+    let reregistration = mini_peers.add_peer(&air_peer_reregistered).await;
+    assert!(reregistration.registration_changed);
+    let new_mini_peer_session = mini_peers.peer_session_generation_sync(AIR_ID).unwrap();
+    assert_ne!(new_mini_peer_session, old_mini_peer_session);
+
+    // The candidate that raced ahead of re-registration was cleared with the
+    // old session and cannot be replayed with its old revision. A delayed
+    // online heartbeat from the old connection also cannot roll the peer back.
+    assert_eq!(
+        mini_peers
+            .add_candidates_with_metadata(AIR_ID, &new_air_candidate, &new_air_sources, 2, None,)
+            .await,
+        CandidateSetApplyResult::IgnoredStale
+    );
+    let stale_old_update = mini_peers.add_peer(&mini_peer_old).await;
+    assert!(
+        stale_old_update.last_seen_only,
+        "a delayed old online registration snapshot must be fenced"
+    );
+    let connection_after_stale_snapshot = mini_peers.get_connection(AIR_ID).await.unwrap();
+    assert!(
+        connection_after_stale_snapshot.online,
+        "Control still reports the old connection online"
+    );
+    assert_eq!(connection_after_stale_snapshot.registration_seq, 2);
+    assert_eq!(
+        mini_peers.peer_session_generation_sync(AIR_ID),
+        Some(new_mini_peer_session),
+        "stale old online connection snapshot must not reset the new session"
+    );
+    // The fresh post-registration candidate revision is accepted.
+    assert_eq!(
+        mini_peers
+            .add_candidates_with_metadata(AIR_ID, &new_air_candidate, &new_air_sources, 3, None,)
+            .await,
+        CandidateSetApplyResult::Applied
+    );
+
+    // 4. Both peers keep the same PeerManager/session owners (no daemon or
+    // service restart); only the UDP transport is replaced. Complete Direct
+    // promotion on both sides for the post-handover generation/session.
+    let mini_business_sink = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let mini_endpoint = mini_business_sink.local_addr().unwrap();
+    air_peers
+        .add_candidates_with_metadata(
+            MINI_ID,
+            &[mini_endpoint.to_string()],
+            &HashMap::from([(mini_endpoint.to_string(), "stun_observed".to_string())]),
+            4,
+            None,
+        )
+        .await;
+    air_peers
+        .record_direct_success(MINI_ID, Some(mini_endpoint))
+        .await;
+    mini_peers
+        .record_direct_success(AIR_ID, Some(new_air_endpoint))
+        .await;
+    assert_eq!(
+        air_peers
+            .get_connection(MINI_ID)
+            .await
+            .unwrap()
+            .direct_generation,
+        new_generation
+    );
+    assert_eq!(
+        mini_peers
+            .get_connection(AIR_ID)
+            .await
+            .unwrap()
+            .direct_generation,
+        mini_peers.current_network_generation().await
+    );
+
+    let udp_a = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), air_peers.clone())
+        .await
+        .unwrap()
+        .with_local_node_id(AIR_ID);
+    let udp_b = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), mini_peers.clone())
+        .await
+        .unwrap()
+        .with_local_node_id(MINI_ID);
+    let (transport_a, outbound_rx_a, mut remote_session_a) =
+        part03_outbound_transport(MINI_ID).await;
+    let (dataplane_tx_a, dataplane_rx_a) = mpsc::channel(4);
+    let forwarder_a = tokio::spawn({
+        let transport = transport_a.clone();
+        async move { transport.run_outbound(dataplane_rx_a).await }
+    });
+    let (_relay_available_tx_a, relay_available_rx_a) = watch::channel(false);
+    let (probe_tx_a, _probe_rx_a) = watch::channel(0u64);
+    let queue_worker_a = tokio::spawn(run_network_outbound(
+        outbound_rx_a,
+        transport_a,
+        air_peers.clone(),
+        true,
+        Arc::new(tokio::sync::RwLock::new(Some(udp_a))),
+        Arc::new(tokio::sync::RwLock::new(None)),
+        relay_available_rx_a,
+        RelayStartupWait {
+            relay_expected: false,
+            timeout: None,
+        },
+        probe_tx_a,
+        ConnectionTimeline::new(AIR_ID, 0),
+    ));
+
+    let (transport_b, outbound_rx_b, mut remote_session_b) =
+        part03_outbound_transport(AIR_ID).await;
+    let (dataplane_tx_b, dataplane_rx_b) = mpsc::channel(4);
+    let forwarder_b = tokio::spawn({
+        let transport = transport_b.clone();
+        async move { transport.run_outbound(dataplane_rx_b).await }
+    });
+    let (_relay_available_tx_b, relay_available_rx_b) = watch::channel(false);
+    let (probe_tx_b, _probe_rx_b) = watch::channel(0u64);
+    let queue_worker_b = tokio::spawn(run_network_outbound(
+        outbound_rx_b,
+        transport_b,
+        mini_peers.clone(),
+        true,
+        Arc::new(tokio::sync::RwLock::new(Some(udp_b))),
+        Arc::new(tokio::sync::RwLock::new(None)),
+        relay_available_rx_b,
+        RelayStartupWait {
+            relay_expected: false,
+            timeout: None,
+        },
+        probe_tx_b,
+        ConnectionTimeline::new(MINI_ID, 0),
+    ));
+
+    // First usable business after the replayed handover: encrypted WireGuard
+    // packets in both directions through the production outbound queues and
+    // real loopback UDP sockets, without restarting either peer manager.
+    let business_a_to_b = Ipv4Packet::build_icmp_echo_request(
+        AIR_VIP.parse().unwrap(),
+        MINI_VIP.parse().unwrap(),
+        11,
+        1,
+        &[1, 2, 3, 4],
+    );
+    dataplane_tx_a
+        .send(OutboundPacket {
+            room_authorization: None,
+            trace: None,
+            peer_id: MINI_ID.to_string(),
+            dst_ip: MINI_VIP.to_string(),
+            packet: business_a_to_b.clone(),
+        })
+        .await
+        .unwrap();
+    let mut ciphertext = [0u8; 2048];
+    let (received, _) = timeout(
+        Duration::from_secs(2),
+        mini_business_sink.recv_from(&mut ciphertext),
+    )
+    .await
+    .expect("first A-to-B encrypted business must arrive after replay")
+    .unwrap();
+    assert_eq!(
+        remote_session_a
+            .decrypt_from_bytes(&ciphertext[..received])
+            .unwrap(),
+        business_a_to_b
+    );
+
+    let business_b_to_a = Ipv4Packet::build_icmp_echo_request(
+        MINI_VIP.parse().unwrap(),
+        AIR_VIP.parse().unwrap(),
+        12,
+        1,
+        &[5, 6, 7, 8],
+    );
+    dataplane_tx_b
+        .send(OutboundPacket {
+            room_authorization: None,
+            trace: None,
+            peer_id: AIR_ID.to_string(),
+            dst_ip: AIR_VIP.to_string(),
+            packet: business_b_to_a.clone(),
+        })
+        .await
+        .unwrap();
+    let mut reverse_ciphertext = [0u8; 2048];
+    let (reverse_received, _) = timeout(
+        Duration::from_secs(2),
+        air_business_sink.recv_from(&mut reverse_ciphertext),
+    )
+    .await
+    .expect("first B-to-A encrypted business must arrive after replay")
+    .unwrap();
+    assert_eq!(
+        remote_session_b
+            .decrypt_from_bytes(&reverse_ciphertext[..reverse_received])
+            .unwrap(),
+        business_b_to_a
+    );
+
+    forwarder_a.abort();
+    queue_worker_a.abort();
+    forwarder_b.abort();
+    queue_worker_b.abort();
+    let _ = forwarder_a.await;
+    let _ = queue_worker_a.await;
+    let _ = forwarder_b.await;
+    let _ = queue_worker_b.await;
+}
