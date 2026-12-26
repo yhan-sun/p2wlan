@@ -261,7 +261,7 @@ class _DesktopPathDiagnostics extends StatelessWidget {
           label: strings.homeCurrentPath,
           value: peer == null
               ? strings.unavailable
-              : _peerStatusLabel(strings, peer),
+              : _peerStatusLabel(strings, peer, current: item?.current ?? true),
         ),
         _DesktopDiagnosticField(
           label: 'RTT',

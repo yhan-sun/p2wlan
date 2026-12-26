@@ -29,6 +29,7 @@ import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/widgets/traffic_totals.dart';
 import '../../shared/widgets/traffic_history_scope.dart';
 import '../../shared/widgets/traffic_history_section.dart';

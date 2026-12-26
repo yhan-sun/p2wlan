@@ -216,9 +216,6 @@ class _NetworkHero extends StatelessWidget {
                 virtualIp: snapshot!.virtualIp,
                 stale: status == _NetworkStatus.stale,
               ),
-              if (status != _NetworkStatus.stale &&
-                  snapshot!.natProfile != null)
-                _InlineNat(snapshot: snapshot!),
             ],
           ),
           if (status == _NetworkStatus.stale) ...[

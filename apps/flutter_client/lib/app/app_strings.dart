@@ -1169,6 +1169,18 @@ class AppStrings {
   String devicesOnlineOk(int online) => _f('devicesOnlineOk', [online]);
   String devicesOnlineNeedsCheck(int online, int count) =>
       _f('devicesOnlineNeedsCheck', [online, count]);
+  String homeOnlineAndConfirmed(int online, int confirmed) =>
+      _f('homeOnlineAndConfirmed', [online, confirmed]);
+  String homePathPendingSummary(int count) =>
+      _plural('homePathPendingSummary', count);
+  String get homeTrafficCollecting => _t('homeTrafficCollecting');
+  String get homeTrafficNoData => _t('homeTrafficNoData');
+  String get homeTrafficTemporarilyUnavailable =>
+      _t('homeTrafficTemporarilyUnavailable');
+  String get homeTrafficStale => _t('homeTrafficStale');
+  String get homeTrafficMeasured => _t('homeTrafficMeasured');
+  String get pathPendingLabel => _t('pathPendingLabel');
+  String get pathUnknownLabel => _t('pathUnknownLabel');
   String devicesNeedPathReview(int count) =>
       _plural('devicesNeedPathReview', count);
   String deviceCountSummary(int total, int online) =>

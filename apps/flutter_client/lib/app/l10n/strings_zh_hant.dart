@@ -1236,4 +1236,15 @@ const Map<String, String> appStringsZhHant = {
   'runtimeHarmonyVpnStopTimeout': 'Harmony VPN 停止請求逾時，目前狀態未知。',
   'runtimeHarmonyVpnStopIncomplete': 'Harmony VPN 停止尚未完成（{0}）。',
   'runtimeHarmonyVpnNoStopReceipt': '已發送停止請求，但未收到結束確認。',
+  // UI C: dashboard summary and traffic rate states.
+  'homeOnlineAndConfirmed': '{0} 台在線 · {1} 台路徑已確認',
+  'homePathPendingSummary': '{0} 台路徑待確認',
+  'homePathPendingSummary_one': '1 台路徑待確認',
+  'homeTrafficCollecting': '正在採集速率',
+  'homeTrafficNoData': '暫無速率資料',
+  'homeTrafficTemporarilyUnavailable': '暫時無法使用',
+  'homeTrafficStale': '狀態已過期，暫停顯示速率',
+  'homeTrafficMeasured': '已取得實測速率',
+  'pathPendingLabel': '待確認',
+  'pathUnknownLabel': '未知',
 };

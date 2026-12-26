@@ -81,6 +81,11 @@ class _DesktopHomeState extends State<_DesktopHome> {
   final Map<_PeerRowKey, ({_PeerRowDisplay signature, Widget widget})>
   _rowCache = {};
   final Map<_PeerRowKey, NetworkPeerSnapshot> _latestPreviewByKey = {};
+  List<String> _previewOrder = const [];
+  Object? _activityOwner;
+  DateTime? _activityFloorSampleAt;
+  bool _activityVisible = false;
+  bool _activityEverShown = false;
   Object? _lastLanguageCode;
   DiagnosticsSnapshot? _cachedLocalSnapshot;
   String _cachedLocalSignature = '';
@@ -102,15 +107,23 @@ class _DesktopHomeState extends State<_DesktopHome> {
   @override
   void didUpdateWidget(covariant _DesktopHome oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.page != widget.page ||
+    final homeChanged =
+        oldWidget.page != widget.page ||
         oldWidget.capabilities != widget.capabilities ||
-        oldWidget.scopeId != widget.scopeId ||
-        oldWidget.scrollController != widget.scrollController) {
+        oldWidget.scrollController != widget.scrollController;
+    if (homeChanged || oldWidget.scopeId != widget.scopeId) {
       _sectionCache.clear();
       _rowCache.clear();
+      _previewOrder = const [];
       _cachedLocalSnapshot = null;
       _cachedLocalSignature = '';
       _diagnosticRosterFields = null;
+      _activityVisible = false;
+      if (homeChanged) {
+        _activityOwner = null;
+        _activityFloorSampleAt = null;
+        _activityEverShown = false;
+      }
     }
   }
 
@@ -326,12 +339,18 @@ class _DesktopHomeState extends State<_DesktopHome> {
     required bool scopeLabels,
     required bool hasCurrentData,
     required bool hasLastKnownDevices,
+    required _PeerCounts counts,
   }) {
     return (
       scopeLabels: scopeLabels,
       hasCurrentData: hasCurrentData,
       hasLastKnownDevices: hasLastKnownDevices,
       roomPicker: _roomPickerSignature(overview, selectedId),
+      countOnline: counts.online,
+      countDirect: counts.direct,
+      countRelay: counts.relay,
+      countProbing: counts.probing,
+      countOffline: counts.offline,
       preview: _SignatureList<Object?>([
         for (final item in preview)
           _rowDisplay(item, scopeLabels ? item.roomName ?? '' : null),
@@ -344,6 +363,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
     required List<NetworkPeerSnapshot> peers,
     required bool complete,
     required PeerTransferRate? rate,
+    required _TrafficRateState rateState,
   }) {
     final values = [for (final item in peers) ?item.peer.latencyMs];
     final rtt = values.isEmpty
@@ -358,6 +378,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
       complete,
       rate?.uploadBytesPerSecond,
       rate?.downloadBytesPerSecond,
+      rateState.name,
       values.length,
       rtt,
     ]);
@@ -496,21 +517,65 @@ class _DesktopHomeState extends State<_DesktopHome> {
     );
   }
 
+  Object _activityOwnerIdentity(NetworkScopeSnapshot scope, StatusStore store) {
+    final snapshot = scope.snapshot;
+    return (
+      scope.id,
+      scope.roomId,
+      scope.profileId,
+      scope.ownerRevision,
+      store.sessionRevision,
+      snapshot?.networkId,
+      snapshot?.nodeId,
+      snapshot?.networkGeneration,
+      snapshot?.runtimeIncarnation,
+      snapshot?.processId,
+    );
+  }
+
   Object _activitySignature(
     NetworkScopeSnapshot scope,
     PeerTransferRate? rate,
     StatusStore store,
+    DateTime? floorSampleAt,
   ) {
     final snapshot = scope.snapshot;
     return (
       scopeLocal: _scopeLocalSignature(scope),
       uptimeMs: snapshot?.uptimeMs,
       hasFreshPeerSnapshot: snapshot?.hasFreshPeerSnapshot,
+      snapshotStale: store.snapshotStale,
+      statusSnapshotTimedOut: store.statusSnapshotTimedOut,
       uploadBytesPerSecond: rate?.uploadBytesPerSecond,
       downloadBytesPerSecond: rate?.downloadBytesPerSecond,
       sampleAt: store.peerTransferSampleAt?.microsecondsSinceEpoch,
       intervalStart: store.peerTransferIntervalStartAt?.microsecondsSinceEpoch,
+      floorSampleAt: floorSampleAt?.microsecondsSinceEpoch,
     );
+  }
+
+  List<NetworkPeerSnapshot> _stablePreviewOrder(
+    List<NetworkPeerSnapshot> peers,
+  ) {
+    final byIdentity = <String, NetworkPeerSnapshot>{
+      for (final item in peers) item.identity: item,
+    };
+    final desired = [
+      ...peers.where((item) => item.available),
+      ...peers.where((item) => !item.available),
+    ].map((item) => item.identity);
+    final kept = [
+      for (final identity in _previewOrder)
+        if (byIdentity.containsKey(identity)) identity,
+    ];
+    final seen = kept.toSet();
+    final order = [
+      ...kept,
+      for (final identity in desired)
+        if (seen.add(identity)) identity,
+    ];
+    _previewOrder = List.unmodifiable(order);
+    return [for (final identity in order) byIdentity[identity]!];
   }
 
   String _trafficSummarySignature({
@@ -544,7 +609,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
     for (final item in previewPeers) {
       final key = _rowKey(item);
       final scopeLabel = scopeLabels
-          ? item.roomName ?? strings.homeCurrentNetwork
+          ? item.roomName ?? strings.homeMainNetwork
           : null;
       final display = _rowDisplay(item, scopeLabel);
       final existing = _rowCache[key];
@@ -557,6 +622,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
         item: item,
         rowKey: Key('home-device-row-${item.identity}'),
         showCopy: true,
+        useSharedPathIndicator: true,
         scopeLabel: scopeLabel,
         onOpen: () {
           final latest = _latestPreviewByKey[key];
@@ -625,21 +691,33 @@ class _DesktopHomeState extends State<_DesktopHome> {
         );
         final showDevicePreview =
             running.isNotEmpty || overview.hasRooms || hasLastKnownDevices;
-        // Keep server order within each group; a probing peer may be online
-        // without yet having a verified path for a user's next action.
-        final preview = [
-          ...peers.where((item) => item.available),
-          ...peers.where((item) => !item.available),
-        ];
+        // First-seen usable devices lead, but an already visible row keeps
+        // its slot across live path/refresh changes so focus and actions do
+        // not jump. Counts are per scoped NetworkPeerSnapshot entry, never
+        // merged by node ID across networks.
+        final preview = _stablePreviewOrder(peers);
         final previewPeers = preview.take(5).toList(growable: false);
         final scopeLabels = focus == null;
+        final hasCurrentData = running.isNotEmpty;
+        final summaryTitle = hasCurrentData
+            ? strings.homeOnlineAndConfirmed(
+                counts.online,
+                counts.direct + counts.relay,
+              )
+            : hasLastKnownDevices
+            ? strings.homeLastKnownConnection
+            : strings.onlineDevices;
+        final summaryDetail = hasCurrentData && counts.probing > 0
+            ? strings.homePathPendingSummary(counts.probing)
+            : null;
         final devicePreviewSignature = _devicePreviewSignature(
           overview: overview,
           selectedId: selectedId,
           preview: previewPeers,
           scopeLabels: scopeLabels,
-          hasCurrentData: running.isNotEmpty,
+          hasCurrentData: hasCurrentData,
           hasLastKnownDevices: hasLastKnownDevices,
+          counts: counts,
         );
         // Always refresh the identity -> latest peer lookup so a cached row
         // action opens the newest object even when row display is unchanged.
@@ -654,8 +732,10 @@ class _DesktopHomeState extends State<_DesktopHome> {
           () => _DesktopOnlineDevices(
             peers: previewPeers,
             rows: _previewRows(previewPeers, scopeLabels, strings),
+            summaryTitle: summaryTitle,
+            summaryDetail: summaryDetail,
             onOpenDevices: page.onOpenDevices,
-            hasCurrentData: running.isNotEmpty,
+            hasCurrentData: hasCurrentData,
             hasLastKnownDevices: hasLastKnownDevices,
             scopePicker: overview.hasRooms
                 ? NetworkScopePicker(
@@ -696,11 +776,20 @@ class _DesktopHomeState extends State<_DesktopHome> {
         final liveMetricsComplete = trafficScopes.every(
           (scope) => scope.isRunning,
         );
+        final rateState = trafficScopes.length == 1
+            ? _trafficRateState(
+                scope: trafficScopes.single,
+                store: store,
+                rate: rate,
+                hasHistory: rate != null,
+              )
+            : _TrafficRateState.unavailable;
         final liveMetricsSignature = _liveMetricsSignature(
           counts: counts,
           peers: peers,
           complete: liveMetricsComplete,
           rate: rate,
+          rateState: rateState,
         );
         final liveMetrics = _cachedSection(
           'liveMetrics',
@@ -710,6 +799,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
             peers: peers,
             complete: liveMetricsComplete,
             rate: rate,
+            rateState: rateState,
           ),
         );
         final diagnosticsSignature = _diagnosticsSignature(
@@ -738,12 +828,37 @@ class _DesktopHomeState extends State<_DesktopHome> {
             liveMetrics: running.isNotEmpty ? liveMetrics : null,
           ),
         );
+        final activityScope = trafficScopes.length == 1
+            ? trafficScopes.single
+            : null;
         final showActivity =
-            running.isNotEmpty &&
-            trafficScopes.length == 1 &&
-            trafficScopes.single.isPrimary;
+            activityScope != null &&
+            activityScope.isPrimary &&
+            (running.isNotEmpty ||
+                (activityScope.state == NetworkDisplayState.stale &&
+                    activityScope.snapshot != null));
+        DateTime? activityFloorSampleAt;
+        if (activityScope != null && showActivity) {
+          final owner = _activityOwnerIdentity(activityScope, store);
+          if (!_activityVisible || _activityOwner != owner) {
+            // First mount may use the current measured sample. Any re-entry or
+            // identity reset must ignore samples that predate the reset.
+            _activityFloorSampleAt = _activityEverShown
+                ? store.peerTransferSampleAt
+                : null;
+            _activityOwner = owner;
+            _activityEverShown = true;
+          }
+          activityFloorSampleAt = _activityFloorSampleAt;
+        }
+        _activityVisible = activityScope != null && showActivity;
         final activitySignature = showActivity
-            ? _activitySignature(trafficScopes.single, rate, store)
+            ? _activitySignature(
+                activityScope,
+                rate,
+                store,
+                activityFloorSampleAt,
+              )
             : '';
         final activity = showActivity
             ? _cachedSection(
@@ -751,9 +866,10 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 activitySignature,
                 () => RepaintBoundary(
                   child: _NetworkActivity(
-                    scope: trafficScopes.single,
+                    scope: activityScope,
                     store: store,
                     rate: rate,
+                    ignoreSampleAtOrBefore: activityFloorSampleAt,
                   ),
                 ),
               )
@@ -1039,17 +1155,23 @@ class _DesktopConnection extends StatelessWidget {
         ? store.lastDaemonManualCommand
         : null;
     final online = tone == StatusTone.good && !transitioning;
-    final scopeLabel = !online || focus == null
-        ? null
-        : focus!.isPrimary && focus!.roomId == null
-        ? strings.homeMainNetwork
-        : networkScopeLabel(strings, focus!);
+    final networkTitle = switch (focus) {
+      null when overview.hasRooms => strings.scopeAllRoomsAndNetworks,
+      null => strings.homeMainNetwork,
+      final scope when scope.isPrimary => strings.homeMainNetwork,
+      final scope when (scope.name?.trim() ?? '').isNotEmpty =>
+        scope.name!.trim(),
+      final scope => networkScopeLabel(strings, scope),
+    };
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
         : '';
-    final nat = representative?.isRunning == true
-        ? representative?.snapshot?.natProfile
-        : null;
+    final statusColor = switch (tone) {
+      StatusTone.good => Theme.of(context).colorScheme.primary,
+      StatusTone.warn => colors.warningText,
+      StatusTone.bad => colors.dangerText,
+      StatusTone.neutral => colors.textSecondary,
+    };
     final connection = Semantics(
       liveRegion: true,
       child: Row(
@@ -1067,26 +1189,21 @@ class _DesktopConnection extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    spacing: AppTokens.space8,
-                    runSpacing: AppTokens.space2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        title,
-                        key: const Key('home-connection-heading'),
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(
-                              color: online
-                                  ? Theme.of(context).colorScheme.primary
-                                  : null,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                      if (scopeLabel != null && focus!.isPrimary)
-                        _ConnectionScopeLabel(label: scopeLabel),
-                    ],
+                  Text(
+                    networkTitle,
+                    key: const Key('home-current-network-title'),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: AppTokens.space2),
+                  Text(
+                    title,
+                    key: const Key('home-connection-heading'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: statusColor,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   if (!online || ip == null)
                     Padding(
@@ -1103,8 +1220,6 @@ class _DesktopConnection extends StatelessWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ip,
-                        if (nat != null)
-                          _InlineNat(snapshot: representative!.snapshot!),
                         if (online && deviceName.isNotEmpty)
                           Text(
                             '·  $deviceName',
@@ -1379,34 +1494,6 @@ class _ConnectionMark extends StatelessWidget {
   }
 }
 
-class _ConnectionScopeLabel extends StatelessWidget {
-  const _ConnectionScopeLabel({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = P2WlanColors.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        color: colors.surfaceMuted,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: colors.textSecondary,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// A single confirmation pulse when the connected state appears. A healthy
 /// idle connection is static; it does not compete with actual activity.
 class _ConnectedPulse extends StatefulWidget {
@@ -1557,6 +1644,8 @@ class _DesktopOnlineDevices extends StatelessWidget {
   const _DesktopOnlineDevices({
     required this.peers,
     required this.rows,
+    required this.summaryTitle,
+    this.summaryDetail,
     required this.onOpenDevices,
     required this.hasCurrentData,
     required this.hasLastKnownDevices,
@@ -1565,6 +1654,8 @@ class _DesktopOnlineDevices extends StatelessWidget {
 
   final List<NetworkPeerSnapshot> peers;
   final List<Widget> rows;
+  final String summaryTitle;
+  final String? summaryDetail;
   final VoidCallback? onOpenDevices;
   final bool hasCurrentData;
   final bool hasLastKnownDevices;
@@ -1594,9 +1685,25 @@ class _DesktopOnlineDevices extends StatelessWidget {
             children: [
               Semantics(
                 header: true,
-                child: Text(
-                  strings.onlineDevices,
-                  style: theme.textTheme.titleMedium,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      summaryTitle,
+                      key: const Key('home-device-summary-title'),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (summaryDetail != null) ...[
+                      const SizedBox(height: AppTokens.space2),
+                      Text(
+                        summaryDetail!,
+                        key: const Key('home-device-summary-detail'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.warningText,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
               if (scopePicker != null || onOpenDevices != null)

@@ -311,10 +311,7 @@ void main() {
       findsWidgets,
     );
     expect(
-      find.descendant(
-        of: rows,
-        matching: find.text(strings.homeCurrentNetwork),
-      ),
+      find.descendant(of: rows, matching: find.text(strings.homeMainNetwork)),
       findsWidgets,
     );
 
@@ -339,7 +336,7 @@ void main() {
     expect(
       find.descendant(
         of: remainingRows,
-        matching: find.text(strings.homeCurrentNetwork),
+        matching: find.text(strings.homeMainNetwork),
       ),
       findsNothing,
     );
@@ -490,7 +487,7 @@ void main() {
       ..rates = const {'peer-9-1': reading, 'peer-9-2': reading}
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pump();
-    expect(nat, findsOneWidget);
+    expect(nat, findsNothing, reason: 'NAT belongs in diagnostics');
     final details = find.byKey(const Key('home-connection-details'));
     expect(
       tester.widget<ExpansionTile>(details).controller!.isExpanded,
@@ -586,7 +583,15 @@ void main() {
       ..rates = const {}
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pumpAndSettle();
-    expect(chart, findsNothing);
+    expect(
+      chart,
+      findsOneWidget,
+      reason: 'measured history stays at its coordinates',
+    );
+    expect(
+      find.byKey(const ValueKey('home-activity-state-noSample')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
     expect(tester.getTopLeft(totals).dy, closeTo(beforeMissing, 8));
 
@@ -608,7 +613,12 @@ void main() {
       DiagnosticsSnapshot.fromJson({...raw, 'peer_snapshot_stale': true}),
     );
     await tester.pump();
-    expect(chart, findsNothing);
+    expect(chart, findsOneWidget, reason: 'stale keeps historical coordinates');
+    expect(
+      find.byKey(const ValueKey('home-activity-state-stale')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
     expect(nat, findsNothing);
     expect(find.textContaining('100%', findRichText: true), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());

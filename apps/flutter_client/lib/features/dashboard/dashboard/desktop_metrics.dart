@@ -6,12 +6,14 @@ class _DesktopLiveMetrics extends StatelessWidget {
     required this.peers,
     required this.complete,
     required this.rate,
+    required this.rateState,
   });
 
   final _PeerCounts counts;
   final List<NetworkPeerSnapshot> peers;
   final bool complete;
   final PeerTransferRate? rate;
+  final _TrafficRateState rateState;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +119,7 @@ class _DesktopLiveMetrics extends StatelessWidget {
                       : measured.uploadBytesPerSecond +
                             measured.downloadBytesPerSecond,
                 ),
-                detail: strings.homeAwaitingRateSamples,
+                detail: _trafficRateStateMessage(strings, rateState),
                 tooltip: strings.homeLiveTrafficTooltip,
                 extra: measured == null
                     ? const SizedBox(height: 5)

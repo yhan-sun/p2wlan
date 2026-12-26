@@ -1359,4 +1359,15 @@ const Map<String, String> appStringsEn = {
       'Harmony VPN did not finish stopping ({0}).',
   'runtimeHarmonyVpnNoStopReceipt':
       'Stop requested, but no completion confirmation was received.',
+  // UI C: dashboard summary and traffic rate states.
+  'homeOnlineAndConfirmed': '{0} online · {1} paths confirmed',
+  'homePathPendingSummary': '{0} paths pending',
+  'homePathPendingSummary_one': '1 path pending',
+  'homeTrafficCollecting': 'Collecting rate samples',
+  'homeTrafficNoData': 'No rate data',
+  'homeTrafficTemporarilyUnavailable': 'Temporarily unavailable',
+  'homeTrafficStale': 'Status is stale; rate display paused',
+  'homeTrafficMeasured': 'Measured rate available',
+  'pathPendingLabel': 'Pending',
+  'pathUnknownLabel': 'Unknown',
 };

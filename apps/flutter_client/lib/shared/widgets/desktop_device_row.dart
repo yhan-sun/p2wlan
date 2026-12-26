@@ -14,6 +14,7 @@ import 'app_motion.dart';
 import 'app_notice.dart';
 import 'desktop_icon.dart';
 import 'device_type_icon.dart';
+import 'peer_path_indicator.dart';
 import 'sidebar_item.dart' show SidebarHoverIntent;
 import 'status_badge.dart';
 
@@ -183,6 +184,7 @@ class DesktopDeviceRow extends StatefulWidget {
     this.catalog = false,
     this.firstInCatalog = false,
     this.lastInCatalog = false,
+    this.useSharedPathIndicator = false,
   });
 
   final NetworkPeerSnapshot item;
@@ -198,6 +200,10 @@ class DesktopDeviceRow extends StatefulWidget {
   final bool catalog;
   final bool firstInCatalog;
   final bool lastInCatalog;
+
+  /// Dashboard previews opt into the shared path presentation; the Devices
+  /// page is wired by its owner after C's shared component merges.
+  final bool useSharedPathIndicator;
 
   @override
   State<DesktopDeviceRow> createState() => _DesktopDeviceRowState();
@@ -433,6 +439,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                       highlighted: selected || _rowFocused,
                       hovered: _hover.value,
                       showActions: _hover.value || _rowFocused || _menuOpen,
+                      useSharedPathIndicator: widget.useSharedPathIndicator,
                       onCopy: hasAddress ? _copyAddress : null,
                       onRename: widget.onRename,
                       menu: hasMenu
@@ -552,7 +559,11 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               style: metricStyle,
             ),
           );
-          final path = _CatalogDevicePath(item: item, wrap: !columns);
+          final path = _CatalogDevicePath(
+            item: item,
+            wrap: !columns,
+            useSharedIndicator: widget.useSharedPathIndicator,
+          );
           final menuWidth = widget.showCopy
               ? _previewQuickMenuWidth
               : _previewActionWidth;
@@ -693,6 +704,7 @@ class _CatalogDeviceRow extends StatelessWidget {
     required this.onCopy,
     required this.onRename,
     required this.menu,
+    this.useSharedPathIndicator = false,
   });
 
   final NetworkPeerSnapshot item;
@@ -703,6 +715,7 @@ class _CatalogDeviceRow extends StatelessWidget {
   final bool highlighted;
   final bool hovered;
   final bool showActions;
+  final bool useSharedPathIndicator;
   final VoidCallback? onCopy;
   final VoidCallback? onRename;
   final Widget? menu;
@@ -744,7 +757,11 @@ class _CatalogDeviceRow extends StatelessWidget {
         final wide = _showCatalogColumns(context, constraints.maxWidth);
         // The active path is key status: wrap it instead of truncating the
         // label when a narrow column or large translation needs two lines.
-        final path = _CatalogDevicePath(item: item, wrap: true);
+        final path = _CatalogDevicePath(
+          item: item,
+          wrap: true,
+          useSharedIndicator: useSharedPathIndicator,
+        );
         final ownStatus = wide && _showStatus(context, constraints.maxWidth);
         final ownLastSeen = _showLastSeen(context, constraints.maxWidth);
         final status = _CatalogDeviceStatus(
@@ -994,38 +1011,53 @@ class _LastSeen extends StatelessWidget {
 }
 
 class _CatalogDevicePath extends StatelessWidget {
-  const _CatalogDevicePath({required this.item, this.wrap = false});
+  const _CatalogDevicePath({
+    required this.item,
+    this.wrap = false,
+    this.useSharedIndicator = false,
+  });
 
   final NetworkPeerSnapshot item;
   final bool wrap;
+  final bool useSharedIndicator;
 
   @override
   Widget build(BuildContext context) {
     if (!item.online) return const _DeviceValue(value: '—');
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
-    final (label, text, icon) = item.peer.isDirectVerified
-        ? (strings.p2pDirectLabel, colors.direct, 'path-direct')
-        : item.peer.isRelayVerified
-        ? (strings.relayChipLabel, colors.relay, 'path-relay')
-        : (strings.probing, colors.probing, 'path-probing');
     final error = item.peer.lastError?.trim();
-    final path = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DesktopIcon(icon, size: 14, color: text),
-        const SizedBox(width: 4),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: wrap ? null : 1,
-            overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall!
-                .copyWith(color: text, fontWeight: FontWeight.w600),
+    final Widget path;
+    if (useSharedIndicator) {
+      path = PeerPathIndicator.fromPeer(
+        peer: item.peer,
+        current: item.current,
+        compact: true,
+        labelStyle: Theme.of(context).textTheme.labelSmall,
+      );
+    } else {
+      final (label, text, icon) = item.peer.isDirectVerified
+          ? (strings.p2pDirectLabel, colors.direct, 'path-direct')
+          : item.peer.isRelayVerified
+          ? (strings.relayChipLabel, colors.relay, 'path-relay')
+          : (strings.probing, colors.probing, 'path-probing');
+      path = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DesktopIcon(icon, size: 14, color: text),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: wrap ? null : 1,
+              overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall!
+                  .copyWith(color: text, fontWeight: FontWeight.w600),
+            ),
           ),
-        ),
-      ],
-    );
+        ],
+      );
+    }
     return Align(
       alignment: AlignmentDirectional.centerStart,
       widthFactor: 1,

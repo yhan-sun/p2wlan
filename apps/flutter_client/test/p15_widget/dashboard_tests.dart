@@ -736,13 +736,13 @@ void _registerDashboardTests() {
         const Key('home-device-row-selected-before-validation'),
       );
       expect(
-        find.descendant(of: row, matching: find.text('probing')),
+        find.descendant(of: row, matching: find.text('Pending')),
         findsOneWidget,
       );
     },
   );
 
-  testWidgets('Home counts an online peer without a verified path as probing', (
+  testWidgets('Home counts an online peer without a verified path as pending', (
     tester,
   ) async {
     final base = (await tester.runAsync(_loadFixtureSnapshot))!;
@@ -779,7 +779,7 @@ void _registerDashboardTests() {
     expect(_heroCount(tester, 'dashboard-count-direct'), '0');
     expect(_heroCount(tester, 'dashboard-count-relay'), '0');
     expect(find.text('online-no-path'), findsOneWidget);
-    expect(find.text('probing'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
   });
 
   testWidgets('Home keeps technical noise off the default page', (

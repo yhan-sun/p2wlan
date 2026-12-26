@@ -111,7 +111,9 @@ class _TrafficOverviewSection extends StatelessWidget {
           ),
           if (scopes.length == 1 &&
               scopes.single.isPrimary &&
-              scopes.single.isRunning)
+              (scopes.single.isRunning ||
+                  (scopes.single.state == NetworkDisplayState.stale &&
+                      scopes.single.snapshot != null)))
             _NetworkActivity(
               scope: scopes.single,
               store: statusStore,

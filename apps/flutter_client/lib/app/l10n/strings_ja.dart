@@ -1295,4 +1295,15 @@ const Map<String, String> appStringsJa = {
   'runtimeHarmonyVpnStopTimeout': 'Harmony VPN の停止がタイムアウトしました。状態は不明です。',
   'runtimeHarmonyVpnStopIncomplete': 'Harmony VPN の停止が完了していません ({0})。',
   'runtimeHarmonyVpnNoStopReceipt': '停止リクエストを送信しましたが完了通知を受信できませんでした。',
+  // UI C: dashboard summary and traffic rate states.
+  'homeOnlineAndConfirmed': '{0} 台オンライン · {1} 台のパスを確認済み',
+  'homePathPendingSummary': '{0} 台のパスを確認待ち',
+  'homePathPendingSummary_one': '1 台のパスを確認待ち',
+  'homeTrafficCollecting': '速度をサンプリング中',
+  'homeTrafficNoData': '速度データがありません',
+  'homeTrafficTemporarilyUnavailable': '一時的に利用できません',
+  'homeTrafficStale': '状態が古いため速度表示を停止しています',
+  'homeTrafficMeasured': '実測速度を取得済み',
+  'pathPendingLabel': '確認待ち',
+  'pathUnknownLabel': '不明',
 };
