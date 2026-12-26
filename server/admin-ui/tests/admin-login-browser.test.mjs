@@ -7,7 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { cleanupBrowserWork } from './browser-cleanup.mjs'
+import { cleanupBrowserTestWork } from './login-browser-cleanup.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -78,7 +78,23 @@ test('admin login browser regression: loading, localized denial/recovery, access
   const chrome = findChrome()
   assert.ok(chrome, 'Chrome/Chromium is required for admin browser regression tests (set CHROME_PATH to override)')
 
-  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-admin-login-'))
+  let work
+  let server
+  let chromeProcess
+  let cdp
+  let spawnError
+  // Register before creating any resource so setup failures also clean up.
+  t.after(async () => {
+    await cleanupBrowserTestWork({
+      child: chromeProcess,
+      server,
+      cdp,
+      work,
+      childError: spawnError,
+    })
+  })
+
+  work = mkdtempSync(path.join(tmpdir(), 'p2wlan-admin-login-'))
   const profile = path.join(work, 'profile')
   mkdirSync(profile)
   const screenshotDir = process.env.P2WLAN_ADMIN_SCREENSHOT_DIR
@@ -103,7 +119,7 @@ test('admin login browser regression: loading, localized denial/recovery, access
 </head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`)
 
   const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
-  const server = createServer((request, response) => {
+  server = createServer((request, response) => {
     const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
     const relative = pathname === '/' ? 'index.html' : pathname.slice(1)
     const file = path.join(bundleDir, relative)
@@ -118,7 +134,7 @@ test('admin login browser regression: loading, localized denial/recovery, access
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${server.address().port}`
 
-  const chromeProcess = spawn(chrome, [
+  chromeProcess = spawn(chrome, [
     '--headless=new',
     '--disable-gpu',
     '--no-sandbox',
@@ -131,12 +147,7 @@ test('admin login browser regression: loading, localized denial/recovery, access
     '--window-size=1280,800',
     'about:blank',
   ], { stdio: 'ignore' })
-
-  let cdp
-  t.after(async () => {
-    try { cdp?.close() } catch { /* Already closed. */ }
-    await cleanupBrowserWork({ child: chromeProcess, server, work })
-  })
+  chromeProcess.once('error', (error) => { spawnError = error })
 
   const port = await waitFor(() => {
     const file = path.join(profile, 'DevToolsActivePort')
