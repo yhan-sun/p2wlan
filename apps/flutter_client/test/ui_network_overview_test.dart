@@ -1782,7 +1782,7 @@ void main() {
   });
 
   testWidgets(
-    'selected but unverified direct path stays probing in filters and detail actions',
+    'selected but unverified direct path stays pending in filters and detail actions',
     (tester) async {
       final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
       addTearDown(harness.dispose);
@@ -1811,7 +1811,7 @@ void main() {
       );
       final row = find.byKey(const Key('node-row-same-node'));
       expect(
-        find.descendant(of: row, matching: find.text('probing')),
+        find.descendant(of: row, matching: find.text('Pending')),
         findsOneWidget,
       );
       Future<void> selectFilter(String name) async {

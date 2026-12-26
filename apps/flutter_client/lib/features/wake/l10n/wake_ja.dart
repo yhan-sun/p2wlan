@@ -1,6 +1,7 @@
 // Japanese translations for WakeStrings.
 const Map<String, String> wakeStringsJa = {
   'title': 'リモート起動',
+  'catalogAction': 'リモート起動…',
   'close': '閉じる',
   'cancel': 'キャンセル',
   'refresh': '更新',

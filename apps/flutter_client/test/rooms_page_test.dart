@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
@@ -21,6 +22,7 @@ import 'package:p2wlan_flutter_client/core/rooms/room_profiles.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/peer_path_indicator.dart';
 import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
@@ -1113,16 +1115,23 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(capturedMismatch: true));
+    final strings = AppStrings.fromCode('zh-Hans');
+    final device = find.byKey(const ValueKey('room-device-device-1'));
     expect(find.text('18 ms'), findsNothing);
-    expect(find.text('直连'), findsNothing);
-    expect(find.text('状态待更新'), findsNWidgets(3));
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('room-device-device-1')),
-        matching: find.text('状态待更新'),
-      ),
+      find.descendant(of: device, matching: find.byType(PeerPathIndicator)),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: device, matching: find.text(strings.stale)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: device, matching: find.text('状态待更新')),
+      findsNothing,
+    );
+    expect(find.text('状态待更新'), findsWidgets);
     await tester.ensureVisible(
       find.byKey(const ValueKey('room-device-device-1')),
     );
@@ -1622,7 +1631,9 @@ void main() {
     final name = within(find.text('好友电脑'));
     final status = within(find.text('在线'));
     final ip = within(find.text('10.21.1.3'));
-    final path = within(find.text('直连'));
+    final path = within(
+      find.text(AppStrings.fromCode('zh-Hans').p2pDirectLabel),
+    );
     final data = within(find.text('数据状态未验证'));
     expect(tester.getTopLeft(name).dy, lessThan(tester.getTopLeft(ip).dy));
     expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(ip).dy));
@@ -2534,6 +2545,11 @@ void main() {
     final card = find.byKey(const ValueKey('room-device-device-1'));
     await tester.ensureVisible(card);
     await tester.pumpAndSettle();
+    final strings = AppStrings.fromCode('zh-Hans');
+    expect(
+      find.descendant(of: card, matching: find.text(strings.p2pDirectLabel)),
+      findsNothing,
+    );
     expect(find.descendant(of: card, matching: find.text('直连')), findsNothing);
     expect(
       find.descendant(of: card, matching: find.text('18 ms')),
@@ -3282,7 +3298,9 @@ void main() {
       expect(find.text('10.21.1.4'), findsOneWidget);
       expect(find.text('18 ms'), findsOneWidget);
       expect(find.text('3 ms'), findsNothing);
-      expect(find.text('直连'), findsOneWidget);
+      final strings = AppStrings.fromCode('zh-Hans');
+      expect(find.text(strings.p2pDirectLabel), findsOneWidget);
+      expect(find.text('直连'), findsNothing);
       expect(find.text('设备与连接 · 3'), findsOneWidget);
       expect(find.byTooltip('复制 IP'), findsNWidgets(3));
       expect(tester.takeException(), isNull);
@@ -3294,15 +3312,23 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(stale: true));
+    final strings = AppStrings.fromCode('zh-Hans');
+    final device = find.byKey(const ValueKey('room-device-device-1'));
     expect(find.text('18 ms'), findsNothing);
-    expect(find.text('状态待更新'), findsNWidgets(3));
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('room-device-device-1')),
-        matching: find.text('状态待更新'),
-      ),
+      find.descendant(of: device, matching: find.byType(PeerPathIndicator)),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: device, matching: find.text(strings.stale)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: device, matching: find.text('状态待更新')),
+      findsNothing,
+    );
+    expect(find.text('状态待更新'), findsWidgets);
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(find.text('直连'), findsNothing);
     expect(find.text('近期已收房间数据'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -3312,9 +3338,12 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(verified: false));
+    final strings = AppStrings.fromCode('zh-Hans');
     expect(find.text('18 ms'), findsNothing);
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(find.text('直连'), findsNothing);
-    expect(find.text('建立连接中'), findsWidgets);
+    expect(find.text(strings.probing), findsWidgets);
+    expect(find.text('建立连接中'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

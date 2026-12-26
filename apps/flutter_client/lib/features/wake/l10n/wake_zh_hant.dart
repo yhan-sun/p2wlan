@@ -1,6 +1,7 @@
 // Traditional Chinese translations for WakeStrings.
 const Map<String, String> wakeStringsZhHant = {
   'title': '遠端喚醒',
+  'catalogAction': '遠端喚醒…',
   'close': '關閉',
   'cancel': '取消',
   'refresh': '重新整理',
