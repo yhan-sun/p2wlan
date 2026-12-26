@@ -204,7 +204,7 @@ class _DesktopRoomRow extends StatelessWidget {
             else if (medium)
               const Spacer(),
             SizedBox(
-              width: (longLabels ? 144 : 106) * scale,
+              width: (longLabels ? 200 : 106) * scale,
               child: connection,
             ),
             if (action != null) SizedBox(width: buttonWidth, child: action),
@@ -235,7 +235,7 @@ class _DesktopRoomRow extends StatelessWidget {
                 if (medium)
                   Row(
                     spacing: AppTokens.space8,
-                    children: longLabels && constraints.maxWidth < 550 * scale
+                    children: longLabels && constraints.maxWidth < 625 * scale
                         ? [
                             Expanded(flex: 10, child: members),
                             Expanded(
