@@ -153,6 +153,15 @@ fn direct_ingress(endpoint: &str) -> IngressKey {
     }
 }
 
+#[derive(Clone)]
+struct RecordedFeedback {
+    key: SessionKey,
+    ingress: IngressKey,
+    counter: u64,
+    plaintext: Vec<u8>,
+    encrypted: Vec<u8>,
+}
+
 struct Exchange {
     tx: Tuning,
     rx: Tuning,
@@ -175,7 +184,7 @@ struct Exchange {
     parity_wire_bytes: usize,
     last_parity_wire: Option<Vec<u8>>,
     last_path_loss: Option<(ActiveBusinessPath, u16, u64)>,
-    feedback_log: Vec<(SessionKey, IngressKey, u64, Vec<u8>, Vec<u8>)>,
+    feedback_log: Vec<RecordedFeedback>,
 }
 
 impl Exchange {
@@ -308,13 +317,13 @@ impl Exchange {
         );
         self.last_path_loss = input.path_loss;
         if is_feedback {
-            self.feedback_log.push((
-                self.key,
-                self.ingress,
+            self.feedback_log.push(RecordedFeedback {
+                key: self.key,
+                ingress: self.ingress,
                 counter,
-                record.to_vec(),
-                return_wire,
-            ));
+                plaintext: record.to_vec(),
+                encrypted: return_wire,
+            });
         }
     }
 
@@ -602,9 +611,9 @@ async fn production_path_local_pressure_and_random_loss_report_overhead_and_reco
         .fec_auto_suppressed_originals
         .load(Ordering::Relaxed)
         .saturating_sub(baseline_suppressed);
-    assert!(
-        suppressed_during > 0,
-        "local pressure must suppress Auto FEC"
+    assert_eq!(
+        suppressed_during, 340,
+        "every original under local pressure must suppress Auto FEC"
     );
     assert_eq!(
         exchange.parity, parity_before_pressure,
@@ -624,12 +633,13 @@ async fn production_path_local_pressure_and_random_loss_report_overhead_and_reco
         exchange.parity > parity_before_recovery,
         "Auto FEC must resume after the local pressure hold expires"
     );
-    assert_ne!(
+    assert_eq!(
         exchange
             .tx
             .peer_metrics(PEER, KEY.generation, FecMode::Auto)
             .1,
-        "congestion_suppressed"
+        "strong",
+        "Auto FEC must recover to strong after local pressure clears"
     );
     assert_eq!(
         exchange.original_submitted,
@@ -688,6 +698,11 @@ async fn production_path_path_switch_and_generation_switch_fence_hold_and_overhe
     );
     assert!(!exchange.feedback_log.is_empty());
     let old_feedback = exchange.feedback_log.last().cloned().unwrap();
+    let old_key = old_feedback.key;
+    let old_ingress = old_feedback.ingress;
+    let old_counter = old_feedback.counter;
+    let old_plain = old_feedback.plaintext;
+    let old_encrypted = old_feedback.encrypted;
     let old_parity_wire = exchange.last_parity_wire.clone().unwrap();
     let gen1_original = exchange.original_submitted;
     let gen1_original_wire = exchange.original_wire_bytes;
@@ -732,7 +747,6 @@ async fn production_path_path_switch_and_generation_switch_fence_hold_and_overhe
         "path switch must clear the old-path pressure hold and loss state"
     );
     let parity_before_old_feedback = exchange.parity;
-    let (old_key, old_ingress, old_counter, old_plain, old_encrypted) = old_feedback;
     let old_report = exchange.tx.input(
         PEER,
         old_key,
@@ -748,17 +762,23 @@ async fn production_path_path_switch_and_generation_switch_fence_hold_and_overhe
         "old-path feedback must be fenced on the new path"
     );
     assert_eq!(exchange.parity, parity_before_old_feedback);
+    let fec_before_path_recovery = exchange.fec_received;
     exchange.send_range(448..700).await;
     assert!(
         exchange.parity > parity_before_old_feedback,
         "new path must activate Auto FEC only from its own loss feedback"
     );
-    assert_ne!(
+    assert_eq!(
         exchange
             .tx
             .peer_metrics(PEER, KEY.generation, FecMode::Auto)
             .1,
-        "off"
+        "strong",
+        "new path must recover Auto FEC from its own loss feedback"
+    );
+    assert!(
+        exchange.fec_received > fec_before_path_recovery,
+        "new path must recover originals from its own parity"
     );
 
     // Cross-generation switch: old hold/parity/feedback must not carry over.
@@ -846,6 +866,14 @@ async fn production_path_path_switch_and_generation_switch_fence_hold_and_overhe
     assert!(
         exchange.fec_received > fec_before_gen2,
         "new generation must independently recover originals"
+    );
+    assert_eq!(
+        exchange
+            .tx
+            .peer_metrics(PEER, key2.generation, FecMode::Auto)
+            .1,
+        "strong",
+        "new generation must independently reach strong Auto FEC"
     );
     assert_eq!(
         exchange
@@ -941,10 +969,21 @@ async fn production_path_downstream_delay_hold_suppresses_then_recovers_auto_fec
         .fec_auto_suppressed_originals
         .load(Ordering::Relaxed)
         .saturating_sub(suppressed_before);
-    assert!(suppressed_during > 0);
+    assert_eq!(
+        suppressed_during, 300,
+        "all 300ms of originals under the downstream hold must suppress Auto FEC"
+    );
     assert_eq!(
         exchange.parity, parity_before_hold,
         "downstream hold must suppress new Auto FEC parity"
+    );
+    assert_eq!(
+        exchange
+            .tx
+            .peer_metrics(PEER, KEY.generation, FecMode::Auto)
+            .1,
+        "congestion_suppressed",
+        "downstream hold must remain active before its 600ms expiry"
     );
     let parity_before_recovery = exchange.parity;
     exchange.send_range(720..1100).await;
@@ -952,12 +991,13 @@ async fn production_path_downstream_delay_hold_suppresses_then_recovers_auto_fec
         exchange.parity > parity_before_recovery,
         "Auto FEC must recover after the 600ms downstream hold"
     );
-    assert_ne!(
+    assert_eq!(
         exchange
             .tx
             .peer_metrics(PEER, KEY.generation, FecMode::Auto)
             .1,
-        "congestion_suppressed"
+        "strong",
+        "Auto FEC must recover to strong after the 600ms downstream hold"
     );
     eprintln!(
         "FEC_DOWNSTREAM original_submitted={} original_wire_bytes={} parity_frames={} parity_plain_bytes={} parity_wire_bytes={} parity_overhead_bp={} raw_received={} recovered_originals={} suppressed_during_hold={} suppressed_total={} hold_loss_bp={} feedback_through={}",
