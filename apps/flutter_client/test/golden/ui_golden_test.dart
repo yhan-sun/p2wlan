@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
+import 'package:p2wlan_flutter_client/app/app_tokens.dart';
 import 'package:p2wlan_flutter_client/core/api/control_api.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/permission_preflight.dart';
@@ -345,24 +346,65 @@ void main() {
       await _expectGolden(tester, 'diagnostics_min_window_dark_en_unreachable');
     });
 
-    _goldenTest('login mobile light zh', (tester) async {
-      final stores = await _stores(tester, language: 'zh-Hans');
-      await _pump(
+    // Login baselines record the render host in the directory name
+    // (goldens/macos or goldens/linux) and the simulated target platform in
+    // the variant/test name. The desktop narrow sample stays macOS-targeted;
+    // mobile samples use real Android/iOS targets with matching capabilities,
+    // theme and measured touch targets (see ui22_28_platform_acceptance_test).
+    _goldenTest('login desktop narrow light zh', (tester) async {
+      await _loginGolden(
         tester,
-        stores: stores,
-        size: const Size(390, 844),
+        target: TargetPlatform.macOS,
         language: 'zh-Hans',
         dark: false,
-        child: LoginPage(
-          settingsStore: stores.settingsStore,
-          statusStore: stores.statusStore,
-          capabilities: PlatformCapabilities.fromPlatform('android'),
-          controlApi: _FakeControlApi(),
-          onAuthenticated: () {},
-        ),
+        capabilities: _desktopCapabilities,
+        name: 'login_desktop_narrow_light_zh',
       );
-      await _expectGolden(tester, 'login_mobile_light_zh');
-    });
+    }, platform: TargetPlatform.macOS);
+
+    _goldenTest('login android light zh', (tester) async {
+      await _loginGolden(
+        tester,
+        target: TargetPlatform.android,
+        language: 'zh-Hans',
+        dark: false,
+        capabilities: PlatformCapabilities.fromPlatform('android'),
+        name: 'login_android_light_zh',
+      );
+    }, platform: TargetPlatform.android);
+
+    _goldenTest('login android dark en', (tester) async {
+      await _loginGolden(
+        tester,
+        target: TargetPlatform.android,
+        language: 'en',
+        dark: true,
+        capabilities: PlatformCapabilities.fromPlatform('android'),
+        name: 'login_android_dark_en',
+      );
+    }, platform: TargetPlatform.android);
+
+    _goldenTest('login ios light zh', (tester) async {
+      await _loginGolden(
+        tester,
+        target: TargetPlatform.iOS,
+        language: 'zh-Hans',
+        dark: false,
+        capabilities: PlatformCapabilities.fromPlatform('ios'),
+        name: 'login_ios_light_zh',
+      );
+    }, platform: TargetPlatform.iOS);
+
+    _goldenTest('login ios dark en', (tester) async {
+      await _loginGolden(
+        tester,
+        target: TargetPlatform.iOS,
+        language: 'en',
+        dark: true,
+        capabilities: PlatformCapabilities.fromPlatform('ios'),
+        name: 'login_ios_dark_en',
+      );
+    }, platform: TargetPlatform.iOS);
   });
 
   group('golden assertions: layout, semantics, interaction', () {
@@ -458,11 +500,15 @@ void main() {
   });
 }
 
-void _goldenTest(String description, WidgetTesterCallback callback) {
+void _goldenTest(
+  String description,
+  WidgetTesterCallback callback, {
+  TargetPlatform platform = TargetPlatform.macOS,
+}) {
   testWidgets(
     description,
     callback,
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    variant: TargetPlatformVariant.only(platform),
   );
 }
 
@@ -471,6 +517,44 @@ void _goldenTest(String description, WidgetTesterCallback callback) {
 // ---------------------------------------------------------------------------
 
 final _desktopCapabilities = PlatformCapabilities.fromPlatform('macos');
+
+Future<void> _loginGolden(
+  WidgetTester tester, {
+  required TargetPlatform target,
+  required String language,
+  required bool dark,
+  required PlatformCapabilities capabilities,
+  required String name,
+}) async {
+  final stores = await _stores(tester, language: language);
+  await _pump(
+    tester,
+    stores: stores,
+    size: const Size(390, 844),
+    language: language,
+    dark: dark,
+    child: LoginPage(
+      settingsStore: stores.settingsStore,
+      statusStore: stores.statusStore,
+      capabilities: capabilities,
+      controlApi: _FakeControlApi(),
+      onAuthenticated: () {},
+      themeMode: dark ? AppThemeMode.dark : AppThemeMode.light,
+    ),
+  );
+  expect(defaultTargetPlatform, target);
+  final context = tester.element(find.byType(LoginPage));
+  final theme = Theme.of(context);
+  expect(theme.platform, target, reason: 'theme follows simulated target');
+  expect(theme.brightness, dark ? Brightness.dark : Brightness.light);
+  expect(
+    AppTokens.isDesktopPlatform(theme.platform),
+    target == TargetPlatform.macOS,
+  );
+  final page = tester.widget<LoginPage>(find.byType(LoginPage));
+  expect(page.capabilities!.platform, target.name.toLowerCase());
+  await _expectGolden(tester, name);
+}
 
 Future<void> _loadTestFonts() async {
   final fontsDir = Directory('test/fonts');
