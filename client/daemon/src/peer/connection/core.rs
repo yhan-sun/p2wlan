@@ -123,6 +123,7 @@ pub(crate) struct CommittedBusinessPathSnapshot {
     pub(crate) lifecycle: PeerPathLifecycle,
     pub(crate) epoch: Option<PathEpoch>,
     pub(crate) active: ActiveBusinessPath,
+    pub(crate) direct_first_pending: bool,
 }
 
 impl CommittedBusinessPathSnapshot {
@@ -956,6 +957,7 @@ impl PeerConnection {
             lifecycle: path.lifecycle,
             epoch: path.epoch,
             active: path.active,
+            direct_first_pending: self.path_state_machine.direct_first_pending(),
         };
         let changed = {
             let mut cache = cache

@@ -32,6 +32,9 @@ mod history_contention;
 #[path = "tests/direct_first.rs"]
 mod direct_first;
 
+#[path = "tests/nexta_first_packet.rs"]
+mod nexta_first_packet;
+
 #[path = "tests/capabilities.rs"]
 mod capabilities;
 

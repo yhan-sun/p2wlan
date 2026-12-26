@@ -1263,3 +1263,99 @@ async fn generation_cancel_at_capacity_discards_stale_once_and_preserves_current
     let retained = merged.queue.len() as u64;
     assert_eq!(retained + stale_loss.packets, total_arrivals);
 }
+
+#[tokio::test]
+async fn direct_first_and_adaptive_managed_budget_pending_keep_the_startup_window() {
+    use crate::config::PathPolicy;
+
+    for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
+        let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+        config.relay.path_policy = policy;
+        let manager = Arc::new(PeerManager::new(config));
+        let endpoint = "127.0.0.1:41003".parse().unwrap();
+        manager.add_peer(&test_peer("peer-a", endpoint)).await;
+        let generation = manager.current_network_generation_sync();
+        assert!(
+            manager
+                .confirm_relay_peer("peer-a", "relay.test:443", generation)
+                .await
+        );
+        let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), manager.clone())
+            .await
+            .unwrap();
+        let peer_session_generation = manager
+            .peer_session_generation_sync("peer-a")
+            .expect("managed pending peer session");
+        manager.mark_dplpmtud_capable_sync("peer-a", peer_session_generation);
+        let (transport, _) = WireGuardTransport::new();
+        let (probe_tx, _probe_rx) = watch::channel(0u64);
+        let ctx = PeerWorkContext {
+            transport,
+            peers: manager.clone(),
+            prefer_direct: true,
+            udp_transport: Arc::new(RwLock::new(Some(udp))),
+            // Keep the peer confirmed but without a published writer so the
+            // managed budget gate is observed as pending.
+            relay_transport: Arc::new(RwLock::new(None)),
+            startup_wait: RelayStartupWait {
+                relay_expected: true,
+                timeout: Some(Duration::from_secs(8)),
+            },
+            timeline: ConnectionTimeline::new("node-a", 0),
+            stopping: Arc::new(AtomicBool::new(false)),
+        };
+        let packet = |sequence: u16| OutboundPacket {
+            room_authorization: None,
+            peer_id: "peer-a".to_string(),
+            dst_ip: "10.20.0.2".to_string(),
+            packet: Ipv4Packet::build_icmp_echo_request(
+                "10.20.0.1".parse().unwrap(),
+                "10.20.0.2".parse().unwrap(),
+                1,
+                sequence,
+                b"managed-pending",
+            ),
+            trace: None,
+        };
+
+        for arrive_before_direct in [false, true] {
+            let mut pending = HashMap::new();
+            let mut probe_kick = 0u64;
+            if !arrive_before_direct {
+                append_ingress(packet(1), &mut pending, &ctx, &mut probe_kick, &probe_tx);
+                assert!(pending["peer-a"].wait_deadline.is_some());
+                assert!(pending["peer-a"].delivery_deadline.is_none());
+            }
+            manager
+                .record_direct_success("peer-a", Some(endpoint))
+                .await;
+            if arrive_before_direct {
+                append_ingress(packet(2), &mut pending, &ctx, &mut probe_kick, &probe_tx);
+                assert!(
+                    pending["peer-a"].wait_deadline.is_some(),
+                    "a Direct ACK before the first packet must not replace the {policy:?} window with a short delivery deadline"
+                );
+                assert!(
+                    pending["peer-a"].delivery_deadline.is_none(),
+                    "a Direct ACK before the first packet must not start delivery expiry while the {policy:?} window is pending"
+                );
+            }
+            let queue = pending.remove("peer-a").unwrap();
+            let (_, remaining) = process_peer_queue("peer-a".to_string(), queue, ctx.clone()).await;
+            assert_eq!(
+                remaining.queue.len(),
+                1,
+                "the first packet must remain queued while the managed Direct budget is pending: {policy:?}"
+            );
+            assert!(
+                remaining.delivery_deadline.is_none(),
+                "waiting for the managed Direct budget must not start a short delivery-expiry clock before the {policy:?} window resolves"
+            );
+            let losses = manager.outbound_loss_stats().await;
+            assert!(
+                !losses.drops.contains_key(REASON_OUTBOUND_DELIVERY_DEADLINE),
+                "no delivery-expiry drop may occur while the {policy:?} startup window is pending"
+            );
+        }
+    }
+}

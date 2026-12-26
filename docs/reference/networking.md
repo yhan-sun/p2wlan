@@ -2,9 +2,9 @@
 
 ## 路径与建链原则
 
-P2WLAN 默认采用 Direct-first（可通过 `path-policy` 调整）：
+P2WLAN 新生成的配置使用 `direct-sticky`（旧配置省略 `path_policy` 时按 `direct-first` 读取，可通过 `path-policy` 调整）：
 
-- 优先探测 LAN、IPv6 与 IPv4 UDP 直连；加密 Relay 在后台同步准备，并在直连窗口到期或直连失活时立即接管业务流量。
+- 默认在已确认的加密 Relay 可用时承载首包，同时后台探测 LAN、IPv6 与 IPv4 UDP 直连并升级已确认的直连；`direct-first` 保留初始 5 秒直连窗口，`adaptive` 在有待发业务且 Direct 无新进展时可提前使用 Relay。
 - 只有在同一网络 generation、对端会话、候选 epoch 下通过 WireGuard 加密验证的直连通道，才会被提升为当前主路径。
 
 ## 虚拟 IP 分配

@@ -501,6 +501,8 @@ fn path_policy_updates_direct_selection_mode() {
 
     set_config_value(&mut config, "path-policy", "score").unwrap();
     assert_eq!(config.relay.path_policy, PathPolicy::Score);
+    set_config_value(&mut config, "path-policy", "adaptive").unwrap();
+    assert_eq!(config.relay.path_policy, PathPolicy::Adaptive);
     assert!(config.relay.prefer_direct);
 
     set_config_value(&mut config, "path-policy", "direct-sticky").unwrap();

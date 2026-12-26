@@ -253,6 +253,7 @@ mod tests {
         let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
         for (policy, label) in [
             (PathPolicy::DirectFirst, "direct-first"),
+            (PathPolicy::Adaptive, "adaptive"),
             (PathPolicy::Auto, "auto"),
             (PathPolicy::Score, "score"),
             (PathPolicy::DirectSticky, "direct-sticky"),
