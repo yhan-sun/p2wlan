@@ -56,6 +56,16 @@ impl RouteCommandRunner for RealCommandRunner {
 pub struct RouteManager {
     interface: Mutex<String>,
     routes_added: Mutex<Vec<(Ipv4Addr, Ipv4Addr)>>,
+    #[cfg(target_os = "windows")]
+    /// Short-lived observations shared by `/routes` and `/routes/verify`.
+    /// Native queries are cheap but the 5s room poll used to trigger a fresh
+    /// routing-table enumeration per request; the cache plus single-flight
+    /// lock keeps concurrent diagnostics reads from stacking up.
+    route_observation_cache: Mutex<
+        std::collections::HashMap<String, (std::time::Instant, RouteObservation)>,
+    >,
+    #[cfg(target_os = "windows")]
+    route_observation_lock: Mutex<()>,
     #[cfg(target_env = "ohos")]
     ohos_route_authority: Mutex<Option<OhosRouteAuthority>>,
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -67,10 +77,59 @@ impl RouteManager {
         Self {
             interface: Mutex::new(interface),
             routes_added: Mutex::new(Vec::new()),
+            #[cfg(target_os = "windows")]
+            route_observation_cache: Mutex::new(std::collections::HashMap::new()),
+            #[cfg(target_os = "windows")]
+            route_observation_lock: Mutex::new(()),
             #[cfg(target_env = "ohos")]
             ohos_route_authority: Mutex::new(None),
             #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
             runner: Box::new(RealCommandRunner),
+        }
+    }
+
+    /// Observation used by the read-only `/routes` and `/routes/verify`
+    /// diagnostics endpoints.
+    ///
+    /// On Windows the legacy implementation spawned a fresh PowerShell for
+    /// every call (4-15s), and the room's 5s poll stacked those queries up.
+    /// A short cache plus a single-flight lock keeps concurrent reads from
+    /// enumerating the routing table repeatedly. Repair paths call
+    /// `describe_overlay_route` directly so they never act on cached state.
+    pub fn describe_overlay_route_observed(&self, cidr: &str) -> RouteObservation {
+        #[cfg(target_os = "windows")]
+        {
+            const OBSERVATION_TTL: std::time::Duration = std::time::Duration::from_secs(2);
+            if let Ok(cache) = self.route_observation_cache.lock() {
+                if let Some((observed_at, observation)) = cache.get(cidr) {
+                    if observed_at.elapsed() < OBSERVATION_TTL {
+                        return observation.clone();
+                    }
+                }
+            }
+
+            // Serialize concurrent first queries so only one thread performs
+            // the routing-table enumeration; every other waiter reuses it.
+            let _single_flight = self
+                .route_observation_lock
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Ok(cache) = self.route_observation_cache.lock() {
+                if let Some((observed_at, observation)) = cache.get(cidr) {
+                    if observed_at.elapsed() < OBSERVATION_TTL {
+                        return observation.clone();
+                    }
+                }
+            }
+            let observation = self.describe_overlay_route(cidr);
+            if let Ok(mut cache) = self.route_observation_cache.lock() {
+                cache.insert(cidr.to_string(), (std::time::Instant::now(), observation.clone()));
+            }
+            observation
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.describe_overlay_route(cidr)
         }
     }
 

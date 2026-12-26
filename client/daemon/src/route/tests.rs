@@ -3,6 +3,46 @@
 // ============================================================
 
 #[cfg(test)]
+mod destination_prefix_tests {
+    use super::*;
+
+    #[test]
+    fn parses_normalized_ipv4_prefixes() {
+        assert_eq!(
+            parse_destination_prefix("10.21.1.0/24").unwrap(),
+            (Ipv4Addr::new(10, 21, 1, 0), 24)
+        );
+        assert_eq!(
+            parse_destination_prefix("0.0.0.0/0").unwrap(),
+            (Ipv4Addr::new(0, 0, 0, 0), 0)
+        );
+        assert_eq!(
+            parse_destination_prefix("10.21.1.2/32").unwrap(),
+            (Ipv4Addr::new(10, 21, 1, 2), 32)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_ipv4_prefixes() {
+        for invalid in ["", "10.21.1.0", "10.21.1.0/", "10.21.1.0/33", "nope/24"] {
+            assert!(
+                parse_destination_prefix(invalid).is_err(),
+                "expected {invalid} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn network_address_maps_to_ip_helper_u32() {
+        // IP Helper's S_addr is network-byte-order bytes read as a native
+        // u32, i.e. little-endian octets on Windows. Must not use u32::from.
+        let (network, _) = parse_destination_prefix("10.21.1.0/24").unwrap();
+        assert_eq!(u32::from_le_bytes(network.octets()), 0x0001_150a);
+        assert_ne!(u32::from(network), 0x0001_150a);
+    }
+}
+
+#[cfg(test)]
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod tests {
     use super::*;

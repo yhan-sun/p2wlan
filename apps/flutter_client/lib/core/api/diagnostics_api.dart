@@ -319,26 +319,62 @@ class DiagnosticsApi {
   }
 
   Future<RoutesResponse> verifyRoutes(String diagnosticsUrl) async {
-    final request = await _client
-        .postUrl(_endpoint(diagnosticsUrl, '/routes/verify'))
-        .timeout(_requestTimeout);
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-    await _authorize(request);
-    request.headers.contentLength = 0;
-    final response = await _closeRequest(request, _requestTimeout);
-    final body = await utf8.decodeStream(response).timeout(_requestTimeout);
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    final started = DateTime.now();
+    final endpoint = _endpoint(diagnosticsUrl, '/routes/verify');
+    try {
+      final request = await _client
+          .postUrl(endpoint)
+          .timeout(_requestTimeout);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      await _authorize(request);
+      request.headers.contentLength = 0;
+      final response = await _closeRequest(request, _requestTimeout);
+      final body = await utf8.decodeStream(response).timeout(_requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw DiagnosticsApiException(
+          'POST /routes/verify returned HTTP ${response.statusCode}',
+          reasonCode: 'route_verify_http_${response.statusCode}',
+        );
+      }
+      final decoded = _tryJsonObject(body);
+      if (decoded == null) {
+        throw const DiagnosticsApiException(
+          'Diagnostics endpoint /routes/verify did not return a JSON object',
+          reasonCode: 'route_verify_invalid_response',
+        );
+      }
+      return RoutesResponse.fromJson(decoded);
+    } on DiagnosticsApiException {
+      rethrow;
+    } on TimeoutException {
       throw DiagnosticsApiException(
-        'POST /routes/verify returned HTTP ${response.statusCode}',
+        'POST /routes/verify timed out after ${_requestTimeout.inMilliseconds}ms',
+        reasonCode: 'route_verify_timeout',
       );
-    }
-    final decoded = _tryJsonObject(body);
-    if (decoded == null) {
+    } on SocketException {
       throw const DiagnosticsApiException(
-        'Diagnostics endpoint /routes/verify did not return a JSON object',
+        'POST /routes/verify could not connect to the local service',
+        reasonCode: 'route_verify_connection_failed',
       );
+    } on FormatException {
+      throw const DiagnosticsApiException(
+        'POST /routes/verify returned a malformed response',
+        reasonCode: 'route_verify_invalid_response',
+      );
+    } on Object catch (error) {
+      throw DiagnosticsApiException(
+        'POST /routes/verify failed: ${error.runtimeType}',
+        reasonCode: 'route_verify_unexpected_error',
+      );
+    } finally {
+      // Kept local so a slow/failed probe leaves a reason code and elapsed
+      // time in the exception path instead of surfacing as a bare timeout.
+      assert(() {
+        final elapsed = DateTime.now().difference(started).inMilliseconds;
+        stderr.writeln('[route-verify] url=$endpoint elapsed_ms=$elapsed');
+        return true;
+      }());
     }
-    return RoutesResponse.fromJson(decoded);
   }
 
   Future<RouteRepairResponse> repairRoutes(String diagnosticsUrl) async {

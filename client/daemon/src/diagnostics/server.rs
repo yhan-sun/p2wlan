@@ -474,7 +474,7 @@ fn split_request_target(target: &str) -> (&str, Option<&str>) {
 /// for the overlay CIDR — computed from the routing table, never inferred.
 fn describe_overlay_routes(context: &DiagnosticsContext) -> RoutesResponse {
     let cidr = context.config.network.cidr.clone();
-    let obs = context.route_manager.describe_overlay_route(&cidr);
+    let obs = context.route_manager.describe_overlay_route_observed(&cidr);
     let healthy = obs.state == crate::route::RouteState::Installed;
     let conflict_count = usize::from(obs.state == crate::route::RouteState::Conflict);
     let entries = vec![RouteEntryResponse {

@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/core/rooms/desktop_room_runtime.dart';
 import 'package:p2wlan_flutter_client/core/rooms/parallel_rooms.dart';
+import 'package:p2wlan_flutter_client/core/rooms/room_api.dart';
 import 'package:p2wlan_flutter_client/core/rooms/route_inventory.dart';
 
 import 'parallel_rooms_test.dart' as fixtures;
@@ -31,6 +33,28 @@ class _RoomApi extends DiagnosticsApi {
       'network_id': wrongNetwork ? 'another-room' : plan.room.id,
       'virtual_ip': '10.21.1.2',
     });
+  }
+}
+
+/// Route-probe failure injection for the room status path.
+class _RouteProbeApi extends _RoomApi {
+  _RouteProbeApi(super.plan);
+
+  RoutesResponse routes = const RoutesResponse(
+    contractVersion: 1,
+    interfaceName: 'room-test',
+    mtu: 1420,
+    healthy: true,
+    conflictCount: 0,
+    entries: [],
+  );
+  Object? routeError;
+
+  @override
+  Future<RoutesResponse> verifyRoutes(String url) async {
+    final error = routeError;
+    if (error != null) throw error;
+    return routes;
   }
 }
 
@@ -199,5 +223,83 @@ void main() {
     api.wrongNetwork = true;
     expect((await runtime.start()).ok, isFalse);
     expect(daemon.operations, isEmpty);
+  });
+
+  group('route verification failure modes', () {
+    late _RouteProbeApi probeApi;
+    late DesktopRoomRuntime probeRuntime;
+
+    ParallelRoomPlan probePlan() => ParallelRoomPlan(
+          AppSettings(
+            authToken: fixtures.token('a'),
+            controlServer: 'https://control.example',
+          ),
+          // room(1) is the fixture whose CIDR contains the status virtualIp
+          // (10.21.1.2), so status() reaches the route-verification branch.
+          fixtures.room(1),
+        );
+
+    setUp(() {
+      final plan = probePlan();
+      probeApi = _RouteProbeApi(plan)..brokenStatus = false;
+      probeRuntime = DesktopRoomRuntime(
+        plan,
+        diagnosticsApi: probeApi,
+        daemonController: _RoomDaemon(probeApi),
+        hasCredentials: () async => true,
+      );
+    });
+    tearDown(() => probeRuntime.close());
+
+    test('route probe timeout keeps the live room online', () async {
+      probeApi.routeError = TimeoutException('routes/verify');
+      final snapshot = await probeRuntime.status();
+      expect(snapshot.networkId, probePlan().room.id);
+      expect(probeRuntime.routeVerificationLog.single['reason_code'],
+          'route_verify_timeout');
+      expect(probeRuntime.routeVerificationLog.single['outcome'], 'probe_failed');
+    });
+
+    test('unknown route state is a degraded observation, not a fault', () async {
+      probeApi.routes = const RoutesResponse(
+        contractVersion: 1,
+        interfaceName: 'room-test',
+        mtu: 1420,
+        healthy: false,
+        conflictCount: 0,
+        entries: [
+          RouteEntryResponse(
+            cidr: '10.21.1.0/24',
+            expectedInterface: 'p2r-room',
+            actualInterface: null,
+            state: 'unknown',
+            owned: false,
+          ),
+        ],
+      );
+      final snapshot = await probeRuntime.status();
+      expect(snapshot.networkId, probePlan().room.id);
+      expect(probeRuntime.routeVerificationLog.single['outcome'], 'degraded');
+    });
+
+    test('missing route state is still a real routing fault', () async {
+      probeApi.routes = const RoutesResponse(
+        contractVersion: 1,
+        interfaceName: 'room-test',
+        mtu: 1420,
+        healthy: false,
+        conflictCount: 0,
+        entries: [
+          RouteEntryResponse(
+            cidr: '10.21.1.0/24',
+            expectedInterface: 'p2r-room',
+            actualInterface: null,
+            state: 'missing',
+            owned: false,
+          ),
+        ],
+      );
+      await expectLater(probeRuntime.status(), throwsA(isA<RoomException>()));
+    });
   });
 }
