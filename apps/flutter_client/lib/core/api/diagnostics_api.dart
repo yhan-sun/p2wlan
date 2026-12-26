@@ -322,9 +322,7 @@ class DiagnosticsApi {
     final started = DateTime.now();
     final endpoint = _endpoint(diagnosticsUrl, '/routes/verify');
     try {
-      final request = await _client
-          .postUrl(endpoint)
-          .timeout(_requestTimeout);
+      final request = await _client.postUrl(endpoint).timeout(_requestTimeout);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       await _authorize(request);
       request.headers.contentLength = 0;

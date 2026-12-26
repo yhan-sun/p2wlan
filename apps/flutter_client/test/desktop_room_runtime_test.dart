@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -230,14 +231,14 @@ void main() {
     late DesktopRoomRuntime probeRuntime;
 
     ParallelRoomPlan probePlan() => ParallelRoomPlan(
-          AppSettings(
-            authToken: fixtures.token('a'),
-            controlServer: 'https://control.example',
-          ),
-          // room(1) is the fixture whose CIDR contains the status virtualIp
-          // (10.21.1.2), so status() reaches the route-verification branch.
-          fixtures.room(1),
-        );
+      AppSettings(
+        authToken: fixtures.token('a'),
+        controlServer: 'https://control.example',
+      ),
+      // room(1) is the fixture whose CIDR contains the status virtualIp
+      // (10.21.1.2), so status() reaches the route-verification branch.
+      fixtures.room(1),
+    );
 
     setUp(() {
       final plan = probePlan();
@@ -255,32 +256,40 @@ void main() {
       probeApi.routeError = TimeoutException('routes/verify');
       final snapshot = await probeRuntime.status();
       expect(snapshot.networkId, probePlan().room.id);
-      expect(probeRuntime.routeVerificationLog.single['reason_code'],
-          'route_verify_timeout');
-      expect(probeRuntime.routeVerificationLog.single['outcome'], 'probe_failed');
+      expect(
+        probeRuntime.routeVerificationLog.single['reason_code'],
+        'route_verify_timeout',
+      );
+      expect(
+        probeRuntime.routeVerificationLog.single['outcome'],
+        'probe_failed',
+      );
     });
 
-    test('unknown route state is a degraded observation, not a fault', () async {
-      probeApi.routes = const RoutesResponse(
-        contractVersion: 1,
-        interfaceName: 'room-test',
-        mtu: 1420,
-        healthy: false,
-        conflictCount: 0,
-        entries: [
-          RouteEntryResponse(
-            cidr: '10.21.1.0/24',
-            expectedInterface: 'p2r-room',
-            actualInterface: null,
-            state: 'unknown',
-            owned: false,
-          ),
-        ],
-      );
-      final snapshot = await probeRuntime.status();
-      expect(snapshot.networkId, probePlan().room.id);
-      expect(probeRuntime.routeVerificationLog.single['outcome'], 'degraded');
-    });
+    test(
+      'unknown route state is a degraded observation, not a fault',
+      () async {
+        probeApi.routes = const RoutesResponse(
+          contractVersion: 1,
+          interfaceName: 'room-test',
+          mtu: 1420,
+          healthy: false,
+          conflictCount: 0,
+          entries: [
+            RouteEntryResponse(
+              cidr: '10.21.1.0/24',
+              expectedInterface: 'p2r-room',
+              actualInterface: null,
+              state: 'unknown',
+              owned: false,
+            ),
+          ],
+        );
+        final snapshot = await probeRuntime.status();
+        expect(snapshot.networkId, probePlan().room.id);
+        expect(probeRuntime.routeVerificationLog.single['outcome'], 'degraded');
+      },
+    );
 
     test('missing route state is still a real routing fault', () async {
       probeApi.routes = const RoutesResponse(

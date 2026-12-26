@@ -164,29 +164,22 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
     try {
       final localAppData = Platform.environment['LOCALAPPDATA'];
       if (localAppData == null || localAppData.isEmpty) return;
-      final directory = Directory(
-        '$localAppData\\p2wlan\\logs',
-      );
+      final directory = Directory('$localAppData\\p2wlan\\logs');
       if (!directory.existsSync()) directory.createSync(recursive: true);
-      final parts = entry.entries
-          .map((e) => '${e.key}=${e.value}')
-          .join(' ');
-      File('${directory.path}\\p2wlan-client-route.log').writeAsStringSync(
-        '$parts\n',
-        mode: FileMode.append,
-        flush: true,
-      );
+      final parts = entry.entries.map((e) => '${e.key}=${e.value}').join(' ');
+      File('${directory.path}\\p2wlan-client-route.log')
+          .writeAsStringSync('$parts\n', mode: FileMode.append, flush: true);
     } catch (_) {
       // Diagnostics must never break the room refresh path.
     }
   }
 
   String _routeReasonCode(Object error) => switch (error) {
-        TimeoutException() => 'route_verify_timeout',
-        SocketException() => 'route_verify_connection_failed',
-        DiagnosticsApiException() => error.reasonCode ?? 'route_verify_api_error',
-        _ => 'route_verify_unexpected_error',
-      };
+    TimeoutException() => 'route_verify_timeout',
+    SocketException() => 'route_verify_connection_failed',
+    DiagnosticsApiException() => error.reasonCode ?? 'route_verify_api_error',
+    _ => 'route_verify_unexpected_error',
+  };
 
   /// Best-effort, throttled route check. `/status` (fast) is the authoritative
   /// room liveness signal; a slow or unreadable route probe is an observation
@@ -194,7 +187,8 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
   /// `conflict` route state represents a real routing fault.
   Future<void> _verifyRoutesBestEffort(String url) async {
     final last = _lastRouteVerifiedAt;
-    if (last != null && DateTime.now().difference(last) < _routeVerifyInterval) {
+    if (last != null &&
+        DateTime.now().difference(last) < _routeVerifyInterval) {
       return;
     }
     final inFlight = _routeVerifyInFlight;
@@ -207,19 +201,27 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
     final started = DateTime.now();
     try {
       final routes = await _api.verifyRoutes(url);
-      final states = routes.entries.map((entry) => entry.state.toLowerCase()).toList();
-      final hardFault = states.any((state) => state == 'missing' || state == 'conflict');
+      final states = routes.entries
+          .map((entry) => entry.state.toLowerCase())
+          .toList();
+      final hardFault = states.any(
+        (state) => state == 'missing' || state == 'conflict',
+      );
       final degraded = !routes.healthy && !hardFault;
       _recordRouteVerification(
         url: url,
         elapsed: DateTime.now().difference(started),
-        outcome: hardFault ? 'route_fault' : degraded ? 'degraded' : 'healthy',
+        outcome: hardFault
+            ? 'route_fault'
+            : degraded
+            ? 'degraded'
+            : 'healthy',
         state: states.isEmpty ? 'unknown' : states.join(','),
         reasonCode: hardFault
             ? 'route_missing_or_conflict'
             : degraded
-                ? 'route_unknown'
-                : null,
+            ? 'route_unknown'
+            : null,
       );
       if (hardFault) {
         throw const RoomException('房间路由未通过校验');
