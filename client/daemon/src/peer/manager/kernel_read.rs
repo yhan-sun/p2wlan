@@ -94,8 +94,8 @@ impl OriginalKernelReadPeer {
         if !std::ptr::eq(self.owner.as_ptr(), peers) || at < self.observed_at {
             return Err(Stale(CreditStale::Identity));
         }
-        let (generation, lifecycle) = peers
-            .try_kernel_read_peer_values_without_epoch(&self.peer, self.target)?;
+        let (generation, lifecycle) =
+            peers.try_kernel_read_peer_values_without_epoch(&self.peer, self.target)?;
         if generation != self.generation {
             return Err(Stale(CreditStale::Generation));
         }
