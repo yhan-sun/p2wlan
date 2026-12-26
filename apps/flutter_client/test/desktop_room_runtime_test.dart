@@ -129,6 +129,20 @@ void main() {
   });
 
   test(
+    'a status without a process id falls back to the process scan',
+    () async {
+      daemon.running = true;
+      api.brokenStatus = false;
+      expect(await runtime.exists(), isTrue);
+    },
+  );
+
+  test('a status without a process id is not a running room', () async {
+    api.brokenStatus = false;
+    expect(await runtime.exists(), isFalse);
+  });
+
+  test(
     'live room without credentials can still be discovered for cleanup',
     () async {
       daemon.running = true;

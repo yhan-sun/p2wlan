@@ -52,17 +52,26 @@ class DesktopRoomRuntime implements RoomRuntime, RoomControlStatus {
   }
 
   /// Whether a daemon for this room is alive according to the diagnostics
-  /// endpoint.  Returns null when the endpoint cannot answer, so the caller
-  /// can fall back to a process scan.
+  /// endpoint.  Returns null when the endpoint cannot answer or does not
+  /// report a process id, so the caller can fall back to a process scan.
+  ///
+  /// Only an explicit answer is returned as a verdict: a reported process id
+  /// that no longer exists, or that belongs to a different image, means the
+  /// room runtime is gone. A missing id or an inaccessible process is
+  /// "unknown", never "not running" — otherwise a room whose daemon simply
+  /// omits its pid would be treated as stopped and never cleaned up.
   Future<bool?> _runtimeFromDiagnostics() async {
     final url = plan.settings.diagnosticsUrl;
     if (url.isEmpty) return null;
     try {
       final snapshot = await _api.fetchStatus(url);
       final pid = snapshot.processId;
-      if (pid == null) return false;
+      if (pid == null) return null;
       if (Platform.isWindows) {
-        final name = queryWindowsProcess(pid).processName;
+        final probe = queryWindowsProcess(pid);
+        if (probe.state == WindowsProcessState.exited) return false;
+        if (probe.state == WindowsProcessState.unavailable) return null;
+        final name = probe.processName;
         if (name == null ||
             name.toLowerCase() != '${DaemonController.daemonBinaryName}.exe') {
           return false;
