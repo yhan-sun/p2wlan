@@ -313,6 +313,15 @@ async fn registered_standby_survives_closed_primary_forwarding_window() {
     })
     .await
     .expect("auxiliary standby must register before failover");
+    let registered_connection_id = {
+        let routes = pool.routes.lock().unwrap();
+        routes
+            .standbys
+            .get(&backup_endpoint)
+            .expect("registered standby entry")
+            .connection_id
+    };
+    let mut forward_failures = pool.forward_failure_count.subscribe();
 
     let specs_b = [RelayCandidateConfig::catalog(
         "two",
@@ -349,34 +358,31 @@ async fn registered_standby_survives_closed_primary_forwarding_window() {
     // task exits, before the supervisor can take the registered standby.
     drop(ra);
 
-    let packet = EncryptedPeerPacket {
+    let mut packet = EncryptedPeerPacket {
         room_authorization: None,
         peer_id: "a".into(),
         dst_ip: "10.20.0.1".into(),
         wire_bytes: vec![1, 2, 3, 4],
         is_business: false,
     };
-    let _ = tb.send_packet(&packet).await;
+    for _ in 0..3 {
+        let _ = tb.send_packet(&packet).await;
+        packet.wire_bytes[0] = packet.wire_bytes[0].wrapping_add(1);
+    }
     timeout(Duration::from_secs(2), async {
-        loop {
-            if pool
-                .routes
-                .lock()
-                .unwrap()
-                .peers
-                .get("b")
-                .is_some_and(|route| route == &backup_endpoint)
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        while *forward_failures.borrow() < 3 {
+            forward_failures
+                .changed()
+                .await
+                .expect("standby forward-failure event channel");
         }
     })
     .await
-    .expect("standby must observe the peer's forwarded Data before promotion");
-    // Allow the standby task to attempt forwarding into the closed merged
-    // receiver before the supervisor takes it.
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    .expect("standby must handle consecutive forwarded messages before promotion");
+    assert!(
+        pool.routes.lock().unwrap().standbys.contains_key(&backup_endpoint),
+        "hot standby must remain registered after forward failures"
+    );
 
     let standby = timeout(Duration::from_secs(2), ta.take_registered_standby())
         .await
@@ -386,6 +392,111 @@ async fn registered_standby_survives_closed_primary_forwarding_window() {
     );
     assert_eq!(standby.endpoint(), backup_endpoint);
     assert_eq!(standby.region(), "two");
+    assert_eq!(standby.connection_id(), registered_connection_id);
+    assert!(
+        pool.routes.lock().unwrap().clients.is_empty(),
+        "promotion must release the rendezvous client and standby registration"
+    );
     drop(standby);
     two.shutdown().await;
+}
+
+#[tokio::test]
+async fn non_standby_auxiliary_exits_when_merged_receiver_closes() {
+    let one = RelayServer::start_random().await.unwrap();
+    let two = RelayServer::start_random().await.unwrap();
+    let primary_endpoint = format!("tcp://{}", one.addr);
+    let backup_endpoint = format!("tcp://{}", two.addr);
+    let specs_a = [
+        RelayCandidateConfig::legacy(format!("one@{primary_endpoint}")),
+        RelayCandidateConfig::legacy(format!("two@{backup_endpoint}")),
+    ];
+    let a = select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
+        &specs_a,
+        &["one".into()],
+        Duration::from_secs(1),
+        "a",
+        peer_manager(),
+        None,
+        None,
+        true,
+        None,
+        &std::collections::HashMap::new(),
+    )
+    .await;
+    let ta = a.transport.unwrap();
+    let ra = a.relay_rx.unwrap();
+    wait_for_rendezvous(&ta, 2).await;
+    let pool = ta.rendezvous.as_ref().unwrap().clone();
+    let mut forward_failures = pool.forward_failure_count.subscribe();
+
+    let specs_b = [RelayCandidateConfig::legacy(format!("two@{backup_endpoint}"))];
+    let b = select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
+        &specs_b,
+        &["two".into()],
+        Duration::from_secs(1),
+        "b",
+        peer_manager(),
+        None,
+        None,
+        true,
+        None,
+        &std::collections::HashMap::new(),
+    )
+    .await;
+    let tb = b.transport.unwrap();
+    let _rb = b.relay_rx.unwrap();
+
+    // Simulate the merged receiver closing while the primary transport is
+    // still present; non-hot auxiliary connections must retain the original
+    // exit-on-forward-failure behavior instead of staying registered.
+    drop(ra);
+
+    let packet = EncryptedPeerPacket {
+        room_authorization: None,
+        peer_id: "a".into(),
+        dst_ip: "10.20.0.1".into(),
+        wire_bytes: vec![5, 6, 7, 8],
+        is_business: false,
+    };
+    let _ = tb.send_packet(&packet).await;
+    timeout(Duration::from_secs(2), async {
+        while *forward_failures.borrow() < 1 {
+            forward_failures
+                .changed()
+                .await
+                .expect("auxiliary forward-failure event channel");
+        }
+    })
+    .await
+    .expect("auxiliary must attempt the closed merged receiver");
+    timeout(Duration::from_secs(2), async {
+        loop {
+            let finished = pool
+                .tasks
+                .lock()
+                .unwrap()
+                .last()
+                .is_some_and(|task| task.is_finished());
+            if finished {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("non-standby auxiliary must keep the original exit behavior on forward failure");
+    assert!(
+        !pool
+            .routes
+            .lock()
+            .unwrap()
+            .clients
+            .contains_key(&backup_endpoint),
+        "non-standby exit must release the auxiliary route"
+    );
+    drop(tb);
+    drop(ta);
+    two.shutdown().await;
+    one.shutdown().await;
 }
