@@ -512,6 +512,17 @@ impl CaptureSession {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
     }
 
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn observe_system_read_for_test(
+        self: &Arc<Self>,
+        device: &Arc<DeviceLease>,
+        ordinal: u64,
+        at: Instant,
+        packet: &[u8],
+    ) -> Option<Arc<KernelReadBinding>> {
+        self.observe_system_read(KernelRead::observed_for_test(device, ordinal, at), packet)
+    }
+
     pub(super) fn observe_system_read(
         self: &Arc<Self>,
         original: KernelRead,

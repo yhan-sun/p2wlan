@@ -80,6 +80,31 @@ impl OriginalKernelReadPeer {
         )
     }
 
+    /// Final current-state proof for publication/retention while the caller
+    /// still owns the original encryption epoch. It deliberately does not
+    /// reacquire the epoch (that would be a retry); it reads the frozen
+    /// connections/membership once and fails closed on contention or drift.
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    pub(crate) fn try_retention_identity_without_epoch(
+        &self,
+        peers: &PeerManager,
+        at: Instant,
+    ) -> std::result::Result<(), OverlayCreditOutcome> {
+        use OverlayCreditOutcome::Stale;
+        if !std::ptr::eq(self.owner.as_ptr(), peers) || at < self.observed_at {
+            return Err(Stale(CreditStale::Identity));
+        }
+        let (generation, lifecycle) = peers
+            .try_kernel_read_peer_values_without_epoch(&self.peer, self.target)?;
+        if generation != self.generation {
+            return Err(Stale(CreditStale::Generation));
+        }
+        if lifecycle != self.lifecycle {
+            return Err(Stale(CreditStale::Lifecycle));
+        }
+        Ok(())
+    }
+
     #[cfg(any(target_os = "linux", all(unix, test)))]
     pub(crate) fn try_identity_at_observed(
         &self,
@@ -170,6 +195,26 @@ impl PeerManager {
         operation()
     }
 
+    #[cfg(all(unix, test))]
+    pub(crate) async fn test_mutate_original_kernel_peer_connection(
+        &self,
+        peer: &str,
+        online: bool,
+        closed: bool,
+        virtual_ip: Option<&str>,
+    ) {
+        let mut connections = self.connections.write().await;
+        if let Some(connection) = connections.get_mut(peer) {
+            connection.online = online;
+            if closed {
+                connection.state = ConnectionState::Closed;
+            }
+            if let Some(virtual_ip) = virtual_ip {
+                connection.virtual_ip = virtual_ip.to_string();
+            }
+        }
+    }
+
     pub(crate) fn try_capture_original_kernel_read_peer(
         self: &Arc<Self>,
         peer: &str,
@@ -246,6 +291,31 @@ impl PeerManager {
             #[cfg(any(target_os = "linux", all(unix, test)))]
             context,
         )
+    }
+
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    pub(crate) fn try_kernel_read_peer_values_without_epoch(
+        &self,
+        peer: &str,
+        target: std::net::Ipv4Addr,
+    ) -> std::result::Result<(u64, PeerSessionGeneration), OverlayCreditOutcome> {
+        use OverlayCreditOutcome::Contended;
+        // The caller already holds the original encryption epoch. Do not
+        // retry or reacquire it; make one fail-closed read of the frozen
+        // connections/membership state.
+        let connections = self
+            .connections
+            .try_read_original(None)
+            .map_err(|_| Contended(CreditLock::Connections))?;
+        self.try_kernel_read_peer_values_from_connections(&connections, peer, target)
+    }
+
+    #[cfg(all(unix, test))]
+    pub(crate) fn remove_original_kernel_peer_membership_for_test(&self, peer: &str) {
+        self.peer_membership
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(peer);
     }
 
     fn try_kernel_read_peer_values_in_epoch(

@@ -106,6 +106,38 @@ async fn deferred_retention_contention_still_rejects_changed_identity() {
 }
 
 #[tokio::test]
+async fn only_epoch_contention_is_deferred_by_retention_context() {
+    use FullRetentionLossReason as Reason;
+    let (setup, _parent, peers) = setup().await;
+    let first = collect(&setup.session);
+    let fresh_context = || context(&setup.session);
+    peers.with_original_kernel_peer_connections_held_for_test(|| {
+        assert_eq!(
+            first.current_rejection_observed(&peers, Instant::now(), Some(fresh_context())),
+            Some(Reason::ReadPeerConnectionsContended)
+        );
+    });
+    peers.with_original_kernel_peer_membership_held_for_test(|| {
+        assert_eq!(
+            first.current_rejection_observed(&peers, Instant::now(), Some(fresh_context())),
+            Some(Reason::ReadPeerMembershipContended)
+        );
+    });
+    let gate = peers.network_epoch_gate();
+    let held = gate.try_lock().unwrap();
+    assert_eq!(
+        first.current_rejection_observed(&peers, Instant::now(), Some(fresh_context())),
+        None
+    );
+    assert_eq!(
+        first.current_rejection_observed(&peers, Instant::now(), None),
+        Some(Reason::ReadPeerEpochContended)
+    );
+    drop(held);
+    no_kernel_credit(&setup.session);
+}
+
+#[tokio::test]
 async fn original_first_read_refusal_is_not_deferred_by_retention_context() {
     let (setup, _parent, peers) = setup().await;
     let context = context(&setup.session);
