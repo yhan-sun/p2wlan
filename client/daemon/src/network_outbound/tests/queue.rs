@@ -1264,65 +1264,89 @@ async fn generation_cancel_at_capacity_discards_stale_once_and_preserves_current
     assert_eq!(retained + stale_loss.packets, total_arrivals);
 }
 
+async fn managed_pending_context(
+    policy: crate::config::PathPolicy,
+    timeout: Option<Duration>,
+) -> (
+    Arc<PeerManager>,
+    PeerWorkContext,
+    SocketAddr,
+    u64,
+    watch::Sender<u64>,
+    watch::Receiver<u64>,
+) {
+    let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+    config.relay.path_policy = policy;
+    let manager = Arc::new(PeerManager::new(config));
+    let endpoint = "127.0.0.1:41003".parse().unwrap();
+    manager.add_peer(&test_peer("peer-a", endpoint)).await;
+    let generation = manager.current_network_generation_sync();
+    assert!(
+        manager
+            .confirm_relay_peer("peer-a", "relay.test:443", generation)
+            .await
+    );
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), manager.clone())
+        .await
+        .unwrap();
+    let peer_session_generation = manager
+        .peer_session_generation_sync("peer-a")
+        .expect("managed pending peer session");
+    manager.mark_dplpmtud_capable_sync("peer-a", peer_session_generation);
+    let (transport, _) = WireGuardTransport::new();
+    let (probe_tx, probe_rx) = watch::channel(0u64);
+    let ctx = PeerWorkContext {
+        transport,
+        peers: manager.clone(),
+        prefer_direct: true,
+        udp_transport: Arc::new(RwLock::new(Some(udp))),
+        // Keep the peer confirmed but without a published writer so the
+        // managed budget gate is observed as pending.
+        relay_transport: Arc::new(RwLock::new(None)),
+        startup_wait: RelayStartupWait {
+            relay_expected: true,
+            timeout,
+        },
+        timeline: ConnectionTimeline::new("node-a", 0),
+        stopping: Arc::new(AtomicBool::new(false)),
+    };
+    (manager, ctx, endpoint, generation, probe_tx, probe_rx)
+}
+
+fn managed_pending_packet(sequence: u16) -> OutboundPacket {
+    OutboundPacket {
+        room_authorization: None,
+        peer_id: "peer-a".to_string(),
+        dst_ip: "10.20.0.2".to_string(),
+        packet: Ipv4Packet::build_icmp_echo_request(
+            "10.20.0.1".parse().unwrap(),
+            "10.20.0.2".parse().unwrap(),
+            1,
+            sequence,
+            b"managed-pending",
+        ),
+        trace: None,
+    }
+}
+
 #[tokio::test]
 async fn direct_first_and_adaptive_managed_budget_pending_keep_the_startup_window() {
     use crate::config::PathPolicy;
 
     for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
-        let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
-        config.relay.path_policy = policy;
-        let manager = Arc::new(PeerManager::new(config));
-        let endpoint = "127.0.0.1:41003".parse().unwrap();
-        manager.add_peer(&test_peer("peer-a", endpoint)).await;
-        let generation = manager.current_network_generation_sync();
-        assert!(
-            manager
-                .confirm_relay_peer("peer-a", "relay.test:443", generation)
-                .await
-        );
-        let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), manager.clone())
-            .await
-            .unwrap();
-        let peer_session_generation = manager
-            .peer_session_generation_sync("peer-a")
-            .expect("managed pending peer session");
-        manager.mark_dplpmtud_capable_sync("peer-a", peer_session_generation);
-        let (transport, _) = WireGuardTransport::new();
-        let (probe_tx, _probe_rx) = watch::channel(0u64);
-        let ctx = PeerWorkContext {
-            transport,
-            peers: manager.clone(),
-            prefer_direct: true,
-            udp_transport: Arc::new(RwLock::new(Some(udp))),
-            // Keep the peer confirmed but without a published writer so the
-            // managed budget gate is observed as pending.
-            relay_transport: Arc::new(RwLock::new(None)),
-            startup_wait: RelayStartupWait {
-                relay_expected: true,
-                timeout: Some(Duration::from_secs(8)),
-            },
-            timeline: ConnectionTimeline::new("node-a", 0),
-            stopping: Arc::new(AtomicBool::new(false)),
-        };
-        let packet = |sequence: u16| OutboundPacket {
-            room_authorization: None,
-            peer_id: "peer-a".to_string(),
-            dst_ip: "10.20.0.2".to_string(),
-            packet: Ipv4Packet::build_icmp_echo_request(
-                "10.20.0.1".parse().unwrap(),
-                "10.20.0.2".parse().unwrap(),
-                1,
-                sequence,
-                b"managed-pending",
-            ),
-            trace: None,
-        };
-
+        let (manager, ctx, endpoint, _generation, probe_tx, _probe_rx) =
+            managed_pending_context(policy, Some(Duration::from_secs(8))).await;
         for arrive_before_direct in [false, true] {
             let mut pending = HashMap::new();
             let mut probe_kick = 0u64;
             if !arrive_before_direct {
-                append_ingress(packet(1), &mut pending, &ctx, &mut probe_kick, &probe_tx);
+                append_ingress(
+                    managed_pending_packet(1),
+                    &mut pending,
+                    &ctx,
+                    &mut probe_kick,
+                    &probe_tx,
+                );
                 assert!(pending["peer-a"].wait_deadline.is_some());
                 assert!(pending["peer-a"].delivery_deadline.is_none());
             }
@@ -1330,7 +1354,13 @@ async fn direct_first_and_adaptive_managed_budget_pending_keep_the_startup_windo
                 .record_direct_success("peer-a", Some(endpoint))
                 .await;
             if arrive_before_direct {
-                append_ingress(packet(2), &mut pending, &ctx, &mut probe_kick, &probe_tx);
+                append_ingress(
+                    managed_pending_packet(2),
+                    &mut pending,
+                    &ctx,
+                    &mut probe_kick,
+                    &probe_tx,
+                );
                 assert!(
                     pending["peer-a"].wait_deadline.is_some(),
                     "a Direct ACK before the first packet must not replace the {policy:?} window with a short delivery deadline"
@@ -1357,5 +1387,392 @@ async fn direct_first_and_adaptive_managed_budget_pending_keep_the_startup_windo
                 "no delivery-expiry drop may occur while the {policy:?} startup window is pending"
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn direct_first_and_adaptive_budget_pending_expire_once_at_original_wait_deadline() {
+    use crate::config::PathPolicy;
+
+    for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
+        for arrive_before_direct in [false, true] {
+            let (manager, ctx, endpoint, _generation, probe_tx, _probe_rx) =
+                managed_pending_context(policy, Some(Duration::from_millis(250))).await;
+            let mut pending = HashMap::new();
+            let mut probe_kick = 0u64;
+            if !arrive_before_direct {
+                append_ingress(
+                    managed_pending_packet(1),
+                    &mut pending,
+                    &ctx,
+                    &mut probe_kick,
+                    &probe_tx,
+                );
+                assert!(pending["peer-a"].wait_deadline.is_some());
+                assert!(pending["peer-a"].delivery_deadline.is_none());
+            }
+            manager
+                .record_direct_success("peer-a", Some(endpoint))
+                .await;
+            if arrive_before_direct {
+                append_ingress(
+                    managed_pending_packet(2),
+                    &mut pending,
+                    &ctx,
+                    &mut probe_kick,
+                    &probe_tx,
+                );
+            }
+            let packet_bytes = pending["peer-a"].bytes as u64;
+            let original_wait = pending["peer-a"]
+                .wait_deadline
+                .expect("startup wait deadline must be retained");
+            let original_start = pending["peer-a"].wait_started;
+            assert!(original_wait > Instant::now());
+            let mut queue = pending.remove("peer-a").unwrap();
+            let mut calls = 0u32;
+            let empty_queue = loop {
+                let (_, remaining) =
+                    process_peer_queue("peer-a".to_string(), queue, ctx.clone()).await;
+                calls = calls.saturating_add(1);
+                if !remaining.has_work() {
+                    assert!(remaining.queue.is_empty());
+                    break remaining;
+                }
+                assert_eq!(
+                    remaining.wait_deadline,
+                    Some(original_wait),
+                    "repeated budget-pending processing must not slide the {policy:?} startup deadline"
+                );
+                assert_eq!(remaining.wait_started, original_start);
+                assert!(remaining.delivery_deadline.is_none());
+                assert_eq!(remaining.queue.len(), 1);
+                assert!(remaining.retry_after.is_some());
+                let remaining_time = original_wait.saturating_duration_since(Instant::now());
+                if !remaining_time.is_zero() {
+                    tokio::time::sleep(remaining_time.min(Duration::from_millis(10))).await;
+                }
+                queue = remaining;
+            };
+            assert!(
+                calls >= 2,
+                "the same queue must stay budget-pending across more than one actor pass for {policy:?}"
+            );
+            let drops = manager.outbound_loss_stats().await.drops;
+            let expired = drops
+                .get(REASON_RELAY_STARTUP_WAIT_EXPIRED)
+                .expect("startup expiry must use its explicit attribution");
+            assert_eq!(expired.packets, 1);
+            assert_eq!(expired.bytes, packet_bytes);
+            assert!(!drops.contains_key(REASON_OUTBOUND_DELIVERY_DEADLINE));
+            assert_eq!(
+                ctx.timeline
+                    .snapshot()
+                    .events
+                    .iter()
+                    .filter(|event| event.event == "direct_business_budget_pending")
+                    .count(),
+                1,
+                "pending reporting must stay single-shot"
+            );
+            let (_, again) =
+                process_peer_queue("peer-a".to_string(), empty_queue, ctx.clone()).await;
+            assert!(!again.has_work());
+            let drops = manager.outbound_loss_stats().await.drops;
+            let expired = drops
+                .get(REASON_RELAY_STARTUP_WAIT_EXPIRED)
+                .expect("expired startup loss must remain recorded once");
+            assert_eq!(expired.packets, 1);
+            assert_eq!(expired.bytes, packet_bytes);
+        }
+    }
+}
+
+#[tokio::test]
+async fn budget_pending_packet_drops_on_generation_change_without_old_path_send() {
+    use crate::config::PathPolicy;
+
+    for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
+        let (manager, ctx, endpoint, _generation, probe_tx, _probe_rx) =
+            managed_pending_context(policy, Some(Duration::from_secs(2))).await;
+        manager
+            .record_direct_success("peer-a", Some(endpoint))
+            .await;
+        let mut pending = HashMap::new();
+        let mut probe_kick = 0u64;
+        append_ingress(
+            managed_pending_packet(1),
+            &mut pending,
+            &ctx,
+            &mut probe_kick,
+            &probe_tx,
+        );
+        let packet_bytes = pending["peer-a"].bytes as u64;
+        let queue = pending.remove("peer-a").unwrap();
+        let (_, pending_queue) = process_peer_queue("peer-a".to_string(), queue, ctx.clone()).await;
+        assert_eq!(pending_queue.queue.len(), 1);
+        assert!(pending_queue.delivery_deadline.is_none());
+        manager
+            .advance_network_generation("nexta budget-pending generation switch")
+            .await;
+        let (_, remaining) =
+            process_peer_queue("peer-a".to_string(), pending_queue, ctx.clone()).await;
+        assert!(!remaining.has_work());
+        let drops = manager.outbound_loss_stats().await.drops;
+        let stale = drops
+            .get(REASON_OUTBOUND_GENERATION_CHANGED)
+            .expect("generation switch must attribute the stale packet");
+        assert_eq!(stale.packets, 1);
+        assert_eq!(stale.bytes, packet_bytes);
+        assert!(!drops.contains_key(REASON_RELAY_STARTUP_WAIT_EXPIRED));
+        assert!(!drops.contains_key(REASON_OUTBOUND_DELIVERY_DEADLINE));
+        let (_, again) = process_peer_queue("peer-a".to_string(), remaining, ctx.clone()).await;
+        assert!(!again.has_work());
+        let drops = manager.outbound_loss_stats().await.drops;
+        assert_eq!(drops[REASON_OUTBOUND_GENERATION_CHANGED].packets, 1);
+    }
+}
+
+async fn priority_queue_context() -> PeerWorkContext {
+    let peers = Arc::new(PeerManager::new(
+        Config::generate_default("https://ctrl.test", "net1").unwrap(),
+    ));
+    peers
+        .add_peer(&test_peer("peer-a", "127.0.0.1:41004".parse().unwrap()))
+        .await;
+    let (transport, _) = WireGuardTransport::new();
+    PeerWorkContext {
+        transport,
+        peers,
+        prefer_direct: true,
+        udp_transport: Arc::new(RwLock::new(None)),
+        relay_transport: Arc::new(RwLock::new(None)),
+        startup_wait: RelayStartupWait {
+            relay_expected: false,
+            timeout: Some(Duration::from_secs(5)),
+        },
+        timeline: ConnectionTimeline::new("priority", 0),
+        stopping: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+#[tokio::test]
+async fn delivery_deadline_precedes_wait_deadline_and_does_not_renew() {
+    let ctx = priority_queue_context().await;
+    let now = Instant::now();
+
+    let mut expired_delivery = PeerPendingQueue::new();
+    expired_delivery.wait_generation = Some(ctx.peers.current_network_generation_sync());
+    expired_delivery.delivery_deadline = Some(now - Duration::from_millis(1));
+    expired_delivery.wait_deadline = Some(now + Duration::from_secs(5));
+    expired_delivery.enqueue(PendingPacket::plain(managed_pending_packet(1)));
+    let (_, remaining) =
+        process_peer_queue("peer-a".to_string(), expired_delivery, ctx.clone()).await;
+    assert!(!remaining.has_work());
+    let drops = ctx.peers.outbound_loss_stats().await.drops;
+    assert_eq!(drops[REASON_OUTBOUND_DELIVERY_DEADLINE].packets, 1);
+    assert!(!drops.contains_key(REASON_RELAY_STARTUP_WAIT_EXPIRED));
+
+    let ctx = priority_queue_context().await;
+    let mut future_delivery = PeerPendingQueue::new();
+    future_delivery.wait_generation = Some(ctx.peers.current_network_generation_sync());
+    future_delivery.delivery_deadline = Some(Instant::now() + Duration::from_secs(10));
+    future_delivery.wait_deadline = Some(Instant::now() - Duration::from_millis(1));
+    future_delivery.enqueue(PendingPacket::plain(managed_pending_packet(1)));
+    assert!(
+        admission_bound(&future_delivery) > Duration::from_millis(1500),
+        "delivery_deadline must bound admission when both deadlines coexist"
+    );
+    let (_, remaining) =
+        process_peer_queue("peer-a".to_string(), future_delivery, ctx.clone()).await;
+    assert_eq!(remaining.queue.len(), 1);
+    assert!(remaining.has_work());
+    assert!(remaining.delivery_deadline.is_some());
+    assert!(remaining.wait_deadline.is_some());
+    assert!(ctx.peers.outbound_loss_stats().await.drops.is_empty());
+}
+
+#[tokio::test]
+async fn expired_wait_deadline_does_not_bypass_delivery_priority_retry_backoff() {
+    let ctx = priority_queue_context().await;
+    let generation = ctx.peers.current_network_generation_sync();
+    let mut queue = PeerPendingQueue::new();
+    queue.wait_generation = Some(generation);
+    queue.wait_started = Some(Instant::now() - Duration::from_secs(6));
+    queue.wait_deadline = Some(Instant::now() - Duration::from_millis(1));
+    queue.delivery_deadline = Some(Instant::now() + Duration::from_secs(5));
+    queue.retry_after = Some(Instant::now() + Duration::from_secs(1));
+    queue.enqueue(PendingPacket::plain(managed_pending_packet(1)));
+    let mut pending = HashMap::from([("peer-a".to_string(), queue)]);
+    let mut tasks = JoinSet::new();
+    let mut active = HashMap::new();
+    schedule_peer_work(&mut pending, &mut tasks, &mut active, &ctx);
+    assert!(
+        tasks.is_empty() && active.is_empty(),
+        "an expired wait_deadline must not bypass the active delivery deadline's retry backoff"
+    );
+    assert_eq!(pending["peer-a"].queue.len(), 1);
+
+    pending.get_mut("peer-a").unwrap().delivery_deadline =
+        Some(Instant::now() - Duration::from_millis(1));
+    schedule_peer_work(&mut pending, &mut tasks, &mut active, &ctx);
+    assert_eq!(active.len(), 1);
+    let (peer_id, remaining) = timeout(Duration::from_secs(2), tasks.join_next())
+        .await
+        .expect("expired delivery deadline must still schedule promptly")
+        .unwrap()
+        .unwrap();
+    assert_eq!(peer_id, "peer-a");
+    assert!(!remaining.has_work());
+    let drops = ctx.peers.outbound_loss_stats().await.drops;
+    assert_eq!(drops[REASON_OUTBOUND_DELIVERY_DEADLINE].packets, 1);
+    assert!(!drops.contains_key(REASON_RELAY_STARTUP_WAIT_EXPIRED));
+}
+
+#[tokio::test]
+async fn budget_pending_without_startup_timeout_uses_one_delivery_deadline() {
+    use crate::config::PathPolicy;
+
+    for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
+        let (manager, ctx, endpoint, _generation, probe_tx, _probe_rx) =
+            managed_pending_context(policy, None).await;
+        manager
+            .record_direct_success("peer-a", Some(endpoint))
+            .await;
+        let mut pending = HashMap::new();
+        let mut probe_kick = 0u64;
+        append_ingress(
+            managed_pending_packet(1),
+            &mut pending,
+            &ctx,
+            &mut probe_kick,
+            &probe_tx,
+        );
+        assert!(pending["peer-a"].wait_deadline.is_none());
+        assert!(pending["peer-a"].delivery_deadline.is_none());
+        let packet_bytes = pending["peer-a"].bytes as u64;
+        let queue = pending.remove("peer-a").unwrap();
+        let (_, mut remaining) = process_peer_queue("peer-a".to_string(), queue, ctx.clone()).await;
+        assert_eq!(remaining.queue.len(), 1);
+        assert!(remaining.wait_deadline.is_none());
+        let delivery = remaining
+            .delivery_deadline
+            .expect("no-timeout budget pending must receive a bounded delivery deadline");
+        let until = delivery.saturating_duration_since(Instant::now());
+        assert!(until <= OUTBOUND_DELIVERY_DEADLINE);
+        assert!(until > Duration::ZERO);
+        assert!(!manager
+            .outbound_loss_stats()
+            .await
+            .drops
+            .contains_key(REASON_OUTBOUND_DELIVERY_DEADLINE));
+        // Simulate the fixed delivery deadline elapsing without waiting in
+        // real time; the attribution and single-drop contract stay exact.
+        remaining.delivery_deadline = Some(Instant::now() - Duration::from_millis(1));
+        let (_, done) = process_peer_queue("peer-a".to_string(), remaining, ctx.clone()).await;
+        assert!(!done.has_work());
+        let drops = manager.outbound_loss_stats().await.drops;
+        let expired = drops
+            .get(REASON_OUTBOUND_DELIVERY_DEADLINE)
+            .expect("no-timeout budget pending must expire as delivery deadline");
+        assert_eq!(expired.packets, 1);
+        assert_eq!(expired.bytes, packet_bytes);
+        assert!(!drops.contains_key(REASON_RELAY_STARTUP_WAIT_EXPIRED));
+        let (_, again) = process_peer_queue("peer-a".to_string(), done, ctx.clone()).await;
+        assert!(!again.has_work());
+        assert_eq!(
+            manager.outbound_loss_stats().await.drops[REASON_OUTBOUND_DELIVERY_DEADLINE].packets,
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn direct_first_and_adaptive_budget_ready_within_window_flush_same_queue_direct() {
+    use crate::config::PathPolicy;
+
+    for policy in [PathPolicy::DirectFirst, PathPolicy::Adaptive] {
+        let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+        config.relay.path_policy = policy;
+        let peers = Arc::new(PeerManager::new(config));
+        let receiver = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = receiver.local_addr().unwrap();
+        let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+            .await
+            .unwrap();
+        let local = udp.local_addr().unwrap();
+        peers.add_peer(&test_peer("peer-a", endpoint)).await;
+        peers
+            .set_local_interface_networks(vec![p2pnet_nat::LocalNetwork::new(
+                "127.0.0.1".parse().unwrap(),
+                8,
+            )])
+            .await;
+        peers
+            .add_candidates_with_sources(
+                "peer-a",
+                &[endpoint.to_string()],
+                &HashMap::from([(endpoint.to_string(), "host".to_string())]),
+            )
+            .await;
+        peers
+            .record_direct_probe_success_with_latency_and_local_endpoint(
+                "peer-a",
+                endpoint,
+                Some(Duration::from_millis(1)),
+                Some(local),
+            )
+            .await;
+        peers
+            .record_direct_success_with_local_endpoint("peer-a", Some(endpoint), Some(local))
+            .await;
+        let (session, mut remote) = establish_sessions();
+        let (transport, _outbound_rx) = WireGuardTransport::new();
+        transport.add_session("peer-a", session).await;
+        let (probe_tx, _probe_rx) = watch::channel(0u64);
+        let ctx = PeerWorkContext {
+            transport,
+            peers: peers.clone(),
+            prefer_direct: true,
+            udp_transport: Arc::new(RwLock::new(None)),
+            relay_transport: Arc::new(RwLock::new(None)),
+            startup_wait: RelayStartupWait {
+                relay_expected: false,
+                timeout: Some(Duration::from_secs(5)),
+            },
+            timeline: ConnectionTimeline::new("node-a", 0),
+            stopping: Arc::new(AtomicBool::new(false)),
+        };
+        let packet = managed_pending_packet(1);
+        let expected_packet = packet.packet.clone();
+        let mut pending = HashMap::new();
+        let mut probe_kick = 0u64;
+        append_ingress(packet, &mut pending, &ctx, &mut probe_kick, &probe_tx);
+        let original_wait = pending["peer-a"]
+            .wait_deadline
+            .expect("DirectFirst/Adaptive must retain its startup deadline");
+        let queue = pending.remove("peer-a").unwrap();
+        let (_, pending_queue) = process_peer_queue("peer-a".to_string(), queue, ctx.clone()).await;
+        assert_eq!(pending_queue.queue.len(), 1);
+        assert_eq!(pending_queue.wait_deadline, Some(original_wait));
+        assert!(pending_queue.delivery_deadline.is_none());
+        assert!(
+            Instant::now() < original_wait,
+            "budget-ready transition must happen inside the original startup window"
+        );
+        *ctx.udp_transport.write().await = Some(udp);
+        let (_, remaining) =
+            process_peer_queue("peer-a".to_string(), pending_queue, ctx.clone()).await;
+        assert!(!remaining.has_work());
+        let mut wire = [0u8; 2048];
+        let (sent, _) = timeout(Duration::from_secs(2), receiver.recv_from(&mut wire))
+            .await
+            .expect("budget_ready inside the window must flush the same queue to Direct")
+            .unwrap();
+        assert_eq!(
+            remote.decrypt_from_bytes(&wire[..sent]).unwrap(),
+            expected_packet
+        );
+        assert!(peers.outbound_loss_stats().await.drops.is_empty());
     }
 }
