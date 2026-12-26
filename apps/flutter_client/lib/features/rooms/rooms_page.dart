@@ -24,6 +24,7 @@ import '../../app/app_tokens.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/traffic_history_scope.dart';
 import '../../shared/widgets/traffic_history_section.dart';
@@ -821,7 +822,7 @@ class RoomsPageState extends State<RoomsPage> {
         if (!isCurrent()) return;
         final result = await _parallel.connect(room);
         if (!result.ok) throw RoomException(result.message);
-      }, success: _s("已连接房间"));
+      }, success: _s("已连接本机，其他设备和房间保持运行"));
       return;
     }
     final name = room?.name ?? _s("个人网络");
@@ -2015,24 +2016,7 @@ class RoomsPageState extends State<RoomsPage> {
     final access = _accessFor(room, device);
     final state = access?['state'] as String? ?? 'allowed';
     final online = state == 'allowed' && _deviceOnline(device, snapshot, peers);
-    final path = local
-        ? _s("本机")
-        : !online
-        ? _s("未连接")
-        : snapshot == null
-        ? _s("本机未连接")
-        : _snapshotStale(snapshot)
-        ? _s("状态待更新")
-        : mappingMismatch
-        ? _s("地址待同步")
-        : peer == null
-        ? (online ? _s("等待发现") : _s("离线"))
-        : switch (peer.path) {
-            'direct' => _s("直连"),
-            'relay' => _s("中继"),
-            'offline' => _s("离线"),
-            _ => _s("建立连接中"),
-          };
+    final staleSnapshot = snapshot != null && _snapshotStale(snapshot);
     final latency = peer?.latencyMs;
     final colors = Theme.of(context).colorScheme;
     final green = P2WlanColors.of(context).successText;
@@ -2220,21 +2204,56 @@ class RoomsPageState extends State<RoomsPage> {
             : colors.error,
       ),
     );
+    final roomDevicePathKey = ValueKey(
+      'room-device-path-${device['id'] ?? device['public_key'] ?? ip}',
+    );
+    final PeerPathIndicator? peerPathWidget =
+        !local && online && snapshot != null
+        ? mappingMismatch
+              ? PeerPathIndicator(
+                  key: roomDevicePathKey,
+                  kind: PeerPathKind.stale,
+                  label: _s("地址待同步"),
+                  compact: true,
+                )
+              : staleSnapshot
+              ? PeerPathIndicator(
+                  key: roomDevicePathKey,
+                  kind: PeerPathKind.stale,
+                  compact: true,
+                )
+              : peer != null
+              ? PeerPathIndicator.fromPeer(
+                  key: roomDevicePathKey,
+                  peer: peer,
+                  current: true,
+                  compact: true,
+                )
+              : null
+        : null;
     final pathLabel = staleRoster && peer == null && !local
         ? _s("成员信息待更新")
-        : path;
-    final palette = P2WlanColors.of(context);
-    final pathColor = !local && online && !mappingMismatch
-        ? switch (peer?.path) {
-            'direct' => palette.direct,
-            'relay' => palette.relay,
-            _ => palette.textSecondary,
-          }
-        : palette.textSecondary;
-    final pathWidget = Text(
-      pathLabel,
-      style: desktop ? TextStyle(color: pathColor) : null,
-    );
+        : local
+        ? _s("本机")
+        : !online
+        ? _s("未连接")
+        : snapshot == null
+        ? _s("本机未连接")
+        : staleSnapshot
+        ? _s("状态待更新")
+        : mappingMismatch
+        ? _s("地址待同步")
+        : peer == null
+        ? (online ? _s("等待发现") : _s("离线"))
+        : _s("等待发现");
+    final pathWidget =
+        peerPathWidget ??
+        Text(
+          pathLabel,
+          style: desktop
+              ? TextStyle(color: P2WlanColors.of(context).textSecondary)
+              : null,
+        );
     final dataLabel = _deviceDataLabel(device, snapshot);
     final dataWidget = Text(dataLabel);
     final content = _RoomActionSurface(
@@ -2320,7 +2339,10 @@ class RoomsPageState extends State<RoomsPage> {
                 ),
               ],
             );
-            final dataHint = dataLabel == pathLabel
+            final dataHint =
+                (peerPathWidget != null
+                    ? staleSnapshot
+                    : dataLabel == pathLabel)
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(top: 6),

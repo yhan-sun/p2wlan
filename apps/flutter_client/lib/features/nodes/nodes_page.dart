@@ -36,6 +36,7 @@ import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/widgets/device_type_icon.dart';
 import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
@@ -464,7 +465,7 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
       onPressed: _openWakeCatalog,
       icon: const Icon(Icons.power_settings_new_rounded, size: 18),
       label: Text(
-        WakeStrings.forLanguage(stringsOf(context).appLanguage).title,
+        WakeStrings.forLanguage(stringsOf(context).appLanguage).catalogAction,
       ),
     ),
   );

@@ -197,6 +197,7 @@ class _DesktopDevices extends StatelessWidget {
                                     ),
                                     item: item,
                                     catalog: true,
+                                    useSharedPathIndicator: true,
                                     firstInCatalog: index == 0,
                                     lastInCatalog:
                                         index == visiblePeers.length - 1,

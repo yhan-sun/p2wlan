@@ -38,68 +38,80 @@ class _NodeToolbar extends StatelessWidget {
     final strings = stringsOf(context);
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final wakeStrings = WakeStrings.forLanguage(strings.appLanguage);
+    final wakeLabel = wakeStrings.catalogAction;
+    final fullSearchHint = strings.searchDevicesPlaceholder;
+    final compactSearchHint = strings.nodesSearchPlaceholder;
     final controlHeight = desktop
         ? AppTokens.desktopControlHeight
         : AppTokens.minTouchTarget;
-    final search = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: controlHeight),
-      child: TextField(
-        key: const Key('nodes-search-field'),
-        controller: searchController,
-        focusNode: searchFocusNode,
-        onChanged: (_) => onQueryChanged(),
-        textInputAction: TextInputAction.search,
-        style: const TextStyle(fontSize: 13),
-        decoration: InputDecoration(
-          hintText: desktop
-              ? strings.nodesSearchPlaceholder
-              : strings.searchDevicesPlaceholder,
-          prefixIcon: desktop
-              ? const Center(
-                  widthFactor: 1,
-                  child: DesktopIcon('search', size: 16),
-                )
-              : const Icon(Icons.search_rounded, size: 18),
-          prefixIconConstraints: BoxConstraints(
-            minWidth: controlHeight,
-            minHeight: controlHeight,
-          ),
-          suffixIcon: searchController.text.isEmpty
-              ? null
-              : IconButton(
-                  key: const Key('nodes-search-clear'),
-                  padding: EdgeInsets.zero,
-                  constraints: BoxConstraints.tightFor(
-                    width: controlHeight,
-                    height: controlHeight,
-                  ),
-                  tooltip: strings.clearSearch,
-                  onPressed: onClearSearch,
-                  visualDensity: desktop
-                      ? VisualDensity.compact
-                      : VisualDensity.standard,
-                  icon: const Icon(Icons.close_rounded, size: 17),
+
+    Widget buildSearch({required bool compactHint}) {
+      final hint = compactHint ? compactSearchHint : fullSearchHint;
+      return Semantics(
+        label: fullSearchHint,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: controlHeight),
+          child: TextField(
+            key: const Key('nodes-search-field'),
+            controller: searchController,
+            focusNode: searchFocusNode,
+            onChanged: (_) => onQueryChanged(),
+            textInputAction: TextInputAction.search,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              hintText: hint,
+              prefixIcon: desktop
+                  ? const Center(
+                      widthFactor: 1,
+                      child: DesktopIcon('search', size: 16),
+                    )
+                  : const Icon(Icons.search_rounded, size: 18),
+              prefixIconConstraints: BoxConstraints(
+                minWidth: controlHeight,
+                minHeight: controlHeight,
+              ),
+              suffixIcon: searchController.text.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const Key('nodes-search-clear'),
+                      padding: EdgeInsets.zero,
+                      constraints: BoxConstraints.tightFor(
+                        width: controlHeight,
+                        height: controlHeight,
+                      ),
+                      tooltip: strings.clearSearch,
+                      onPressed: onClearSearch,
+                      visualDensity: desktop
+                          ? VisualDensity.compact
+                          : VisualDensity.standard,
+                      icon: const Icon(Icons.close_rounded, size: 17),
+                    ),
+              suffixIconConstraints: BoxConstraints(
+                minWidth: controlHeight,
+                minHeight: controlHeight,
+              ),
+              isDense: true,
+              filled: desktop ? true : null,
+              fillColor: desktop ? colors.surfaceElevated : colors.surfaceMuted,
+              contentPadding: EdgeInsets.symmetric(
+                horizontal: AppTokens.space12,
+                vertical: desktop ? AppTokens.space6 : AppTokens.space12,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                borderSide: BorderSide(
+                  color: desktop
+                      ? DesktopCard.borderOf(context)
+                      : colors.border,
                 ),
-          suffixIconConstraints: BoxConstraints(
-            minWidth: controlHeight,
-            minHeight: controlHeight,
-          ),
-          isDense: true,
-          filled: desktop ? true : null,
-          fillColor: desktop ? colors.surfaceElevated : colors.surfaceMuted,
-          contentPadding: EdgeInsets.symmetric(
-            horizontal: AppTokens.space12,
-            vertical: desktop ? AppTokens.space6 : AppTokens.space12,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-            borderSide: BorderSide(
-              color: desktop ? DesktopCard.borderOf(context) : colors.border,
+              ),
             ),
           ),
         ),
-      ),
-    );
+      );
+    }
+
     Widget sortButton({bool iconOnly = false}) => _MenuButton<_NodeSort>(
       iconOnly: iconOnly,
       buttonKey: const Key('nodes-sort-button'),
@@ -121,17 +133,75 @@ class _NodeToolbar extends StatelessWidget {
           ),
       ],
     );
-    final wakeButton = onOpenWakeCatalog == null
+
+    final wakeAction = onOpenWakeCatalog == null
         ? null
-        : SizedBox.square(
-            dimension: controlHeight,
-            child: IconButton(
-              key: const ValueKey('devices-remote-wake'),
-              tooltip: WakeStrings.forLanguage(strings.appLanguage).title,
-              onPressed: onOpenWakeCatalog,
-              icon: const Icon(Icons.power_settings_new_rounded, size: 18),
+        : TextButton.icon(
+            key: const ValueKey('devices-remote-wake'),
+            onPressed: onOpenWakeCatalog,
+            style: TextButton.styleFrom(
+              minimumSize: Size(0, controlHeight),
+              padding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
+              visualDensity: desktop
+                  ? VisualDensity.compact
+                  : VisualDensity.standard,
+              tapTargetSize: desktop
+                  ? MaterialTapTargetSize.shrinkWrap
+                  : MaterialTapTargetSize.padded,
+              foregroundColor: colors.textPrimary,
+            ),
+            icon: const Icon(Icons.power_settings_new_rounded, size: 18),
+            label: Text(
+              wakeLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           );
+
+    final wakeMenu = onOpenWakeCatalog == null
+        ? null
+        : PopupMenuButton<String>(
+            key: const Key('nodes-device-actions'),
+            tooltip: strings.deviceActions,
+            popUpAnimationStyle: AppMotion.menuStyleOf(context),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              Icons.more_horiz_rounded,
+              size: 18,
+              color: colors.textSecondary,
+            ),
+            style: IconButton.styleFrom(
+              minimumSize: Size.square(controlHeight),
+              tapTargetSize: desktop
+                  ? MaterialTapTargetSize.shrinkWrap
+                  : MaterialTapTargetSize.padded,
+              visualDensity: desktop
+                  ? VisualDensity.compact
+                  : VisualDensity.standard,
+            ),
+            constraints: const BoxConstraints(minWidth: 180),
+            onSelected: (value) {
+              if (value == 'wake') onOpenWakeCatalog?.call();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem<String>(
+                key: const ValueKey('devices-remote-wake'),
+                value: 'wake',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.power_settings_new_rounded,
+                      size: 18,
+                      color: colors.textSecondary,
+                    ),
+                    const SizedBox(width: AppTokens.space8),
+                    Expanded(child: Text(wakeLabel)),
+                  ],
+                ),
+              ),
+            ],
+          );
+
     if (desktop) {
       return LayoutBuilder(
         builder: (context, constraints) {
@@ -178,45 +248,36 @@ class _NodeToolbar extends StatelessWidget {
           final scaledLabel = MediaQuery.textScalerOf(context).scale(13);
           final effectiveWidth =
               constraints.maxWidth / (scaledLabel / 13).clamp(1, 1.3);
-          if (effectiveWidth >= 512 && scaledLabel <= 17) {
+          if (effectiveWidth >= 900 && scaledLabel <= 17) {
             return Row(
               children: [
-                Expanded(child: search),
+                Expanded(child: buildSearch(compactHint: false)),
                 const SizedBox(width: AppTokens.space12),
                 segment,
                 const SizedBox(width: AppTokens.space4),
                 pathFilter,
                 const SizedBox(width: AppTokens.space4),
-                sortButton(iconOnly: effectiveWidth < 620),
-                ?wakeButton,
+                sortButton(),
+                ?wakeAction,
               ],
             );
           }
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              search,
+              buildSearch(compactHint: true),
               const SizedBox(height: AppTokens.space8),
               Wrap(
                 spacing: AppTokens.space12,
                 runSpacing: AppTokens.space8,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                children: [segment, pathFilter, sortButton(), ?wakeButton],
+                children: [segment, pathFilter, sortButton(), ?wakeMenu],
               ),
             ],
           );
         },
       );
     }
-    final mobileSearch = wakeButton == null
-        ? search
-        : Row(
-            children: [
-              Expanded(child: search),
-              const SizedBox(width: AppTokens.space8),
-              wakeButton,
-            ],
-          );
     final summary = Text(
       scopeConnections
           ? strings.nodesSummaryTotalAndOnline(totalCount, onlineCount)
@@ -249,18 +310,22 @@ class _NodeToolbar extends StatelessWidget {
           ],
         ),
         sortButton(),
+        ?wakeMenu,
       ],
     );
     return LayoutBuilder(
       builder: (context, constraints) {
         final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
+        final search = buildSearch(
+          compactHint: constraints.maxWidth < 520 || largeText,
+        );
         if (constraints.maxWidth >= 500 && !largeText) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Expanded(child: mobileSearch),
+                  Expanded(child: search),
                   const SizedBox(width: AppTokens.space8),
                   menus,
                 ],
@@ -273,7 +338,7 @@ class _NodeToolbar extends StatelessWidget {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            mobileSearch,
+            search,
             const SizedBox(height: AppTokens.space8),
             if (constraints.maxWidth >= 360 && !largeText)
               SizedBox(

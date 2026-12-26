@@ -1,6 +1,7 @@
 // English translations for WakeStrings.
 const Map<String, String> wakeStringsEn = {
   'title': 'Remote wake',
+  'catalogAction': 'Remote wake…',
   'close': 'Close',
   'cancel': 'Cancel',
   'refresh': 'Refresh',

@@ -51,6 +51,7 @@ class WakeStrings {
   }
 
   String get title => _t('title');
+  String get catalogAction => _t('catalogAction');
   String get close => _t('close');
   String get cancel => _t('cancel');
   String get refresh => _t('refresh');

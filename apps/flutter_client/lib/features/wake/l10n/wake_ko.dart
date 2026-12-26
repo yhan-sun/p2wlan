@@ -1,6 +1,7 @@
 // Korean translations for WakeStrings.
 const Map<String, String> wakeStringsKo = {
   'title': '원격 깨우기',
+  'catalogAction': '원격 깨우기…',
   'close': '닫기',
   'cancel': '취소',
   'refresh': '새로 고침',

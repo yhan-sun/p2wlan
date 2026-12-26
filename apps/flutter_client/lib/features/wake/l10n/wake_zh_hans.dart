@@ -1,6 +1,7 @@
 // Simplified Chinese translations for WakeStrings.
 const Map<String, String> wakeStringsZhHans = {
   'title': '远程开机',
+  'catalogAction': '远程开机…',
   'close': '关闭',
   'cancel': '取消',
   'refresh': '刷新',

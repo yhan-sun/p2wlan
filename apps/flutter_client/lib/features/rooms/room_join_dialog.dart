@@ -198,8 +198,16 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                         color: P2WlanColors.of(context).textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                   ],
+                  Text(
+                    _s("加入房间会将此账号加入成员名单；加入后请在本机点击“连接本机”建立连接。"),
+                    key: const Key('room-join-scope-note'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: P2WlanColors.of(context).textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   TextFormField(
                     key: const ValueKey('房间号'),
                     controller: _room,

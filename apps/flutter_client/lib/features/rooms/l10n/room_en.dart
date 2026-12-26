@@ -1,5 +1,8 @@
 // English translations for RoomStrings.
 const Map<String, String> roomStringsEn = {
+  '加入房间会将此账号加入成员名单；加入后请在本机点击“连接本机”建立连接。': 'Joining adds this account to the member list. After joining, choose “Connect this device” on this device to connect.',
+  '已连接本机，其他设备和房间保持运行':
+      'Connected this device. Other devices and rooms stay running.',
   '连接本机后即可访问房间设备。': 'Connect this device to reach devices in the room.',
   '已加入的房间': 'Joined rooms',
   '在线成员 / 总数': 'Members online / total',
