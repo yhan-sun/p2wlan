@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -184,6 +185,78 @@ void main() {
 
       expect(await service.openRelease(forged), isFalse);
       expect(launched, isFalse);
+    });
+
+    test(
+      'openReleaseOnce times out a never-returning launcher and allows retry',
+      () async {
+        final never = Completer<bool>();
+        var calls = 0;
+        final service = UpdateService(
+          canOpenExternalUrls: true,
+          releaseOpenTimeout: const Duration(milliseconds: 40),
+          launcher: (_) {
+            calls += 1;
+            return calls == 1 ? never.future : Future.value(true);
+          },
+        );
+        final update = UpdateInfo(
+          version: ClientReleaseVersion.tryParseTag('v0.1.164')!,
+          releaseUrl: Uri.parse(_releaseUrl('v0.1.164')),
+        );
+
+        expect(
+          await service.openReleaseOnce(update),
+          UpdateReleaseOpenResult.failed,
+        );
+        expect(calls, 1);
+        expect(
+          await service.openReleaseOnce(update),
+          UpdateReleaseOpenResult.opened,
+        );
+        expect(calls, 2);
+      },
+    );
+
+    test('late completion from a timed-out open cannot clear or complete a newer slot', () async {
+      final gates = <Completer<bool>>[];
+      var calls = 0;
+      final service = UpdateService(
+        canOpenExternalUrls: true,
+        releaseOpenTimeout: const Duration(milliseconds: 40),
+        launcher: (_) {
+          calls += 1;
+          final gate = Completer<bool>();
+          gates.add(gate);
+          return gate.future;
+        },
+      );
+      final update = UpdateInfo(
+        version: ClientReleaseVersion.tryParseTag('v0.1.164')!,
+        releaseUrl: Uri.parse(_releaseUrl('v0.1.164')),
+      );
+
+      expect(
+        await service.openReleaseOnce(update),
+        UpdateReleaseOpenResult.failed,
+      );
+      expect(calls, 1);
+      final newer = service.openReleaseOnce(update);
+      expect(calls, 2);
+      gates.first.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        await service.openReleaseOnce(update),
+        UpdateReleaseOpenResult.alreadyOpening,
+      );
+      expect(calls, 2, reason: 'late completion must not free the new slot');
+      gates.last.complete(false);
+      expect(await newer, UpdateReleaseOpenResult.failed);
+
+      final retry = service.openReleaseOnce(update);
+      expect(calls, 3);
+      gates.last.complete(true);
+      expect(await retry, UpdateReleaseOpenResult.opened);
     });
 
     test('sends only fixed GitHub request headers', () async {

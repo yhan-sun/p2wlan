@@ -28,7 +28,7 @@ class _AdvancedNetworkSection extends StatelessWidget {
             _SettingsField(
               controller: state._mtuController,
               focusNode: state._focusFor(state._mtuController),
-              errorText: state._fieldErrors[state._mtuController],
+              errorText: state._fieldErrorText(state._mtuController, strings),
               onChanged: (_) => state._clearFieldError(state._mtuController),
               label: strings.mtu,
               helper: strings.mtuHelper,
@@ -52,7 +52,10 @@ class _AdvancedNetworkSection extends StatelessWidget {
             _SettingsField(
               controller: state._overlayCidrController,
               focusNode: state._focusFor(state._overlayCidrController),
-              errorText: state._fieldErrors[state._overlayCidrController],
+              errorText: state._fieldErrorText(
+                state._overlayCidrController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._overlayCidrController),
               label: strings.overlayCidr,
@@ -68,7 +71,10 @@ class _AdvancedNetworkSection extends StatelessWidget {
             _SettingsField(
               controller: state._udpBindController,
               focusNode: state._focusFor(state._udpBindController),
-              errorText: state._fieldErrors[state._udpBindController],
+              errorText: state._fieldErrorText(
+                state._udpBindController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._udpBindController),
               label: strings.udpBind,
@@ -79,7 +85,10 @@ class _AdvancedNetworkSection extends StatelessWidget {
             _SettingsField(
               controller: state._udpAdvertiseController,
               focusNode: state._focusFor(state._udpAdvertiseController),
-              errorText: state._fieldErrors[state._udpAdvertiseController],
+              errorText: state._fieldErrorText(
+                state._udpAdvertiseController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._udpAdvertiseController),
               label: strings.udpAdvertise,

@@ -18,13 +18,12 @@ import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 
 /// C-owned dashboard golden suite. Kept separate from B's shared golden entry;
-/// image names remain page-owned (`dashboard_*`).
+/// image names remain page-owned (`dashboard_*`). Baselines are stored per
+/// rendering host (macos/linux), so this suite's independent image and
+/// semantics assertions also run on Linux CI instead of being skipped there.
 const _goldenKey = ValueKey('golden-root');
 const _roomToken = 'a.eyJ1c2VyX2lkIjoib3duZXIifQ.b';
 final _desktopCapabilities = PlatformCapabilities.fromPlatform('macos');
-final _skipOutsideMacos = Platform.isMacOS
-    ? null
-    : 'Linux dashboard baselines require actual Linux rendering';
 
 void main() {
   setUpAll(_loadTestFonts);
@@ -90,7 +89,6 @@ void _dashboardGoldenTest(String description, WidgetTesterCallback callback) {
     description,
     callback,
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-    skip: _skipOutsideMacos != null,
   );
 }
 
@@ -285,9 +283,9 @@ Future<void> _pump(
 Future<void> _expectGolden(WidgetTester tester, String name) async {
   expect(tester.takeException(), isNull);
   final platform = Platform.operatingSystem;
-  if (platform != 'macos') {
+  if (platform != 'macos' && platform != 'linux') {
     throw StateError(
-      'C dashboard baselines were rendered on macOS; Linux requires actual Linux rendering',
+      'No reviewed C dashboard baseline for $platform; add goldens/$platform after review',
     );
   }
   await expectLater(

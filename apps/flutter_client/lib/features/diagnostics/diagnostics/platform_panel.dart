@@ -124,21 +124,17 @@ class _PlatformPanelState extends State<_PlatformPanel> {
                         ),
                         MetricTile(
                           label: strings.diagnosticsCreateTun,
-                          value: windows
-                              ? _permissionFact(
-                                  strings,
-                                  permission.canCreateTun,
-                                )
-                              : permission.canCreateTunLabel,
+                          value: _permissionFact(
+                            strings,
+                            permission.canCreateTun,
+                          ),
                         ),
                         MetricTile(
                           label: strings.diagnosticsModifyRoutes,
-                          value: windows
-                              ? _permissionFact(
-                                  strings,
-                                  permission.canModifyRoutes,
-                                )
-                              : permission.canModifyRoutesLabel,
+                          value: _permissionFact(
+                            strings,
+                            permission.canModifyRoutes,
+                          ),
                         ),
                       ],
                     ),

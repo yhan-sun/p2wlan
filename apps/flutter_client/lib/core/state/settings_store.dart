@@ -251,7 +251,7 @@ class SettingsStore extends ChangeNotifier {
       }
       // Resolve a blank credential against the latest queued value, never a
       // snapshot captured before another settings write completed.
-      return current.copyWith(
+      final candidate = current.copyWith(
         diagnosticsUrl: normalizedDiagnosticsUrl,
         controlServer: normalizedControlServer,
         authToken: enteredToken.isNotEmpty ? enteredToken : current.authToken,
@@ -272,6 +272,10 @@ class SettingsStore extends ChangeNotifier {
         desktopTransportOverrides: desktopTransportOverrides,
         closeBehavior: normalizeCloseBehavior(closeBehavior),
       );
+      if (accountSessionKey(candidate) != accountSessionKey(current)) {
+        return candidate.copyWith(accountEmail: '', accountUsername: '');
+      }
+      return candidate;
     }, accountScoped: true);
   }
 

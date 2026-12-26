@@ -845,6 +845,7 @@ const Map<String, String> appStringsJa = {
   'diagnosticsUrlRequired': '診断 URL を入力してください',
   'diagnosticsUrlScheme': '診断 URL は http または https で始まる必要があります',
   'diagnosticsUrlHost': '診断 URL にはホスト名を含める必要があります',
+  'diagnosticsUrlLoopback': '診断 URL には localhost またはループバックアドレスを使用してください',
   'settingsNetworkIdRequiredModel': 'ネットワーク ID を入力してください',
   'settingsOverlayCidrRequiredModel': 'オーバーレイ CIDR は 10.20.0.0/16 の形式で入力してください',
   'settingsMtuRangeModel': 'MTU は 576 から 65535 の間で指定してください',

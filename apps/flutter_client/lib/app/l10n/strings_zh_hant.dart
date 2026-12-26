@@ -816,6 +816,7 @@ const Map<String, String> appStringsZhHant = {
   'diagnosticsUrlRequired': '診斷 URL 不能為空',
   'diagnosticsUrlScheme': '診斷 URL 必須使用 http 或 https',
   'diagnosticsUrlHost': '診斷 URL 必須包含主機名稱',
+  'diagnosticsUrlLoopback': '診斷 URL 必須使用 localhost 或回環地址',
   'settingsNetworkIdRequiredModel': '網路 ID 不能為空',
   'settingsOverlayCidrRequiredModel': 'Overlay 網段格式不正確，例如 10.20.0.0/16',
   'settingsMtuRangeModel': 'MTU 必須在 576 到 65535 之間',

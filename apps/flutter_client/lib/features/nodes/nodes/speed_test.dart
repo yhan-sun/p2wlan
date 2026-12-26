@@ -90,6 +90,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final result = widget.statusStore.speedTestResultFor(widget.peer);
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
     if (!running) _recordExistingResult();
+    if (!running && !_currentPeerFresh && _telemetry.samples.isNotEmpty) {
+      _resetTelemetry();
+    }
     _syncSamplingTimer();
     if (!mounted) return;
     final eligible = _canRunCurrentPeer;
@@ -185,22 +188,49 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
 
   PeerSnapshot get _currentPeer => _latestPeer ?? widget.peer;
 
+  bool get _snapshotFresh {
+    final store = widget.statusStore;
+    return store.healthReachable &&
+        !store.snapshotStale &&
+        !store.statusSnapshotTimedOut &&
+        store.snapshot?.hasFreshPeerSnapshot == true;
+  }
+
+  bool get _currentPeerFresh => _snapshotFresh && _latestPeer != null;
+
   PeerSnapshot? get _freshDirectPeer {
     final peer = _latestPeer;
-    return peer != null &&
-            widget.statusStore.healthReachable &&
-            !widget.statusStore.snapshotStale &&
-            peer.isDirectVerified
+    return peer != null && _snapshotFresh && peer.isDirectVerified
         ? peer
         : null;
   }
 
   bool get _canRunCurrentPeer {
     final peer = _latestPeer;
-    return peer != null &&
-        widget.statusStore.healthReachable &&
-        !widget.statusStore.snapshotStale &&
-        _canRunSpeedTest(peer);
+    return peer != null && _snapshotFresh && _canRunSpeedTest(peer);
+  }
+
+  String _currentConnectionLabel(AppStrings strings) => _currentPeerFresh
+      ? _connectionLabel(strings, _currentPeer)
+      : strings.stale;
+
+  String _currentRowPathLabel(AppStrings strings) =>
+      _currentPeerFresh ? _rowPathLabel(strings, _currentPeer) : strings.stale;
+
+  Color _currentPathColor(BuildContext context) => _currentPeerFresh
+      ? _rowStatusColor(context, _currentPeer)
+      : P2WlanColors.of(context).warningText;
+
+  String _currentUnavailableMessage(AppStrings strings) {
+    final store = widget.statusStore;
+    if (!store.healthReachable ||
+        store.snapshotStale ||
+        store.statusSnapshotTimedOut ||
+        store.snapshot?.hasFreshPeerSnapshot != true) {
+      return strings.staleSnapshotMessage;
+    }
+    if (_latestPeer == null) return strings.speedTestUnavailable;
+    return _speedTestUnavailableMessage(strings);
   }
 
   void _resetTelemetry() {
@@ -216,9 +246,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
       widget.statusStore.speedTestRunning && !_runningForPeer;
 
   void _run() {
-    if (!_canRunCurrentPeer ||
-        widget.statusStore.speedTestRunning ||
-        widget.statusStore.snapshotStale) {
+    if (!_canRunCurrentPeer || widget.statusStore.speedTestRunning) {
       return;
     }
     unawaited(widget.statusStore.runSpeedTest(_currentPeer));
@@ -268,8 +296,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
           const SizedBox(height: AppTokens.space16),
           _MobileSpeedTestLinkInfo(
             peer: widget.peer,
-            path: _connectionLabel(strings, _currentPeer),
-            pathColor: _rowStatusColor(context, _currentPeer),
+            path: _currentConnectionLabel(strings),
+            pathColor: _currentPathColor(context),
+            current: _currentPeerFresh,
             strings: strings,
           ),
           if (_runningForPeer || chartSamples.isNotEmpty || result != null) ...[
@@ -299,7 +328,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
           if (!_runningForPeer && error == null && result == null && !eligible)
             _SpeedTestMessage(
               icon: Icons.info_outline_rounded,
-              message: _speedTestUnavailableMessage(strings),
+              message: _currentUnavailableMessage(strings),
               color: colorScheme.onSurfaceVariant,
             )
           else if (_runningElsewhere)
@@ -467,9 +496,11 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                               Tooltip(
                                 message: strings.virtualIp,
                                 child: Text(
-                                  dash(peer.virtualIp),
+                                  _currentPeerFresh
+                                      ? dash(peer.virtualIp)
+                                      : '—',
                                   semanticsLabel:
-                                      '${strings.virtualIp}: ${dash(peer.virtualIp)}',
+                                      '${strings.virtualIp}: ${_currentPeerFresh ? dash(peer.virtualIp) : '—'}',
                                   style: theme.textTheme.bodySmall?.copyWith(
                                     color: colors.textSecondary,
                                     fontFeatures: AppTokens.tabularFontFeatures,
@@ -482,8 +513,8 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                       ),
                     ),
                     _DesktopPathBadge(
-                      label: _rowPathLabel(strings, peer),
-                      color: _rowStatusColor(context, peer),
+                      label: _currentRowPathLabel(strings),
+                      color: _currentPathColor(context),
                     ),
                     IconButton(
                       tooltip: strings.close,
@@ -609,7 +640,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                         else if (!eligible && result == null)
                           _DesktopSpeedNotice(
                             icon: Icons.info_outline_rounded,
-                            message: _speedTestUnavailableMessage(strings),
+                            message: _currentUnavailableMessage(strings),
                             color: colors.textSecondary,
                           ),
                       ],

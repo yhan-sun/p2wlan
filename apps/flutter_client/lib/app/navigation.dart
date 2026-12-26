@@ -252,7 +252,9 @@ class _P2WlanShellState extends State<P2WlanShell> {
       _roomDeviceReturnSection = null;
       _selectedRoomId = null;
       _roomsSampledAt = null;
-      _settingsDirty = false;
+      // The mounted Settings page owns its draft state across its own session
+      // transition; receive its onDirtyChanged callback instead of clearing it.
+      if (_section != P2WlanSection.settings) _settingsDirty = false;
     });
   }
 
@@ -760,10 +762,17 @@ class _P2WlanShellState extends State<P2WlanShell> {
             : AppTokens.space20,
       ),
     };
+    // Settings preserves its state across sessionRevision changes: it reloads
+    // account-bound drafts and invalidates in-flight saves itself in
+    // didUpdateWidget/_syncAccountSession, so an own Account & Connection or
+    // Diagnostics URL save does not discard other category drafts or reset the
+    // open mobile category route.
     final identity = (
       _section,
       widget.statusStore,
-      widget.statusStore.sessionRevision,
+      _section == P2WlanSection.settings
+          ? null
+          : widget.statusStore.sessionRevision,
     );
     return SizedBox.expand(
       // Navigation feedback stays in the bars. Swap live content in place:

@@ -833,6 +833,7 @@ class AppStrings {
   String get diagnosticsUrlRequired => _t('diagnosticsUrlRequired');
   String get diagnosticsUrlScheme => _t('diagnosticsUrlScheme');
   String get diagnosticsUrlHost => _t('diagnosticsUrlHost');
+  String get diagnosticsUrlLoopback => _t('diagnosticsUrlLoopback');
   String get settingsNetworkIdRequiredModel =>
       _t('settingsNetworkIdRequiredModel');
   String get settingsOverlayCidrRequiredModel =>
@@ -1406,6 +1407,9 @@ class AppStrings {
     'Diagnostics URL is required' => _t('diagnosticsUrlRequired'),
     'Diagnostics URL must use http or https' => _t('diagnosticsUrlScheme'),
     'Diagnostics URL must include a host' => _t('diagnosticsUrlHost'),
+    'Diagnostics URL must use localhost or a loopback address' => _t(
+      'diagnosticsUrlLoopback',
+    ),
     _ => message,
   };
 

@@ -857,6 +857,8 @@ const Map<String, String> appStringsEn = {
   'diagnosticsUrlRequired': 'Diagnostics URL is required',
   'diagnosticsUrlScheme': 'Diagnostics URL must use http or https',
   'diagnosticsUrlHost': 'Diagnostics URL must include a host',
+  'diagnosticsUrlLoopback':
+      'Diagnostics URL must use localhost or a loopback address',
   'settingsNetworkIdRequiredModel': 'Network ID is required',
   'settingsOverlayCidrRequiredModel':
       'Overlay CIDR must look like 10.20.0.0/16',

@@ -114,7 +114,7 @@ class _GeneralSection extends StatelessWidget {
             if (state._failedPreference case final failed?
                 when !desktop || (failed.$1 == 'theme') == appearance) ...[
               const SizedBox(height: 12),
-              _SettingsErrorNotice(message: state._immediateError!),
+              _SettingsErrorNotice(message: strings.failedToSaveLocalSettings),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton(
@@ -135,7 +135,10 @@ class _GeneralSection extends StatelessWidget {
               _SettingsField(
                 controller: state._deviceNameController,
                 focusNode: state._focusFor(state._deviceNameController),
-                errorText: state._fieldErrors[state._deviceNameController],
+                errorText: state._fieldErrorText(
+                  state._deviceNameController,
+                  strings,
+                ),
                 onChanged: (_) =>
                     state._clearFieldError(state._deviceNameController),
                 label: strings.deviceName,

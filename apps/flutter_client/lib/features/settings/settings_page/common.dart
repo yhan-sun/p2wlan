@@ -415,21 +415,28 @@ class _SettingsValue extends StatelessWidget {
             ],
           ),
         ),
-        IconButton(
-          tooltip: AppStringsScope.of(context).copy,
-          onPressed: () async {
-            final strings = AppStringsScope.of(context);
-            final scope = AppNoticeScope.ownerOf(context);
-            await Clipboard.setData(ClipboardData(text: value));
-            if (context.mounted) {
-              showAppNotice(
-                context,
-                scope: scope,
-                content: Text(strings.copied),
-              );
-            }
-          },
-          icon: const Icon(Icons.copy_outlined, size: 18),
+        Tooltip(
+          message: AppStringsScope.of(context).copyLabeled(label),
+          excludeFromSemantics: true,
+          child: Semantics(
+            label: AppStringsScope.of(context).copyLabeled(label),
+            button: true,
+            child: IconButton(
+              onPressed: () async {
+                final strings = AppStringsScope.of(context);
+                final scope = AppNoticeScope.ownerOf(context);
+                await Clipboard.setData(ClipboardData(text: value));
+                if (context.mounted) {
+                  showAppNotice(
+                    context,
+                    scope: scope,
+                    content: Text(strings.copied),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_outlined, size: 18),
+            ),
+          ),
         ),
       ],
     ),

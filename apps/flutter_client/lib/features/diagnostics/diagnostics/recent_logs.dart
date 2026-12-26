@@ -103,8 +103,8 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
           ? const SizedBox(height: 56)
           : _LogMessage(message: strings.cannotReadLogs);
     }
-    if (preview.error case final error?) {
-      return _LogMessage(message: redactSensitive(error), muted: true);
+    if (preview.error != null) {
+      return _LogMessage(message: strings.cannotReadLogs, muted: true);
     }
     if (preview.content.isEmpty) {
       return _LogMessage(

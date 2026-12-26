@@ -85,12 +85,14 @@ class _MobileSpeedTestLinkInfo extends StatelessWidget {
     required this.peer,
     required this.path,
     required this.pathColor,
+    required this.current,
     required this.strings,
   });
 
   final PeerSnapshot peer;
   final String path;
   final Color pathColor;
+  final bool current;
   final AppStrings strings;
 
   @override
@@ -112,7 +114,7 @@ class _MobileSpeedTestLinkInfo extends StatelessWidget {
           final address = _MobileSpeedTestLinkValue(
             icon: Icons.computer_outlined,
             label: strings.virtualIp,
-            value: dash(peer.virtualIp),
+            value: current ? dash(peer.virtualIp) : '—',
           );
           final route = _MobileSpeedTestLinkValue(
             icon: Icons.route_outlined,
