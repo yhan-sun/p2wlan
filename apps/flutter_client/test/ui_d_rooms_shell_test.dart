@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
@@ -21,6 +22,7 @@ import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/rooms/room_join_dialog.dart';
 import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/peer_path_indicator.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 
 import 'ui06b_screenshot_helper.dart';
 
@@ -352,6 +354,45 @@ void main() {
       final longName = tester.widget<Text>(find.text(longRoomName));
       expect(longName.overflow, TextOverflow.ellipsis);
       expect(longName.maxLines, 2);
+      const disconnectedLabel = 'This device is disconnected';
+      final status = find.descendant(
+        of: card,
+        matching: find.text(disconnectedLabel),
+      );
+      expect(status, findsOneWidget);
+      expect(
+        tester.renderObject<RenderParagraph>(status).didExceedMaxLines,
+        isFalse,
+        reason: 'the English local connection status must stay complete',
+      );
+      final statusBadge = find.descendant(
+        of: card,
+        matching: find.byType(StatusBadge),
+      );
+      final semantics = tester.ensureSemantics();
+      try {
+        final statusSemantics = tester.getSemantics(statusBadge).label;
+        expect(
+          RegExp(RegExp.escape(disconnectedLabel))
+              .allMatches(statusSemantics)
+              .length,
+          1,
+        );
+      } finally {
+        semantics.dispose();
+      }
+      final connection = find.byKey(
+        const ValueKey('room-card-connection-$_roomId'),
+      );
+      expect(
+        find.descendant(
+          of: connection,
+          matching: find.text('Connect this device'),
+        ),
+        findsOneWidget,
+      );
+      expect(backend.requests.where((r) => r.method == 'POST'), isEmpty);
+      expect(handles.runtimes.every((r) => r.startCalls == 0), isTrue);
       expect(tester.takeException(), isNull);
       await saveUi06bScreenshot(tester, 'ui26-shell-rooms-long-name-dark-en');
 
@@ -407,6 +448,119 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       handles.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'UI26 room connection status stays complete across languages narrow windows and 200 percent text',
+    (tester) async {
+      final statusLabels = {
+        'en-US': 'This device is disconnected',
+        'zh-Hans': '本机未连接',
+        'zh-Hant': '本機未連線',
+        'ja-JP': 'このデバイスは未接続です',
+        'ko-KR': '이 기기 연결 끊김',
+      };
+      final targets = [
+        (const Size(900, 700), 1.0),
+        (const Size(680, 500), 1.0),
+        (const Size(900, 700), 2.0),
+        (const Size(680, 500), 2.0),
+      ];
+      for (final entry in statusLabels.entries) {
+        final language = entry.key;
+        for (final (size, textScale) in targets) {
+          final reason =
+              '$language ${size.width.toInt()}x${size.height.toInt()} @$textScale';
+          final backend = _RoomBackend(
+            rooms: {
+              _roomId: _roomJson(
+                _roomId,
+                name: '跨区域联合调试与长期联机测试超长房间名称-$language-2026-12-27',
+              ),
+            },
+          );
+          final handles = await _pumpShell(
+            tester,
+            backend: backend,
+            size: const Size(900, 700),
+            language: language,
+            dark: true,
+            textScale: textScale,
+          );
+          await _openRooms(tester);
+          if (size != const Size(900, 700)) {
+            tester.view.physicalSize = size;
+            await tester.pumpAndSettle();
+          }
+          final card = find.byKey(const ValueKey('room-card-$_roomId'));
+          if (card.evaluate().isEmpty) {
+            await tester.scrollUntilVisible(
+              card,
+              200,
+              scrollable: find
+                  .descendant(
+                    of: find.byType(RoomsPage),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            );
+            await tester.pumpAndSettle();
+          }
+          expect(card, findsOneWidget, reason: '$reason card');
+          final status = find.descendant(
+            of: card,
+            matching: find.text(entry.value),
+          );
+          expect(status, findsOneWidget, reason: '$reason status text');
+          expect(
+            tester.renderObject<RenderParagraph>(status).didExceedMaxLines,
+            isFalse,
+            reason: '$reason status must not be ellipsized',
+          );
+          final badge = find.descendant(
+            of: card,
+            matching: find.byType(StatusBadge),
+          );
+          expect(badge, findsOneWidget, reason: '$reason badge');
+          final semantics = tester.ensureSemantics();
+          try {
+            final label = tester.getSemantics(badge).label;
+            expect(
+              RegExp(RegExp.escape(entry.value)).allMatches(label).length,
+              1,
+              reason: '$reason full status semantics once',
+            );
+          } finally {
+            semantics.dispose();
+          }
+          final connection = find.byKey(
+            const ValueKey('room-card-connection-$_roomId'),
+          );
+          expect(
+            find.descendant(
+              of: connection,
+              matching: find.text(RoomStrings.fromCode(language).text('连接本机')),
+            ),
+            findsOneWidget,
+            reason: '$reason disconnected state keeps the connect action',
+          );
+          expect(
+            backend.requests.where((r) => r.method == 'POST'),
+            isEmpty,
+            reason: '$reason render must not mutate room membership',
+          );
+          expect(
+            handles.runtimes.every((runtime) => runtime.startCalls == 0),
+            isTrue,
+            reason: '$reason disconnected state must not start a runtime',
+          );
+          expect(tester.takeException(), isNull, reason: '$reason overflow');
+          await tester.pumpWidget(const SizedBox.shrink());
+          handles.dispose();
+        }
+      }
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

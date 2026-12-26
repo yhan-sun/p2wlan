@@ -1471,10 +1471,40 @@ class RoomsPageState extends State<RoomsPage> {
 
   Widget _connectionBadge(FriendRoom room, {bool compact = false}) {
     final status = _connectionStatus(room);
-    return StatusBadge(
-      label: status.label,
-      tone: status.tone,
-      compact: compact,
+    if (!compact) {
+      return StatusBadge(label: status.label, tone: status.tone);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textStyle = DefaultTextStyle.of(context).style.merge(
+          const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0,
+            fontFeatures: AppTokens.tabularFontFeatures,
+          ),
+        );
+        final painter = TextPainter(
+          text: TextSpan(text: status.label, style: textStyle),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        // Compact badges are capped at 200px and a single line. Keep short
+        // localized states unchanged, but let a key status that would be
+        // ellipsized wrap instead (with dot + gap taking 12px).
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth.clamp(0.0, 200.0)
+            : 200.0;
+        final wraps = painter.width + 12 > maxWidth;
+        painter.dispose();
+        return StatusBadge(
+          label: status.label,
+          tone: status.tone,
+          compact: true,
+          wrap: wraps ? true : null,
+        );
+      },
     );
   }
 
