@@ -29,16 +29,20 @@ class UpdateService {
     UpdateUrlLauncher? launcher,
     bool? canOpenExternalUrls,
     String? currentAppVersion,
-  }) : _transport = transport ?? IoUpdateHttpTransport(),
+    Duration? releaseOpenTimeout,
+  }) : assert(releaseOpenTimeout == null || releaseOpenTimeout > Duration.zero),
+       _transport = transport ?? IoUpdateHttpTransport(),
        _launcher = launcher ?? _launchExternalUrl,
        _canOpenExternalUrls =
            canOpenExternalUrls ??
            PlatformCapabilities.current().canOpenExternalUrls,
-       _currentAppVersionOverride = currentAppVersion;
+       _currentAppVersionOverride = currentAppVersion,
+       _releaseOpenTimeout = releaseOpenTimeout ?? defaultReleaseOpenTimeout;
 
   static const repositoryOwner = 'yhan-sun';
   static const repositoryName = 'p2wlan';
   static const requestTimeout = Duration(seconds: 5);
+  static const defaultReleaseOpenTimeout = Duration(seconds: 10);
   static const maxResponseBytes = 256 * 1024;
   static final latestReleaseUri = Uri.parse(
     'https://api.github.com/repos/$repositoryOwner/$repositoryName/releases/latest',
@@ -48,6 +52,7 @@ class UpdateService {
   final UpdateUrlLauncher _launcher;
   final bool _canOpenExternalUrls;
   final String? _currentAppVersionOverride;
+  final Duration _releaseOpenTimeout;
 
   Future<UpdateCheckResult> check({String? appVersion}) async {
     final currentText =
@@ -172,8 +177,11 @@ class UpdateService {
   /// Single-flight external release opener shared by every UI entry using this
   /// service (Settings and the in-app update banner). A duplicate click returns
   /// [UpdateReleaseOpenResult.alreadyOpening] without launching again or
-  /// producing a duplicate error; every failure and disposal releases the slot
-  /// so a later click can retry.
+  /// producing a duplicate error. Validation failure, launcher failure/error,
+  /// or the bounded release-open timeout releases the slot so a later click
+  /// can retry. Widget disposal only suppresses that caller's UI completion;
+  /// it does not cancel the already-dispatched platform launcher call, and the
+  /// slot is still released when that call settles or times out.
   Future<UpdateReleaseOpenResult> openReleaseOnce(UpdateInfo update) {
     if (_openingRelease != null) {
       return Future.value(UpdateReleaseOpenResult.alreadyOpening);
@@ -194,7 +202,11 @@ class UpdateService {
           !isAllowedReleaseUrl(update.releaseUrl, update.version)) {
         result = UpdateReleaseOpenResult.failed;
       } else {
-        result = await _launcher(update.releaseUrl)
+        // The timeout bounds client-side waiting and frees this single-flight
+        // slot; it cannot cancel or withdraw an external-app launch already
+        // handed to the platform channel. A late platform result is ignored by
+        // the timed-out attempt and can never clear a newer attempt's slot.
+        result = await _launcher(update.releaseUrl).timeout(_releaseOpenTimeout)
             ? UpdateReleaseOpenResult.opened
             : UpdateReleaseOpenResult.failed;
       }

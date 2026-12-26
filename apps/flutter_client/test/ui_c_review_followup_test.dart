@@ -658,6 +658,7 @@ void main() {
           return completer.future;
         },
         canOpenExternalUrls: true,
+        releaseOpenTimeout: const Duration(milliseconds: 80),
       );
       await _pumpHost(tester, stores, updateService: service);
       await _openCategory(tester, 'about');
@@ -695,8 +696,14 @@ void main() {
       expect(launchers, hasLength(3));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-      launchers.last.complete(false);
-      await tester.pump();
+      expect(
+        await service.openReleaseOnce(_availableUpdate().update!),
+        UpdateReleaseOpenResult.alreadyOpening,
+      );
+      expect(launchers, hasLength(3));
+      // The never-returning launcher times out after the page is gone; the
+      // disposed page shows no notice and the shared slot becomes retryable.
+      await tester.pump(const Duration(milliseconds: 120));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
