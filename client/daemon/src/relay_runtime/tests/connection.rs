@@ -773,3 +773,298 @@ async fn wait_for_android_network_change_returns_latest_queued_edge() {
         .await
         .is_none());
 }
+
+struct ProbeWaitFixture {
+    peers: Arc<PeerManager>,
+    transport: WireGuardTransport,
+    relay_endpoint: String,
+    relay_connection_id: u64,
+    timeline: Arc<crate::connection_timeline::ConnectionTimeline>,
+    kick_tx: tokio::sync::watch::Sender<u64>,
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ProbeWaitFixture {
+    async fn new() -> Self {
+        let peers = Arc::new(PeerManager::new(
+            crate::Config::generate_default("https://ctrl.test", "net1").unwrap(),
+        ));
+        peers
+            .add_peer(&crate::control::PeerInfo {
+                node_id: "node-b".to_string(),
+                public_key: "11".repeat(32),
+                virtual_ip: "10.20.0.2".to_string(),
+                online: true,
+                ..Default::default()
+            })
+            .await;
+        let timeline = crate::connection_timeline::ConnectionTimeline::new("node-a", 0);
+        peers.set_timeline(timeline.clone());
+        let (transport, _outbound_rx) = WireGuardTransport::new();
+        let relay =
+            RelayTransport::connect_for_test("default", "tcp://relay.test:18081", peers.clone());
+        let relay_endpoint = relay.endpoint().to_string();
+        let relay_connection_id = relay.connection_id();
+        let relay_transport = Arc::new(tokio::sync::RwLock::new(Some(relay)));
+        let (kick_tx, kick_rx) = tokio::sync::watch::channel(0u64);
+        let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+        let task = tokio::spawn(crate::relay_runtime::run_relay_peer_probe_loop(
+            peers.clone(),
+            transport.clone(),
+            relay_transport,
+            "10.20.0.1".to_string(),
+            timeline.clone(),
+            kick_rx,
+            shutdown_rx,
+        ));
+        Self {
+            peers,
+            transport,
+            relay_endpoint,
+            relay_connection_id,
+            timeline,
+            kick_tx,
+            shutdown_tx,
+            task,
+        }
+    }
+
+    fn kick(&self, value: u64) {
+        self.kick_tx.send(value).unwrap();
+    }
+
+    async fn wait_for(
+        &self,
+        event: &str,
+        matches: impl Fn(&crate::connection_timeline::ConnectionTimelineEvent) -> bool,
+    ) -> crate::connection_timeline::ConnectionTimelineEvent {
+        for _ in 0..256 {
+            if let Some(found) = self
+                .timeline
+                .snapshot()
+                .events
+                .into_iter()
+                .find(|candidate| candidate.event == event && matches(candidate))
+            {
+                return found;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!(
+            "timed out waiting for {event}; events={:?}",
+            self.timeline.snapshot().events
+        );
+    }
+
+    async fn shutdown_with_deadline(mut self, deadline: Duration) {
+        self.shutdown_tx.send(true).unwrap();
+        let started = tokio::time::Instant::now();
+        let result = tokio::time::timeout(deadline, &mut self.task).await;
+        assert!(
+            matches!(result, Ok(Ok(()))),
+            "relay probe loop must exit after shutdown even while the session is missing"
+        );
+        assert!(started.elapsed() <= deadline);
+    }
+}
+
+fn probe_wait_session() -> p2pnet_wireguard::TransportSession {
+    p2pnet_wireguard::TransportSession::new(p2pnet_wireguard::TransportKeyPair {
+        send_key: [1u8; 32],
+        recv_key: [2u8; 32],
+        our_index: 7,
+        peer_index: 8,
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_probe_wait_reports_missing_session_and_recovers_same_generation() {
+    let fixture = ProbeWaitFixture::new().await;
+    let waiting = fixture
+        .wait_for("relay_probe_waiting_for_session", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(0)
+        })
+        .await;
+    assert_eq!(waiting.path.as_deref(), Some("relay"));
+    assert_eq!(
+        waiting.reason_code.as_deref(),
+        Some("wireguard_session_unavailable")
+    );
+    let detail = waiting.detail.unwrap_or_default();
+    assert!(detail.contains("peer=node-b"));
+    assert!(detail.contains("generation=0"));
+    assert!(detail.contains(&format!("relay_endpoint={}", fixture.relay_endpoint)));
+    assert!(detail.contains(&format!(
+        "relay_connection_id={}",
+        fixture.relay_connection_id
+    )));
+    assert!(detail.contains("has_pending_responder=false"));
+    assert!(detail.contains("needs_rekey=false"));
+    assert!(detail.contains("expired=false"));
+    assert!(fixture
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .all(|event| event.event != "relay_transport_ready_peer"));
+
+    // Still missing on the same peer+generation: the scoped waiting event is
+    // emitted once and the loop keeps waiting without claiming readiness.
+    fixture.kick(1);
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    let waiting_count = fixture
+        .timeline
+        .snapshot()
+        .events
+        .into_iter()
+        .filter(|event| {
+            event.event == "relay_probe_waiting_for_session"
+                && event.peer_id.as_deref() == Some("node-b")
+                && event.connection_generation == Some(0)
+        })
+        .count();
+    assert_eq!(waiting_count, 1);
+    assert!(fixture
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .all(|event| event.event != "relay_transport_ready_peer"));
+
+    // Once the encrypting session exists for the same generation, the real
+    // probe loop commits relay readiness for that same peer+generation.
+    fixture
+        .transport
+        .add_session("node-b", probe_wait_session())
+        .await;
+    assert!(fixture.transport.session_status("node-b").await.has_active);
+    fixture.kick(2);
+    let ready = fixture
+        .wait_for("relay_transport_ready_peer", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(0)
+        })
+        .await;
+    assert_eq!(ready.path.as_deref(), Some("relay"));
+    assert_eq!(ready.reason_code, None);
+    assert!(ready.detail.unwrap_or_default().contains("generation=0"));
+    assert_eq!(
+        fixture
+            .timeline
+            .snapshot()
+            .events
+            .into_iter()
+            .filter(|event| event.event == "relay_probe_waiting_for_session")
+            .count(),
+        1
+    );
+    // The send path uses the closed test relay client; allow its configured
+    // bounded writer timeout to finish before the controlled shutdown.
+    fixture.shutdown_with_deadline(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_probe_wait_does_not_recover_expired_generation() {
+    let fixture = ProbeWaitFixture::new().await;
+    let waiting_old = fixture
+        .wait_for("relay_probe_waiting_for_session", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(0)
+        })
+        .await;
+    assert_eq!(
+        waiting_old.reason_code.as_deref(),
+        Some("wireguard_session_unavailable")
+    );
+
+    let advanced = fixture
+        .peers
+        .advance_network_generation("relay probe expired generation test")
+        .await;
+    assert_eq!(advanced, 1);
+    fixture.kick(1);
+    let waiting_new = fixture
+        .wait_for("relay_probe_waiting_for_session", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(1)
+        })
+        .await;
+    assert_eq!(
+        waiting_new.reason_code.as_deref(),
+        Some("wireguard_session_unavailable")
+    );
+    assert!(fixture
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .all(|event| event.event != "relay_transport_ready_peer"));
+
+    fixture
+        .transport
+        .add_session("node-b", probe_wait_session())
+        .await;
+    fixture.kick(2);
+    let ready = fixture
+        .wait_for("relay_transport_ready_peer", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(1)
+        })
+        .await;
+    assert_eq!(ready.path.as_deref(), Some("relay"));
+    assert_eq!(ready.reason_code, None);
+    let snapshot = fixture.timeline.snapshot();
+    assert!(
+        snapshot
+            .events
+            .iter()
+            .all(|event| !(event.event == "relay_transport_ready_peer"
+                && event.connection_generation == Some(0))),
+        "an expired generation must never be recovered as relay-ready"
+    );
+    assert_eq!(
+        snapshot
+            .events
+            .iter()
+            .filter(|event| event.event == "relay_probe_waiting_for_session")
+            .count(),
+        2,
+        "old and new generations keep distinct scoped waiting evidence"
+    );
+    fixture.shutdown_with_deadline(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_probe_wait_stays_bounded_and_exits_while_session_remains_missing() {
+    let fixture = ProbeWaitFixture::new().await;
+    fixture
+        .wait_for("relay_probe_waiting_for_session", |event| {
+            event.peer_id.as_deref() == Some("node-b") && event.connection_generation == Some(0)
+        })
+        .await;
+
+    // Controlled clock: let several poll intervals elapse with no session. The
+    // loop must stay alive in the wait state, emit no duplicate first event,
+    // and then exit promptly when shutdown is signalled without needing a
+    // session to appear.
+    tokio::time::advance(Duration::from_secs(2)).await;
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!fixture.task.is_finished());
+    let snapshot = fixture.timeline.snapshot();
+    assert!(snapshot
+        .events
+        .iter()
+        .all(|event| event.event != "relay_transport_ready_peer"));
+    assert_eq!(
+        snapshot
+            .events
+            .into_iter()
+            .filter(|event| event.event == "relay_probe_waiting_for_session")
+            .count(),
+        1
+    );
+    fixture
+        .shutdown_with_deadline(Duration::from_millis(1))
+        .await;
+}
