@@ -168,20 +168,32 @@ class _OnboardingPageState extends State<OnboardingPage> {
   OnboardingFacts _facts() {
     final settings = widget.settingsStore.settings;
     final snapshot = widget.statusStore.snapshot;
-    final onlinePeers = snapshot?.peers.where((p) => p.online).length ?? 0;
+    // Stale or partially captured snapshots still contain an old virtual IP
+    // and peer list. They are not current evidence for onboarding progress.
+    final snapshotCurrent =
+        snapshot != null &&
+        !widget.statusStore.snapshotStale &&
+        snapshot.hasFreshPeerSnapshot;
+    final onlinePeers = snapshotCurrent
+        ? snapshot.peers.where((p) => p.online).length
+        : 0;
+    final daemonReachable =
+        widget.statusStore.healthReachable ||
+        (snapshotCurrent && widget.statusStore.daemonReachable);
     return OnboardingFacts(
       hasCredential: settings.hasAuthenticatedConnection,
-      // Runtime proof must include a healthy daemon snapshot and an actual
-      // route verification. Health alone is not evidence that TUN/route setup
-      // succeeded.
+      // Runtime proof must include a healthy, current daemon snapshot and an
+      // actual route verification. Health alone is not evidence that TUN/route
+      // setup succeeded, and stale facts must not grant the step.
       permissionGranted:
           (_preflight?.satisfied ?? false) ||
-          (widget.statusStore.daemonReachable &&
+          (daemonReachable &&
               widget.statusStore.routeHealthy &&
-              snapshot?.virtualIp.trim().isNotEmpty == true &&
-              snapshot?.health.status == 'healthy'),
-      daemonReachable: widget.statusStore.daemonReachable,
-      virtualIp: snapshot?.virtualIp ?? '',
+              snapshotCurrent &&
+              snapshot.virtualIp.trim().isNotEmpty &&
+              snapshot.health.status == 'healthy'),
+      daemonReachable: daemonReachable,
+      virtualIp: snapshotCurrent ? snapshot.virtualIp : '',
       onlinePeerCount: onlinePeers,
     );
   }
@@ -259,6 +271,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   }
 
   Future<void> _onPrimaryAction(OnboardingStep step) async {
+    if (_busy || _checkingPermissions) return;
     _error = null;
     switch (step) {
       case OnboardingStep.permission:
@@ -288,6 +301,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
         final step = _model.step(facts);
         final retryPreflight =
             step == OnboardingStep.permission && _preflightUnavailable;
+        final preflightProgress = _checkingPermissions && !retryPreflight;
         return Scaffold(
           body: Stack(
             children: [
@@ -353,7 +367,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                             _StepBody(
                               step: step,
                               strings: strings,
-                              busy: _busy,
+                              busy: _busy || preflightProgress,
                               preflight: _preflight,
                             ),
                             if (retryPreflight) ...[
@@ -423,7 +437,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                               _PrimaryAction(
                                 step: step,
                                 strings: strings,
-                                busy: _busy,
+                                busy: _busy || _checkingPermissions,
                                 skippable: _model.canSkip(step),
                                 onPrimary: () => _onPrimaryAction(step),
                                 onSkip: () {
