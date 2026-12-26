@@ -127,6 +127,11 @@ pub(crate) struct CaptureSession {
     // The sole Full-write history appender does not exclude the original
     // authenticated-input owner. Readers share its immutable published cells.
     system_write_state: RegistryMutex<ingress::SystemWriteState>,
+    // Authenticated input never contends with original read capture. The gate
+    // only owns its try/refusal diagnostics; immutable source cells are shared
+    // through the flow's published handles.
+    #[cfg(unix)]
+    authenticated_state: control_lock::ControlState<()>,
     state: RegistryMutex<RegistryState>,
     gaps: AtomicU64,
 }
@@ -346,6 +351,7 @@ impl CaptureSession {
         });
         let window_commands = state.sibling(());
         let system_write_state = state.sibling(system_write_history);
+        let authenticated_state = state.sibling(());
         let session = Arc::new(Self {
             owner,
             active: Arc::new(AtomicBool::new(true)),
@@ -381,6 +387,8 @@ impl CaptureSession {
             state,
             window_commands,
             system_write_state,
+            #[cfg(unix)]
+            authenticated_state,
             gaps: AtomicU64::new(0),
         });
         if !plan.flows.is_empty() {

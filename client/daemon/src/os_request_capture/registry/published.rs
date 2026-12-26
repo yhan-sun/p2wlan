@@ -27,6 +27,19 @@ impl<T> First<T> {
     pub(super) fn get_or_insert_with(&mut self, make: impl FnOnce() -> T) -> &T {
         self.0.get_or_init(make)
     }
+    // Lock-free single-assignment helper for a cell with one real writer.
+    // It never waits on another initializer and never panics on a lost race.
+    pub(super) fn get_or_init_cloned(&self, make: impl FnOnce() -> T) -> T
+    where
+        T: Clone,
+    {
+        if let Some(value) = self.0.get() {
+            return value.clone();
+        }
+        let value = make();
+        let _ = self.0.set(value.clone());
+        self.0.get().cloned().unwrap_or(value)
+    }
     pub(super) fn set(&mut self, value: T) -> Result<(), T> {
         self.0.set(value)
     }

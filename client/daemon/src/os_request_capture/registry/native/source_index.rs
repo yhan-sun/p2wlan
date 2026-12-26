@@ -13,7 +13,11 @@ pub(in crate::os_request_capture::registry) struct FlowSources {
     pub(in crate::os_request_capture::registry) producer_scope: [u8; 16],
     pub(in crate::os_request_capture::registry) plan: Arc<RegisteredFlowPlan>,
     pub(in crate::os_request_capture::registry) invalid: Arc<AtomicBool>,
-    pub(super) inbound_invalid: Arc<AtomicBool>,
+    pub(in crate::os_request_capture::registry) inbound_invalid: Arc<AtomicBool>,
+    pub(in crate::os_request_capture::registry) inbound_work:
+        Arc<std::sync::Mutex<ingress::IngressWork>>,
+    pub(in crate::os_request_capture::registry) inbound_rooms:
+        Vec<First<Arc<ingress::OriginalIncomingRoom>>>,
     pub(in crate::os_request_capture::registry) requests: Vec<RequestSources>,
 }
 impl RequestSources {
@@ -44,6 +48,8 @@ impl FlowSources {
             plan: flow.plan.clone(),
             invalid: flow.invalid.clone(),
             inbound_invalid: flow.inbound.invalid.clone(),
+            inbound_work: flow.inbound.work.clone(),
+            inbound_rooms: flow.inbound.original_room.clone(),
             requests,
         }))
     }
