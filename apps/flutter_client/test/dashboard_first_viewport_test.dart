@@ -311,10 +311,7 @@ void main() {
       findsWidgets,
     );
     expect(
-      find.descendant(
-        of: rows,
-        matching: find.text(strings.homeCurrentNetwork),
-      ),
+      find.descendant(of: rows, matching: find.text(strings.homeMainNetwork)),
       findsWidgets,
     );
 
@@ -339,7 +336,7 @@ void main() {
     expect(
       find.descendant(
         of: remainingRows,
-        matching: find.text(strings.homeCurrentNetwork),
+        matching: find.text(strings.homeMainNetwork),
       ),
       findsNothing,
     );

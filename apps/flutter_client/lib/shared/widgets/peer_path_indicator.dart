@@ -11,38 +11,60 @@ import '../../core/models/diagnostics_models.dart';
 /// Fact mapping stays with the authoritative [PeerSnapshot] getters. This
 /// component only chooses presentation: line style + nodes + localized text,
 /// so color is never the only distinction and the glyph is never announced.
-enum PeerPathKind { direct, relay, pending, unknown, stale }
+enum PeerPathKind { direct, relay, pending, probing, unknown, offline, stale }
 
-/// Maps verified snapshot facts to a path presentation state.
+/// Maps snapshot facts to a path presentation state without promoting
+/// unconfirmed choices or inferring a probe from the fail-closed fallback.
+///
+/// - [PeerPathKind.stale]: owning scope is not current.
+/// - [PeerPathKind.offline]: peer is offline.
+/// - [PeerPathKind.direct] / [PeerPathKind.relay]: encrypted path verified.
+/// - [PeerPathKind.probing]: explicit daemon probing/trial state only.
+/// - [PeerPathKind.unknown]: online peer with no path state (empty/`unknown`).
+/// - [PeerPathKind.pending]: online, unverified, not explicitly probing.
 ///
 /// [current] must reflect the owning scope's snapshot freshness. A stale or
 /// inactive scope is never relabeled as a current path from old peer fields.
 PeerPathKind peerPathKind(PeerSnapshot peer, {bool current = true}) {
   if (!current) return PeerPathKind.stale;
-  if (!peer.online || peer.path == 'offline') return PeerPathKind.unknown;
+  if (!peer.online) return PeerPathKind.offline;
   if (peer.isDirectVerified) return PeerPathKind.direct;
   if (peer.isRelayVerified) return PeerPathKind.relay;
+  // The selector's direct trial is an explicit candidate probe, not an
+  // established path. Other unverified selections remain pending below.
+  if (peer.path == 'direct_trial') return PeerPathKind.probing;
+  final state = peer.state.trim().toLowerCase();
+  if (state == 'probing' ||
+      state == 'hole_punching' ||
+      state == 'connecting' ||
+      state == 'fallback_to_relay') {
+    return PeerPathKind.probing;
+  }
+  if (state.isEmpty || state == 'unknown') return PeerPathKind.unknown;
   return PeerPathKind.pending;
 }
 
 String peerPathLabel(AppStrings strings, PeerPathKind kind) => switch (kind) {
   PeerPathKind.direct => strings.p2pDirectLabel,
   PeerPathKind.relay => strings.relayChipLabel,
-  PeerPathKind.pending => strings.probing,
-  PeerPathKind.unknown => strings.offline,
+  PeerPathKind.pending => strings.pathPendingLabel,
+  PeerPathKind.probing => strings.probing,
+  PeerPathKind.unknown => strings.pathUnknownLabel,
+  PeerPathKind.offline => strings.offline,
   PeerPathKind.stale => strings.stale,
 };
 
 Color peerPathColor(P2WlanColors colors, PeerPathKind kind) => switch (kind) {
   PeerPathKind.direct => colors.direct,
   PeerPathKind.relay => colors.relay,
-  PeerPathKind.pending => colors.probing,
-  PeerPathKind.unknown => colors.offline,
-  PeerPathKind.stale => colors.offline,
+  PeerPathKind.pending || PeerPathKind.probing => colors.probing,
+  PeerPathKind.unknown => colors.textSecondary,
+  PeerPathKind.offline || PeerPathKind.stale => colors.offline,
 };
 
 /// Decorative vector path: solid direct, relay with a middle node, dashed
-/// pending, dotted unknown, dotted + slash for stale. Never speaks by itself.
+/// pending, short-dash probing with a middle ring, sparse dotted unknown,
+/// gapped offline, and dotted + slash for stale. Never speaks by itself.
 class PeerPathGlyph extends StatelessWidget {
   const PeerPathGlyph({
     super.key,
@@ -130,6 +152,26 @@ class _PeerPathGlyphPainter extends CustomPainter {
         );
         _drawEndpoint(canvas, left, cy, radius, strokeWidth, filled: false);
         _drawEndpoint(canvas, right, cy, radius, strokeWidth, filled: false);
+      case PeerPathKind.probing:
+        _drawDashed(
+          canvas,
+          lineStart,
+          lineEnd,
+          cy,
+          line,
+          dash: compact ? 1.6 : 2.0,
+          gap: compact ? 1.2 : 1.5,
+        );
+        _drawEndpoint(canvas, left, cy, radius, strokeWidth, filled: false);
+        _drawEndpoint(canvas, right, cy, radius, strokeWidth, filled: false);
+        _drawEndpoint(
+          canvas,
+          (left + right) / 2,
+          cy,
+          radius * 0.85,
+          strokeWidth,
+          filled: false,
+        );
       case PeerPathKind.unknown:
         _drawDashed(
           canvas,
@@ -137,9 +179,22 @@ class _PeerPathGlyphPainter extends CustomPainter {
           lineEnd,
           cy,
           line,
-          dash: compact ? 1.0 : 1.25,
-          gap: compact ? 2.0 : 2.4,
+          dash: compact ? 0.7 : 0.9,
+          gap: compact ? 3.0 : 3.5,
         );
+        _drawEndpoint(canvas, left, cy, radius, strokeWidth, filled: false);
+        _drawEndpoint(canvas, right, cy, radius, strokeWidth, filled: false);
+      case PeerPathKind.offline:
+        final gap = compact ? 3.2 : 4.0;
+        final cx = (left + right) / 2;
+        if (lineEnd - lineStart > gap * 2) {
+          canvas.drawLine(
+            Offset(lineStart, cy),
+            Offset(cx - gap / 2, cy),
+            line,
+          );
+          canvas.drawLine(Offset(cx + gap / 2, cy), Offset(lineEnd, cy), line);
+        }
         _drawEndpoint(canvas, left, cy, radius, strokeWidth, filled: false);
         _drawEndpoint(canvas, right, cy, radius, strokeWidth, filled: false);
       case PeerPathKind.stale:
@@ -149,8 +204,8 @@ class _PeerPathGlyphPainter extends CustomPainter {
           lineEnd,
           cy,
           line,
-          dash: compact ? 1.0 : 1.25,
-          gap: compact ? 2.0 : 2.4,
+          dash: compact ? 0.7 : 0.9,
+          gap: compact ? 3.0 : 3.5,
         );
         _drawEndpoint(canvas, left, cy, radius, strokeWidth, filled: false);
         _drawEndpoint(canvas, right, cy, radius, strokeWidth, filled: false);

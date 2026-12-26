@@ -1368,4 +1368,6 @@ const Map<String, String> appStringsEn = {
   'homeTrafficTemporarilyUnavailable': 'Temporarily unavailable',
   'homeTrafficStale': 'Status is stale; rate display paused',
   'homeTrafficMeasured': 'Measured rate available',
+  'pathPendingLabel': 'Pending',
+  'pathUnknownLabel': 'Unknown',
 };

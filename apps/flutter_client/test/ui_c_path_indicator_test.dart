@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
@@ -11,6 +14,7 @@ PeerSnapshot _peer({
   required String state,
   String? activePath,
   bool relayConfirmed = false,
+  Map<String, dynamic>? selection,
 }) => PeerSnapshot.fromJson({
   'node_id': 'path-peer',
   'device_name': 'Path peer',
@@ -23,6 +27,7 @@ PeerSnapshot _peer({
     'last_success_age_ms': relayConfirmed ? 0 : null,
     'latency_ms': relayConfirmed ? 34 : null,
   },
+  'current_path_selection': ?selection,
   if (relayConfirmed) 'relay_confirmed_endpoint': 'relay.example:443',
   if (relayConfirmed) 'relay_confirmed_generation': 3,
 });
@@ -55,7 +60,7 @@ Widget _host({
 );
 
 void main() {
-  test('verified peer facts map to the five path kinds', () {
+  test('snapshot facts map to distinct path kinds without inference', () {
     expect(
       peerPathKind(_peer(online: true, state: 'direct', activePath: 'direct')),
       PeerPathKind.direct,
@@ -76,23 +81,65 @@ void main() {
       PeerPathKind.pending,
     );
     expect(
+      peerPathKind(_peer(online: true, state: 'unknown', activePath: null)),
+      PeerPathKind.unknown,
+    );
+    expect(
+      peerPathKind(_peer(online: false, state: 'closed', activePath: null)),
+      PeerPathKind.offline,
+    );
+    expect(
       peerPathKind(
         _peer(online: true, state: 'direct', activePath: 'direct'),
         current: false,
       ),
       PeerPathKind.stale,
     );
+    // Explicit daemon probe states are probing.
+    for (final state in [
+      'probing',
+      'hole_punching',
+      'connecting',
+      'fallback_to_relay',
+    ]) {
+      expect(
+        peerPathKind(_peer(online: true, state: state, activePath: null)),
+        PeerPathKind.probing,
+        reason: state,
+      );
+    }
     expect(
-      peerPathKind(_peer(online: false, state: 'closed', activePath: null)),
-      PeerPathKind.unknown,
+      peerPathKind(
+        _peer(
+          online: true,
+          state: 'idle',
+          activePath: null,
+          selection: {'path': 'direct', 'direct_confirmed': false},
+        ),
+      ),
+      PeerPathKind.probing,
     );
-    // Unverified selections and unconfirmed relay labels are never promoted.
+    // Unverified selections and unconfirmed relay states are unconfirmed
+    // (pending), never promoted or inferred as an active probe.
+    final selected = _peer(
+      online: true,
+      state: 'idle',
+      activePath: null,
+      selection: {'path': 'direct', 'direct_confirmed': true},
+    );
+    expect(selected.path, 'direct');
+    expect(selected.isDirectVerified, isFalse);
+    expect(peerPathKind(selected), PeerPathKind.pending);
     expect(
       peerPathKind(_peer(online: true, state: 'idle', activePath: 'direct')),
       PeerPathKind.pending,
     );
     expect(
       peerPathKind(_peer(online: true, state: 'relay', activePath: 'relay')),
+      PeerPathKind.pending,
+    );
+    expect(
+      peerPathKind(_peer(online: true, state: 'direct', activePath: null)),
       PeerPathKind.pending,
     );
   });
@@ -108,8 +155,16 @@ void main() {
         peerPathLabel(strings, PeerPathKind.relay),
         strings.relayChipLabel,
       );
-      expect(peerPathLabel(strings, PeerPathKind.pending), strings.probing);
-      expect(peerPathLabel(strings, PeerPathKind.unknown), strings.offline);
+      expect(
+        peerPathLabel(strings, PeerPathKind.pending),
+        strings.pathPendingLabel,
+      );
+      expect(peerPathLabel(strings, PeerPathKind.probing), strings.probing);
+      expect(
+        peerPathLabel(strings, PeerPathKind.unknown),
+        strings.pathUnknownLabel,
+      );
+      expect(peerPathLabel(strings, PeerPathKind.offline), strings.offline);
       expect(peerPathLabel(strings, PeerPathKind.stale), strings.stale);
       for (final kind in PeerPathKind.values) {
         expect(
@@ -171,22 +226,13 @@ void main() {
         final text = tester.widget<Text>(
           find.text(peerPathLabel(AppStrings.fromCode('en'), kind)),
         );
-        expect(
-          text.style?.color,
-          dark
-              ? switch (kind) {
-                  PeerPathKind.direct => colors.direct,
-                  PeerPathKind.relay => colors.relay,
-                  PeerPathKind.pending => colors.probing,
-                  PeerPathKind.unknown || PeerPathKind.stale => colors.offline,
-                }
-              : switch (kind) {
-                  PeerPathKind.direct => colors.direct,
-                  PeerPathKind.relay => colors.relay,
-                  PeerPathKind.pending => colors.probing,
-                  PeerPathKind.unknown || PeerPathKind.stale => colors.offline,
-                },
-        );
+        expect(text.style?.color, switch (kind) {
+          PeerPathKind.direct => colors.direct,
+          PeerPathKind.relay => colors.relay,
+          PeerPathKind.pending || PeerPathKind.probing => colors.probing,
+          PeerPathKind.unknown => colors.textSecondary,
+          PeerPathKind.offline || PeerPathKind.stale => colors.offline,
+        });
       }
     }
   });
@@ -220,14 +266,63 @@ void main() {
     }
   });
 
-  testWidgets('stale and unknown glyphs differ from pending without color', (
+  testWidgets(
+    'pending, probing, unknown, offline and stale glyphs differ by shape alone',
+    (tester) async {
+      final pixels = <PeerPathKind, List<int>>{};
+      for (final kind in [
+        PeerPathKind.pending,
+        PeerPathKind.probing,
+        PeerPathKind.unknown,
+        PeerPathKind.offline,
+        PeerPathKind.stale,
+      ]) {
+        await tester.pumpWidget(
+          _host(
+            child: RepaintBoundary(
+              key: const Key('glyph-capture'),
+              child: PeerPathGlyph(
+                key: ValueKey(kind),
+                kind: kind,
+                color: Colors.black,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(PeerPathGlyph), findsOneWidget);
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(const Key('glyph-capture')),
+        );
+        final bytes = await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 1);
+          final data = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          final result = data!.buffer.asUint8List();
+          image.dispose();
+          return result;
+        });
+        pixels[kind] = bytes!;
+        expect(tester.takeException(), isNull);
+      }
+      final kinds = pixels.keys.toList();
+      for (var left = 0; left < kinds.length; left++) {
+        for (var right = left + 1; right < kinds.length; right++) {
+          expect(
+            pixels[kinds[left]]!.join(','),
+            isNot(pixels[kinds[right]]!.join(',')),
+            reason: '${kinds[left]} and ${kinds[right]} need distinct shapes',
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets('path glyph stays decorative and excluded from semantics', (
     tester,
   ) async {
-    for (final kind in [
-      PeerPathKind.pending,
-      PeerPathKind.unknown,
-      PeerPathKind.stale,
-    ]) {
+    for (final kind in PeerPathKind.values) {
       await tester.pumpWidget(_host(child: PeerPathGlyph(kind: kind)));
       await tester.pumpAndSettle();
       expect(find.byType(PeerPathGlyph), findsOneWidget);

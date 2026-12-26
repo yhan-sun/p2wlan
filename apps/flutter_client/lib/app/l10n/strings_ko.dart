@@ -1312,4 +1312,6 @@ const Map<String, String> appStringsKo = {
   'homeTrafficTemporarilyUnavailable': '일시적으로 사용할 수 없음',
   'homeTrafficStale': '상태가 오래되어 속도 표시를 일시 중지함',
   'homeTrafficMeasured': '실측 속도 확인됨',
+  'pathPendingLabel': '확인 대기',
+  'pathUnknownLabel': '알 수 없음',
 };

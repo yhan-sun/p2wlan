@@ -1304,4 +1304,6 @@ const Map<String, String> appStringsJa = {
   'homeTrafficTemporarilyUnavailable': '一時的に利用できません',
   'homeTrafficStale': '状態が古いため速度表示を停止しています',
   'homeTrafficMeasured': '実測速度を取得済み',
+  'pathPendingLabel': '確認待ち',
+  'pathUnknownLabel': '不明',
 };

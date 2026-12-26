@@ -1240,4 +1240,6 @@ const Map<String, String> appStringsZhHans = {
   'homeTrafficTemporarilyUnavailable': '暂不可用',
   'homeTrafficStale': '状态已过期，暂停显示速率',
   'homeTrafficMeasured': '已取得实测速率',
+  'pathPendingLabel': '待确认',
+  'pathUnknownLabel': '未知',
 };

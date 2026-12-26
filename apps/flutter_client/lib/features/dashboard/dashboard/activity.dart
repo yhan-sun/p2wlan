@@ -9,11 +9,17 @@ class _NetworkActivity extends StatefulWidget {
     required this.scope,
     required this.store,
     required this.rate,
+    this.ignoreSampleAtOrBefore,
   });
 
   final NetworkScopeSnapshot scope;
   final StatusStore store;
   final PeerTransferRate? rate;
+
+  /// A sample already in the store at or before this instant predates the
+  /// current activity scope/session/network generation and must not seed a
+  /// new graph after a reset.
+  final DateTime? ignoreSampleAtOrBefore;
 
   @override
   State<_NetworkActivity> createState() => _NetworkActivityState();
@@ -109,7 +115,15 @@ class _NetworkActivityState extends State<_NetworkActivity>
       _uptime = null;
       return;
     }
-    final baseOwner = (store, scope.id, scope.ownerRevision);
+    final baseOwner = (
+      store,
+      scope.id,
+      scope.roomId,
+      scope.profileId,
+      scope.name,
+      scope.ownerRevision,
+      store.sessionRevision,
+    );
     if (_baseOwner != null && _baseOwner != baseOwner) {
       _clear();
       _owner = null;
@@ -120,7 +134,10 @@ class _NetworkActivityState extends State<_NetworkActivity>
       final owner = (
         store,
         scope.id,
+        scope.roomId,
+        scope.profileId,
         scope.ownerRevision,
+        store.sessionRevision,
         snapshot.networkId,
         snapshot.nodeId,
         snapshot.networkGeneration,
@@ -154,6 +171,8 @@ class _NetworkActivityState extends State<_NetworkActivity>
     if (rate == null || at == null || start == null || !at.isAfter(start)) {
       return;
     }
+    final floor = widget.ignoreSampleAtOrBefore;
+    if (floor != null && !at.isAfter(floor)) return;
     if (_points.isNotEmpty && at.isBefore(_points.last.at)) {
       _clear();
     }
@@ -273,14 +292,20 @@ class _NetworkActivityState extends State<_NetworkActivity>
       color: colors.textSecondary,
       fontFeatures: AppTokens.tabularFontFeatures,
     );
+    final sampleAt = widget.store.peerTransferSampleAt;
+    final floor = widget.ignoreSampleAtOrBefore;
+    final effectiveRate =
+        floor != null && sampleAt != null && !sampleAt.isAfter(floor)
+        ? null
+        : widget.rate;
     final state = _trafficRateState(
       scope: widget.scope,
       store: widget.store,
-      rate: widget.rate,
+      rate: effectiveRate,
       hasHistory: _points.isNotEmpty,
     );
     final measured = state == _TrafficRateState.measured;
-    final current = measured ? widget.rate : null;
+    final current = measured ? effectiveRate : null;
     final selected = _inspected;
     final stateMessage = _trafficRateStateMessage(strings, state);
     final stateBadge = Semantics(

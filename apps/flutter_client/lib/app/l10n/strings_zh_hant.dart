@@ -1245,4 +1245,6 @@ const Map<String, String> appStringsZhHant = {
   'homeTrafficTemporarilyUnavailable': '暫時無法使用',
   'homeTrafficStale': '狀態已過期，暫停顯示速率',
   'homeTrafficMeasured': '已取得實測速率',
+  'pathPendingLabel': '待確認',
+  'pathUnknownLabel': '未知',
 };

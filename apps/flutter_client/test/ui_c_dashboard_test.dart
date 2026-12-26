@@ -66,6 +66,7 @@ DiagnosticsSnapshot _snapshot({
   String nodeId = 'local-node',
   String virtualIp = '10.20.0.10',
   int revision = 1,
+  int networkGeneration = 7,
   bool stale = false,
 }) => DiagnosticsSnapshot.fromJson({
   'network_id': networkId,
@@ -73,7 +74,7 @@ DiagnosticsSnapshot _snapshot({
   'virtual_ip': virtualIp,
   'process_id': 4242,
   'runtime_incarnation': 1,
-  'network_generation': 7,
+  'network_generation': networkGeneration,
   'revision': revision,
   'captured_revision': revision,
   'uptime_ms': 120000,
@@ -201,6 +202,20 @@ Future<void> _pumpHome(
   _Harness harness, {
   String language = 'en',
   Size size = const Size(1280, 1000),
+}) => _pumpDashboard(
+  tester,
+  settings: harness.settings,
+  store: harness.store,
+  language: language,
+  size: size,
+);
+
+Future<void> _pumpDashboard(
+  WidgetTester tester, {
+  required SettingsStore settings,
+  required StatusStore store,
+  String language = 'en',
+  Size size = const Size(1280, 1000),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -210,8 +225,8 @@ Future<void> _pumpHome(
     _host(
       language: language,
       child: DashboardPage(
-        settingsStore: harness.settings,
-        statusStore: harness.store,
+        settingsStore: settings,
+        statusStore: store,
         capabilities: PlatformCapabilities.fromPlatform('macos'),
         onOpenDevices: () {},
         onOpenRooms: () {},
@@ -260,7 +275,7 @@ void main() {
     final strings = AppStrings.fromCode('en');
     expect(
       _text(tester, const Key('home-current-network-title')),
-      strings.homeCurrentNetwork,
+      strings.homeMainNetwork,
     );
     expect(
       _text(tester, const Key('home-connection-heading')),
@@ -305,7 +320,10 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.descendant(of: pendingRow, matching: find.text(strings.probing)),
+      find.descendant(
+        of: pendingRow,
+        matching: find.text(strings.pathPendingLabel),
+      ),
       findsOneWidget,
     );
     // The three rows remain visible together with the connection block.
@@ -423,6 +441,10 @@ void main() {
     expect(peers.map((item) => item.identity).toSet(), hasLength(3));
     final strings = AppStrings.fromCode('en');
     expect(
+      _text(tester, const Key('home-current-network-title')),
+      strings.scopeAllRoomsAndNetworks,
+    );
+    expect(
       _text(tester, const Key('home-device-summary-title')),
       strings.homeOnlineAndConfirmed(3, 2),
     );
@@ -438,6 +460,7 @@ void main() {
       find.byKey(ValueKey('network-scope-option-room:${_roomId(1)}')),
     );
     await tester.pumpAndSettle();
+    expect(_text(tester, const Key('home-current-network-title')), 'Room 1');
     expect(
       _text(tester, const Key('home-device-summary-title')),
       strings.homeOnlineAndConfirmed(1, 1),
@@ -646,6 +669,153 @@ void main() {
     expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'activity history clears on scope, generation, network and session resets',
+    (tester) async {
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('ui-c-activity-reset-'),
+      ))!;
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final settings = SettingsStore(
+        settingsFile: File('${directory.path}/settings.json'),
+        tokenRepository: InMemorySecureTokenRepository(),
+      );
+      await tester.runAsync(settings.load);
+      await tester.runAsync(
+        () => settings.updateSettings(
+          settings.settings.copyWith(
+            controlServer: 'https://control.example',
+            authToken: _token('member'),
+            languageCode: 'en',
+            deviceName: 'Work laptop',
+          ),
+        ),
+      );
+      final rooms = ParallelRooms(
+        readSettings: () => settings.settings,
+        runtimeFactory: _RoomRuntime.new,
+        supported: true,
+        refreshInterval: Duration.zero,
+      );
+      addTearDown(rooms.dispose);
+      final status = _ScopedStatus(settings, rooms);
+      addTearDown(status.dispose);
+      status.primary = _snapshot(peers: [_peerJson()]);
+      status.updatePrimary(status.primary);
+      await _pumpDashboard(tester, settings: settings, store: status);
+      final strings = AppStrings.fromCode('en');
+      expect(
+        _text(tester, const Key('home-current-network-title')),
+        strings.homeMainNetwork,
+      );
+      final chart = find.byKey(const Key('home-activity-plot'));
+
+      // Seed two measured points in the primary scope.
+      status.seedSample(DateTime.utc(2026, 1, 1, 0, 0, 1));
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+
+      // Scope reset: selecting another scope hides primary activity; returning
+      // to primary must not reuse the old sample or history coordinates.
+      final room = FriendRoom(
+        id: _roomId(1),
+        code: '00000001',
+        name: 'Room 1',
+        cidr: '10.21.1.0/24',
+        ownerId: 'member',
+        role: 'owner',
+        locked: false,
+      );
+      final connected = await tester.runAsync(() => rooms.connect(room));
+      expect(connected!.ok, isTrue);
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      await tester.tap(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-primary')),
+      );
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      expect(find.byKey(const Key('home-activity-hover')), findsNothing);
+      status.seedSample(DateTime.utc(2026, 1, 1, 0, 0, 5));
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('network-scope-option-room:${_roomId(1)}')),
+      );
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      await tester.tap(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-primary')),
+      );
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+
+      status.seedSample(DateTime.utc(2026, 1, 1, 0, 0, 8));
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+
+      // Network generation reset clears retained coordinates.
+      final nextGeneration = _snapshot(
+        revision: 2,
+        networkGeneration: 8,
+        peers: [_peerJson()],
+      );
+      status.clearSamples();
+      status.primary = nextGeneration;
+      status.updatePrimary(nextGeneration);
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      expect(
+        find.byKey(const ValueKey('home-activity-state-collecting')),
+        findsOneWidget,
+      );
+
+      status.seedSample(DateTime.utc(2026, 1, 1, 0, 0, 10));
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+
+      // Switching the primary network identity clears retained coordinates.
+      final nextNetwork = _snapshot(
+        networkId: 'other-network',
+        revision: 3,
+        networkGeneration: 9,
+        peers: [_peerJson()],
+      );
+      status.clearSamples();
+      status.primary = nextNetwork;
+      status.updatePrimary(nextNetwork);
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      expect(
+        find.byKey(const ValueKey('home-activity-state-collecting')),
+        findsOneWidget,
+      );
+
+      status.seedSample(DateTime.utc(2026, 1, 1, 0, 0, 12));
+      await tester.pumpAndSettle();
+      expect(chart, findsOneWidget);
+
+      // Session reset (same network snapshot object) also clears history.
+      status.clearSamples();
+      status.sessionRevisionValue += 1;
+      status.updatePrimary(status.primary);
+      await tester.pumpAndSettle();
+      expect(chart, findsNothing);
+      expect(
+        find.byKey(const ValueKey('home-activity-state-collecting')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _RoomRuntime implements RoomRuntime {
@@ -698,11 +868,51 @@ class _ScopedStatus extends StatusStore {
       );
 
   DiagnosticsSnapshot? primary;
+  int sessionRevisionValue = 0;
+  int trafficRevision = 0;
+  DateTime? sampledAt;
+  DateTime? sampledFrom;
+  Map<String, PeerTransferRate> rates = const {};
 
   void updatePrimary(DiagnosticsSnapshot? snapshot) {
     primary = snapshot;
     notifyListeners();
   }
+
+  void seedSample(DateTime at) {
+    sampledFrom = at.subtract(const Duration(seconds: 1));
+    sampledAt = at;
+    rates = {
+      'peer-direct': PeerTransferRate(
+        uploadBytesPerSecond: 1024,
+        downloadBytesPerSecond: 2048,
+      ),
+    };
+    trafficRevision += 1;
+    notifyListeners();
+  }
+
+  void clearSamples() {
+    sampledAt = null;
+    sampledFrom = null;
+    rates = const {};
+    trafficRevision += 1;
+  }
+
+  @override
+  int get sessionRevision => sessionRevisionValue;
+
+  @override
+  int get peerTrafficRevision => trafficRevision;
+
+  @override
+  DateTime? get peerTransferSampleAt => sampledAt;
+
+  @override
+  DateTime? get peerTransferIntervalStartAt => sampledFrom;
+
+  @override
+  Map<String, PeerTransferRate> get peerDirectionalTransferRates => rates;
 
   @override
   DiagnosticsSnapshot? get snapshot => primary;

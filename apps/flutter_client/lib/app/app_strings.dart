@@ -1179,6 +1179,8 @@ class AppStrings {
       _t('homeTrafficTemporarilyUnavailable');
   String get homeTrafficStale => _t('homeTrafficStale');
   String get homeTrafficMeasured => _t('homeTrafficMeasured');
+  String get pathPendingLabel => _t('pathPendingLabel');
+  String get pathUnknownLabel => _t('pathUnknownLabel');
   String devicesNeedPathReview(int count) =>
       _plural('devicesNeedPathReview', count);
   String deviceCountSummary(int total, int online) =>

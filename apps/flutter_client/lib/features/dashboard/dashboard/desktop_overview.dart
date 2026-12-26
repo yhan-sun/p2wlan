@@ -82,6 +82,10 @@ class _DesktopHomeState extends State<_DesktopHome> {
   _rowCache = {};
   final Map<_PeerRowKey, NetworkPeerSnapshot> _latestPreviewByKey = {};
   List<String> _previewOrder = const [];
+  Object? _activityOwner;
+  DateTime? _activityFloorSampleAt;
+  bool _activityVisible = false;
+  bool _activityEverShown = false;
   Object? _lastLanguageCode;
   DiagnosticsSnapshot? _cachedLocalSnapshot;
   String _cachedLocalSignature = '';
@@ -103,16 +107,23 @@ class _DesktopHomeState extends State<_DesktopHome> {
   @override
   void didUpdateWidget(covariant _DesktopHome oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.page != widget.page ||
+    final homeChanged =
+        oldWidget.page != widget.page ||
         oldWidget.capabilities != widget.capabilities ||
-        oldWidget.scopeId != widget.scopeId ||
-        oldWidget.scrollController != widget.scrollController) {
+        oldWidget.scrollController != widget.scrollController;
+    if (homeChanged || oldWidget.scopeId != widget.scopeId) {
       _sectionCache.clear();
       _rowCache.clear();
       _previewOrder = const [];
       _cachedLocalSnapshot = null;
       _cachedLocalSignature = '';
       _diagnosticRosterFields = null;
+      _activityVisible = false;
+      if (homeChanged) {
+        _activityOwner = null;
+        _activityFloorSampleAt = null;
+        _activityEverShown = false;
+      }
     }
   }
 
@@ -506,10 +517,27 @@ class _DesktopHomeState extends State<_DesktopHome> {
     );
   }
 
+  Object _activityOwnerIdentity(NetworkScopeSnapshot scope, StatusStore store) {
+    final snapshot = scope.snapshot;
+    return (
+      scope.id,
+      scope.roomId,
+      scope.profileId,
+      scope.ownerRevision,
+      store.sessionRevision,
+      snapshot?.networkId,
+      snapshot?.nodeId,
+      snapshot?.networkGeneration,
+      snapshot?.runtimeIncarnation,
+      snapshot?.processId,
+    );
+  }
+
   Object _activitySignature(
     NetworkScopeSnapshot scope,
     PeerTransferRate? rate,
     StatusStore store,
+    DateTime? floorSampleAt,
   ) {
     final snapshot = scope.snapshot;
     return (
@@ -522,6 +550,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
       downloadBytesPerSecond: rate?.downloadBytesPerSecond,
       sampleAt: store.peerTransferSampleAt?.microsecondsSinceEpoch,
       intervalStart: store.peerTransferIntervalStartAt?.microsecondsSinceEpoch,
+      floorSampleAt: floorSampleAt?.microsecondsSinceEpoch,
     );
   }
 
@@ -580,7 +609,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
     for (final item in previewPeers) {
       final key = _rowKey(item);
       final scopeLabel = scopeLabels
-          ? item.roomName ?? strings.homeCurrentNetwork
+          ? item.roomName ?? strings.homeMainNetwork
           : null;
       final display = _rowDisplay(item, scopeLabel);
       final existing = _rowCache[key];
@@ -808,8 +837,28 @@ class _DesktopHomeState extends State<_DesktopHome> {
             (running.isNotEmpty ||
                 (activityScope.state == NetworkDisplayState.stale &&
                     activityScope.snapshot != null));
+        DateTime? activityFloorSampleAt;
+        if (activityScope != null && showActivity) {
+          final owner = _activityOwnerIdentity(activityScope, store);
+          if (!_activityVisible || _activityOwner != owner) {
+            // First mount may use the current measured sample. Any re-entry or
+            // identity reset must ignore samples that predate the reset.
+            _activityFloorSampleAt = _activityEverShown
+                ? store.peerTransferSampleAt
+                : null;
+            _activityOwner = owner;
+            _activityEverShown = true;
+          }
+          activityFloorSampleAt = _activityFloorSampleAt;
+        }
+        _activityVisible = activityScope != null && showActivity;
         final activitySignature = showActivity
-            ? _activitySignature(activityScope, rate, store)
+            ? _activitySignature(
+                activityScope,
+                rate,
+                store,
+                activityFloorSampleAt,
+              )
             : '';
         final activity = showActivity
             ? _cachedSection(
@@ -820,6 +869,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
                     scope: activityScope,
                     store: store,
                     rate: rate,
+                    ignoreSampleAtOrBefore: activityFloorSampleAt,
                   ),
                 ),
               )
@@ -1106,9 +1156,11 @@ class _DesktopConnection extends StatelessWidget {
         : null;
     final online = tone == StatusTone.good && !transitioning;
     final networkTitle = switch (focus) {
-      null => strings.homeCurrentNetwork,
-      final scope when scope.isPrimary && scope.roomId == null =>
-        strings.homeCurrentNetwork,
+      null when overview.hasRooms => strings.scopeAllRoomsAndNetworks,
+      null => strings.homeMainNetwork,
+      final scope when scope.isPrimary => strings.homeMainNetwork,
+      final scope when (scope.name?.trim() ?? '').isNotEmpty =>
+        scope.name!.trim(),
       final scope => networkScopeLabel(strings, scope),
     };
     final deviceName = representative?.isPrimary == true
