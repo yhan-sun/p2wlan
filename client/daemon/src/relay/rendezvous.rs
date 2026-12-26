@@ -146,10 +146,7 @@ impl RelayRendezvous {
 
     #[cfg(test)]
     fn record_forward_failure_for_test(&self) {
-        let next = self
-            .forward_failure_count
-            .borrow()
-            .wrapping_add(1);
+        let next = self.forward_failure_count.borrow().wrapping_add(1);
         self.forward_failure_count.send_replace(next);
     }
 

@@ -305,7 +305,13 @@ async fn registered_standby_survives_closed_primary_forwarding_window() {
     let pool = ta.rendezvous.as_ref().unwrap().clone();
     timeout(Duration::from_secs(2), async {
         loop {
-            if pool.routes.lock().unwrap().standbys.contains_key(&backup_endpoint) {
+            if pool
+                .routes
+                .lock()
+                .unwrap()
+                .standbys
+                .contains_key(&backup_endpoint)
+            {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -380,7 +386,11 @@ async fn registered_standby_survives_closed_primary_forwarding_window() {
     .await
     .expect("standby must handle consecutive forwarded messages before promotion");
     assert!(
-        pool.routes.lock().unwrap().standbys.contains_key(&backup_endpoint),
+        pool.routes
+            .lock()
+            .unwrap()
+            .standbys
+            .contains_key(&backup_endpoint),
         "hot standby must remain registered after forward failures"
     );
 
@@ -430,7 +440,9 @@ async fn non_standby_auxiliary_exits_when_merged_receiver_closes() {
     let pool = ta.rendezvous.as_ref().unwrap().clone();
     let mut forward_failures = pool.forward_failure_count.subscribe();
 
-    let specs_b = [RelayCandidateConfig::legacy(format!("two@{backup_endpoint}"))];
+    let specs_b = [RelayCandidateConfig::legacy(format!(
+        "two@{backup_endpoint}"
+    ))];
     let b = select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
         &specs_b,
         &["two".into()],
