@@ -19,39 +19,58 @@ class _UpdatePackageActions extends StatefulWidget {
 
 class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
   var _preferenceBusy = false;
-  var _localError = false;
+  var _preferenceError = false;
+  var _packageError = false;
+  var _openingPackage = false;
 
   Future<void> _setAutoDownload(bool enabled) async {
     setState(() {
       _preferenceBusy = true;
-      _localError = false;
+      _preferenceError = false;
     });
     try {
       await widget.store.updateAutoDownloadClientUpdates(enabled);
     } on Object {
-      if (mounted) setState(() => _localError = true);
+      if (mounted) setState(() => _preferenceError = true);
     } finally {
       if (mounted) setState(() => _preferenceBusy = false);
     }
   }
 
+  Future<void> _prepare(UpdateCheckResult release) async {
+    if (mounted) setState(() => _packageError = false);
+    await widget.preparation.prepare(release);
+  }
+
   Future<void> _openDirectory(String tag) async {
+    if (_openingPackage) return;
+    setState(() {
+      _openingPackage = true;
+      _packageError = false;
+    });
+    var opened = false;
     try {
       final directory = await widget.preparation.directoryFor(tag);
-      if (mounted &&
-          directory != null &&
-          await launchUrl(directory, mode: LaunchMode.externalApplication)) {
-        return;
+      if (mounted && directory != null) {
+        opened = await launchUrl(
+          directory,
+          mode: LaunchMode.externalApplication,
+        );
       }
     } on Object {
       // Report through the local UI, never fall back to executing the package.
     }
-    if (mounted) setState(() => _localError = true);
+    if (!mounted) return;
+    setState(() {
+      _openingPackage = false;
+      if (!opened) _packageError = true;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final locale = AppStringsScope.of(context).appLanguage;
+    final strings = AppStringsScope.of(context);
+    final locale = strings.appLanguage;
     final copy = switch (locale) {
       AppLanguage.simplifiedChinese => (
         '验证并下载',
@@ -103,6 +122,7 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
               label: copy.$5,
               inlineControl: true,
               trailing: Switch(
+                key: const ValueKey('settings-auto-download-update'),
                 value: widget.store.settings.autoDownloadClientUpdates,
                 onChanged: _preferenceBusy ? null : _setAutoDownload,
               ),
@@ -110,11 +130,11 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
             if (release != null && tag != null)
               OutlinedButton.icon(
                 key: const ValueKey('settings-download-update'),
-                onPressed: busy
+                onPressed: busy || _openingPackage
                     ? null
                     : ready
                     ? () => _openDirectory(tag)
-                    : () => widget.preparation.prepare(release),
+                    : () => _prepare(release),
                 icon: Icon(ready ? Icons.folder_outlined : Icons.download),
                 label: Text(
                   busy
@@ -124,9 +144,15 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
                       : copy.$1,
                 ),
               ),
-            if (_localError ||
-                (tag != null && widget.preparation.failedFor(tag)))
+            if (_preferenceError) ...[
+              const SizedBox(height: 8),
+              _SettingsErrorNotice(message: strings.failedToSaveLocalSettings),
+            ],
+            if (_packageError ||
+                (tag != null && widget.preparation.failedFor(tag))) ...[
+              const SizedBox(height: 8),
               _SettingsErrorNotice(message: copy.$4),
+            ],
           ],
         );
       },

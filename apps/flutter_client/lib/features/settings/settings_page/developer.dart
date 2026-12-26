@@ -93,7 +93,7 @@ class _DeveloperSection extends StatelessWidget {
               ),
               _PreferenceRow(
                 label: strings.checkForUpdates,
-                subtitle: _updateStatus(state, strings),
+                subtitle: _updateStatus(state, strings, preparation?.offer),
                 trailing: OutlinedButton.icon(
                   key: const Key('settings-check-for-updates'),
                   onPressed: state._checkingForUpdates
@@ -404,9 +404,13 @@ class _DeveloperSection extends StatelessWidget {
     );
   }
 
-  String _updateStatus(_SettingsPageState state, AppStrings strings) {
+  String _updateStatus(
+    _SettingsPageState state,
+    AppStrings strings,
+    UpdateCheckResult? offered,
+  ) {
     if (state._checkingForUpdates) return strings.checkingForUpdates;
-    final result = state._updateCheckResult;
+    final result = state._updateCheckResult ?? offered;
     if (result == null) return strings.updateNotChecked;
     return switch (result.status) {
       UpdateCheckStatus.upToDate => strings.updateUpToDate,

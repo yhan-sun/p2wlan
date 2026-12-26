@@ -850,6 +850,7 @@ const Map<String, String> appStringsKo = {
   'diagnosticsUrlRequired': '진단 URL을 입력하세요',
   'diagnosticsUrlScheme': '진단 URL은 http 또는 https를 사용해야 합니다',
   'diagnosticsUrlHost': '진단 URL에 호스트가 포함되어야 합니다',
+  'diagnosticsUrlLoopback': '진단 URL은 localhost 또는 루프백 주소를 사용해야 합니다',
   'settingsNetworkIdRequiredModel': '네트워크 ID를 입력하세요',
   'settingsOverlayCidrRequiredModel': '오버레이 CIDR은 10.20.0.0/16 형식이어야 합니다',
   'settingsMtuRangeModel': 'MTU는 576~65535 사이여야 합니다',

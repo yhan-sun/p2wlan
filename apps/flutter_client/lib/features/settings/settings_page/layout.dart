@@ -671,8 +671,13 @@ class _SettingsShell extends StatelessWidget {
       child: current == null
           ? _SettingsRoot(
               categories: categories,
-              summaryFor: (category) =>
-                  state._categorySummary(category, strings, desktop: desktop),
+              summaryFor: (category) => state._categorySummary(
+                category,
+                strings,
+                desktop: desktop,
+                offeredUpdate: ClientUpdatePreparationScope.maybeOf(context)
+                    ?.offer,
+              ),
               hasDraft: state._categoryHasDraft,
               focusFor: state._overviewFocusFor,
               onSelect: onSelect,

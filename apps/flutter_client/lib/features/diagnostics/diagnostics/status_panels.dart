@@ -28,37 +28,37 @@ class _ProtocolMtuPanel extends StatelessWidget {
           if (protocol.isNotEmpty) ...[
             MetricTile(
               label: strings.diagnosticsDataPlane,
-              value: _value(protocol['data_plane']),
+              value: _value(protocol['data_plane'], strings),
             ),
             MetricTile(
               label: strings.diagnosticsHandshake,
-              value: _value(protocol['handshake']),
+              value: _value(protocol['handshake'], strings),
             ),
             MetricTile(
               label: strings.diagnosticsAead,
-              value: _value(protocol['aead']),
+              value: _value(protocol['aead'], strings),
             ),
             MetricTile(
               label: strings.diagnosticsSecurityAudit,
-              value: _value(protocol['security_audit']),
+              value: _value(protocol['security_audit'], strings),
             ),
           ],
           if (mtu.isNotEmpty) ...[
             MetricTile(
               label: strings.diagnosticsRuntimeMtu,
-              value: _value(mtu['configured_mtu']),
+              value: _value(mtu['configured_mtu'], strings),
             ),
             MetricTile(
               label: strings.protocolProfileLabel,
-              value: _value(mtu['profile']),
+              value: _value(mtu['profile'], strings),
             ),
             MetricTile(
               label: strings.diagnosticsRelaySafeMtu,
-              value: _value(mtu['relay_safe_mtu']),
+              value: _value(mtu['relay_safe_mtu'], strings),
             ),
             MetricTile(
               label: strings.diagnosticsAutoPmtu,
-              value: _value(mtu['automatic_pmtu']),
+              value: _value(mtu['automatic_pmtu'], strings),
             ),
           ],
         ],

@@ -620,6 +620,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsCategory category,
     AppStrings strings, {
     required bool desktop,
+    UpdateCheckResult? offeredUpdate,
   }) {
     final settings = widget.settingsStore.settings;
     final theme = switch (AppThemeMode.fromCode(settings.themeMode)) {
@@ -632,7 +633,7 @@ class _SettingsPageState extends State<SettingsPage> {
         '${strings.languageLabel(settings.languageCode)} · '
             '${desktop ? strings.deviceName : theme}',
       SettingsCategory.appearance => theme,
-      SettingsCategory.about => _developerSummary(strings),
+      SettingsCategory.about => _developerSummary(strings, offeredUpdate),
       SettingsCategory.accountNetwork => _accountSummary(strings),
       SettingsCategory.advancedNetwork =>
         _capabilities.canConfigureTransportOverrides &&
@@ -648,7 +649,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 strings.diagnosticsOverview,
                 if (_capabilities.canOpenLocalLogs) strings.settingsLogsGroup,
               ].join(' · ')
-            : _developerSummary(strings),
+            : _developerSummary(strings, offeredUpdate),
     };
   }
 
@@ -698,9 +699,12 @@ class _SettingsPageState extends State<SettingsPage> {
         : version;
   }
 
-  String _developerSummary(AppStrings strings) {
+  String _developerSummary(
+    AppStrings strings,
+    UpdateCheckResult? offeredUpdate,
+  ) {
     final version = _clientVersionLabel(strings);
-    final result = _updateCheckResult;
+    final result = _updateCheckResult ?? offeredUpdate;
     final update = _checkingForUpdates
         ? strings.checkingForUpdates
         : result == null

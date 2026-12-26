@@ -124,11 +124,25 @@ class SpeedTestTelemetry extends ChangeNotifier {
       _markGap(ms);
       return;
     }
+    final sentTotal = peer.reportedBytesSent;
+    final receivedTotal = peer.reportedBytesReceived;
+    if (sentTotal == null || receivedTotal == null) {
+      // Missing counters are not a measured zero. Leave a gap and wait for a
+      // snapshot that actually reports both byte counters.
+      _markGap(ms);
+      return;
+    }
     final previous = _lastPeer;
+    final previousSent = previous?.reportedBytesSent;
+    final previousReceived = previous?.reportedBytesReceived;
+    if (previous != null &&
+        (previousSent == null || previousReceived == null)) {
+      _markGap(ms, rebaseline: peer, recordBaseline: true);
+      return;
+    }
     final interval = ms - (_baselineMs ?? ms);
-    final sentDelta = peer.bytesSent - (previous?.bytesSent ?? peer.bytesSent);
-    final receivedDelta =
-        peer.bytesReceived - (previous?.bytesReceived ?? peer.bytesReceived);
+    final sentDelta = sentTotal - (previousSent ?? sentTotal);
+    final receivedDelta = receivedTotal - (previousReceived ?? receivedTotal);
     _rttMs = peer.latencyMs ?? _rttMs;
     if (previous == null ||
         interval <= 0 ||

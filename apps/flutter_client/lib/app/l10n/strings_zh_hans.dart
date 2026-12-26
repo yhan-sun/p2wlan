@@ -813,6 +813,7 @@ const Map<String, String> appStringsZhHans = {
   'diagnosticsUrlRequired': '诊断 URL 不能为空',
   'diagnosticsUrlScheme': '诊断 URL 必须使用 http 或 https',
   'diagnosticsUrlHost': '诊断 URL 必须包含主机名',
+  'diagnosticsUrlLoopback': '诊断 URL 必须使用 localhost 或回环地址',
   'settingsNetworkIdRequiredModel': '网络 ID 不能为空',
   'settingsOverlayCidrRequiredModel': 'Overlay 网段格式不正确，例如 10.20.0.0/16',
   'settingsMtuRangeModel': 'MTU 必须在 576 到 65535 之间',
