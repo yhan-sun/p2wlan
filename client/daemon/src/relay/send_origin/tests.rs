@@ -243,6 +243,7 @@ fn pool(
         tasks: std::sync::Mutex::new(Vec::new()),
         stopped: AtomicBool::new(false),
         stop_attempted: AtomicBool::new(false),
+        forward_failure_count: tokio::sync::watch::channel(0).0,
     })
 }
 fn relay_error(result: crate::error::Result<()>) -> RelayError {
