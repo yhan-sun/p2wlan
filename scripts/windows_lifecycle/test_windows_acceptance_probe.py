@@ -139,6 +139,7 @@ class WindowsAcceptanceProbeContractTests(unittest.TestCase):
         self.assertNotIn("status = 'observed'", catch_tail)
         self.assertNotIn("cli_used = $true", self.probe)
         self.assertIn("external_process_executed = $false", self.probe)
+        self.assertIn("$daemonProcesses.count -gt 0", self.probe)
 
     def test_probe_only_queries_loopback_public_diagnostics_endpoints(self):
         self.assertIn("'/health'", self.probe)

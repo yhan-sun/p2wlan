@@ -1002,7 +1002,7 @@ if (Test-LoopbackBaseUrl $DaemonBaseUrl) {
 }
 
 $startupTrace = Get-StartupTraceObservation -PathValue $StartupTracePath
-if ($startupTrace.status -eq 'observed' -and $null -ne $startupTrace.child_pid) {
+if ($startupTrace.status -eq 'observed' -and $null -ne $startupTrace.child_pid -and $daemonProcesses.status -eq 'observed' -and $daemonProcesses.count -gt 0) {
     $matchingProcesses = @()
     foreach ($process in $daemonProcesses.processes) {
         if ([int]$process.pid -eq [int]$startupTrace.child_pid) { $matchingProcesses += $process }
