@@ -2,7 +2,6 @@
 param(
     [string]$OutputDirectory = '',
     [string]$DaemonBaseUrl = 'http://127.0.0.1:39277',
-    [string]$CliPath = '',
     [string]$StartupTracePath = '',
     [string]$ClientProcessName = 'p2wlan_flutter_client.exe',
     [string]$DaemonProcessName = 'p2wlan-daemon.exe'
@@ -469,6 +468,7 @@ function Get-ServiceObservation {
         state = $null
         start_mode = $null
         process_id = $null
+        exit_code = $null
         multiple_records = $false
     }
     try {
@@ -489,79 +489,12 @@ function Get-ServiceObservation {
             if ($null -ne $row.ProcessId -and [int]$row.ProcessId -gt 0) {
                 $result.process_id = [int]$row.ProcessId
             }
+            if ($null -ne $row.ExitCode) {
+                try { $result.exit_code = [int]$row.ExitCode } catch { $result.exit_code = $null }
+            }
         }
     } catch {
         $result.reason = 'service_query_unavailable'
-    }
-    return $result
-}
-
-function Get-CliServiceObservation {
-    param([string]$RequestedCliPath)
-    $result = [ordered]@{
-        status = 'not_collected'
-        reason = 'cli_not_provided_or_not_on_path'
-        cli_used = $false
-        exit_code = $null
-        installed = $null
-        state = $null
-    }
-    $resolvedCli = $null
-    if (-not [string]::IsNullOrWhiteSpace($RequestedCliPath)) {
-        try {
-            if (Test-Path -LiteralPath $RequestedCliPath -PathType Leaf) {
-                $resolvedCli = (Resolve-Path -LiteralPath $RequestedCliPath -ErrorAction Stop).Path
-            } else {
-                $result.status = 'unavailable'
-                $result.reason = 'cli_path_missing'
-                return $result
-            }
-        } catch {
-            $result.status = 'unavailable'
-            $result.reason = 'cli_path_unavailable'
-            return $result
-        }
-    } else {
-        try {
-            $command = Get-Command p2wlan.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($null -ne $command) {
-                $resolvedCli = [string]$command.Source
-            }
-        } catch { }
-    }
-    if ($null -eq $resolvedCli) { return $result }
-    $result.cli_used = $true
-    $previousPreference = $ErrorActionPreference
-    try {
-        $ErrorActionPreference = 'Continue'
-        $output = @(& $resolvedCli service status --json 2>$null)
-        $exitCode = $LASTEXITCODE
-    } catch {
-        $result.status = 'unavailable'
-        $result.reason = 'cli_service_status_failed'
-        return $result
-    } finally {
-        $ErrorActionPreference = $previousPreference
-    }
-    $result.exit_code = [int]$exitCode
-    if ($exitCode -ne 0) {
-        $result.status = 'unavailable'
-        $result.reason = 'cli_service_status_nonzero'
-        return $result
-    }
-    try {
-        $document = ($output -join "`n") | ConvertFrom-Json -ErrorAction Stop
-        $result.status = 'observed'
-        $result.reason = $null
-        if (Test-PsObjectProperty $document 'installed') {
-            $result.installed = [bool]$document.installed
-        }
-        if (Test-PsObjectProperty $document 'state') {
-            $result.state = ConvertTo-SafeToken ($document.state) 32
-        }
-    } catch {
-        $result.status = 'unavailable'
-        $result.reason = 'cli_service_status_invalid_json'
     }
     return $result
 }
@@ -1016,7 +949,14 @@ try {
 $clientProcesses = Get-ProcessObservation -ProcessName $ClientProcessName -ExpectedName $ClientProcessName
 $daemonProcesses = Get-ProcessObservation -ProcessName $DaemonProcessName -ExpectedName $DaemonProcessName
 $serviceObservation = Get-ServiceObservation
-$cliServiceObservation = Get-CliServiceObservation -RequestedCliPath $CliPath
+$externalCliObservation = [ordered]@{
+    status = 'not_collected'
+    reason = 'external_cli_not_executed_scm_read_only'
+    cli_used = $false
+    exit_code = $null
+    installed = $null
+    state = $null
+}
 $windowObservation = Get-WindowObservations -ClientProcesses $clientProcesses
 
 $emptyHealth = [ordered]@{
@@ -1223,13 +1163,12 @@ $criteria = [ordered]@{
                     state = $serviceObservation.state
                     start_mode = $serviceObservation.start_mode
                     process_id = $serviceObservation.process_id
+                    exit_code = $serviceObservation.exit_code
                     multiple_records = $serviceObservation.multiple_records
                 }))
-                cli_service_status = (New-AutomatedEvidence 'cli_service_status' $cliServiceObservation.status $cliServiceObservation.reason ([ordered]@{
-                    cli_used = $cliServiceObservation.cli_used
-                    installed = $cliServiceObservation.installed
-                    state = $cliServiceObservation.state
-                    exit_code = $cliServiceObservation.exit_code
+                external_cli_status = (New-AutomatedEvidence 'external_cli_status' $externalCliObservation.status $externalCliObservation.reason ([ordered]@{
+                    cli_used = $externalCliObservation.cli_used
+                    scope = 'scm_wmi_is_authoritative_no_external_process'
                 }))
                 daemon_process = (New-AutomatedEvidence 'daemon_process' $daemonProcesses.status $daemonProcesses.reason ([ordered]@{ count = $daemonProcesses.count; processes = $daemonProcesses.processes }))
                 daemon_public_health = (New-AutomatedEvidence 'daemon_public_health' $daemonHttp.health.status $daemonHttp.health.reason ([ordered]@{ http_status = $daemonHttp.health.http_status; body_matches_ok = $daemonHttp.health.body_matches_ok }))
@@ -1254,7 +1193,7 @@ $criteria = [ordered]@{
                     status = 'manual_required'
                 }
             )
-            closure_rule = 'Automated checks are read-only service/process/public-health observations plus optional read-only p2wlan.exe service status --json; they do not prove reboot-before-login or wake delivery. Existing destructive CI scripts (windows_lifecycle_acceptance.ps1 and test-wake-service.ps1) remain disposable-host-only and must not be run on a user machine. Use existing enable-wol.ps1 without -Apply only for read-only capability inspection. Close #283 only after the real service/reboot/wake observations are recorded.'
+            closure_rule = 'Automated checks are read-only SCM/WMI service, process, and public-health observations; the probe deliberately executes no external CLI or process and records external_cli_status as not_collected, never pass. They do not prove reboot-before-login or wake delivery. Existing destructive CI scripts (windows_lifecycle_acceptance.ps1 and test-wake-service.ps1) remain disposable-host-only and must not be run on a user machine. Use existing enable-wol.ps1 without -Apply only for read-only capability inspection. Close #283 only after the real service/reboot/wake observations are recorded.'
         }
     }
 }
@@ -1281,6 +1220,7 @@ $document = [ordered]@{
         wake_triggered = $false
         input_injected = $false
         system_settings_written = $false
+        external_process_executed = $false
         network_access = 'loopback_public_diagnostics_get_only'
         endpoints_queried = @('/health', '/status.version')
         default_reads_home = $false
@@ -1309,7 +1249,7 @@ $document = [ordered]@{
         daemon_single_expected_image = $daemonProcessIdentityObserved
     }
     service = $serviceObservation
-    cli_service_status = $cliServiceObservation
+    external_cli_status = $externalCliObservation
     daemon_http = $daemonHttp
     windows_and_dpi = $windowObservation
     startup_trace = $startupTrace
@@ -1340,7 +1280,8 @@ $summaryLines.Add('- OS: ' + [string]$osObservation.caption + ' ' + [string]$osO
 $summaryLines.Add('- Token elevation: ' + [string]$tokenObservation.current_process_elevated + ' type=' + [string]$tokenObservation.token_elevation_type + ' adminRole=' + [string]$adminRole)
 $summaryLines.Add('- UAC policy complete: ' + [string]$uacPolicy.complete + ' EnableLUA=' + [string]$uacPolicy.values.EnableLUA + ' ConsentPromptBehaviorAdmin=' + [string]$uacPolicy.values.ConsentPromptBehaviorAdmin + ' PromptOnSecureDesktop=' + [string]$uacPolicy.values.PromptOnSecureDesktop + ' FilterAdministratorToken=' + [string]$uacPolicy.values.FilterAdministratorToken)
 $summaryLines.Add('- Process counts: client=' + [string]$clientProcesses.count + ' daemon=' + [string]$daemonProcesses.count + ' daemonSingleExpectedImage=' + [string]$daemonProcessIdentityObserved)
-$summaryLines.Add('- Service: installed=' + [string]$serviceObservation.installed + ' state=' + [string]$serviceObservation.state + ' startMode=' + [string]$serviceObservation.start_mode)
+$summaryLines.Add('- Service: installed=' + [string]$serviceObservation.installed + ' state=' + [string]$serviceObservation.state + ' startMode=' + [string]$serviceObservation.start_mode + ' exitCode=' + [string]$serviceObservation.exit_code)
+$summaryLines.Add('- External CLI: status=' + [string]$externalCliObservation.status + ' reason=' + [string]$externalCliObservation.reason + ' cliUsed=' + [string]$externalCliObservation.cli_used)
 $summaryLines.Add('- Public daemon endpoints: health=' + [string]$daemonHttp.health.status + ' version=' + [string]$daemonHttp.status_version.status + ' versionName=' + [string]$daemonHttp.status_version.version)
 $summaryLines.Add('- Client window/DPI: ' + [string]$windowObservation.status + ' reason=' + [string]$windowObservation.reason)
 $summaryLines.Add('- Startup trace: ' + [string]$startupTrace.status + ' reason=' + [string]$startupTrace.reason + ' uacStage=' + [string]$startupTrace.uac_stage + ' latestFailure=' + [string]$startupTrace.latest_failure_code + ' phase=' + [string]$startupTrace.latest_failure_phase)

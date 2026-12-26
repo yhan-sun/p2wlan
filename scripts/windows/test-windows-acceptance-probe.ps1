@@ -31,10 +31,26 @@ try {
     if ($doc.overall -ne 'manual_required') { throw 'overall must stay manual_required' }
     if (-not $doc.never_claims_pass) { throw 'never_claims_pass must be true' }
     if (-not $doc.safety.read_only) { throw 'safety.read_only must be true' }
-    foreach ($field in @('elevation_requested', 'service_control', 'process_control', 'wake_triggered', 'input_injected', 'system_settings_written', 'default_reads_home')) {
+    foreach ($field in @('elevation_requested', 'service_control', 'process_control', 'wake_triggered', 'input_injected', 'system_settings_written', 'external_process_executed', 'default_reads_home')) {
         if ([bool]$doc.safety.$field) { throw ('safety flag must be false: ' + $field) }
     }
     if (-not $doc.safety.manual_results_never_auto_filled) { throw 'manual_results_never_auto_filled must be true' }
+
+    if ($doc.external_cli_status.status -ne 'not_collected') { throw 'external CLI must stay not_collected' }
+    if ($doc.external_cli_status.reason -ne 'external_cli_not_executed_scm_read_only') { throw 'external CLI reason must record deliberate non-execution' }
+    if ([bool]$doc.external_cli_status.cli_used) { throw 'external CLI must not be executed' }
+    if ($doc.external_cli_status.status -eq 'pass') { throw 'not-collected external CLI must never be pass' }
+    if ($null -ne $doc.external_cli_status.installed) { throw 'not-collected external CLI must not report service state' }
+    if ($null -ne $doc.external_cli_status.state) { throw 'not-collected external CLI must not report service state' }
+    if ($doc.service.status -eq 'pass') { throw 'service state must never be pass' }
+    if ($doc.service.status -notin @('observed', 'unavailable')) { throw 'unexpected service state status' }
+    if ($doc.service.status -eq 'unavailable' -and $doc.service.reason -ne 'service_query_unavailable') { throw 'service unavailable must use fixed sanitized reason' }
+    $criteria283 = $null
+    foreach ($property in $doc.criteria.issues.PSObject.Properties) {
+        if ($property.Name -eq '283') { $criteria283 = $property.Value }
+    }
+    if ($null -eq $criteria283) { throw '283 criteria missing' }
+    if ($criteria283.automated.external_cli_status.status -ne 'not_collected') { throw '283 criteria must record not_collected external CLI' }
 
     if ($doc.startup_trace.status -ne 'observed') { throw 'startup trace fixture was not parsed' }
     if ($doc.startup_trace.uac_stage -ne 'ACCEPTED') { throw 'UAC stage was not extracted' }

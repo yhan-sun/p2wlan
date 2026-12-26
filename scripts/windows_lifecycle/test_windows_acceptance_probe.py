@@ -70,7 +70,6 @@ class WindowsAcceptanceProbeContractTests(unittest.TestCase):
         for parameter in (
             "$OutputDirectory",
             "$DaemonBaseUrl",
-            "$CliPath",
             "$StartupTracePath",
             "$ClientProcessName",
             "$DaemonProcessName",
@@ -105,8 +104,41 @@ class WindowsAcceptanceProbeContractTests(unittest.TestCase):
                 re.search(pattern, self.probe, re.IGNORECASE),
                 f"forbidden probe action matched: {pattern}",
             )
-        self.assertIn("service status --json", self.probe)
         self.assertIn("scripts/windows/enable-wol.ps1", self.probe)
+
+    def test_probe_never_executes_external_cli_or_process_and_not_collected_is_not_pass(self):
+        self.assertNotIn("$CliPath", self.probe)
+        self.assertNotIn("Get-CliServiceObservation", self.probe)
+        self.assertNotIn("service status --json", self.probe)
+        self.assertIsNone(re.search(r"p2wlan\.exe", self.probe, re.IGNORECASE))
+        stripped = _strip_powershell_strings_and_comments(self.probe)
+        for pattern in (
+            r"\bGet-Command\b",
+            r"\bResolve-Path\b",
+            r"(?m)^\s*&\s",
+            r"\bStart-Process\b",
+            r"\bSystem\.Diagnostics\.Process\b",
+            r"\bInvoke-Expression\b",
+        ):
+            self.assertIsNone(
+                re.search(pattern, stripped, re.IGNORECASE),
+                f"probe must not execute external CLI/processes: {pattern}",
+            )
+        self.assertIn("external_cli_not_executed_scm_read_only", self.probe)
+        self.assertIn("external_cli_status = $externalCliObservation", self.probe)
+        self.assertRegex(
+            self.probe,
+            re.compile(r"\$externalCliObservation\s*=\s*\[ordered\]@\{(?s:.*?)status = 'not_collected'(?s:.*?)\}", re.S),
+        )
+        self.assertIsNone(re.search(r"\$externalCliObservation\.status\s*=\s*'observed'", self.probe))
+        self.assertIn("cli_used = $false", self.probe)
+        # SCM exception path remains unavailable with a fixed reason; no fallback/pass.
+        service_fn = self.probe.split("function Get-ServiceObservation", 1)[1].split("function ", 1)[0]
+        self.assertIn("reason = 'service_query_unavailable'", service_fn)
+        catch_tail = service_fn.split("} catch {", 1)[1]
+        self.assertNotIn("status = 'observed'", catch_tail)
+        self.assertNotIn("cli_used = $true", self.probe)
+        self.assertIn("external_process_executed = $false", self.probe)
 
     def test_probe_only_queries_loopback_public_diagnostics_endpoints(self):
         self.assertIn("'/health'", self.probe)
@@ -182,6 +214,9 @@ class WindowsAcceptanceProbeContractTests(unittest.TestCase):
             "wake_triggered = $false",
             "input_injected = $false",
             "system_settings_written = $false",
+            "external_process_executed = $false",
+            "external_cli_status",
+            "exit_code = $serviceObservation.exit_code",
         ]
         for token in expected_tokens:
             self.assertIn(token, self.probe, f"missing probe contract token: {token}")
