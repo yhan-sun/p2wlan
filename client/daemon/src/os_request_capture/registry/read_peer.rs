@@ -86,14 +86,23 @@ impl FirstReadPeer {
         at: Instant,
         context: Option<crate::peer::EpochTryContext>,
     ) -> Option<FullRetentionLossReason> {
-        self.original
-            .as_ref()
-            .map_err(|reason| *reason)
-            .and_then(|original| {
-                original.try_read_retention_identity_at_observed(peers, at, context)
-            })
-            .err()
-            .map(FullRetentionLossReason::read_peer)
+        let original = match self.original.as_ref() {
+            Ok(original) => original,
+            Err(reason) => return Some(FullRetentionLossReason::read_peer(*reason)),
+        };
+        let defer_contended = context.is_some();
+        match original.try_read_retention_identity_at_observed(peers, at, context) {
+            Ok(_) => None,
+            // A transient lock refusal while an identity-preserving epoch
+            // owner is preparing is not a terminal loss of the original Full.
+            // The binding still has to pass the immutable encryption-source
+            // match under that actual epoch in
+            // PreparedPhysicalPublication::capture_original before any Full is
+            // retained. Cached first-read refusals and context-less strict
+            // checks never defer here.
+            Err(OverlayCreditOutcome::Contended(_)) if defer_contended => None,
+            Err(reason) => Some(FullRetentionLossReason::read_peer(reason)),
+        }
     }
 
     #[cfg(unix)]
