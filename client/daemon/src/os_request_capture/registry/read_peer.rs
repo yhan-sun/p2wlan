@@ -1,6 +1,8 @@
 //! First-read peer expectations. Neither retries nor encryption can refill a
 //! missing first capture. No connection state or final once authority lives here.
 use super::*;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+use crate::overlay_requests::OverlayCreditLockSite;
 use crate::overlay_requests::{OverlayCreditOutcome, OverlayCreditUnknown};
 use crate::peer::OriginalKernelReadPeer;
 use crate::transport::OriginalEncryptionSource;
@@ -86,14 +88,28 @@ impl FirstReadPeer {
         at: Instant,
         context: Option<crate::peer::EpochTryContext>,
     ) -> Option<FullRetentionLossReason> {
-        self.original
-            .as_ref()
-            .map_err(|reason| *reason)
-            .and_then(|original| {
-                original.try_read_retention_identity_at_observed(peers, at, context)
-            })
-            .err()
-            .map(FullRetentionLossReason::read_peer)
+        let original = match self.original.as_ref() {
+            Ok(original) => original,
+            Err(reason) => return Some(FullRetentionLossReason::read_peer(*reason)),
+        };
+        let defer_epoch = context.is_some();
+        match original.try_read_retention_identity_at_observed(peers, at, context) {
+            Ok(_) => None,
+            // Artifact 17887433940 only proves the epoch-preparation window:
+            // the outbound_prepare holder owns the epoch before publishing its
+            // read view. Only that exact lock site is transient. Connections
+            // and Membership contention, cached first-read refusals and every
+            // stale/unknown outcome stay strict terminal loss.
+            // The deferred binding must still pass the current owner,
+            // generation, lifecycle, online/not-Closed, virtual_ip target and
+            // membership check under the actual held encryption epoch in
+            // PreparedPhysicalPublication::capture_original before any Full is
+            // retained.
+            Err(OverlayCreditOutcome::Contended(OverlayCreditLockSite::Epoch)) if defer_epoch => {
+                None
+            }
+            Err(reason) => Some(FullRetentionLossReason::read_peer(reason)),
+        }
     }
 
     #[cfg(unix)]
@@ -235,6 +251,42 @@ impl KernelReadBinding {
                     peer.matches_original_encryption(owner, generation, encryption)
                 })
             })
+    }
+
+    /// Strict current-state proof under the already-held encryption epoch.
+    /// Route retention may defer only an Epoch contention; this check closes
+    /// that deferral by proving the same owner, generation, membership
+    /// lifecycle, online/not-Closed state and virtual_ip target before any
+    /// Full observation can be retained. Any lock contention or drift fails
+    /// closed with its typed loss reason.
+    pub(crate) fn original_peer_current_rejection(
+        &self,
+        peers: &PeerManager,
+        at: Instant,
+    ) -> Option<FullRetentionLossReason> {
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        {
+            if self.original_peers.is_empty() || self.original_peers.len() != self.slots.len() {
+                return Some(FullRetentionLossReason::ReadPeerBindingsInvalid);
+            }
+            self.original_peers.iter().find_map(|original| {
+                let original = match &original.original {
+                    Ok(original) => original,
+                    Err(reason) => return Some(FullRetentionLossReason::read_peer(*reason)),
+                };
+                original
+                    .try_retention_identity_without_epoch(peers, at)
+                    .err()
+                    .map(FullRetentionLossReason::read_peer)
+            })
+        }
+        #[cfg(not(any(target_os = "linux", all(unix, test))))]
+        {
+            let _ = (peers, at);
+            // Only Linux-created system devices mint these reads. Fail closed
+            // on targets without the certified current-state observer.
+            Some(FullRetentionLossReason::ReadPeerStateRejected)
+        }
     }
 }
 
