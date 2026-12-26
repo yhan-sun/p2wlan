@@ -340,6 +340,8 @@ h2, h3, p { overflow-wrap: anywhere; }
 .login-card-v2 .login-button + button { margin-top: 8px; width: 100%; }
 .login-card-v2 .input-with-icon { height: 44px; }
 .login-card-v2 .login-token-help { margin: 10px 0 0; color: var(--text-3); font-size: 12px; }
+.login-card-v2 .login-loading { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; color: var(--text-3); font-size: 12px; }
+.login-loading .spinner { width: 14px; height: 14px; flex: 0 0 auto; }
 .login-token-help code { font-size: 11px; }
 .login-error { min-height: 32px; padding-top: 8px; font-size: 12px; }
 .login-button { width: 100%; min-height: 44px; font-size: 14px; }

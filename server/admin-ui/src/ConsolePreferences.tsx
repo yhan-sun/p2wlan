@@ -10,8 +10,8 @@ import { MotionIconSlot } from './shared/MotionIconSlot'
 export function LanguageSwitch() {
   const locale = useLocale()
   return <div className="locale-switch" role="group" aria-label={tr('界面语言')}>
-    <button type="button" className={locale === 'zh-CN' ? 'active' : ''} aria-pressed={locale === 'zh-CN'} title={tr('简体中文')} onClick={() => setLocale('zh-CN')}>中</button>
-    <button type="button" className={locale === 'en-US' ? 'active' : ''} aria-pressed={locale === 'en-US'} title="English" onClick={() => setLocale('en-US')}>EN</button>
+    <button type="button" className={locale === 'zh-CN' ? 'active' : ''} aria-label={tr('简体中文')} aria-pressed={locale === 'zh-CN'} title={tr('简体中文')} onClick={() => setLocale('zh-CN')}>中</button>
+    <button type="button" className={locale === 'en-US' ? 'active' : ''} aria-label={tr('英文')} aria-pressed={locale === 'en-US'} title={tr('英文')} onClick={() => setLocale('en-US')}>EN</button>
   </div>
 }
 
