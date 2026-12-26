@@ -417,7 +417,16 @@ impl RelayTransport {
                                     Some(pool) => pool.observe(&candidate.endpoint, message.message()),
                                     None => return,
                                 };
-                                if forward && tx.send(message).await.is_err() { return; }
+                                if forward {
+                                    // The primary merged receiver can close while
+                                    // this standby is still registered: its old
+                                    // inbound task exits on primary EOF before the
+                                    // supervisor takes the standby. Dropping this
+                                    // pre-promotion message is bounded and safe;
+                                    // exiting the task here would drop transfer_rx
+                                    // and make the registered standby unusable.
+                                    let _ = tx.send(message).await;
+                                }
                             }
                         }
                     }

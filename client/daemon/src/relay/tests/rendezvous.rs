@@ -197,3 +197,195 @@ async fn rendezvous_common_hub_carries_encrypted_round_trip_and_survives_handoff
     two.shutdown().await;
     common.shutdown().await;
 }
+
+#[tokio::test]
+async fn registered_standby_survives_closed_primary_forwarding_window() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use p2pnet_crypto::Ed25519KeyPair;
+    use p2pnet_relay::RelayServerConfig;
+
+    let warm_peer_manager = || {
+        let mut config = Config::generate_default("http://ctrl.test", "default").unwrap();
+        config.relay.warm_failover = true;
+        Arc::new(PeerManager::new(config))
+    };
+    let issuer = Ed25519KeyPair::generate();
+    let keyring = serde_json::json!({"kid": hex::encode(issuer.public_key())}).to_string();
+    let start_server = |audience: &str, region: &str, keyring: String| {
+        RelayServer::start_with_config(
+            "127.0.0.1:0",
+            RelayServerConfig {
+                require_authentication: true,
+                allow_legacy_unauthenticated: false,
+                allow_insecure_plaintext: true,
+                ticket_keyring_json: Some(keyring),
+                ticket_audience: Some(audience.into()),
+                ticket_region: Some(region.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let one = start_server("kernel-relay", "one", keyring.clone())
+        .await
+        .unwrap();
+    let two = start_server("kernel-standby", "two", keyring)
+        .await
+        .unwrap();
+    let primary_endpoint = format!("tcp://{}", one.addr);
+    let backup_endpoint = format!("tcp://{}", two.addr);
+    let ticket = |node: &str, audience: &str, region: &str| {
+        let now = now_unix();
+        let header = serde_json::json!({"alg":"EdDSA","kid":"kid","typ":"p2wlan-relay+jwt"});
+        let claims = serde_json::json!({"iss":"p2wlan-control","aud":audience,"sub":node,
+            "device_id":node,"node_id":node,"network_id":"default","relay_region":region,
+            "relay_protocol":p2pnet_relay::RELAY_PROTOCOL_VERSION,"iat":now,"nbf":now,"exp":now+300});
+        let signed = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        format!(
+            "{signed}.{}",
+            URL_SAFE_NO_PAD.encode(issuer.sign(signed.as_bytes()))
+        )
+    };
+    let expiry = now_unix() + 300;
+    let cache_a = Arc::new(RelayTicketCache::new(
+        crate::control::ControlClient::disabled_for_test(),
+    ));
+    cache_a
+        .cache_ticket(
+            RelayTicketKey::checked("kernel-relay", "one").unwrap(),
+            &ticket("a", "kernel-relay", "one"),
+            expiry,
+        )
+        .await
+        .unwrap();
+    cache_a
+        .cache_ticket(
+            RelayTicketKey::checked("kernel-standby", "two").unwrap(),
+            &ticket("a", "kernel-standby", "two"),
+            expiry,
+        )
+        .await
+        .unwrap();
+    let cache_b = Arc::new(RelayTicketCache::new(
+        crate::control::ControlClient::disabled_for_test(),
+    ));
+    cache_b
+        .cache_ticket(
+            RelayTicketKey::checked("kernel-standby", "two").unwrap(),
+            &ticket("b", "kernel-standby", "two"),
+            expiry,
+        )
+        .await
+        .unwrap();
+
+    let specs_a = [
+        RelayCandidateConfig::catalog("one", "kernel-relay", primary_endpoint.clone()),
+        RelayCandidateConfig::catalog("two", "kernel-standby", backup_endpoint.clone()),
+    ];
+    let a = select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
+        &specs_a,
+        &["one".into()],
+        Duration::from_secs(1),
+        "a",
+        warm_peer_manager(),
+        Some(cache_a),
+        None,
+        true,
+        None,
+        &std::collections::HashMap::new(),
+    )
+    .await;
+    let ta = a.transport.unwrap();
+    let mut ra = a.relay_rx.unwrap();
+    assert_eq!(ta.endpoint(), primary_endpoint);
+    wait_for_rendezvous(&ta, 2).await;
+    let pool = ta.rendezvous.as_ref().unwrap().clone();
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if pool.routes.lock().unwrap().standbys.contains_key(&backup_endpoint) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("auxiliary standby must register before failover");
+
+    let specs_b = [RelayCandidateConfig::catalog(
+        "two",
+        "kernel-standby",
+        backup_endpoint.clone(),
+    )];
+    let b = select_relay_with_cooldowns_for_read::<OriginalRelayDelivery>(
+        &specs_b,
+        &["two".into()],
+        Duration::from_secs(1),
+        "b",
+        warm_peer_manager(),
+        Some(cache_b),
+        None,
+        true,
+        None,
+        &std::collections::HashMap::new(),
+    )
+    .await;
+    let tb = b.transport.unwrap();
+    let _rb = b.relay_rx.unwrap();
+
+    one.shutdown().await;
+    timeout(Duration::from_secs(2), async {
+        while let Some(delivery) = ra.recv().await {
+            if matches!(delivery.into_parts().0, RelayMessage::Closed { .. }) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("primary shutdown must surface a Closed message");
+    // The supervisor's merged receiver is dropped when its primary inbound
+    // task exits, before the supervisor can take the registered standby.
+    drop(ra);
+
+    let packet = EncryptedPeerPacket {
+        room_authorization: None,
+        peer_id: "a".into(),
+        dst_ip: "10.20.0.1".into(),
+        wire_bytes: vec![1, 2, 3, 4],
+        is_business: false,
+    };
+    let _ = tb.send_packet(&packet).await;
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if pool
+                .routes
+                .lock()
+                .unwrap()
+                .peers
+                .get("b")
+                .is_some_and(|route| route == &backup_endpoint)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("standby must observe the peer's forwarded Data before promotion");
+    // Allow the standby task to attempt forwarding into the closed merged
+    // receiver before the supervisor takes it.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let standby = timeout(Duration::from_secs(2), ta.take_registered_standby())
+        .await
+        .expect("standby promotion must not hang");
+    let (standby, _rx) = standby.expect(
+        "a registered standby must not die when the old primary receiver is already closed",
+    );
+    assert_eq!(standby.endpoint(), backup_endpoint);
+    assert_eq!(standby.region(), "two");
+    drop(standby);
+    two.shutdown().await;
+}
