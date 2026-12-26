@@ -160,6 +160,7 @@ jobs:
         shell: pwsh
         run: |
           .\scripts\windows\test-enable-wol.ps1
+          .\scripts\windows\test-windows-acceptance-probe.ps1
           .\scripts\windows\test-wake-service.ps1 `
             -CliPath target\release\p2wlan.exe `
             -DaemonPath target\release\p2wlan-daemon.exe `
