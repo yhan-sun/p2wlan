@@ -1,27 +1,5 @@
 part of '../dashboard_page.dart';
 
-class _InlineNat extends StatelessWidget {
-  const _InlineNat({required this.snapshot});
-
-  final DiagnosticsSnapshot snapshot;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    final profile = snapshot.natProfile;
-    if (profile == null) return const SizedBox.shrink();
-    final label = strings.natTraversalTypeCompactLabel(
-      profile.displayTraversalType,
-    );
-    return Text(
-      'NAT · $label',
-      key: const Key('home-inline-nat'),
-      style: Theme.of(context).textTheme.bodySmall
-          ?.copyWith(color: P2WlanColors.of(context).textSecondary),
-    );
-  }
-}
-
 typedef _TrafficPoint = ({DateTime start, DateTime at, int up, int down});
 
 /// Interval averages from the actual counter deltas. Missing intervals remain
@@ -48,11 +26,11 @@ class _NetworkActivityState extends State<_NetworkActivity>
   bool _keyboardFocused = false;
   bool _keyboardInspection = false;
   List<_TrafficPoint> _points = const [];
+  Object? _baseOwner;
   Object? _owner;
   int? _uptime;
   DateTime? _inspection;
   bool _inspectionGap = false;
-  bool _hadChart = false;
   double _fromEnd = 0, _toEnd = 0, _fromPeak = 1, _toPeak = 1;
   static const _window = Duration(seconds: 60);
   static const _chartHeight = 100.0;
@@ -123,39 +101,63 @@ class _NetworkActivityState extends State<_NetworkActivity>
   void _observe() {
     final scope = widget.scope;
     final snapshot = scope.snapshot;
-    final rate = widget.rate;
-    final at = widget.store.peerTransferSampleAt;
-    final start = widget.store.peerTransferIntervalStartAt;
-    if (!scope.isPrimary ||
-        !scope.isRunning ||
-        snapshot == null ||
-        !snapshot.hasFreshPeerSnapshot ||
-        rate == null ||
-        at == null) {
+    final store = widget.store;
+    if (!scope.isPrimary) {
       _clear();
+      _baseOwner = null;
       _owner = null;
       _uptime = null;
       return;
     }
-    final owner = (
-      widget.store,
-      scope.ownerRevision,
-      snapshot.networkId,
-      snapshot.nodeId,
-      snapshot.networkGeneration,
-      snapshot.runtimeIncarnation,
-      snapshot.processId,
-    );
-    if (owner != _owner ||
-        (_uptime ?? 0) > snapshot.uptimeMs ||
-        (_points.isNotEmpty && at.isBefore(_points.last.at))) {
+    final baseOwner = (store, scope.id, scope.ownerRevision);
+    if (_baseOwner != null && _baseOwner != baseOwner) {
+      _clear();
+      _owner = null;
+      _uptime = null;
+    }
+    _baseOwner = baseOwner;
+    if (snapshot != null) {
+      final owner = (
+        store,
+        scope.id,
+        scope.ownerRevision,
+        snapshot.networkId,
+        snapshot.nodeId,
+        snapshot.networkGeneration,
+        snapshot.runtimeIncarnation,
+        snapshot.processId,
+      );
+      if (_owner != null && _owner != owner) {
+        _clear();
+        _uptime = null;
+      }
+      if (_uptime != null && snapshot.uptimeMs < _uptime!) {
+        _clear();
+      }
+      _owner = owner;
+      _uptime = snapshot.uptimeMs;
+    }
+    final fresh =
+        scope.isRunning &&
+        snapshot != null &&
+        snapshot.hasFreshPeerSnapshot &&
+        !store.snapshotStale &&
+        !store.statusSnapshotTimedOut;
+    if (!fresh) {
+      // Keep prior samples for the same owner while the rate is unavailable
+      // or stale. Current readings stay unknown and no fake point is added.
+      return;
+    }
+    final rate = widget.rate;
+    final at = store.peerTransferSampleAt;
+    final start = store.peerTransferIntervalStartAt;
+    if (rate == null || at == null || start == null || !at.isAfter(start)) {
+      return;
+    }
+    if (_points.isNotEmpty && at.isBefore(_points.last.at)) {
       _clear();
     }
-    _owner = owner;
-    _uptime = snapshot.uptimeMs;
     if (_points.isNotEmpty && _points.last.at == at) return;
-    if (start == null || !at.isAfter(start)) return;
-    _hadChart = true;
     final old = _points.lastOrNull;
     final cutoff = at.subtract(_window);
     _points = [
@@ -168,7 +170,10 @@ class _NetworkActivityState extends State<_NetworkActivity>
         down: rate.downloadBytesPerSecond,
       ),
     ];
-    if (_inspected == null) _inspection = null;
+    if (_inspection != null && _inspected == null) {
+      _inspection = null;
+      _inspectionGap = false;
+    }
     final observedPeak = _points.fold<int>(
       1,
       (value, point) => math.max(value, math.max(point.up, point.down)),
@@ -268,18 +273,24 @@ class _NetworkActivityState extends State<_NetworkActivity>
       color: colors.textSecondary,
       fontFeatures: AppTokens.tabularFontFeatures,
     );
-    final current = widget.rate;
-    final selected = _inspected;
-    final pending = Text(
-      strings.homeAwaitingRateSamples,
-      key: const Key('home-activity-pending'),
-      style: style,
+    final state = _trafficRateState(
+      scope: widget.scope,
+      store: widget.store,
+      rate: widget.rate,
+      hasHistory: _points.isNotEmpty,
     );
-    if (current == null &&
-        !_hadChart &&
-        !widget.scope.peers.any((peer) => peer.online)) {
-      return pending;
-    }
+    final measured = state == _TrafficRateState.measured;
+    final current = measured ? widget.rate : null;
+    final selected = _inspected;
+    final stateMessage = _trafficRateStateMessage(strings, state);
+    final stateBadge = Semantics(
+      liveRegion: true,
+      child: Text(
+        stateMessage,
+        key: const Key('home-activity-pending'),
+        style: style?.copyWith(color: colors.textSecondary),
+      ),
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
@@ -313,134 +324,207 @@ class _NetworkActivityState extends State<_NetworkActivity>
             : selected != null && inlineInspection
             ? '${formatDateTime(selected.start)} – ${formatDateTime(selected.at)}'
             : strings.homeTrafficLastMinute;
-        final chartReady = current != null && _points.isNotEmpty;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              spacing: AppTokens.space16,
-              runSpacing: AppTokens.space4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                for (final direction in directions)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: AppTokens.space4,
-                    children: [
-                      DesktopIcon(direction.$1, size: 14, color: direction.$4),
-                      Flexible(
-                        child: LiveReading(
-                          identity: formatTransferRate(direction.$3),
-                          child: Text.rich(
-                            TextSpan(
-                              text: '${direction.$2}  ',
-                              children: [
-                                TextSpan(
-                                  text: formatTransferRate(direction.$3),
-                                  style: style?.copyWith(
-                                    color: colors.textPrimary,
-                                    fontWeight: FontWeight.w600,
+        final chartReady = _points.isNotEmpty;
+        final footerHeight =
+            MediaQuery.textScalerOf(context).scale(12) * 1.35 +
+            AppTokens.space4;
+        return KeyedSubtree(
+          key: ValueKey('home-activity-state-${state.name}'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: AppTokens.space16,
+                runSpacing: AppTokens.space4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final direction in directions)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: AppTokens.space4,
+                      children: [
+                        DesktopIcon(
+                          direction.$1,
+                          size: 14,
+                          color: direction.$4,
+                        ),
+                        Flexible(
+                          child: LiveReading(
+                            identity: formatTransferRate(direction.$3),
+                            child: Text.rich(
+                              TextSpan(
+                                text: '${direction.$2}  ',
+                                children: [
+                                  TextSpan(
+                                    text: formatTransferRate(direction.$3),
+                                    style: style?.copyWith(
+                                      color: colors.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
+                              style: style,
                             ),
-                            style: style,
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                Text(label, key: const Key('home-activity-time'), style: style),
-              ],
-            ),
-            const SizedBox(height: AppTokens.space8),
-            if (!chartReady) ...[
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surfaceMuted.withValues(alpha: .24),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: SizedBox(
-                  height: _chartHeight,
-                  child: Center(child: pending),
-                ),
-              ),
-              SizedBox(
-                height:
-                    MediaQuery.textScalerOf(context).scale(12) +
-                    AppTokens.space4,
-              ),
-            ] else ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: width,
-                    child: _timeline(
-                      context,
-                      width,
-                      selected,
-                      showOverlay,
-                      style,
-                      strings,
-                      colors,
+                      ],
                     ),
+                  Text(
+                    label,
+                    key: const Key('home-activity-time'),
+                    style: style,
                   ),
-                  if (showAxis)
-                    SizedBox(
-                      width: axisWidth,
-                      height: _chartHeight,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 8),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            for (final value in [_toPeak, _toPeak / 2, 0.0])
-                              Text(
-                                formatTransferRate(value.round()),
-                                style: style?.copyWith(
-                                  color: colors.textMuted,
-                                  fontSize: 10,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
                 ],
               ),
-              const SizedBox(height: AppTokens.space4),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: SizedBox(
-                  width: width,
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: AppTokens.space8,
-                    children: [
-                      Text(
-                        formatDateTime(_points.last.at.subtract(_window)),
-                        style: style,
-                      ),
-                      if (width >= 300 * textScale)
-                        Text(
-                          formatDateTime(
-                            _points.last.at.subtract(
-                              const Duration(seconds: 30),
+              const SizedBox(height: AppTokens.space8),
+              SizedBox(
+                height: _chartHeight,
+                child: chartReady
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: width,
+                            child: Stack(
+                              children: [
+                                Opacity(
+                                  opacity: measured ? 1 : .55,
+                                  child: _timeline(
+                                    context,
+                                    width,
+                                    selected,
+                                    showOverlay,
+                                    style,
+                                    strings,
+                                    colors,
+                                    statusMessage: measured
+                                        ? null
+                                        : stateMessage,
+                                  ),
+                                ),
+                                if (!measured)
+                                  Positioned.fill(
+                                    child: IgnorePointer(
+                                      child: Center(
+                                        child: DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: colors.surfaceElevated,
+                                            border: Border.all(
+                                              color: colors.divider,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 5,
+                                            ),
+                                            child: stateBadge,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                          style: style,
+                          if (showAxis)
+                            SizedBox(
+                              width: axisWidth,
+                              height: _chartHeight,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  start: 8,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final value in [
+                                      _toPeak,
+                                      _toPeak / 2,
+                                      0.0,
+                                    ])
+                                      Text(
+                                        formatTransferRate(value.round()),
+                                        style: style?.copyWith(
+                                          color: colors.textMuted,
+                                          fontSize: 10,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      )
+                    : Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surfaceMuted.withValues(alpha: .24),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            child: measured
+                                ? Text(
+                                    stateMessage,
+                                    key: const Key('home-activity-measured'),
+                                    style: style,
+                                  )
+                                : stateBadge,
+                          ),
                         ),
-                      Text(formatDateTime(_points.last.at), style: style),
-                    ],
-                  ),
-                ),
+                      ),
+              ),
+              const SizedBox(height: AppTokens.space4),
+              SizedBox(
+                height: footerHeight,
+                child: chartReady
+                    ? Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: SizedBox(
+                          width: width,
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: AppTokens.space8,
+                            children: [
+                              Text(
+                                formatDateTime(
+                                  _points.last.at.subtract(_window),
+                                ),
+                                style: style,
+                              ),
+                              if (width >= 300 * textScale)
+                                Text(
+                                  formatDateTime(
+                                    _points.last.at.subtract(
+                                      const Duration(seconds: 30),
+                                    ),
+                                  ),
+                                  style: style,
+                                ),
+                              Text(
+                                formatDateTime(_points.last.at),
+                                style: style,
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : null,
               ),
             ],
-          ],
+          ),
         );
       },
     );
@@ -453,12 +537,13 @@ class _NetworkActivityState extends State<_NetworkActivity>
     bool showOverlay,
     TextStyle? style,
     AppStrings strings,
-    P2WlanColors colors,
-  ) {
+    P2WlanColors colors, {
+    String? statusMessage,
+  }) {
     return Semantics(
       label: strings.homeTrafficChartHint,
       value: selected == null
-          ? null
+          ? statusMessage
           : '${formatDateTime(selected.start)} – ${formatDateTime(selected.at)}, '
                 '${strings.trafficUpload}: ${formatTransferRate(selected.up)}, '
                 '${strings.trafficDownload}: ${formatTransferRate(selected.down)}',

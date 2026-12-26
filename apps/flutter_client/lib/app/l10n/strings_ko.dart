@@ -1303,4 +1303,13 @@ const Map<String, String> appStringsKo = {
   'runtimeHarmonyVpnStopTimeout': 'Harmony VPN 중지 요청이 시간 초과되어 상태를 알 수 없습니다.',
   'runtimeHarmonyVpnStopIncomplete': 'Harmony VPN 중지가 완료되지 않았습니다({0}).',
   'runtimeHarmonyVpnNoStopReceipt': '중지를 요청했지만 완료 확인을 받지 못했습니다.',
+  // UI C: dashboard summary and traffic rate states.
+  'homeOnlineAndConfirmed': '{0}대 온라인 · {1}대 경로 확인됨',
+  'homePathPendingSummary': '{0}대 경로 확인 대기',
+  'homePathPendingSummary_one': '1대 경로 확인 대기',
+  'homeTrafficCollecting': '속도 샘플링 중',
+  'homeTrafficNoData': '속도 데이터 없음',
+  'homeTrafficTemporarilyUnavailable': '일시적으로 사용할 수 없음',
+  'homeTrafficStale': '상태가 오래되어 속도 표시를 일시 중지함',
+  'homeTrafficMeasured': '실측 속도 확인됨',
 };

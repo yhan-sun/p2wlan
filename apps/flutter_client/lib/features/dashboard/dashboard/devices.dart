@@ -130,14 +130,10 @@ class _DeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
-    final statusColor = current
-        ? _peerStatusColor(context, peer)
-        : P2WlanColors.of(context).textMuted;
-    final statusLabel = current
-        ? _peerStatusLabel(strings, peer)
-        : strings.stale;
+    final pathKind = peerPathKind(peer, current: current);
+    final statusColor = peerPathColor(P2WlanColors.of(context), pathKind);
+    final pathIndicator = PeerPathIndicator(kind: pathKind, compact: true);
     return SizedBox(
       width: double.infinity,
       child: InkWell(
@@ -176,8 +172,7 @@ class _DeviceRow extends StatelessWidget {
                     Positioned(
                       right: -1,
                       bottom: -1,
-                      child: Semantics(
-                        label: statusLabel,
+                      child: ExcludeSemantics(
                         child: Container(
                           width: 9,
                           height: 9,
@@ -247,7 +242,7 @@ class _DeviceRow extends StatelessWidget {
                         value: formatTransferRate(
                           current ? speedBytesPerSecond : null,
                         ),
-                        width: 72,
+                        width: 64,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     if (current && speedBytesPerSecond != null)
@@ -255,15 +250,17 @@ class _DeviceRow extends StatelessWidget {
                     if (current && peer.latencyMs != null) ...[
                       _HomeMetricText(
                         value: formatLatency(peer.latencyMs),
-                        width: 64,
+                        width: 52,
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                       const SizedBox(width: 6),
                     ],
-                    _HomeMetricText(
-                      value: statusLabel,
-                      width: 64,
-                      color: statusColor,
+                    SizedBox(
+                      width: 70,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: pathIndicator,
+                      ),
                     ),
                   ],
                 );
@@ -287,14 +284,7 @@ class _DeviceRow extends StatelessWidget {
                           spacing: 12,
                           runSpacing: 4,
                           children: [
-                            Text(
-                              statusLabel,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: statusColor,
-                              ),
-                            ),
+                            pathIndicator,
                             if (current && peer.latencyMs != null)
                               Text(
                                 formatLatency(peer.latencyMs),
