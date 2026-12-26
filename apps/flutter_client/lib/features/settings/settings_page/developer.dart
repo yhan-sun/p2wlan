@@ -175,7 +175,7 @@ class _DeveloperSection extends StatelessWidget {
                 label: strings.diagnosticsUrl,
                 hintText: defaultDiagnosticsUrl,
                 helper: strings.diagnosticsUrlHelper,
-                errorText: state._diagnosticsError,
+                errorText: state._diagnosticsError?.message(strings),
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.done,
                 onSubmitted: state._saving
@@ -229,8 +229,10 @@ class _DeveloperSection extends StatelessWidget {
                   ),
                 ),
               ),
-              if (state._logUploadError != null)
-                _SettingsErrorNotice(message: state._logUploadError!),
+              if (state._logUploadError case final error?)
+                _SettingsErrorNotice(
+                  message: localizeLogUploadError(strings, error),
+                ),
               _SettingsValue(
                 label: strings.clientLogFileLabel,
                 value: daemon.clientLogPath,

@@ -61,6 +61,86 @@ typedef _SettingsStatusProjection = ({
   String daemonBuildSignature,
 });
 
+/// Draft validation failures are stored by kind, not localized text, so a
+/// language switch re-renders the same error in the current locale.
+enum _SettingsDraftError {
+  deviceNameRequired,
+  serverUrlInvalid,
+  serverCredentialNeeded,
+  networkIdRequired,
+  virtualIpInvalid,
+  mtuInvalid,
+  overlayCidrInvalid,
+  udpBindInvalid,
+  udpAdvertiseInvalid,
+}
+
+extension _SettingsDraftErrorMessage on _SettingsDraftError {
+  String message(AppStrings strings) => switch (this) {
+    _SettingsDraftError.deviceNameRequired =>
+      strings.settingsDeviceNameRequiredDraft,
+    _SettingsDraftError.serverUrlInvalid =>
+      strings.settingsServerUrlInvalidDraft,
+    _SettingsDraftError.serverCredentialNeeded =>
+      strings.settingsServerCredentialNeededDraft,
+    _SettingsDraftError.networkIdRequired =>
+      strings.settingsNetworkIdRequiredDraft,
+    _SettingsDraftError.virtualIpInvalid =>
+      strings.settingsVirtualIpInvalidDraft,
+    _SettingsDraftError.mtuInvalid => strings.settingsMtuInvalidDraft,
+    _SettingsDraftError.overlayCidrInvalid =>
+      strings.settingsOverlayCidrInvalidDraft,
+    _SettingsDraftError.udpBindInvalid => strings.settingsUdpBindInvalidDraft,
+    _SettingsDraftError.udpAdvertiseInvalid =>
+      strings.settingsUdpAdvertiseInvalidDraft,
+  };
+}
+
+/// Raw diagnostics URL failure; [AppStrings.diagnosticsUrlError] produces the
+/// safe copy for the active locale whenever the field is rendered.
+class _SettingsDiagnosticsError {
+  const _SettingsDiagnosticsError(this.raw);
+
+  final String raw;
+
+  String message(AppStrings strings) => strings.diagnosticsUrlError(raw);
+}
+
+/// Persistent category save failures keep their type and raw model message;
+/// only the active locale decides the visible copy.
+sealed class _SettingsFormError {
+  const _SettingsFormError();
+
+  String message(AppStrings strings);
+
+  factory _SettingsFormError.validation(String raw) =>
+      _SettingsValidationFormError(raw);
+}
+
+final class _SettingsValidationFormError extends _SettingsFormError {
+  const _SettingsValidationFormError(this.raw);
+
+  final String raw;
+
+  @override
+  String message(AppStrings strings) =>
+      strings.localizeSettingsValidationError(raw);
+}
+
+final class _SettingsCredentialRestoreFormError extends _SettingsFormError {
+  const _SettingsCredentialRestoreFormError();
+
+  @override
+  String message(AppStrings strings) => strings.credentialSaveRestoreFailed;
+}
+
+final class _SettingsSaveFormError extends _SettingsFormError {
+  const _SettingsSaveFormError();
+
+  @override
+  String message(AppStrings strings) => strings.settingsSaveFailed;
+}
+
 /// Lets the app shell unwind Settings' medium-width in-place root/detail
 /// navigation before handling a system back gesture as product-level
 /// navigation.
@@ -172,7 +252,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _relayServersController;
   late final UsernameSettingsController _usernameController;
 
-  final _fieldErrors = <TextEditingController, String>{};
+  final _fieldErrors = <TextEditingController, _SettingsDraftError>{};
   final _fieldFocus = <TextEditingController, FocusNode>{};
   FocusNode _focusFor(TextEditingController controller) =>
       _fieldFocus.putIfAbsent(controller, () => FocusNode());
@@ -183,8 +263,13 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  String? _diagnosticsError;
-  String? _formError;
+  String? _fieldErrorText(
+    TextEditingController controller,
+    AppStrings strings,
+  ) => _fieldErrors[controller]?.message(strings);
+
+  _SettingsDiagnosticsError? _diagnosticsError;
+  _SettingsFormError? _formError;
   SettingsCategory? _formErrorCategory;
   var _saving = false;
   SettingsCategory? _savingCategory;
@@ -212,9 +297,10 @@ class _SettingsPageState extends State<SettingsPage> {
   var _checkingForUpdates = false;
   UpdateCheckResult? _updateCheckResult;
   String? _immediateSaved;
-  String? _immediateError;
   (String, Future<void> Function())? _failedPreference;
-  String? _logUploadError;
+
+  /// Stored as the original typed error so the notice re-localizes on rebuild.
+  Object? _logUploadError;
   var _nativeBuildInfoLoading = false;
   NativeBuildInfo? _nativeBuildInfo;
   String? _nativeBuildInfoError;
@@ -431,7 +517,6 @@ class _SettingsPageState extends State<SettingsPage> {
   void _clearAccountBoundFeedback() {
     _logUploadError = null;
     _immediateSaved = null;
-    _immediateError = null;
     _failedPreference = null;
     _diagnosticsError = null;
     _formError = null;

@@ -20,13 +20,13 @@ extension _SettingsDraftValidation on _SettingsPageState {
         SettingsCategory.developer => [_diagnosticsUrlController],
       };
 
-  bool _validateCategory(SettingsCategory category, AppStrings strings) {
-    final errors = <TextEditingController, String>{};
+  bool _validateCategory(SettingsCategory category) {
+    final errors = <TextEditingController, _SettingsDraftError>{};
     switch (category) {
       case SettingsCategory.general:
         if (_deviceNameController.text.trim().isEmpty) {
           errors[_deviceNameController] =
-              strings.settingsDeviceNameRequiredDraft;
+              _SettingsDraftError.deviceNameRequired;
         }
       case SettingsCategory.accountNetwork:
         try {
@@ -34,23 +34,23 @@ extension _SettingsDraftValidation on _SettingsPageState {
           final current = widget.settingsStore.settings;
           if (server.isEmpty) {
             errors[_controlServerController] =
-                strings.settingsServerUrlInvalidDraft;
+                _SettingsDraftError.serverUrlInvalid;
           } else if (_authTokenController.text.trim().isEmpty &&
               current.authToken.trim().isNotEmpty &&
               server != normalizeControlServer(current.controlServer)) {
             errors[_controlServerController] =
-                strings.settingsServerCredentialNeededDraft;
+                _SettingsDraftError.serverCredentialNeeded;
           }
         } on FormatException {
           errors[_controlServerController] =
-              strings.settingsServerUrlInvalidDraft;
+              _SettingsDraftError.serverUrlInvalid;
         }
         if (_networkIdController.text.trim().isEmpty) {
-          errors[_networkIdController] = strings.settingsNetworkIdRequiredDraft;
+          errors[_networkIdController] = _SettingsDraftError.networkIdRequired;
         }
         final ip = _virtualIpController.text.trim();
         if (ip.isNotEmpty && !_draftIpv4Valid(ip)) {
-          errors[_virtualIpController] = strings.settingsVirtualIpInvalidDraft;
+          errors[_virtualIpController] = _SettingsDraftError.virtualIpInvalid;
         }
       case SettingsCategory.advancedNetwork:
         final mtuText = _mtuController.text.trim();
@@ -59,7 +59,7 @@ extension _SettingsDraftValidation on _SettingsPageState {
             mtu == null ||
             mtu < 576 ||
             mtu > 65535) {
-          errors[_mtuController] = strings.settingsMtuInvalidDraft;
+          errors[_mtuController] = _SettingsDraftError.mtuInvalid;
         }
         final cidr = _overlayCidrController.text.trim().split('/');
         final prefix = cidr.length == 2 ? int.tryParse(cidr[1]) : null;
@@ -69,10 +69,10 @@ extension _SettingsDraftValidation on _SettingsPageState {
             prefix < 0 ||
             prefix > 32) {
           errors[_overlayCidrController] =
-              strings.settingsOverlayCidrInvalidDraft;
+              _SettingsDraftError.overlayCidrInvalid;
         }
         if (!_draftSocketValid(_udpBindController.text, allowPortZero: true)) {
-          errors[_udpBindController] = strings.settingsUdpBindInvalidDraft;
+          errors[_udpBindController] = _SettingsDraftError.udpBindInvalid;
         }
         final advertise = _udpAdvertiseController.text.trim();
         if (advertise.isNotEmpty &&
@@ -80,7 +80,7 @@ extension _SettingsDraftValidation on _SettingsPageState {
                 advertise.startsWith('0.0.0.0:') ||
                 advertise.startsWith('[::]:'))) {
           errors[_udpAdvertiseController] =
-              strings.settingsUdpAdvertiseInvalidDraft;
+              _SettingsDraftError.udpAdvertiseInvalid;
         }
       case SettingsCategory.appearance:
       case SettingsCategory.about:

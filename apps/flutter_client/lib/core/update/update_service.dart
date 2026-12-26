@@ -10,6 +10,19 @@ import 'update_models.dart';
 
 typedef UpdateUrlLauncher = Future<bool> Function(Uri uri);
 
+/// Outcome of opening a release URL through [UpdateService.openReleaseOnce].
+enum UpdateReleaseOpenResult {
+  /// The platform launcher accepted the validated release URL.
+  opened,
+
+  /// Validation or the platform launcher failed; a later call may retry.
+  failed,
+
+  /// Another Settings or update-banner entry is already opening a release;
+  /// the duplicate click must not launch a second URL or show another error.
+  alreadyOpening,
+}
+
 class UpdateService {
   UpdateService({
     UpdateHttpTransport? transport,
@@ -151,15 +164,47 @@ class UpdateService {
     );
   }
 
-  Future<bool> openRelease(UpdateInfo update) async {
-    if (!_canOpenExternalUrls ||
-        !isAllowedReleaseUrl(update.releaseUrl, update.version)) {
-      return false;
+  Future<UpdateReleaseOpenResult>? _openingRelease;
+
+  Future<bool> openRelease(UpdateInfo update) async =>
+      await openReleaseOnce(update) == UpdateReleaseOpenResult.opened;
+
+  /// Single-flight external release opener shared by every UI entry using this
+  /// service (Settings and the in-app update banner). A duplicate click returns
+  /// [UpdateReleaseOpenResult.alreadyOpening] without launching again or
+  /// producing a duplicate error; every failure and disposal releases the slot
+  /// so a later click can retry.
+  Future<UpdateReleaseOpenResult> openReleaseOnce(UpdateInfo update) {
+    if (_openingRelease != null) {
+      return Future.value(UpdateReleaseOpenResult.alreadyOpening);
     }
+    final completer = Completer<UpdateReleaseOpenResult>();
+    _openingRelease = completer.future;
+    unawaited(_runOpenRelease(update, completer));
+    return completer.future;
+  }
+
+  Future<void> _runOpenRelease(
+    UpdateInfo update,
+    Completer<UpdateReleaseOpenResult> completer,
+  ) async {
+    var result = UpdateReleaseOpenResult.failed;
     try {
-      return await _launcher(update.releaseUrl);
+      if (!_canOpenExternalUrls ||
+          !isAllowedReleaseUrl(update.releaseUrl, update.version)) {
+        result = UpdateReleaseOpenResult.failed;
+      } else {
+        result = await _launcher(update.releaseUrl)
+            ? UpdateReleaseOpenResult.opened
+            : UpdateReleaseOpenResult.failed;
+      }
     } on Object {
-      return false;
+      result = UpdateReleaseOpenResult.failed;
+    } finally {
+      if (identical(_openingRelease, completer.future)) {
+        _openingRelease = null;
+      }
+      if (!completer.isCompleted) completer.complete(result);
     }
   }
 

@@ -151,6 +151,8 @@ class _PersonalStartupPreferenceState
   );
 }
 
+enum _StartupPreferenceFailure { read, update }
+
 class _StartupRegistrationPreference extends StatefulWidget {
   const _StartupRegistrationPreference({
     required this.registration,
@@ -169,7 +171,7 @@ class _StartupRegistrationPreferenceState
     extends State<_StartupRegistrationPreference> {
   var _enabled = false;
   var _loading = true;
-  String? _error;
+  _StartupPreferenceFailure? _error;
 
   @override
   void initState() {
@@ -189,7 +191,7 @@ class _StartupRegistrationPreferenceState
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = _startupReadError(widget.strings);
+        _error = _StartupPreferenceFailure.read;
       });
     }
   }
@@ -207,14 +209,14 @@ class _StartupRegistrationPreferenceState
         _enabled = confirmed;
         _loading = false;
         if (confirmed != enabled) {
-          _error = _startupUpdateError(widget.strings);
+          _error = _StartupPreferenceFailure.update;
         }
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = _startupUpdateError(widget.strings);
+        _error = _StartupPreferenceFailure.update;
       });
     }
   }
@@ -249,9 +251,18 @@ class _StartupRegistrationPreferenceState
                 : null,
           ),
         ),
-        if (_error != null) ...[
+        if (_error case final error?) ...[
           const SizedBox(height: 12),
-          _SettingsErrorNotice(message: _error!),
+          _SettingsErrorNotice(
+            message: switch (error) {
+              _StartupPreferenceFailure.read => _startupReadError(
+                widget.strings,
+              ),
+              _StartupPreferenceFailure.update => _startupUpdateError(
+                widget.strings,
+              ),
+            },
+          ),
         ],
       ],
     );

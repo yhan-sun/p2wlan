@@ -352,12 +352,13 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final noticeContext =
         _navigatorKey.currentState?.overlay?.context ?? context;
     final noticeScope = AppNoticeScope.ownerOf(noticeContext);
-    final opened = await _updateService.openRelease(update);
+    final openResult = await _updateService.openReleaseOnce(update);
     if (!mounted) return;
-    if (opened) {
+    if (openResult == UpdateReleaseOpenResult.opened) {
       _dismissAutomaticUpdate();
       return;
     }
+    if (openResult == UpdateReleaseOpenResult.alreadyOpening) return;
     showAppNotice(
       _navigatorKey.currentState?.overlay?.context ?? noticeContext,
       scope: noticeScope,

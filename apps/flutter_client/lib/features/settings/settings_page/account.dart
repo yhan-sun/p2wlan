@@ -129,7 +129,10 @@ class _AccountSection extends StatelessWidget {
             _SettingsField(
               controller: state._controlServerController,
               focusNode: state._focusFor(state._controlServerController),
-              errorText: state._fieldErrors[state._controlServerController],
+              errorText: state._fieldErrorText(
+                state._controlServerController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._controlServerController),
               label: strings.controlServer,
@@ -141,7 +144,10 @@ class _AccountSection extends StatelessWidget {
             _SettingsField(
               controller: state._networkIdController,
               focusNode: state._focusFor(state._networkIdController),
-              errorText: state._fieldErrors[state._networkIdController],
+              errorText: state._fieldErrorText(
+                state._networkIdController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._networkIdController),
               label: strings.networkId,
@@ -152,7 +158,10 @@ class _AccountSection extends StatelessWidget {
             _SettingsField(
               controller: state._virtualIpController,
               focusNode: state._focusFor(state._virtualIpController),
-              errorText: state._fieldErrors[state._virtualIpController],
+              errorText: state._fieldErrorText(
+                state._virtualIpController,
+                strings,
+              ),
               onChanged: (_) =>
                   state._clearFieldError(state._virtualIpController),
               label: strings.requestedVirtualIp,

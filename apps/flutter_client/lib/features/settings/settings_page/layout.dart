@@ -432,7 +432,7 @@ class _CategoryDetailView extends StatelessWidget {
             state._formError != null) ...[
           _SettingsErrorNotice(
             key: const Key('settings-save-error'),
-            message: state._formError!,
+            message: state._formError!.message(strings),
           ),
           const SizedBox(height: AppTokens.space12),
         ],

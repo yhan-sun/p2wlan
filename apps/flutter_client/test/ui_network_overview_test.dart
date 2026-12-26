@@ -22,6 +22,8 @@ import 'package:p2wlan_flutter_client/core/rooms/room_api.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/core/traffic/traffic_history_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
 import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
@@ -81,6 +83,77 @@ DiagnosticsSnapshot _snapshot(
     },
   ],
 });
+
+DiagnosticsSnapshot _historySnapshot(
+  String networkId, {
+  required int sent,
+  required int received,
+  required int revision,
+}) => DiagnosticsSnapshot.fromJson({
+  'network_id': networkId,
+  'node_id': 'history-local',
+  'virtual_ip': '10.22.0.2',
+  'process_id': 501,
+  'runtime_incarnation': 1,
+  'network_generation': 1,
+  'revision': revision,
+  'captured_revision': revision,
+  'stats': {'total_peers': 1},
+  'health': {'status': 'healthy'},
+  'peers': [
+    {
+      'node_id': 'history-peer',
+      'device_name': 'History peer',
+      'virtual_ip': '10.22.0.3',
+      'online': true,
+      'state': 'direct',
+      'active_path': 'direct',
+      'bytes_sent': sent,
+      'bytes_received': received,
+      'direct': {'latency_ms': 12, 'last_success_age_ms': 0},
+    },
+  ],
+});
+
+NetworkScopeSnapshot _historyScope(DiagnosticsSnapshot snapshot) =>
+    NetworkScopeSnapshot(
+      id: NetworkOverview.primaryScopeId,
+      roomId: null,
+      name: null,
+      profileId: null,
+      ownerRevision: 0,
+      snapshot: snapshot,
+      state: NetworkDisplayState.running,
+      peers: snapshot.peers,
+      transferRates: const {},
+    );
+
+Future<TrafficHistoryStore> _seededHistory(
+  AppSettings settings, {
+  required String primaryNetwork,
+  required String settingsNetwork,
+}) async {
+  final history = TrafficHistoryStore(persistent: false);
+  await history.load();
+  void observe(String network, int sent, int received, int revision) {
+    final snapshot = _historySnapshot(
+      network,
+      sent: sent,
+      received: received,
+      revision: revision,
+    );
+    history.observe(settings: settings, scopes: [_historyScope(snapshot)]);
+  }
+
+  for (final (network, bytes) in [
+    (primaryNetwork, 8192),
+    (settingsNetwork, 4096),
+  ]) {
+    observe(network, 100, 100, 1);
+    observe(network, 100 + bytes, 100 + bytes, 2);
+  }
+  return history;
+}
 
 class _Runtime implements RoomRuntime {
   _Runtime(this.plan);
@@ -1212,6 +1285,64 @@ void main() {
       expect(
         find.byKey(const ValueKey('traffic-network-primary-total')),
         findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'selected primary traffic history uses the runtime network, not settings network',
+    (tester) async {
+      final harness = (await tester.runAsync(_harness))!;
+      addTearDown(harness.dispose);
+      const runtimeNetwork = 'runtime-primary-network';
+      const settingsNetwork = 'settings-primary-network';
+      await tester.runAsync(
+        () => harness.settings.updateSettings(
+          harness.settings.settings.copyWith(networkId: settingsNetwork),
+        ),
+      );
+      harness.store.primary = _snapshot(runtimeNetwork, 9);
+      final history = await tester.runAsync(
+        () => _seededHistory(
+          harness.settings.settings,
+          primaryNetwork: runtimeNetwork,
+          settingsNetwork: settingsNetwork,
+        ),
+      );
+      addTearDown(history!.dispose);
+      await tester.pumpWidget(
+        _app(
+          TrafficHistoryScope(
+            store: history,
+            settings: harness.settings.settings,
+            onRefresh: () {},
+            child: DashboardPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const Key('network-scope-picker'));
+      await tester.ensureVisible(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-primary')),
+      );
+      await tester.pumpAndSettle();
+      final saved = tester
+          .widget<Text>(find.byKey(const Key('home-traffic-history-total')))
+          .data;
+      expect(saved, contains('16.0 KB'));
+      expect(
+        saved,
+        isNot(contains('8.0 KB')),
+        reason:
+            'primary history must not borrow the different settings network',
       );
       expect(tester.takeException(), isNull);
     },
