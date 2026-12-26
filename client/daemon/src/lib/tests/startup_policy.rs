@@ -20,6 +20,7 @@ fn isolated(test_name: &str, case: &str) {
                         for policy in [
                             PathPolicy::Auto,
                             PathPolicy::DirectFirst,
+                            PathPolicy::Adaptive,
                             PathPolicy::Score,
                             PathPolicy::DirectSticky,
                         ] {

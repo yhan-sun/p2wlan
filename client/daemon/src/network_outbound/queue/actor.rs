@@ -48,6 +48,7 @@ pub(super) fn append_ingress(
             .is_some_and(|path| {
                 path.is_online_in_generation(generation)
                     && !matches!(path.active, ActiveBusinessPath::Unavailable)
+                    && !path.direct_first_pending
             });
         if known_path {
             entry.delivery_deadline = Some(now + OUTBOUND_DELIVERY_DEADLINE);
@@ -112,7 +113,8 @@ pub(super) fn schedule_peer_work(
                 && !active.contains_key(*peer)
                 && (queue.wait_generation.is_some_and(|old| old != generation)
                     || queue.delivery_deadline.is_some_and(|at| at <= now)
-                    || queue.wait_deadline.is_some_and(|at| at <= now)
+                    || (queue.delivery_deadline.is_none()
+                        && queue.wait_deadline.is_some_and(|at| at <= now))
                     || queue.retry_after.is_none_or(|at| at <= now))
         })
         .map(|(peer, _)| peer.clone())
@@ -556,10 +558,10 @@ pub(super) async fn process_peer_queue(
                         discard_packets(&mut queue, &peer_id, QueueLossReason::Offline, &ctx)
                     }
                     Ok(Admission::Usable { budget_ready }) => {
-                        queue
-                            .delivery_deadline
-                            .get_or_insert_with(|| Instant::now() + OUTBOUND_DELIVERY_DEADLINE);
                         if budget_ready {
+                            queue
+                                .delivery_deadline
+                                .get_or_insert_with(|| Instant::now() + OUTBOUND_DELIVERY_DEADLINE);
                             ran_flush = true;
                             let (_, remaining) = flush_one_peer_until_stopped(
                                 peer_id.clone(),
@@ -575,10 +577,23 @@ pub(super) async fn process_peer_queue(
                             )
                             .await;
                             queue = remaining;
-                        } else if !queue.budget_pending_reported {
-                            queue.budget_pending_reported = true;
-                            ctx.timeline.emit("direct_business_budget_pending", Some("direct"), Some(REASON_DIRECT_BUDGET_PENDING),
-                                Some(format!("peer={peer_id} generation={generation} queued={} queued_bytes={}", queue.queue.len(), queue.bytes)));
+                        } else {
+                            // Waiting for an authoritative Direct business budget
+                            // is not a delivery attempt. Keep observing the
+                            // existing startup window instead of replacing it
+                            // with the shorter delivery deadline; retain a
+                            // deadline only when no startup bound exists.
+                            if queue.delivery_deadline.is_none() && queue.wait_deadline.is_none() {
+                                queue.delivery_deadline =
+                                    Some(Instant::now() + OUTBOUND_DELIVERY_DEADLINE);
+                            }
+                            if let Some(reason) = expired_reason(&queue) {
+                                discard_packets(&mut queue, &peer_id, reason, &ctx);
+                            } else if !queue.budget_pending_reported {
+                                queue.budget_pending_reported = true;
+                                ctx.timeline.emit("direct_business_budget_pending", Some("direct"), Some(REASON_DIRECT_BUDGET_PENDING),
+                                    Some(format!("peer={peer_id} generation={generation} queued={} queued_bytes={}", queue.queue.len(), queue.bytes)));
+                            }
                         }
                     }
                     Ok(Admission::Unusable)
