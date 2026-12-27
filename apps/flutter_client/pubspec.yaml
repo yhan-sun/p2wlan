@@ -34,6 +34,8 @@ dependencies:
   cryptography: 2.9.0
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   flutter_svg: ^2.5.1
   tray_manager: ^0.5.3
   url_launcher: ^6.3.3
