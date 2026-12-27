@@ -790,108 +790,106 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
     required String initialVirtualIp,
   }) async {
     final strings = stringsOf(context);
-    final nameController = TextEditingController(text: initialName);
-    final ipController = TextEditingController(text: initialVirtualIp);
     String? nameError;
     String? ipError;
-    try {
-      final result = await showDialog<_LocalNodeProfileResult>(
-        context: context,
-        animationStyle: AppMotion.dialogStyleOf(context),
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              void submit() {
-                final name = nameController.text.trim();
-                final virtualIp = ipController.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() {
-                    nameError = strings.deviceNameRequired;
-                    ipError = null;
-                  });
-                  return;
+    final result = await showDialog<_LocalNodeProfileResult>(
+      context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
+      builder: (dialogContext) {
+        return _DialogTextControllers(
+          initialTexts: [initialName, initialVirtualIp],
+          builder: (context, controllers) {
+            final nameController = controllers[0];
+            final ipController = controllers[1];
+            return StatefulBuilder(
+              builder: (context, setDialogState) {
+                void submit() {
+                  final name = nameController.text.trim();
+                  final virtualIp = ipController.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(() {
+                      nameError = strings.deviceNameRequired;
+                      ipError = null;
+                    });
+                    return;
+                  }
+                  final parsedIp = virtualIp.isEmpty
+                      ? null
+                      : InternetAddress.tryParse(virtualIp);
+                  if (virtualIp.isNotEmpty &&
+                      parsedIp?.type != InternetAddressType.IPv4) {
+                    setDialogState(() {
+                      nameError = null;
+                      ipError = strings.virtualIpFormatHint;
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(
+                    _LocalNodeProfileResult(
+                      deviceName: name,
+                      virtualIp: virtualIp,
+                    ),
+                  );
                 }
-                final parsedIp = virtualIp.isEmpty
-                    ? null
-                    : InternetAddress.tryParse(virtualIp);
-                if (virtualIp.isNotEmpty &&
-                    parsedIp?.type != InternetAddressType.IPv4) {
-                  setDialogState(() {
-                    nameError = null;
-                    ipError = strings.virtualIpFormatHint;
-                  });
-                  return;
-                }
-                Navigator.of(dialogContext).pop(
-                  _LocalNodeProfileResult(
-                    deviceName: name,
-                    virtualIp: virtualIp,
-                  ),
-                );
-              }
 
-              return AlertDialog(
-                title: Text(strings.editThisDevice),
-                content: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextField(
-                          controller: nameController,
-                          autofocus: true,
-                          textInputAction: TextInputAction.next,
-                          decoration: InputDecoration(
-                            labelText: strings.deviceName,
-                            errorText: nameError,
+                return AlertDialog(
+                  title: Text(strings.editThisDevice),
+                  content: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(
+                            controller: nameController,
+                            autofocus: true,
+                            textInputAction: TextInputAction.next,
+                            decoration: InputDecoration(
+                              labelText: strings.deviceName,
+                              errorText: nameError,
+                            ),
+                            onChanged: (_) {
+                              if (nameError != null) {
+                                setDialogState(() => nameError = null);
+                              }
+                            },
                           ),
-                          onChanged: (_) {
-                            if (nameError != null) {
-                              setDialogState(() => nameError = null);
-                            }
-                          },
-                        ),
-                        const SizedBox(height: AppTokens.space12),
-                        TextField(
-                          controller: ipController,
-                          textInputAction: TextInputAction.done,
-                          decoration: InputDecoration(
-                            labelText: strings.requestedVirtualIp,
-                            helperText: strings.requestedVirtualIpHelper,
-                            errorText: ipError,
+                          const SizedBox(height: AppTokens.space12),
+                          TextField(
+                            controller: ipController,
+                            textInputAction: TextInputAction.done,
+                            decoration: InputDecoration(
+                              labelText: strings.requestedVirtualIp,
+                              helperText: strings.requestedVirtualIpHelper,
+                              errorText: ipError,
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) {
+                              if (ipError != null) {
+                                setDialogState(() => ipError = null);
+                              }
+                            },
+                            onSubmitted: (_) => submit(),
                           ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) {
-                            if (ipError != null) {
-                              setDialogState(() => ipError = null);
-                            }
-                          },
-                          onSubmitted: (_) => submit(),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(strings.cancel),
-                  ),
-                  FilledButton(onPressed: submit, child: Text(strings.save)),
-                ],
-              );
-            },
-          );
-        },
-      );
-      return result;
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        nameController.dispose();
-        ipController.dispose();
-      });
-    }
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(strings.cancel),
+                    ),
+                    FilledButton(onPressed: submit, child: Text(strings.save)),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+    return result;
   }
 }
 
