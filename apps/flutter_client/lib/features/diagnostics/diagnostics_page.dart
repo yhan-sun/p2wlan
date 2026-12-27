@@ -2,6 +2,7 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -37,6 +38,7 @@ part 'diagnostics/actions.dart';
 part 'diagnostics/advanced.dart';
 part 'diagnostics/checks.dart';
 part 'diagnostics/overview.dart';
+part 'diagnostics/visuals.dart';
 part 'diagnostics/rooms.dart';
 part 'diagnostics/issues.dart';
 part 'diagnostics/network.dart';

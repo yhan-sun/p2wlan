@@ -771,6 +771,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
             scopes: scopes,
             focus: focus,
             representative: representative,
+            offlineCard: restingOffline,
           ),
         );
         final liveMetricsComplete = trafficScopes.every(
@@ -937,11 +938,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
                   alignment: AlignmentDirectional.centerStart,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
-                    child: DesktopCard(
-                      key: const Key('home-offline-connection-card'),
-                      padding: const EdgeInsets.all(AppTokens.space16),
-                      child: connection,
-                    ),
+                    child: connection,
                   ),
                 )
               else
@@ -957,13 +954,9 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 const SizedBox(height: AppTokens.space16),
                 liveMetrics,
               ],
-              if (activity != null) ...[
+              if (activity != null || trafficSummary != null) ...[
                 const SizedBox(height: AppTokens.space12),
-                activity,
-              ],
-              if (trafficSummary != null) ...[
-                const SizedBox(height: AppTokens.space16),
-                trafficSummary,
+                _TrafficDeck(activity: activity, summary: trafficSummary),
               ] else
                 _TrafficHistoryEntry(
                   statusStore: store,
@@ -1034,6 +1027,7 @@ class _DesktopConnection extends StatelessWidget {
     required this.scopes,
     required this.focus,
     required this.representative,
+    this.offlineCard = false,
   });
 
   final DashboardPage page;
@@ -1042,6 +1036,7 @@ class _DesktopConnection extends StatelessWidget {
   final List<NetworkScopeSnapshot> scopes;
   final NetworkScopeSnapshot? focus;
   final NetworkScopeSnapshot? representative;
+  final bool offlineCard;
 
   StatusStore get store => page.statusStore;
 
@@ -1155,6 +1150,13 @@ class _DesktopConnection extends StatelessWidget {
         ? store.lastDaemonManualCommand
         : null;
     final online = tone == StatusTone.good && !transitioning;
+    final visual = _connectionVisualFor(
+      tone: tone,
+      transitioning: transitioning,
+      online: online,
+      state: state,
+      hasSnapshot: representative?.snapshot != null,
+    );
     final networkTitle = switch (focus) {
       null when overview.hasRooms => strings.scopeAllRoomsAndNetworks,
       null => strings.homeMainNetwork,
@@ -1166,6 +1168,7 @@ class _DesktopConnection extends StatelessWidget {
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
         : '';
+    final reserveRingGutter = MediaQuery.sizeOf(context).width < 560;
     final statusColor = switch (tone) {
       StatusTone.good => Theme.of(context).colorScheme.primary,
       StatusTone.warn => colors.warningText,
@@ -1216,15 +1219,23 @@ class _DesktopConnection extends StatelessWidget {
                     ),
                   if (ip != null)
                     Wrap(
-                      spacing: AppTokens.space8,
+                      spacing: AppTokens.space10,
+                      runSpacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ip,
                         if (online && deviceName.isNotEmpty)
-                          Text(
-                            '·  $deviceName',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.textSecondary),
+                          Padding(
+                            // Keep a wrapped hostname clear of the compact
+                            // double-ring at the card's lower right.
+                            padding: EdgeInsetsDirectional.only(
+                              end: reserveRingGutter ? 136 : 0,
+                            ),
+                            child: Text(
+                              deviceName,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.textSecondary),
+                            ),
                           ),
                       ],
                     ),
@@ -1241,47 +1252,54 @@ class _DesktopConnection extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: actions,
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 52),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-                if (actions.isEmpty) return connection;
-                if (constraints.maxWidth >= 465 * scale &&
-                    actions.length == 1 &&
-                    !canStartPrimary &&
-                    !showPersonal) {
-                  return Row(
+    return _ConnectionHeroSurface(
+      visual: visual,
+      cardKey: offlineCard ? const Key('home-offline-connection-card') : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+                  if (actions.isEmpty) return connection;
+                  if (constraints.maxWidth >= 465 * scale &&
+                      actions.length == 1 &&
+                      !canStartPrimary &&
+                      !showPersonal) {
+                    return Row(
+                      children: [
+                        Expanded(child: connection),
+                        const SizedBox(width: AppTokens.space12),
+                        commands,
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: connection),
-                      const SizedBox(width: AppTokens.space12),
+                      connection,
+                      const SizedBox(height: AppTokens.space8),
                       commands,
                     ],
                   );
-                }
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    connection,
-                    const SizedBox(height: AppTokens.space8),
-                    commands,
-                  ],
-                );
-              },
+                },
+              ),
             ),
           ),
-        ),
-        if (issue != null) ...[const SizedBox(height: AppTokens.space8), issue],
-        if (primaryOnly && manualCommand != null) ...[
-          const SizedBox(height: AppTokens.space8),
-          _ManualCommandCard(command: manualCommand),
+          if (issue != null) ...[
+            const SizedBox(height: AppTokens.space8),
+            issue,
+          ],
+          if (primaryOnly && manualCommand != null) ...[
+            const SizedBox(height: AppTokens.space8),
+            _ManualCommandCard(command: manualCommand),
+          ],
         ],
-      ],
+      ),
     );
   }
 

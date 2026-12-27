@@ -54,7 +54,7 @@ class _CheckRow extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 9),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final stacked =
@@ -63,8 +63,15 @@ class _CheckRow extends StatelessWidget {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: colors.bg,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: colors.border),
+                ),
+                alignment: Alignment.center,
                 child: Icon(
                   switch (check.severity) {
                     DiagnosticSeverity.good => Icons.check_circle_outline,
@@ -72,7 +79,7 @@ class _CheckRow extends StatelessWidget {
                     DiagnosticSeverity.bad => Icons.warning_amber_rounded,
                     DiagnosticSeverity.neutral => Icons.help_outline_rounded,
                   },
-                  size: 18,
+                  size: 17,
                   color: colors.text,
                 ),
               ),

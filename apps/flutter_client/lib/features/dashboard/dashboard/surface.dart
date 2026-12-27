@@ -56,18 +56,83 @@ class _DashboardSectionSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
     return Container(
       decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0xFF161D22), Color(0xFF121A1F)]
+              : const [Color(0xFFFFFFFF), Color(0xFFF8FBFC)],
+        ),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: colors.border),
-        boxShadow: theme.brightness == Brightness.dark
+        boxShadow: dark
             ? const []
-            : AppTokens.shadowBorder,
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .035),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
       ),
+      clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(AppTokens.space16),
         child: child,
+      ),
+    );
+  }
+}
+
+/// Groups the live chart and its real counters into one quiet material deck.
+/// The chart and summary keep their own keys/state and are only wrapped.
+class _TrafficDeck extends StatelessWidget {
+  const _TrafficDeck({this.activity, this.summary});
+
+  final Widget? activity;
+  final Widget? summary;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final colors = P2WlanColors.of(context);
+    return Container(
+      key: const Key('home-traffic-card'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: dark
+              ? const [Color(0xFF151D24), Color(0xFF10181E)]
+              : const [Color(0xFFFFFFFF), Color(0xFFF6FBFA)],
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.border),
+        boxShadow: dark
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: .035),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?activity,
+            if (activity != null && summary != null)
+              const SizedBox(height: AppTokens.space8),
+            ?summary,
+          ],
+        ),
       ),
     );
   }

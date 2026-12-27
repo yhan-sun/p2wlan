@@ -14,6 +14,7 @@ class _RemoteOnlyHero extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     return _HeroSurface(
+      visual: _ConnectionVisual.stale,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -275,8 +276,20 @@ class _NetworkHero extends StatelessWidget {
         _showPersonalStart(statusStore) &&
         (snapshot != null || issueBanner != null);
 
+    final visual = startupPending
+        ? _ConnectionVisual.connecting
+        : status == _NetworkStatus.healthy && hasSnapshot
+        ? _ConnectionVisual.connected
+        : status == _NetworkStatus.stale
+        ? _ConnectionVisual.stale
+        : status == _NetworkStatus.degraded
+        ? _ConnectionVisual.attention
+        : status == _NetworkStatus.unavailable
+        ? _ConnectionVisual.error
+        : _ConnectionVisual.offline;
     return _HeroSurface(
       emphasized: !hasSnapshot,
+      visual: visual,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -322,38 +335,105 @@ class _NetworkHero extends StatelessWidget {
 /// The primary Home surface: quiet elevation, product color, and generous
 /// spacing without the heavy default Material Card treatment.
 class _HeroSurface extends StatelessWidget {
-  const _HeroSurface({required this.child, this.emphasized = false});
+  const _HeroSurface({
+    required this.child,
+    this.emphasized = false,
+    this.visual = _ConnectionVisual.connected,
+  });
 
   final Widget child;
   final bool emphasized;
+  final _ConnectionVisual visual;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final accent = _ribbonGradient(visual, theme.brightness, colors)[1];
+    final List<Color> gradient;
+    if (emphasized) {
+      gradient = [colors.surface, colors.selectedSurface];
+    } else if (visual == _ConnectionVisual.connected ||
+        visual == _ConnectionVisual.connecting) {
+      gradient = dark
+          ? const [Color(0xFF17252A), Color(0xFF142A2D), Color(0xFF1A2538)]
+          : const [Color(0xFFFFFFFF), Color(0xFFF1FAF8), Color(0xFFF2F4FF)];
+    } else if (visual == _ConnectionVisual.attention) {
+      gradient = [
+        colors.surface,
+        Color.lerp(colors.surface, colors.warningSurface, .55)!,
+      ];
+    } else {
+      gradient = [colors.surface, colors.surfaceMuted];
+    }
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-        gradient: emphasized
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [colors.surface, colors.selectedSurface],
-              )
-            : null,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradient,
+        ),
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
         border: Border.all(
-          color: emphasized
-              ? theme.colorScheme.primary.withValues(alpha: 0.18)
+          color:
+              emphasized ||
+                  visual == _ConnectionVisual.connected ||
+                  visual == _ConnectionVisual.connecting
+              ? accent.withValues(alpha: dark ? .32 : .16)
               : colors.border,
         ),
-        boxShadow: theme.brightness == Brightness.dark
-            ? const []
-            : AppTokens.shadowBorder,
+        boxShadow: dark ? const [] : AppTokens.shadowBorder,
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space16),
-        child: child,
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          final showRibbon = constraints.maxWidth >= 600 && scale <= 1.35;
+          final ribbonWidth = showRibbon
+              ? (constraints.maxWidth * .24).clamp(132.0, 180.0).toDouble()
+              : 0.0;
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(.78, -.3),
+                          radius: 1.2,
+                          colors: [
+                            accent.withValues(alpha: dark ? .16 : .08),
+                            accent.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(AppTokens.space16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: child),
+                    if (showRibbon) ...[
+                      const SizedBox(width: AppTokens.space12),
+                      SizedBox(
+                        width: ribbonWidth,
+                        height: ribbonWidth * 205 / 450,
+                        child: _ConnectionRibbon(visual: visual, compact: true),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
