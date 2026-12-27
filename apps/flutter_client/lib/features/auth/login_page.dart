@@ -193,7 +193,7 @@ class _LoginPageState extends State<LoginPage> {
       final activeBanner = _submissionError?.resolve(strings);
       final formFailure = _submissionError?.isFormFailure == true;
       final wideLogin = desktop && size.width >= 900;
-      final cardHeight = (size.height - 48).clamp(520.0, 684.0).toDouble();
+      final cardHeight = (size.height - 48).clamp(520.0, 760.0).toDouble();
 
       final headerBar = _LoginHeaderBar(
         desktop: desktop,
@@ -1188,15 +1188,15 @@ class _WideLoginFrame extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Compact macOS login: brand area stays 37% with no decorative
-            // outer frame, rounded card, shadow or large gradient.
+            // Compact login: both columns sit on the same neutral canvas with
+            // a single hairline split; no tinted block, card, shadow or glow.
             Expanded(flex: 37, child: brandPanel),
             VerticalDivider(width: 1, color: colors.divider),
             Expanded(
               flex: 63,
               child: ColoredBox(
                 key: const Key('login-wide-form-panel'),
-                color: Theme.of(context).scaffoldBackgroundColor,
+                color: Ui29BVisual.workspaceSurface(context),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1257,7 +1257,7 @@ class _LoginBrandPanel extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     return ColoredBox(
       key: const Key('login-wide-brand-panel'),
-      color: colors.surfaceMuted,
+      color: Ui29BVisual.workspaceSurface(context),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(32, 30, 28, 30),
         child: Column(
@@ -1280,57 +1280,67 @@ class _LoginBrandPanel extends StatelessWidget {
               ],
             ),
             Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    // Keep the shared ring restrained in the compact login:
-                    // fit the exact 450x205 canvas, capped so it never
-                    // competes with the form or the wordmark.
-                    final byHeight = constraints.maxHeight * (450 / 205);
-                    final width = math.min(
-                      220.0,
-                      math.min(constraints.maxWidth, byHeight),
-                    );
-                    final height = width * (205 / 450);
-                    return Center(
-                      child: Ui29BBrandReveal(
-                        key: const Key('login-wide-brand-ring'),
-                        width: width,
-                        height: height,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // Ring + message form one cohesive centered block. The ring
+                  // fits the shared 450x205 canvas, capped at 220px; vertically
+                  // scrollable if a very short window meets large text.
+                  final byHeight = constraints.maxHeight * 0.4 * (450 / 205);
+                  final width = math.min(
+                    220.0,
+                    math.min(constraints.maxWidth, math.max(120.0, byHeight)),
+                  );
+                  final ringHeight = width * (205 / 450);
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: (constraints.maxHeight - 16).clamp(
+                          0.0,
+                          double.infinity,
+                        ),
                       ),
-                    );
-                  },
-                ),
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Ui29BBrandReveal(
+                              key: const Key('login-wide-brand-ring'),
+                              width: width,
+                              height: ringHeight,
+                            ),
+                            const SizedBox(height: 24),
+                            Text(
+                              _loginTagline(strings.appLanguage),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: theme.colorScheme.onSurface,
+                                fontSize: 24,
+                                height: 1.24,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -.5,
+                              ),
+                            ),
+                            const SizedBox(height: AppTokens.space10),
+                            Text(
+                              _loginBrandBody(strings.appLanguage),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: colors.textSecondary,
+                                fontSize: 13.5,
+                                height: 1.55,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
               ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _loginTagline(strings.appLanguage),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontSize: 24,
-                    height: 1.24,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -.5,
-                  ),
-                ),
-                const SizedBox(height: AppTokens.space10),
-                Text(
-                  _loginBrandBody(strings.appLanguage),
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.textSecondary,
-                    fontSize: 13.5,
-                    height: 1.55,
-                  ),
-                ),
-              ],
             ),
           ],
         ),

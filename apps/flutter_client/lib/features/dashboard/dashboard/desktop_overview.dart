@@ -1545,127 +1545,14 @@ class _DesktopOnlineDevices extends StatelessWidget {
   final Widget? scopePicker;
 
   @override
-  Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    return DesktopCard(
-      key: const Key('home-devices-panel'),
-      padding: EdgeInsets.fromLTRB(
-        16,
-        MediaQuery.sizeOf(context).width < 900 ? 8 : 12,
-        16,
-        8,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AppTokens.space16,
-            runSpacing: AppTokens.space4,
-            children: [
-              Semantics(
-                header: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      summaryTitle,
-                      key: const Key('home-device-summary-title'),
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    if (summaryDetail != null) ...[
-                      const SizedBox(height: AppTokens.space2),
-                      Text(
-                        summaryDetail!,
-                        key: const Key('home-device-summary-detail'),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.warningText,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (scopePicker != null || onOpenDevices != null)
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: AppTokens.space12,
-                  children: [
-                    ?scopePicker,
-                    if (onOpenDevices != null)
-                      TextButton.icon(
-                        key: const Key('home-view-all-devices'),
-                        onPressed: onOpenDevices,
-                        label: Text(strings.openDevices),
-                        icon: const Icon(
-                          Icons.arrow_forward_rounded,
-                          size: AppTokens.iconSm,
-                        ),
-                        iconAlignment: IconAlignment.end,
-                      ),
-                  ],
-                ),
-            ],
-          ),
-          if (peers.isEmpty)
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.divider)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: AppTokens.space20,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.devices_outlined,
-                      size: AppTokens.iconMd,
-                      color: colors.textMuted,
-                    ),
-                    const SizedBox(width: AppTokens.space12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hasCurrentData
-                                ? strings.noDevicesOnline
-                                : strings.unavailable,
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: AppTokens.space4),
-                          Text(
-                            hasCurrentData
-                                ? strings.noDevicesOnlineDetail
-                                : hasLastKnownDevices
-                                ? strings.homeStaleNote
-                                : strings.homeConnectToSeeOnlineDevices,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else ...[
-            const DesktopDeviceListHeader(showCopy: true),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: rows,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => HomeDevicesSection(
+    peers: peers,
+    rows: rows,
+    summaryTitle: summaryTitle,
+    summaryDetail: summaryDetail,
+    onOpenDevices: onOpenDevices,
+    hasCurrentData: hasCurrentData,
+    hasLastKnownDevices: hasLastKnownDevices,
+    scopePicker: scopePicker,
+  );
 }

@@ -28,7 +28,6 @@ import '../../shared/widgets/p2wlan_brand.dart';
 import '../../shared/widgets/p2wlan_connection_visual.dart';
 import '../../shared/widgets/app_notice.dart';
 import '../../shared/widgets/app_select.dart';
-import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/peer_path_indicator.dart';

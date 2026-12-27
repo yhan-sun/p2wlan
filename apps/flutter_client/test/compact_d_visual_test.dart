@@ -18,6 +18,8 @@ import 'package:p2wlan_flutter_client/core/rooms/parallel_rooms.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/core/traffic/traffic_history_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 
 /// Opt-in D-group compact dashboard evidence.
 ///
@@ -101,13 +103,15 @@ class _DStatus extends StatusStore {
 }
 
 class _DFixture {
-  _DFixture(this.dir, this.settings, this.status);
+  _DFixture(this.dir, this.settings, this.status, this.history);
   final Directory dir;
   final SettingsStore settings;
   final _DStatus status;
+  final TrafficHistoryStore history;
   List<String> peerIds = const [];
 
   void dispose() {
+    history.dispose();
     status.dispose();
     settings.dispose();
     if (dir.existsSync()) dir.deleteSync(recursive: true);
@@ -178,7 +182,12 @@ Future<_DFixture> _fixture(
     'total_bytes_sent': kind == 'empty' ? 0 : 16248,
     'total_bytes_received': kind == 'empty' ? 0 : 27428,
   };
-  final fixture = _DFixture(dir, settings, status);
+  final fixture = _DFixture(
+    dir,
+    settings,
+    status,
+    TrafficHistoryStore(persistent: false),
+  );
   fixture.peerIds = kind == 'empty' ? const [] : ['peer-air', 'peer-mini'];
   status.primary = DiagnosticsSnapshot.fromJson(raw);
   addTearDown(fixture.dispose);
@@ -268,10 +277,15 @@ Future<void> _pumpShell(
           ),
           child: AppStringsScope(
             strings: AppStrings.fromCode(language),
-            child: P2WlanShell(
-              settingsStore: fixture.settings,
-              statusStore: fixture.status,
-              capabilities: PlatformCapabilities.fromPlatform(os),
+            child: TrafficHistoryScope(
+              store: fixture.history,
+              settings: fixture.settings.settings,
+              onRefresh: () {},
+              child: P2WlanShell(
+                settingsStore: fixture.settings,
+                statusStore: fixture.status,
+                capabilities: PlatformCapabilities.fromPlatform(os),
+              ),
             ),
           ),
         ),
@@ -423,6 +437,29 @@ Future<void> _loadFonts() async {
     'sans-serif',
   ]) {
     await register(family, cjk);
+  }
+  // The committed NotoSansSC subset has no Hangul (and omits part of the
+  // traditional/Japanese repertoire). Complete those fallback families with
+  // local system faces only for opt-in visual evidence capture; CI layout
+  // tests do not depend on macOS system paths.
+  final fullCjk = [
+    File('/System/Library/Fonts/Supplemental/Arial Unicode.ttf'),
+    File('/System/Library/Fonts/Supplemental/AppleGothic.ttf'),
+  ];
+  if (fullCjk.every((file) => file.existsSync())) {
+    for (final family in const [
+      'Malgun Gothic',
+      'Apple SD Gothic Neo',
+      'Noto Sans KR',
+      'Noto Sans CJK KR',
+      'Source Han Sans KR',
+      'Microsoft JhengHei UI',
+      'Yu Gothic UI',
+      'PingFang TC',
+      'Hiragino Sans',
+    ]) {
+      await register(family, fullCjk);
+    }
   }
 }
 

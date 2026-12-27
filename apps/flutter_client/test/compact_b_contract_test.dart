@@ -291,7 +291,7 @@ void main() {
         expect(share, inInclusiveRange(.35, .40));
         expect(
           tester.widget<ColoredBox>(brand).color,
-          P2WlanColors.light.surfaceMuted,
+          AppTokens.colorDesktopCanvas,
         );
         expect(
           tester.widget<ColoredBox>(form).color,
