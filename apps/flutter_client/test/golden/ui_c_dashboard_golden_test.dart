@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -26,6 +27,9 @@ const _roomToken = 'a.eyJ1c2VyX2lkIjoib3duZXIifQ.b';
 final _desktopCapabilities = PlatformCapabilities.fromPlatform('macos');
 
 void main() {
+  if (Platform.operatingSystem == 'linux') {
+    goldenFileComparator = _LinuxCaptureGoldenComparator(goldenFileComparator);
+  }
   setUpAll(_loadTestFonts);
 
   _dashboardGoldenTest('dashboard desktop light zh', (tester) async {
@@ -288,43 +292,10 @@ Future<void> _expectGolden(WidgetTester tester, String name) async {
       'No reviewed C dashboard baseline for $platform; add goldens/$platform after review',
     );
   }
-  try {
-    await expectLater(
-      find.byKey(_goldenKey),
-      matchesGoldenFile('goldens/$platform/$name.png'),
-    );
-  } catch (_) {
-    if (platform == 'linux') {
-      File? actual;
-      for (final candidate in [
-        File('test/golden/failures/${name}_testImage.png'),
-        File('apps/flutter_client/test/golden/failures/${name}_testImage.png'),
-      ]) {
-        if (candidate.existsSync()) {
-          actual = candidate;
-          break;
-        }
-      }
-      if (actual != null) {
-        final encoded = base64Encode(actual.readAsBytesSync());
-        // ignore: avoid_print
-        print('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
-        for (var i = 0; i < encoded.length; i += 1000) {
-          final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
-          // ignore: avoid_print
-          print(encoded.substring(i, end));
-        }
-        // ignore: avoid_print
-        print('P2WLAN_LINUX_GOLDEN_END $name');
-      } else {
-        // ignore: avoid_print
-        print(
-          'P2WLAN_LINUX_GOLDEN_MISSING $name cwd=${Directory.current.path}',
-        );
-      }
-    }
-    rethrow;
-  }
+  await expectLater(
+    find.byKey(_goldenKey),
+    matchesGoldenFile('goldens/$platform/$name.png'),
+  );
 }
 
 class _FakeDiagnosticsApiImpl extends DiagnosticsApi {
@@ -367,4 +338,37 @@ class _FakeDaemonController extends DaemonController {
   @override
   Future<DaemonCommandResult> stop(String diagnosticsUrl) async =>
       const DaemonCommandResult(ok: true, message: 'fixture');
+}
+
+class _LinuxCaptureGoldenComparator extends GoldenFileComparator {
+  _LinuxCaptureGoldenComparator(this._inner);
+
+  final GoldenFileComparator _inner;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    try {
+      return await _inner.compare(imageBytes, golden);
+    } catch (_) {
+      final fileName = golden.pathSegments.last;
+      final name = fileName.endsWith('.png')
+          ? fileName.substring(0, fileName.length - 4)
+          : fileName;
+      final encoded = base64Encode(imageBytes);
+      // ignore: avoid_print
+      print('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
+      for (var i = 0; i < encoded.length; i += 1000) {
+        final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
+        // ignore: avoid_print
+        print(encoded.substring(i, end));
+      }
+      // ignore: avoid_print
+      print('P2WLAN_LINUX_GOLDEN_END $name');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> update(Uri golden, Uint8List imageBytes) =>
+      _inner.update(golden, imageBytes);
 }
