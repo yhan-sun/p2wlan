@@ -2369,6 +2369,11 @@ void _registerNodesTests() {
       expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
       await tester.tap(find.byKey(const Key('node-speedtest-start')));
       await tester.pump();
+      _expectUi20StartDisabled(
+        tester,
+        find.byKey(const Key('node-speedtest-start')),
+        reason: 'desktop pending start keeps semantic disabled contrast',
+      );
       await saveUi06bScreenshot(tester, 'speed-test-dialog');
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
