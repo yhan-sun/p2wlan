@@ -635,6 +635,95 @@ void main() {
       expect(wideRing.top, greaterThanOrEqualTo(panel.top + 20));
       expect(panel.bottom - wideRing.bottom, greaterThanOrEqualTo(20));
       expect(wideRing.width / wideRing.height, closeTo(450 / 205, .01));
+
+      // Right panel: controls pinned top-right, form optical center, roomy fields.
+      final formPanel = tester.getRect(
+        find.byKey(const Key('login-wide-form-panel')),
+      );
+      final scroll = tester.getRect(find.byKey(const Key('login-wide-scroll')));
+      final titleRect = tester.getRect(
+        find.byKey(const Key('login-wide-title')),
+      );
+      final modeRect = tester.getRect(
+        find.text(AppStrings.fromCode('zh-Hans').noAccountYet),
+      );
+      final themeRect = tester.getRect(
+        find.byKey(const ValueKey('login-theme-toggle')),
+      );
+      expect(themeRect.top, lessThan(scroll.top));
+      expect(formPanel.right - themeRect.right, lessThan(40));
+      final visibleCenter = (titleRect.top + modeRect.bottom) / 2;
+      expect(
+        (visibleCenter - scroll.center.dy).abs(),
+        lessThan(40),
+        reason: 'title-to-registration should be optically centered',
+      );
+      final identifierRect = tester.getRect(
+        find.byKey(const ValueKey('login-identifier')),
+      );
+      final passwordRect = tester.getRect(
+        find.byKey(const ValueKey('login-password')),
+      );
+      expect(identifierRect.height, greaterThanOrEqualTo(48));
+      expect(passwordRect.height, greaterThanOrEqualTo(48));
+      expect(
+        passwordRect.top - identifierRect.bottom,
+        greaterThanOrEqualTo(16),
+      );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.dispose();
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('wide login short window at 200% scrolls and keeps focus/draft', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    final fixture = (await tester.runAsync(() => _Fixture.create('en')))!;
+    try {
+      _setView(tester, const Size(1024, 500));
+      await tester.pumpWidget(
+        _host(
+          dark: false,
+          language: 'en',
+          size: const Size(1024, 500),
+          textScale: 2,
+          child: LoginPage(
+            settingsStore: fixture.settings,
+            statusStore: fixture.status,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onAuthenticated: () {},
+            languageCode: 'en',
+            themeMode: AppThemeMode.light,
+            controlApi: _NoopControlApi(),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 850));
+      expect(tester.takeException(), isNull);
+      final identifier = find.byKey(const ValueKey('login-identifier'));
+      final password = find.byKey(const ValueKey('login-password'));
+      final identifierField = tester.widget<TextField>(identifier);
+      identifierField.focusNode!.requestFocus();
+      await tester.enterText(identifier, 'draft@example.com');
+      await tester.pump();
+      expect(identifierField.focusNode!.hasFocus, isTrue);
+      await tester.ensureVisible(password);
+      await tester.pumpAndSettle();
+      final passwordField = tester.widget<TextField>(password);
+      passwordField.focusNode!.requestFocus();
+      await tester.pump();
+      expect(passwordField.focusNode!.hasFocus, isTrue);
+      await tester.ensureVisible(find.byKey(const ValueKey('login-server')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(identifier).controller!.text,
+        'draft@example.com',
+      );
+      expect(passwordField.focusNode!.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       fixture.dispose();

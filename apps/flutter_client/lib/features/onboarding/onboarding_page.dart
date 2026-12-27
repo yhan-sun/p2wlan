@@ -406,7 +406,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
                                       child: P2WlanDoubleRing(
                                         width: 74 * (450 / 205),
                                         height: 74,
-                                        state: P2WlanDoubleRingState.connecting,
+                                        state: P2WlanDoubleRingState.connected,
                                         progress: 1,
                                         showNodes: false,
                                       ),

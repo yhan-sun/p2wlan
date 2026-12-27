@@ -302,7 +302,7 @@ class _Ui29BBrandRevealState extends State<Ui29BBrandReveal>
               P2WlanDoubleRing(
                 width: widget.width,
                 height: widget.height,
-                state: P2WlanDoubleRingState.connecting,
+                state: P2WlanDoubleRingState.connected,
                 progress: progress,
                 showNodes: widget.showNodes,
               ),
