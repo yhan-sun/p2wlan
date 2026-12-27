@@ -204,7 +204,8 @@ class _NetworkHero extends StatelessWidget {
         status == _NetworkStatus.stopped && canControlLocalDaemon;
     final showRoomGuide = showStartGuide && onOpenRooms != null;
 
-    final infoBlock = Column(
+    final longVirtualIp = hasSnapshot && snapshot!.virtualIp.trim().length > 15;
+    final ipBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (hasSnapshot) ...[
@@ -222,9 +223,6 @@ class _NetworkHero extends StatelessWidget {
           if (status == _NetworkStatus.stale) ...[
             const SizedBox(height: AppTokens.space6),
             const _StaleNote(),
-          ] else ...[
-            const SizedBox(height: AppTokens.space4),
-            _HomeMetrics(counts: counts),
           ],
         ] else ...[
           Text(
@@ -290,16 +288,24 @@ class _NetworkHero extends StatelessWidget {
     return _HeroSurface(
       emphasized: !hasSnapshot,
       visual: visual,
-      child: Column(
+      preferStacked: longVirtualIp,
+      top: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          if (issueBanner != null) ...[
-            const SizedBox(height: AppTokens.space8),
-            issueBanner!,
-          ],
           const SizedBox(height: AppTokens.space8),
-          infoBlock,
+          ipBlock,
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (issueBanner != null) ...[
+            issueBanner!,
+            const SizedBox(height: AppTokens.space8),
+          ],
+          if (hasSnapshot && status != _NetworkStatus.stale)
+            _HomeMetrics(counts: counts),
           if (showStop)
             Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -337,13 +343,17 @@ class _NetworkHero extends StatelessWidget {
 class _HeroSurface extends StatelessWidget {
   const _HeroSurface({
     required this.child,
+    this.top,
     this.emphasized = false,
     this.visual = _ConnectionVisual.connected,
+    this.preferStacked = false,
   });
 
   final Widget child;
+  final Widget? top;
   final bool emphasized;
   final _ConnectionVisual visual;
+  final bool preferStacked;
 
   @override
   Widget build(BuildContext context) {
@@ -368,6 +378,7 @@ class _HeroSurface extends StatelessWidget {
       gradient = [colors.surface, colors.surfaceMuted];
     }
     return Container(
+      key: const ValueKey('home-hero-card'),
       decoration: BoxDecoration(
         color: colors.surface,
         gradient: LinearGradient(
@@ -390,10 +401,37 @@ class _HeroSurface extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-          final showRibbon = constraints.maxWidth >= 600 && scale <= 1.35;
-          final ribbonWidth = showRibbon
-              ? (constraints.maxWidth * .24).clamp(132.0, 180.0).toDouble()
+          final width = constraints.maxWidth;
+          final showInlineRibbon = width >= 600 && scale <= 1.35;
+          final ribbonWidth = showInlineRibbon
+              ? (width * .24).clamp(132.0, 180.0).toDouble()
               : 0.0;
+          // Normal phones place the ring beside the status/IP block; only
+          // large text, long values, or insufficient width fall back to a
+          // dedicated band above the content.
+          final sideBySide =
+              !showInlineRibbon &&
+              top != null &&
+              !preferStacked &&
+              scale <= 1.35 &&
+              width >= 340;
+          final sideRibbonWidth = width < 380 ? 100.0 : 112.0;
+          final compactRibbonWidth = width < 300 ? 104.0 : 128.0;
+          final content = top == null
+              ? child
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    top!,
+                    const SizedBox(height: AppTokens.space8),
+                    child,
+                  ],
+                );
+          Widget ring(double ringWidth) => SizedBox(
+            width: ringWidth,
+            height: ringWidth * 205 / 450,
+            child: _ConnectionRibbon(visual: visual, compact: true),
+          );
           return Stack(
             children: [
               Positioned.fill(
@@ -416,20 +454,46 @@ class _HeroSurface extends StatelessWidget {
               ),
               Padding(
                 padding: const EdgeInsets.all(AppTokens.space16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: child),
-                    if (showRibbon) ...[
-                      const SizedBox(width: AppTokens.space12),
-                      SizedBox(
-                        width: ribbonWidth,
-                        height: ribbonWidth * 205 / 450,
-                        child: _ConnectionRibbon(visual: visual, compact: true),
+                child: showInlineRibbon
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: content),
+                          const SizedBox(width: AppTokens.space12),
+                          ring(ribbonWidth),
+                        ],
+                      )
+                    : sideBySide
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(child: top!),
+                              const SizedBox(width: AppTokens.space8),
+                              ring(sideRibbonWidth),
+                            ],
+                          ),
+                          const SizedBox(height: AppTokens.space8),
+                          child,
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: ring(compactRibbonWidth),
+                          ),
+                          const SizedBox(height: AppTokens.space8),
+                          if (top != null) ...[
+                            top!,
+                            const SizedBox(height: AppTokens.space8),
+                          ],
+                          child,
+                        ],
                       ),
-                    ],
-                  ],
-                ),
               ),
             ],
           );
