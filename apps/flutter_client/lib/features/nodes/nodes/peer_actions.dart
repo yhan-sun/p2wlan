@@ -250,7 +250,8 @@ class _DialogTextControllers extends StatefulWidget {
   final Widget Function(
     BuildContext context,
     List<TextEditingController> controllers,
-  ) builder;
+  )
+  builder;
 
   @override
   State<_DialogTextControllers> createState() => _DialogTextControllersState();
