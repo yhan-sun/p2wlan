@@ -73,11 +73,21 @@ abstract final class Ui29BVisual {
   static Color panelSurface(BuildContext context) =>
       P2WlanColors.of(context).surface;
 
-  static Color sidebarTop(BuildContext context) =>
-      isDark(context) ? const Color(0xFF111C2E) : const Color(0xFFF7FAFE);
+  /// Compact macOS workspace: a flat neutral canvas with no ambient gradient.
+  static Color workspaceSurface(BuildContext context) =>
+      isDark(context) ? AppTokens.colorDarkBg : AppTokens.colorDesktopCanvas;
 
-  static Color sidebarBottom(BuildContext context) =>
-      isDark(context) ? const Color(0xFF0B1220) : const Color(0xFFEEF4FA);
+  /// Quiet, flat sidebar surface separated from the workspace by one hairline.
+  static Color sidebarSurface(BuildContext context) => isDark(context)
+      ? AppTokens.colorDarkSurfaceSubtle
+      : AppTokens.colorSurfaceSubtle;
+
+  static Color hairline(BuildContext context) =>
+      P2WlanColors.of(context).divider;
+
+  static Color sidebarTop(BuildContext context) => sidebarSurface(context);
+
+  static Color sidebarBottom(BuildContext context) => sidebarSurface(context);
 
   /// Offset-zero ambient shadows keep real blurred depth while avoiding hard
   /// offset bands when Flutter's test harness disables shadow rasterization.
@@ -112,94 +122,23 @@ class Ui29BBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Ui29BVisual.isDark(context);
-    final accent = Ui29BVisual.accent(context);
+    // Compact redesign: the workspace is a clean neutral surface. Keep the
+    // legacy flags in the signature so existing callers remain source
+    // compatible, but paint no ambient gradient/glow/decorative ribbon.
+    // Paint the flat neutral canvas as a sibling background so page content
+    // (e.g. ListTile ink) still reaches its own Material ancestor unshadowed.
     return Stack(
       fit: StackFit.expand,
       children: [
         DecoratedBox(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: dark
-                  ? const [
-                      Ui29BVisual.darkCanvasTop,
-                      Ui29BVisual.darkCanvasBottom,
-                    ]
-                  : const [
-                      Ui29BVisual.lightCanvasTop,
-                      Ui29BVisual.lightCanvasBottom,
-                    ],
-            ),
+            color: Ui29BVisual.workspaceSurface(context),
           ),
         ),
-        if (glow) ...[
-          Positioned(
-            right: -120,
-            top: -150,
-            child: IgnorePointer(
-              child: _GlowOrb(
-                size: 420,
-                color: accent.withValues(alpha: dark ? .16 : .11),
-              ),
-            ),
-          ),
-          Positioned(
-            left: -140,
-            bottom: -180,
-            child: IgnorePointer(
-              child: _GlowOrb(
-                size: 440,
-                color: Ui29BVisual.ribbonViolet.withValues(
-                  alpha: dark ? .12 : .10,
-                ),
-              ),
-            ),
-          ),
-          if (showRibbon)
-            Positioned(
-              right: 20,
-              top: 28,
-              width: 260,
-              height: 118.45,
-              child: IgnorePointer(
-                child: Opacity(
-                  opacity: dark ? .16 : .11,
-                  child: const P2WlanDoubleRing(
-                    width: 260,
-                    height: 118.45,
-                    state: P2WlanDoubleRingState.idle,
-                    showNodes: false,
-                  ),
-                ),
-              ),
-            ),
-        ],
         child,
       ],
     );
   }
-}
-
-class _GlowOrb extends StatelessWidget {
-  const _GlowOrb({required this.size, required this.color});
-
-  final double size;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      gradient: RadialGradient(
-        colors: [color, color.withValues(alpha: 0)],
-        stops: const [0, 1],
-      ),
-    ),
-  );
 }
 
 /// One-shot decorative double-ring reveal composed from A's shared
@@ -384,16 +323,8 @@ class Ui29BGradientAction extends StatelessWidget {
     opacity: enabled ? 1 : .62,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        gradient: Ui29BVisual.actionGradient(context),
+        color: Ui29BVisual.accent(context),
         borderRadius: BorderRadius.circular(radius),
-        boxShadow: enabled
-            ? [
-                BoxShadow(
-                  color: Ui29BVisual.accent(context).withValues(alpha: .18),
-                  blurRadius: 14,
-                ),
-              ]
-            : null,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
