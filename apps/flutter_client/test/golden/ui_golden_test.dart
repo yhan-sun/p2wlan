@@ -46,9 +46,6 @@ import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 const _goldenKey = ValueKey('golden-root');
 
 void main() {
-  if (Platform.operatingSystem == 'linux') {
-    goldenFileComparator = _LinuxCaptureGoldenComparator(goldenFileComparator);
-  }
   setUpAll(_loadTestFonts);
 
   group('golden baselines', () {
@@ -944,37 +941,4 @@ class _FakeRoomApi extends RoomApi {
     }
     return <String, dynamic>{};
   }
-}
-
-class _LinuxCaptureGoldenComparator extends GoldenFileComparator {
-  _LinuxCaptureGoldenComparator(this._inner);
-
-  final GoldenFileComparator _inner;
-
-  @override
-  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
-    try {
-      return await _inner.compare(imageBytes, golden);
-    } catch (_) {
-      final fileName = golden.pathSegments.last;
-      final name = fileName.endsWith('.png')
-          ? fileName.substring(0, fileName.length - 4)
-          : fileName;
-      final encoded = base64Encode(imageBytes);
-      // ignore: avoid_print
-      print('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
-      for (var i = 0; i < encoded.length; i += 1000) {
-        final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
-        // ignore: avoid_print
-        print(encoded.substring(i, end));
-      }
-      // ignore: avoid_print
-      print('P2WLAN_LINUX_GOLDEN_END $name');
-      rethrow;
-    }
-  }
-
-  @override
-  Future<void> update(Uri golden, Uint8List imageBytes) =>
-      _inner.update(golden, imageBytes);
 }
