@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:p2wlan_flutter_client/app/app_localization.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
@@ -265,6 +266,9 @@ Future<void> _pumpShell(
   await tester.pumpWidget(
     MaterialApp(
       debugShowCheckedModeBanner: false,
+      locale: appLocaleForLanguageCode(language),
+      supportedLocales: appSupportedLocales,
+      localizationsDelegates: appLocalizationsDelegates,
       theme: light,
       darkTheme: darkTheme,
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,

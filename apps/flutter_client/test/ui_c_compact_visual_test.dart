@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:p2wlan_flutter_client/app/app_localization.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
@@ -216,6 +217,9 @@ Widget _host(
           );
   return MaterialApp(
     debugShowCheckedModeBanner: false,
+    locale: appLocaleForLanguageCode(language),
+    supportedLocales: appSupportedLocales,
+    localizationsDelegates: appLocalizationsDelegates,
     theme: theme,
     darkTheme: theme,
     themeMode: dark ? ThemeMode.dark : ThemeMode.light,

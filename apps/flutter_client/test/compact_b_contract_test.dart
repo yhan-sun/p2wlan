@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:p2wlan_flutter_client/app/app_localization.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/app_tokens.dart';
@@ -22,8 +23,9 @@ import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/sidebar_item.dart';
 
 class _StaticStatus extends StatusStore {
-  _StaticStatus(SettingsStore settings, this._value)
-    : super(
+  _StaticStatus(SettingsStore settings, this._value, {DateTime? sampledAt})
+    : _sampledAt = sampledAt ?? DateTime.utc(2026, 12, 27, 12),
+      super(
         settingsStore: settings,
         diagnosticsApi: DiagnosticsApi(),
         enableEventPolling: false,
@@ -31,6 +33,7 @@ class _StaticStatus extends StatusStore {
       );
 
   final DiagnosticsSnapshot _value;
+  final DateTime _sampledAt;
   @override
   DiagnosticsSnapshot? get snapshot => _value;
   @override
@@ -42,7 +45,7 @@ class _StaticStatus extends StatusStore {
   @override
   int get sessionRevision => 0;
   @override
-  DateTime? get lastSuccessfulStatusAt => DateTime.utc(2026, 12, 27, 12);
+  DateTime? get lastSuccessfulStatusAt => _sampledAt;
   @override
   bool get snapshotStale => false;
   @override
@@ -64,6 +67,7 @@ class _NoopControlApi extends ControlApi {
 Future<(SettingsStore, _StaticStatus, Directory)> _fixture(
   WidgetTester tester, {
   String language = 'zh-Hans',
+  DateTime? sampledAt,
 }) async {
   final result = await tester.runAsync(() async {
     final dir = Directory.systemTemp.createTempSync('p2wlan_compact_contract_');
@@ -87,7 +91,11 @@ Future<(SettingsStore, _StaticStatus, Directory)> _fixture(
     final map = jsonDecode(
       File('test/fixtures/status_connected.json').readAsStringSync(),
     ) as Map<String, dynamic>;
-    final status = _StaticStatus(settings, DiagnosticsSnapshot.fromJson(map));
+    final status = _StaticStatus(
+      settings,
+      DiagnosticsSnapshot.fromJson(map),
+      sampledAt: sampledAt,
+    );
     return (settings, status, dir);
   });
   return result!;
@@ -107,16 +115,28 @@ Widget _wrap(
   Widget child, {
   bool dark = false,
   String os = 'macos',
+  bool? alwaysUse24HourFormat,
 }) => MaterialApp(
   debugShowCheckedModeBanner: false,
+  locale: appLocaleForLanguageCode(language),
+  supportedLocales: appSupportedLocales,
+  localizationsDelegates: appLocalizationsDelegates,
   theme: AppTheme.lightThemeFor(language, operatingSystem: os),
   darkTheme: AppTheme.darkThemeFor(language, operatingSystem: os),
   themeMode: dark ? ThemeMode.dark : ThemeMode.light,
   home: Builder(
-    builder: (context) => AppStringsScope(
-      strings: AppStrings.fromCode(language),
-      child: ScaffoldMessenger(child: Scaffold(body: child)),
-    ),
+    builder: (context) {
+      final media = MediaQuery.of(context);
+      return MediaQuery(
+        data: alwaysUse24HourFormat == null
+            ? media
+            : media.copyWith(alwaysUse24HourFormat: alwaysUse24HourFormat),
+        child: AppStringsScope(
+          strings: AppStrings.fromCode(language),
+          child: ScaffoldMessenger(child: Scaffold(body: child)),
+        ),
+      );
+    },
   ),
 );
 
@@ -352,6 +372,53 @@ void main() {
         expect(tester.getSize(ribbon).height, 84);
         expect(find.byKey(const Key('login-compact-ring')), findsOneWidget);
         expect(tester.takeException(), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'shell sample time follows app language and system 24-hour preference',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      final sample = DateTime(2026, 12, 27, 20, 0);
+      final zh = await _fixture(tester, sampledAt: sample);
+      final en = await _fixture(tester, language: 'en', sampledAt: sample);
+      addTearDown(() {
+        _dispose(tester, zh);
+        _dispose(tester, en);
+      });
+      try {
+        Future<String> label(String language, bool always24) async {
+          await tester.pumpWidget(
+            _wrap(
+              language,
+              P2WlanShell(
+                settingsStore: language == 'en' ? en.$1 : zh.$1,
+                statusStore: language == 'en' ? en.$2 : zh.$2,
+                capabilities: PlatformCapabilities.fromPlatform('macos'),
+              ),
+              alwaysUse24HourFormat: always24,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          return tester
+              .widget<Text>(find.byKey(const Key('shell-last-sampled')))
+              .data!;
+        }
+
+        expect(await label('zh-Hans', false), contains('下午 8:00'));
+        expect(await label('zh-Hans', false), isNot(contains('PM')));
+        expect(await label('zh-Hans', true), contains('20:00'));
+        expect(await label('zh-Hans', true), isNot(contains('下午')));
+        expect(await label('en', false), contains('8:00 PM'));
+        expect(await label('en', true), contains('20:00'));
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
