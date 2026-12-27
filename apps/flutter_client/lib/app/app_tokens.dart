@@ -69,6 +69,36 @@ abstract final class AppTokens {
   static const colorConsoleBorder = Color(0xFF2D3833);
   static const colorConsoleText = Color(0xFFE5ECE8);
 
+  // Brand double-ring ribbon and connection-state artwork. Dark surfaces use
+  // the luminous cyan -> blue -> violet stops; light surfaces use the darker
+  // high-contrast sibling so decorative strokes stay legible on light cards.
+  static const colorBrandStart = Color(0xFF47F9DA);
+  static const colorBrandMid = Color(0xFF7BCEFF);
+  static const colorBrandEnd = Color(0xFFAC92FF);
+  static const colorBrandDeepStart = Color(0xFF006C61);
+  static const colorBrandDeepMid = Color(0xFF2458A6);
+  static const colorBrandDeepEnd = Color(0xFF5642B8);
+  static const colorBrandNode = Color(0xFFFFFFFF);
+  static const colorBrandGlow = Color(0x3363EDD9);
+
+  /// Shared icon family geometry: one 24-unit optical grid, one line weight,
+  /// rounded caps/joins, and an optional secondary-tone layer.
+  static const iconStrokeWidth = 1.8;
+  static const iconOpticalSizes = <double>[16, 20, 24, 32];
+  static const iconLarge = 24.0;
+  static const iconExtraLarge = 32.0;
+  static const iconSecondaryColor = Color(0xFF5B5F68);
+  static const iconSecondaryOpacity = 0.55;
+
+  /// Brand double-ring interaction timing. A connection confirmation is a
+  /// one-shot handshake trace: travel, settle, and a short cancellable reverse.
+  static const durationHandshake = Duration(milliseconds: 760);
+  static const durationHandshakeSettle = Duration(milliseconds: 260);
+  static const durationHandshakeCancel = Duration(milliseconds: 180);
+  static const curveHandshake = Cubic(0.2, 0.78, 0.18, 1.0);
+  static const curveHandshakeSettle = Cubic(0.16, 1.0, 0.3, 1.0);
+  static const curveHandshakeCancel = Cubic(0.4, 0.0, 0.8, 0.2);
+
   static const elevationFlat = 0.0;
   static const elevationMenu = 4.0;
   static const elevationDialog = 8.0;

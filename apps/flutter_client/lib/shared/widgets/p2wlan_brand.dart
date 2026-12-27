@@ -1,0 +1,578 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../../app/app_tokens.dart';
+import '../../app/p2wlan_colors.dart';
+
+/// Connection presentation states for the reusable double-ring artwork.
+///
+/// These shapes do not own connection truth. Callers map their authoritative
+/// path/session state to these presentation phases.
+enum P2WlanDoubleRingState { idle, connecting, connected, degraded, offline }
+
+/// Original P2WLAN double-ring vector mark.
+///
+/// The mark keeps one optical grid from 16 to 32 px and uses the brand
+/// cyan -> blue -> violet gradient on dark surfaces (darkened siblings on
+/// light surfaces). Pass [color] for a single-tone lockup; [semanticLabel] is
+/// optional so decorative wordmarks never speak twice.
+class P2WlanBrandMark extends StatelessWidget {
+  const P2WlanBrandMark({
+    super.key,
+    this.size = 24,
+    this.color,
+    this.secondaryColor,
+    this.useBrandGradient = true,
+    this.semanticLabel,
+  });
+
+  final double size;
+  final Color? color;
+  final Color? secondaryColor;
+  final bool useBrandGradient;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final dark = brightness == Brightness.dark;
+    final fallback = dark
+        ? AppTokens.colorDarkTextPrimary
+        : AppTokens.colorTextPrimary;
+    final mark = SizedBox.square(
+      dimension: size,
+      child: CustomPaint(
+        painter: _P2WlanBrandMarkPainter(
+          size: size,
+          brightness: brightness,
+          foreground: color ?? fallback,
+          secondary: secondaryColor,
+          gradient: useBrandGradient && color == null
+              ? _brandStops(dark)
+              : null,
+        ),
+      ),
+    );
+    if (semanticLabel == null) return ExcludeSemantics(child: mark);
+    return Semantics(
+      label: semanticLabel,
+      image: true,
+      excludeSemantics: true,
+      child: mark,
+    );
+  }
+}
+
+/// Deterministic vector double-ring ribbon with two endpoint nodes.
+///
+/// This is the static building block for login/dashboard/path visuals. It has
+/// no ticker and never changes network state. [progress] is exposed for
+/// connecting reveals; use [P2WlanConnectionVisual] when a one-shot handshake
+/// transition is needed. Decorative by default; provide [semanticLabel] only
+/// when the artwork itself carries accessible information.
+class P2WlanDoubleRing extends StatelessWidget {
+  const P2WlanDoubleRing({
+    super.key,
+    this.width = 450,
+    this.height = 205,
+    this.state = P2WlanDoubleRingState.idle,
+    this.progress = 1.0,
+    this.showNodes = true,
+    this.semanticLabel,
+    this.semanticValue,
+  });
+
+  final double width;
+  final double height;
+  final P2WlanDoubleRingState state;
+  final double progress;
+  final bool showNodes;
+  final String? semanticLabel;
+  final String? semanticValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final colors = P2WlanColors.of(context);
+    final artwork = SizedBox(
+      width: width,
+      height: height,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _P2WlanDoubleRingPainter(
+            state: state,
+            progress: progress.clamp(0.0, 1.0),
+            showNodes: showNodes,
+            brightness: brightness,
+            colors: colors,
+          ),
+        ),
+      ),
+    );
+    if (semanticLabel == null) return ExcludeSemantics(child: artwork);
+    return Semantics(
+      label: semanticLabel,
+      value: semanticValue,
+      image: true,
+      excludeSemantics: true,
+      child: artwork,
+    );
+  }
+}
+
+/// Deterministic one-shot handshake light trail over the double-ring path.
+///
+/// Drive [progress] from 0 to 1 once when a connection confirmation settles.
+/// The trail fades in, travels through both loops and fades out by 1.0; start
+/// and end frames are visually the static [P2WlanDoubleRing]. Reverse the
+/// progress with [AppMotion.handshakeCancelCurve] for an interrupted attempt.
+class P2WlanHandshakeTrace extends StatelessWidget {
+  const P2WlanHandshakeTrace({
+    super.key,
+    required this.progress,
+    this.width = 450,
+    this.height = 205,
+    this.color,
+  });
+
+  final double progress;
+  final double width;
+  final double height;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = progress.clamp(0.0, 1.0);
+    if (value <= 0 || value >= 1) {
+      return ExcludeSemantics(
+        child: SizedBox(width: width, height: height),
+      );
+    }
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final stops = _brandStops(dark);
+    final accent = color ?? stops.last;
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: CustomPaint(
+          painter: _P2WlanHandshakeTracePainter(
+            progress: value,
+            accent: accent,
+            highlight: stops.first,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+List<Color> _brandStops(bool dark) => dark
+    ? const [
+        AppTokens.colorBrandStart,
+        AppTokens.colorBrandMid,
+        AppTokens.colorBrandEnd,
+      ]
+    : const [
+        AppTokens.colorBrandDeepStart,
+        AppTokens.colorBrandDeepMid,
+        AppTokens.colorBrandDeepEnd,
+      ];
+
+// ---------------------------------------------------------------------------
+// Painters
+// ---------------------------------------------------------------------------
+
+class _P2WlanBrandMarkPainter extends CustomPainter {
+  const _P2WlanBrandMarkPainter({
+    required this.size,
+    required this.brightness,
+    required this.foreground,
+    required this.secondary,
+    required this.gradient,
+  });
+
+  final double size;
+  final Brightness brightness;
+  final Color foreground;
+  final Color? secondary;
+  final List<Color>? gradient;
+
+  Path _markPath() {
+    return Path()
+      ..moveTo(12, 12)
+      ..cubicTo(10.4, 9.5, 8.7, 8.4, 5.9, 8.4)
+      ..cubicTo(3.6, 8.4, 2.4, 10.4, 2.4, 12)
+      ..cubicTo(2.4, 13.6, 3.6, 15.6, 5.9, 15.6)
+      ..cubicTo(8.7, 15.6, 10.4, 14.5, 12, 12)
+      ..cubicTo(13.6, 9.5, 15.3, 8.4, 18.1, 8.4)
+      ..cubicTo(20.4, 8.4, 21.6, 10.4, 21.6, 12)
+      ..cubicTo(21.6, 13.6, 20.4, 15.6, 18.1, 15.6)
+      ..cubicTo(15.3, 15.6, 13.6, 14.5, 12, 12);
+  }
+
+  @override
+  void paint(Canvas canvas, Size canvasSize) {
+    if (canvasSize.isEmpty) return;
+    final scale = math.min(canvasSize.width, canvasSize.height) / 24;
+    canvas.save();
+    canvas.translate(
+      (canvasSize.width - 24 * scale) / 2,
+      (canvasSize.height - 24 * scale) / 2,
+    );
+    canvas.scale(scale);
+
+    final path = _markPath();
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.05
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    if (gradient != null) {
+      stroke.shader = ui.Gradient.linear(
+        const Offset(2.4, 12),
+        const Offset(21.6, 12),
+        gradient!,
+        const [0.0, 0.5, 1.0],
+      );
+    } else {
+      stroke.color = foreground;
+    }
+    canvas.drawPath(path, stroke);
+
+    final nodeStroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.15
+      ..color = gradient?.last ?? secondary ?? foreground;
+    final nodeFill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = brightness == Brightness.dark
+          ? AppTokens.colorBrandNode
+          : Colors.white;
+    for (final center in const [Offset(2.4, 12), Offset(21.6, 12)]) {
+      canvas.drawCircle(center, 1.25, nodeFill);
+      canvas.drawCircle(center, 1.25, nodeStroke);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _P2WlanBrandMarkPainter oldDelegate) =>
+      oldDelegate.size != size ||
+      oldDelegate.brightness != brightness ||
+      oldDelegate.foreground != foreground ||
+      oldDelegate.secondary != secondary ||
+      oldDelegate.gradient != gradient;
+}
+
+class _P2WlanDoubleRingPainter extends CustomPainter {
+  const _P2WlanDoubleRingPainter({
+    required this.state,
+    required this.progress,
+    required this.showNodes,
+    required this.brightness,
+    required this.colors,
+  });
+
+  static const _designWidth = 450.0;
+  static const _designHeight = 205.0;
+  static const _center = Offset(220, 102);
+
+  final P2WlanDoubleRingState state;
+  final double progress;
+  final bool showNodes;
+  final Brightness brightness;
+  final P2WlanColors colors;
+
+  ({
+    List<Color> stops,
+    double ribbonOpacity,
+    Color nodeStroke,
+    Color nodeFill,
+    bool nodeFilled,
+    bool nodeHalo,
+    bool connectingDot,
+  })
+  get _palette {
+    final dark = brightness == Brightness.dark;
+    final brand = dark
+        ? const [
+            AppTokens.colorBrandStart,
+            AppTokens.colorBrandMid,
+            AppTokens.colorBrandEnd,
+          ]
+        : const [
+            AppTokens.colorBrandDeepStart,
+            AppTokens.colorBrandDeepMid,
+            AppTokens.colorBrandDeepEnd,
+          ];
+    return switch (state) {
+      P2WlanDoubleRingState.idle => (
+        stops: brand,
+        ribbonOpacity: 0.42,
+        nodeStroke: brand.first,
+        nodeFill: dark ? const Color(0xFF0A1B2B) : Colors.white,
+        nodeFilled: false,
+        nodeHalo: false,
+        connectingDot: false,
+      ),
+      P2WlanDoubleRingState.connecting => (
+        stops: brand,
+        ribbonOpacity: 0.28 + 0.58 * progress,
+        nodeStroke: brand.first,
+        nodeFill: dark ? const Color(0xFF0A1B2B) : Colors.white,
+        nodeFilled: progress >= 0.98,
+        nodeHalo: false,
+        connectingDot: progress > 0 && progress < 0.98,
+      ),
+      P2WlanDoubleRingState.connected => (
+        stops: brand,
+        ribbonOpacity: 0.9,
+        nodeStroke: brand.first,
+        nodeFill: brightness == Brightness.dark
+            ? AppTokens.colorBrandNode
+            : Colors.white,
+        nodeFilled: true,
+        nodeHalo: true,
+        connectingDot: false,
+      ),
+      P2WlanDoubleRingState.degraded => (
+        stops: [colors.warningDot, colors.warningText, colors.warningDot],
+        ribbonOpacity: 0.55,
+        nodeStroke: colors.warningText,
+        nodeFill: brightness == Brightness.dark
+            ? colors.warningSurface
+            : Colors.white,
+        nodeFilled: true,
+        nodeHalo: false,
+        connectingDot: false,
+      ),
+      P2WlanDoubleRingState.offline => (
+        stops: [colors.offline, colors.offline, colors.offline],
+        ribbonOpacity: 0.24,
+        nodeStroke: colors.offline,
+        nodeFill: colors.surface,
+        nodeFilled: false,
+        nodeHalo: false,
+        connectingDot: false,
+      ),
+    };
+  }
+
+  Path _strandPath(double i) {
+    final a = 25 + i * 1.4;
+    final b = 205 - a;
+    return Path()
+      ..moveTo(220, 102)
+      ..cubicTo(140 - i * 2, a, 63, a - 53, 48, 102)
+      ..cubicTo(132, b + 48, 220, 102, 220, 102)
+      ..cubicTo(376, a - 55, 392, 102, 392, 102)
+      ..cubicTo(297 + i * 2, b + 42, 220, 102, 220, 102);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final scale = math.min(
+      size.width / _designWidth,
+      size.height / _designHeight,
+    );
+    if (scale <= 0) return;
+    canvas.save();
+    canvas.translate(
+      (size.width - _designWidth * scale) / 2,
+      (size.height - _designHeight * scale) / 2,
+    );
+    canvas.scale(scale);
+
+    final palette = _palette;
+    for (var i = 0; i < 30; i++) {
+      final strandOpacity = (0.85 - i * 0.021) * palette.ribbonOpacity;
+      final paint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..shader = ui.Gradient.linear(
+          const Offset(48, 102),
+          const Offset(392, 102),
+          [
+            for (final stop in palette.stops)
+              stop.withValues(alpha: stop.a * strandOpacity),
+          ],
+          const [0.0, 0.5, 1.0],
+        );
+      canvas.drawPath(_strandPath(i.toDouble()), paint);
+    }
+
+    if (showNodes) {
+      for (final center in const [Offset(48, 102), Offset(392, 102)]) {
+        if (palette.nodeHalo) {
+          canvas.drawCircle(
+            center,
+            12,
+            Paint()..color = palette.nodeStroke.withValues(alpha: 0.14),
+          );
+        }
+        canvas.drawCircle(
+          center,
+          7,
+          Paint()
+            ..style = palette.nodeFilled
+                ? PaintingStyle.fill
+                : PaintingStyle.stroke
+            ..strokeWidth = palette.nodeFilled ? 0 : 3
+            ..color = palette.nodeFilled
+                ? palette.nodeFill
+                : palette.nodeStroke,
+        );
+        if (palette.nodeFilled) {
+          canvas.drawCircle(
+            center,
+            7,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3.2
+              ..color = palette.nodeStroke,
+          );
+          canvas.drawCircle(center, 2.4, Paint()..color = palette.nodeStroke);
+        }
+      }
+    }
+
+    if (palette.connectingDot) {
+      final point = _ringPoint(progress * math.pi * 2);
+      canvas.drawCircle(
+        point,
+        10,
+        Paint()..color = palette.stops.first.withValues(alpha: 0.18),
+      );
+      canvas.drawCircle(point, 5.5, Paint()..color = palette.nodeFill);
+      canvas.drawCircle(
+        point,
+        5.5,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.6
+          ..color = palette.nodeStroke,
+      );
+      canvas.drawCircle(point, 2, Paint()..color = palette.stops.last);
+    }
+    canvas.restore();
+  }
+
+  Offset _ringPoint(double t) => Offset(
+    _center.dx + 172 * math.sin(t),
+    _center.dy + 120 * math.sin(t) * math.cos(t),
+  );
+
+  @override
+  bool shouldRepaint(covariant _P2WlanDoubleRingPainter oldDelegate) =>
+      oldDelegate.state != state ||
+      oldDelegate.progress != progress ||
+      oldDelegate.showNodes != showNodes ||
+      oldDelegate.brightness != brightness ||
+      oldDelegate.colors != colors;
+}
+
+class _P2WlanHandshakeTracePainter extends CustomPainter {
+  const _P2WlanHandshakeTracePainter({
+    required this.progress,
+    required this.accent,
+    required this.highlight,
+  });
+
+  final double progress;
+  final Color accent;
+  final Color highlight;
+
+  Offset _point(double t) =>
+      Offset(220 + 172 * math.sin(t), 102 + 120 * math.sin(t) * math.cos(t));
+
+  Path _trailPath() {
+    final tail = math.max(0.0, progress - 0.18);
+    const steps = 44;
+    final path = Path();
+    for (var i = 0; i <= steps; i++) {
+      final u = tail + (progress - tail) * (i / steps);
+      final point = _point(u * math.pi * 2);
+      if (i == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final scale = math.min(size.width / 450, size.height / 205);
+    if (scale <= 0) return;
+    canvas.save();
+    canvas.translate(
+      (size.width - 450 * scale) / 2,
+      (size.height - 205 * scale) / 2,
+    );
+    canvas.scale(scale);
+
+    final envelope = math.sin(progress * math.pi).clamp(0.0, 1.0);
+    if (envelope <= 0) {
+      canvas.restore();
+      return;
+    }
+    final trail = _trailPath();
+    final glow = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = accent.withValues(alpha: 0.12 * envelope);
+    final mid = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 5.5
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = accent.withValues(alpha: 0.34 * envelope);
+    final core = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = Color.lerp(
+        highlight,
+        Colors.white,
+        0.45,
+      )!.withValues(alpha: 0.95 * envelope);
+    canvas.drawPath(trail, glow);
+    canvas.drawPath(trail, mid);
+    canvas.drawPath(trail, core);
+
+    final head = _point(progress * math.pi * 2);
+    canvas.drawCircle(
+      head,
+      8,
+      Paint()..color = accent.withValues(alpha: 0.22 * envelope),
+    );
+    canvas.drawCircle(
+      head,
+      4,
+      Paint()..color = Colors.white.withValues(alpha: 0.96 * envelope),
+    );
+    canvas.drawCircle(
+      head,
+      2,
+      Paint()..color = highlight.withValues(alpha: 0.95 * envelope),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _P2WlanHandshakeTracePainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.accent != accent ||
+      oldDelegate.highlight != highlight;
+}

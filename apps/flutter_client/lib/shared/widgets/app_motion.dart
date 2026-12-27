@@ -9,6 +9,31 @@ abstract final class AppMotion {
   static const Curve collapseCurve = Curves.easeInOutCubic;
   static const _dismissDuration = AppTokens.durationDismiss;
 
+  /// One-shot double-ring handshake curves. Callers own when a transition is
+  /// confirmed; these curves only shape travel, settle and cancellation.
+  static const Curve handshakeCurve = AppTokens.curveHandshake;
+  static const Curve handshakeSettleCurve = AppTokens.curveHandshakeSettle;
+  static const Curve handshakeCancelCurve = AppTokens.curveHandshakeCancel;
+
+  /// True when motion must be replaced by a static, settled rendering.
+  static bool prefersReducedMotion(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context);
+
+  static Duration handshakeDurationOf(BuildContext context) =>
+      prefersReducedMotion(context)
+      ? Duration.zero
+      : AppTokens.durationHandshake;
+
+  static Duration handshakeSettleDurationOf(BuildContext context) =>
+      prefersReducedMotion(context)
+      ? Duration.zero
+      : AppTokens.durationHandshakeSettle;
+
+  static Duration handshakeCancelDurationOf(BuildContext context) =>
+      prefersReducedMotion(context)
+      ? Duration.zero
+      : AppTokens.durationHandshakeCancel;
+
   static Duration durationOf(BuildContext context) =>
       MediaQuery.disableAnimationsOf(context)
       ? Duration.zero

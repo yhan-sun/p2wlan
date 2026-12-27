@@ -1,30 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="tile" x1="82" y1="82" x2="430" y2="430" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.46" stop-color="#f8fdff"/>
-      <stop offset="1" stop-color="#f3fff6"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#08162a"/>
+      <stop offset="0.56" stop-color="#112a4c"/>
+      <stop offset="1" stop-color="#252356"/>
     </linearGradient>
-    <linearGradient id="mark" x1="142" y1="256" x2="370" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#46aeeb"/>
-      <stop offset="1" stop-color="#6ee192"/>
+    <radialGradient id="glowA" cx="0" cy="0" r="1" gradientTransform="translate(132 126) rotate(42) scale(260 190)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#47f9da" stop-opacity="0.20"/>
+      <stop offset="1" stop-color="#47f9da" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="0" cy="0" r="1" gradientTransform="translate(388 392) rotate(-135) scale(260 190)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ac92ff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#ac92ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon" x1="51" y1="256" x2="461" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#47f9da"/>
+      <stop offset="0.5" stop-color="#7bceff"/>
+      <stop offset="1" stop-color="#ac92ff"/>
     </linearGradient>
-    <filter id="softShadow" x="-18%" y="-16%" width="136%" height="140%">
-      <feDropShadow dx="0" dy="14" stdDeviation="13" flood-color="#1f2937" flood-opacity="0.16"/>
-    </filter>
   </defs>
-  <rect width="512" height="512" fill="none"/>
-  <rect x="62" y="62" width="388" height="388" rx="92" fill="url(#tile)" filter="url(#softShadow)"/>
-  <rect x="66" y="66" width="380" height="380" rx="88" fill="none" stroke="#e8edf0" stroke-width="3"/>
-  <path
-    d="M256 256
-       C282 166 372 188 372 256
-       C372 324 282 346 256 256
-       C230 166 140 188 140 256
-       C140 324 230 346 256 256"
-    fill="none"
-    stroke="url(#mark)"
-    stroke-width="50"
-    stroke-linecap="round"
-    stroke-linejoin="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#tile)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glowA)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glowB)"/>
+  <path d="M256 256C221 203 184 179 126 179C77 179 51 222 51 256C51 290 77 333 126 333C184 333 221 309 256 256C291 203 328 179 386 179C435 179 461 222 461 256C461 290 435 333 386 333C328 333 291 309 256 256Z" fill="none" stroke="url(#ribbon)" stroke-opacity="0.12" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M256 256C221 203 184 179 126 179C77 179 51 222 51 256C51 290 77 333 126 333C184 333 221 309 256 256C291 203 328 179 386 179C435 179 461 222 461 256C461 290 435 333 386 333C328 333 291 309 256 256Z" fill="none" stroke="url(#ribbon)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M256 256C221 203 184 179 126 179C77 179 51 222 51 256C51 290 77 333 126 333C184 333 221 309 256 256C291 203 328 179 386 179C435 179 461 222 461 256C461 290 435 333 386 333C328 333 291 309 256 256Z" fill="none" stroke="#ffffff" stroke-opacity="0.26" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#ffffff" stroke="url(#ribbon)" stroke-width="12">
+    <circle cx="51" cy="256" r="24"/>
+    <circle cx="461" cy="256" r="24"/>
+  </g>
 </svg>
