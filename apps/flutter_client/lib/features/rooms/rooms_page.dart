@@ -33,6 +33,7 @@ import '../../shared/widgets/status_badge.dart';
 import 'room_join_dialog.dart';
 import 'room_strings.dart';
 import '../nodes/nodes_page.dart';
+import '../nodes/nodes/dual_ring_art.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/rooms/room_connectivity.dart';
 import '../../core/rooms/parallel_rooms.dart';
@@ -1196,9 +1197,9 @@ class RoomsPageState extends State<RoomsPage> {
 
   Widget _catalogRow(int index, int columns, bool desktop) {
     if (desktop) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [const Divider(height: 1), _roomCard(_rooms[index])],
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppTokens.space10),
+        child: _roomCard(_rooms[index]),
       );
     }
     final start = index * columns;
@@ -3356,7 +3357,7 @@ class RoomsPageState extends State<RoomsPage> {
         actions: actions,
       );
     }
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
@@ -3372,7 +3373,8 @@ class RoomsPageState extends State<RoomsPage> {
                   _error != null
                       ? _s("已加入的房间")
                       : '${_s("已加入的房间")} · ${_rooms.length}',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             actions,
@@ -3393,8 +3395,93 @@ class RoomsPageState extends State<RoomsPage> {
               ),
             ],
           ),
-        const SizedBox(height: AppTokens.space8),
       ],
+    );
+    final colors = P2WlanColors.of(context);
+    final primary = Theme.of(context).colorScheme.primary;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final showRibbon = constraints.maxWidth >= 620 && scale <= 1.2;
+        final dense = scale > 1.4 || constraints.maxWidth < 360;
+        return Container(
+          key: const Key('rooms-summary-hero'),
+          margin: EdgeInsets.only(
+            bottom: dense ? AppTokens.space8 : AppTokens.space12,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: dense ? 12 : 16,
+            vertical: dense ? 8 : 14,
+          ),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+              colors: [
+                Color.alphaBlend(
+                  primary.withValues(alpha: dark ? 0.18 : 0.08),
+                  colors.surfaceElevated,
+                ),
+                Color.alphaBlend(
+                  colors.probing.withValues(alpha: dark ? 0.10 : 0.045),
+                  colors.surfaceElevated,
+                ),
+              ],
+            ),
+            border: Border.all(
+              color: Color.alphaBlend(
+                primary.withValues(alpha: dark ? 0.28 : 0.16),
+                colors.border,
+              ),
+            ),
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            boxShadow: [
+              BoxShadow(
+                color: Color.fromARGB(dark ? 54 : 18, 11, 31, 36),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: showRibbon
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: AppTokens.space12,
+                  children: [
+                    Expanded(child: content),
+                    SizedBox(
+                      width: 184,
+                      height: 58,
+                      child: DualRingRibbon(
+                        height: 58,
+                        compact: true,
+                        active: _authenticationError == null && _error == null,
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    content,
+                    if (constraints.maxWidth >= 280 &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 17) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 36,
+                        child: DualRingRibbon(
+                          height: 36,
+                          compact: true,
+                          active:
+                              _authenticationError == null && _error == null,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        );
+      },
     );
   }
 

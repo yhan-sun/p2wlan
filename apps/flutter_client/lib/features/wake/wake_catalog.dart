@@ -7,6 +7,7 @@ import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/state/settings_store.dart';
 import '../../shared/widgets/app_motion.dart';
+import '../nodes/nodes/dual_ring_art.dart';
 import 'wake_dialog.dart';
 import 'wake_strings.dart';
 
@@ -193,7 +194,24 @@ class _WakeCatalogState extends State<_WakeCatalog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.includeDevices ? _s.title : _s.manualTargets),
+    title: Row(
+      spacing: 8,
+      children: [
+        SizedBox(
+          width: 64,
+          height: 30,
+          child: DualRingRibbon(
+            height: 30,
+            compact: true,
+            active: _live && _error == null,
+            startOnMount: true,
+          ),
+        ),
+        Expanded(
+          child: Text(widget.includeDevices ? _s.title : _s.manualTargets),
+        ),
+      ],
+    ),
     scrollable: true,
     content: SizedBox(
       width: 420,

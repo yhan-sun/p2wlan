@@ -342,10 +342,36 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
       _ => '',
     };
     final virtualIp = dash(snapshot?.virtualIp ?? '');
+    final dark = theme.brightness == Brightness.dark;
+    final heroActive =
+        snapshot?.health.controlConnected == true && !snapshotStale;
     final identity = Row(
       spacing: AppTokens.space12,
       children: [
-        DesktopIcon('monitor', size: 20, color: colors.textSecondary),
+        Container(
+          width: 42,
+          height: 42,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                primary.withValues(alpha: dark ? 0.30 : 0.14),
+                colors.probing.withValues(alpha: dark ? 0.16 : 0.08),
+              ],
+            ),
+            borderRadius: BorderRadius.circular(13),
+            border: Border.all(
+              color: primary.withValues(alpha: dark ? 0.42 : 0.24),
+            ),
+          ),
+          child: DesktopIcon(
+            'monitor',
+            size: 21,
+            color: dark ? const Color(0xFF8CEEDB) : primary,
+          ),
+        ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -430,20 +456,59 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
     return Container(
       key: const Key('nodes-local-row'),
       decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: colors.divider)),
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+          colors: [
+            Color.alphaBlend(
+              primary.withValues(alpha: dark ? 0.18 : 0.08),
+              colors.surfaceElevated,
+            ),
+            Color.alphaBlend(
+              colors.probing.withValues(alpha: dark ? 0.10 : 0.045),
+              colors.surfaceElevated,
+            ),
+          ],
+        ),
+        border: Border.all(
+          color: Color.alphaBlend(
+            primary.withValues(alpha: dark ? 0.28 : 0.16),
+            colors.border,
+          ),
+        ),
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        boxShadow: [
+          BoxShadow(
+            color: Color.fromARGB(dark ? 54 : 18, 11, 31, 36),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
-      padding: const EdgeInsets.only(bottom: AppTokens.space12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 44),
         child: LayoutBuilder(
           builder: (context, constraints) {
+            final showRibbon = constraints.maxWidth >= 700 && !largeText;
             if (constraints.maxWidth >= 430 && !largeText) {
               return Row(
-                spacing: AppTokens.space16,
+                spacing: AppTokens.space14,
                 children: [
                   Expanded(child: identity),
                   badge,
                   edit,
+                  if (showRibbon)
+                    SizedBox(
+                      width: 184,
+                      height: 58,
+                      child: DualRingRibbon(
+                        height: 58,
+                        active: heroActive,
+                        compact: true,
+                        semanticLabel: strings.thisDeviceTitle,
+                      ),
+                    ),
                 ],
               );
             }
@@ -452,6 +517,16 @@ class _DesktopLocalDeviceCard extends StatelessWidget {
               spacing: AppTokens.space12,
               children: [
                 identity,
+                if (showRibbon)
+                  SizedBox(
+                    height: 42,
+                    child: DualRingRibbon(
+                      height: 42,
+                      active: heroActive,
+                      compact: true,
+                      semanticLabel: strings.thisDeviceTitle,
+                    ),
+                  ),
                 Wrap(
                   alignment: WrapAlignment.spaceBetween,
                   crossAxisAlignment: WrapCrossAlignment.center,

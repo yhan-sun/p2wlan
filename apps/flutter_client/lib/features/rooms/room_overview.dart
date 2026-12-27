@@ -178,10 +178,31 @@ class _DesktopRoomRow extends StatelessWidget {
       size: 16,
       color: colors.textMuted,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppTokens.space12,
-        vertical: AppTokens.space12,
+    final primary = theme.colorScheme.primary;
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.topStart,
+          end: AlignmentDirectional.bottomEnd,
+          colors: [
+            Color.alphaBlend(
+              primary.withValues(alpha: dark ? 0.14 : 0.055),
+              colors.surfaceElevated,
+            ),
+            colors.surfaceElevated,
+          ],
+        ),
+        border: Border.all(color: colors.border),
+        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        boxShadow: [
+          BoxShadow(
+            color: Color.fromARGB(dark ? 44 : 12, 11, 31, 36),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {

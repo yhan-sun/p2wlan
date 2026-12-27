@@ -1,5 +1,18 @@
 part of '../nodes_page.dart';
 
+/// High-contrast disabled treatment for the speed-test start action.
+///
+/// The action stays disabled (`onPressed: null`) while a run is pending; this
+/// only reuses the theme's semantic foreground/outline colors and removes the
+/// color fade so the pending state is legible immediately in light and dark.
+ButtonStyle _speedTestStartButtonStyle(BuildContext context) {
+  final scheme = Theme.of(context).colorScheme;
+  return FilledButton.styleFrom(
+    disabledForegroundColor: scheme.onSurfaceVariant,
+    animationDuration: Duration.zero,
+  );
+}
+
 class _SpeedTestDialog extends StatefulWidget {
   const _SpeedTestDialog({
     required this.peer,
@@ -392,6 +405,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
             builder: (context, constraints) {
               final startButton = FilledButton.icon(
                 key: const Key('node-speedtest-start'),
+                style: _speedTestStartButtonStyle(context),
                 onPressed: eligible && !widget.statusStore.speedTestRunning
                     ? _run
                     : null,
@@ -469,6 +483,17 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                   crossAxisAlignment: CrossAxisAlignment.center,
                   spacing: AppTokens.space8,
                   children: [
+                    SizedBox(
+                      width: 72,
+                      height: 38,
+                      child: DualRingRibbon(
+                        height: 38,
+                        compact: true,
+                        active: !active || result != null,
+                        startOnMount: true,
+                        playKey: (active, result != null, error),
+                      ),
+                    ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -539,11 +564,23 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                         DecoratedBox(
                           key: const Key('node-speedtest-instrument'),
                           decoration: BoxDecoration(
-                            color: Color.alphaBlend(
-                              scheme.primary.withValues(alpha: 0.028),
-                              colors.surfaceElevated,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.alphaBlend(
+                                  scheme.primary.withValues(alpha: 0.09),
+                                  colors.surfaceElevated,
+                                ),
+                                colors.surfaceElevated,
+                              ],
                             ),
-                            border: Border.all(color: colors.divider),
+                            border: Border.all(
+                              color: Color.alphaBlend(
+                                scheme.primary.withValues(alpha: 0.20),
+                                colors.divider,
+                              ),
+                            ),
                             borderRadius: BorderRadius.circular(
                               AppTokens.radiusMd,
                             ),
@@ -553,21 +590,24 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _DesktopSpeedRates(
-                                  downloadMbps:
-                                      result?.downloadMbps ??
-                                      (active && _telemetry.hasCurrentEstimate
-                                          ? _telemetry.currentDownloadMbps
-                                          : null),
-                                  uploadMbps:
-                                      result?.uploadMbps ??
-                                      (active && _telemetry.hasCurrentEstimate
-                                          ? _telemetry.currentUploadMbps
-                                          : null),
+                                _SpeedResultReveal(
                                   completed: result != null,
-                                  strings: strings,
-                                  downloadColor: downloadColor,
-                                  uploadColor: uploadColor,
+                                  child: _DesktopSpeedRates(
+                                    downloadMbps:
+                                        result?.downloadMbps ??
+                                        (active && _telemetry.hasCurrentEstimate
+                                            ? _telemetry.currentDownloadMbps
+                                            : null),
+                                    uploadMbps:
+                                        result?.uploadMbps ??
+                                        (active && _telemetry.hasCurrentEstimate
+                                            ? _telemetry.currentUploadMbps
+                                            : null),
+                                    completed: result != null,
+                                    strings: strings,
+                                    downloadColor: downloadColor,
+                                    uploadColor: uploadColor,
+                                  ),
                                 ),
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
@@ -666,6 +706,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                     alignment: AlignmentDirectional.centerEnd,
                     child: FilledButton.icon(
                       key: const Key('node-speedtest-start'),
+                      style: _speedTestStartButtonStyle(context),
                       onPressed:
                           eligible && !widget.statusStore.speedTestRunning
                           ? _run

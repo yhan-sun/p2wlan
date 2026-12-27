@@ -3850,7 +3850,11 @@ void main() {
       final device = find.byKey(const ValueKey('room-device-device-1'));
       await tester.ensureVisible(device);
       await tester.pumpAndSettle();
-      await tester.tap(device);
+      // With real CJK/Latin test fonts at 200% the row center can land on an
+      // inline action (for example copy IP). Tap the row's own padding area to
+      // verify the row surface reopens device details without hitting a child.
+      final rowRect = tester.getRect(device);
+      await tester.tapAt(rowRect.topLeft + const Offset(8, 8));
       await tester.pumpAndSettle();
       expect(find.text('Device details'), findsOneWidget);
       expect(find.byType(Dialog), findsNothing);

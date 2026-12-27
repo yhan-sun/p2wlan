@@ -50,6 +50,115 @@ class _Ui20PendingSpeedApi extends _FakeDiagnosticsApi {
   }
 }
 
+double _ui20Contrast(Color a, Color b) {
+  final first = a.computeLuminance();
+  final second = b.computeLuminance();
+  final high = first > second ? first : second;
+  final low = first > second ? second : first;
+  return (high + 0.05) / (low + 0.05);
+}
+
+Color _ui20EffectiveBackground(BuildContext context, Color? raw) {
+  final surface = Theme.of(context).colorScheme.surface;
+  if (raw == null) return surface;
+  return raw.a < 1.0 ? Color.alphaBlend(raw, surface) : raw;
+}
+
+void _expectUi20StartDisabled(
+  WidgetTester tester,
+  Finder start, {
+  String? reason,
+}) {
+  final button = tester.widget<FilledButton>(start);
+  expect(button.onPressed, isNull, reason: reason ?? 'start stays disabled');
+  final scheme = Theme.of(tester.element(start)).colorScheme;
+  final material = tester.widget<Material>(
+    find.descendant(of: start, matching: find.byType(Material)).first,
+  );
+  expect(material.color, isNotNull, reason: 'disabled surface resolves');
+  final background = _ui20EffectiveBackground(
+    tester.element(start),
+    material.color,
+  );
+  final rich = find.descendant(of: start, matching: find.byType(RichText));
+  expect(rich, findsWidgets);
+  for (final element in rich.evaluate()) {
+    final text = element.widget as RichText;
+    final color = text.text.style?.color;
+    expect(color, isNotNull, reason: 'disabled label/icon color resolves');
+    expect(
+      color,
+      scheme.onSurfaceVariant,
+      reason: 'disabled label/icon reuses semantic foreground',
+    );
+    expect(
+      _ui20Contrast(color!, background),
+      greaterThanOrEqualTo(4.5),
+      reason:
+          'disabled label/icon contrast for "${text.text.toPlainText()}" '
+          'on $background was ${_ui20Contrast(color, background)}',
+    );
+  }
+  final handle = tester.ensureSemantics();
+  try {
+    final data = tester.getSemantics(start).getSemanticsData();
+    expect(data.flagsCollection.isButton, isTrue);
+    expect(
+      data.flagsCollection.isEnabled,
+      Tristate.isFalse,
+      reason: 'disabled action keeps its accessibility enabled state',
+    );
+    expect(
+      data.hasAction(SemanticsAction.tap),
+      isFalse,
+      reason: 'disabled action exposes no tap action to screen readers',
+    );
+  } finally {
+    handle.dispose();
+  }
+}
+
+void _expectUi20StartEnabled(
+  WidgetTester tester,
+  Finder start, {
+  String? reason,
+}) {
+  final button = tester.widget<FilledButton>(start);
+  expect(button.onPressed, isNotNull, reason: reason ?? 'retry stays enabled');
+  final material = tester.widget<Material>(
+    find.descendant(of: start, matching: find.byType(Material)).first,
+  );
+  expect(material.color, isNotNull);
+  final background = _ui20EffectiveBackground(
+    tester.element(start),
+    material.color,
+  );
+  for (final element
+      in find
+          .descendant(of: start, matching: find.byType(RichText))
+          .evaluate()) {
+    final text = element.widget as RichText;
+    final color = text.text.style?.color;
+    expect(color, isNotNull);
+    expect(
+      _ui20Contrast(color!, background),
+      greaterThanOrEqualTo(4.5),
+      reason:
+          'enabled label/icon contrast for "${text.text.toPlainText()}" '
+          'was ${_ui20Contrast(color, background)}',
+    );
+  }
+  final handle = tester.ensureSemantics();
+  try {
+    final data = tester.getSemantics(start).getSemanticsData();
+    expect(data.flagsCollection.isButton, isTrue);
+    expect(data.flagsCollection.isEnabled, Tristate.isTrue);
+    expect(data.hasAction(SemanticsAction.tap), isTrue);
+  } finally {
+    handle.dispose();
+  }
+}
+
 void _registerUi20Tests() {
   testWidgets(
     'UI20: shell account switch drops old settings receipt/notice and recycles listeners',
@@ -487,6 +596,11 @@ void _registerUi20Tests() {
       await tester.ensureVisible(start);
       await tester.pump();
       expect(stores.statusStore.speedTestRunning, isTrue);
+      _expectUi20StartDisabled(
+        tester,
+        start,
+        reason: '200% zh-light running start must stay disabled and readable',
+      );
       await saveUi06bScreenshot(
         tester,
         'ui20-speedtest-narrow-200-zh-light-running',
@@ -549,6 +663,11 @@ void _registerUi20Tests() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Speed test failed'), findsOneWidget);
       expect(find.text('Run again'), findsOneWidget);
+      _expectUi20StartEnabled(
+        tester,
+        errorStart,
+        reason: 'error retry action stays enabled and readable',
+      );
       await tester.ensureVisible(find.textContaining('Speed test failed'));
       await tester.pumpAndSettle();
       await saveUi06bScreenshot(
@@ -556,6 +675,228 @@ void _registerUi20Tests() {
         'ui20-speedtest-narrow-200-en-dark-error',
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'UI20 visual: speed test disabled start contrast at 390 200 percent zh/en light/dark',
+    (tester) async {
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final snapshot = _ui15Snapshot(base, (raw) {
+        raw['peers'] = [_ui15DirectPeer()];
+      }, uptimeMs: 10000);
+      for (final (code, dark, language) in [
+        ('zh-light', false, AppLanguage.simplifiedChinese),
+        ('zh-dark', true, AppLanguage.simplifiedChinese),
+        ('en-light', false, AppLanguage.english),
+        ('en-dark', true, AppLanguage.english),
+      ]) {
+        final pending = _Ui20PendingSpeedApi(snapshot: snapshot);
+        final stores = (await tester.runAsync(
+          () => _makeStores(api: pending, authToken: 'existing-secret'),
+        ))!;
+        addTearDown(stores.dispose);
+        await tester.runAsync(
+          () => stores.settingsStore.updateSettings(
+            stores.settingsStore.settings.copyWith(languageCode: language.code),
+          ),
+        );
+        await tester.runAsync(() => stores.statusStore.refresh());
+        await _ui20PumpVisual(
+          tester,
+          child: NodesPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+          ),
+          size: const Size(390, 844),
+          dark: dark,
+          language: language,
+          scale: 2,
+        );
+        await _ui20OpenPeerRow(tester, 'ui15-peer');
+        final action = find.byKey(const Key('node-detail-speedtest-ui15-peer'));
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        final start = find.byKey(const Key('node-speedtest-start'));
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        await tester.tap(start);
+        await tester.pump();
+        expect(pending.pending.length, 1);
+        await tester.tap(start, warnIfMissed: false);
+        await tester.pump();
+        expect(
+          pending.pending.length,
+          1,
+          reason: '$code repeated tap must not start a second run',
+        );
+        await tester.ensureVisible(start);
+        await tester.pump();
+        _expectUi20StartDisabled(tester, start, reason: '$code running');
+        await saveUi06bScreenshot(
+          tester,
+          'ui20-speedtest-narrow-200-$code-running',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(pending.cancelCalls, greaterThanOrEqualTo(1));
+        pending.pending.first.complete(
+          SpeedTestResult(
+            peerVirtualIp: '10.20.0.11',
+            durationMs: 1000,
+            downloadMbps: 10,
+            uploadMbps: 5,
+            downloadBytes: 1000,
+            uploadBytes: 500,
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'UI20 visual: desktop speed test disabled running and error retry contrast',
+    (tester) async {
+      final base = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final snapshot = _ui15Snapshot(base, (raw) {
+        raw['peers'] = [_ui15DirectPeer()];
+      }, uptimeMs: 10000);
+      for (final (code, dark, language) in [
+        ('zh-light', false, AppLanguage.simplifiedChinese),
+        ('en-dark', true, AppLanguage.english),
+      ]) {
+        final strings = AppStrings(language);
+        final pending = _Ui20PendingSpeedApi(snapshot: snapshot);
+        final stores = (await tester.runAsync(
+          () => _makeStores(api: pending, authToken: 'existing-secret'),
+        ))!;
+        addTearDown(stores.dispose);
+        await tester.runAsync(
+          () => stores.settingsStore.updateSettings(
+            stores.settingsStore.settings.copyWith(languageCode: language.code),
+          ),
+        );
+        await tester.runAsync(() => stores.statusStore.refresh());
+        await _ui20PumpVisual(
+          tester,
+          child: NodesPage(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+          ),
+          size: const Size(1000, 800),
+          dark: dark,
+          language: language,
+          scale: 1,
+        );
+        await _ui20OpenPeerRow(tester, 'ui15-peer');
+        final action = find.byKey(const Key('node-detail-speedtest-ui15-peer'));
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('node-speedtest-footer')),
+          findsOneWidget,
+          reason: '$code desktop dialog uses the desktop footer/start layout',
+        );
+        final start = find.byKey(const Key('node-speedtest-start'));
+        await tester.ensureVisible(start);
+        await tester.pumpAndSettle();
+        await tester.tap(start);
+        await tester.pump();
+        expect(pending.pending.length, 1);
+        _expectUi20StartDisabled(
+          tester,
+          start,
+          reason: '$code desktop running',
+        );
+        await saveUi06bScreenshot(
+          tester,
+          'ui29d-speedtest-desktop-$code-running',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        pending.pending.first.complete(
+          SpeedTestResult(
+            peerVirtualIp: '10.20.0.11',
+            durationMs: 1000,
+            downloadMbps: 10,
+            uploadMbps: 5,
+            downloadBytes: 1000,
+            uploadBytes: 500,
+          ),
+        );
+        await tester.pump();
+
+        final failing = _FakeDiagnosticsApi(
+          health: true,
+          snapshot: snapshot,
+          speedTestError: const DiagnosticsApiException(
+            'ui29d synthetic weak link',
+          ),
+        );
+        final errorStores = (await tester.runAsync(
+          () => _makeStores(api: failing, authToken: 'existing-secret'),
+        ))!;
+        addTearDown(errorStores.dispose);
+        await tester.runAsync(
+          () => errorStores.settingsStore.updateSettings(
+            errorStores.settingsStore.settings.copyWith(
+              languageCode: language.code,
+            ),
+          ),
+        );
+        await tester.runAsync(() => errorStores.statusStore.refresh());
+        await _ui20PumpVisual(
+          tester,
+          child: NodesPage(
+            settingsStore: errorStores.settingsStore,
+            statusStore: errorStores.statusStore,
+          ),
+          size: const Size(1000, 800),
+          dark: dark,
+          language: language,
+          scale: 1,
+        );
+        await _ui20OpenPeerRow(tester, 'ui15-peer');
+        final errorAction = find.byKey(
+          const Key('node-detail-speedtest-ui15-peer'),
+        );
+        await tester.ensureVisible(errorAction);
+        await tester.pumpAndSettle();
+        await tester.tap(errorAction);
+        await tester.pumpAndSettle();
+        final errorStart = find.byKey(const Key('node-speedtest-start'));
+        await tester.ensureVisible(errorStart);
+        await tester.pumpAndSettle();
+        await tester.tap(errorStart);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(strings.retrySpeedTest),
+          findsWidgets,
+          reason: '$code desktop error exposes retry',
+        );
+        _expectUi20StartEnabled(
+          tester,
+          errorStart,
+          reason: '$code desktop error retry stays enabled and readable',
+        );
+        await tester.ensureVisible(errorStart);
+        await tester.pumpAndSettle();
+        await saveUi06bScreenshot(
+          tester,
+          'ui29d-speedtest-desktop-$code-error',
+        );
+        expect(tester.takeException(), isNull);
+      }
     },
   );
 

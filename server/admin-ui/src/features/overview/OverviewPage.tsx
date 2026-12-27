@@ -9,6 +9,7 @@ import { AccountMark, ErrorBlock, Panel, PendingBlock, formatAgo } from '../../s
 import type { AdminAccount, AdminConnectionHealthAlert } from '../../types'
 import { healthSignalLabel } from '../connections/connectionLabels'
 import { selectConnectionSearch } from '../connections/connectionNavigation'
+import { DualLoopRibbon } from '../../shared/DualLoopRibbon'
 
 function Metric({ label, value, meta, to, pending, progress }: {
   label: string; value: ReactNode; meta?: ReactNode; to: string; pending: boolean; progress?: number
@@ -88,6 +89,14 @@ export function Dashboard() {
   const number = (value: number | undefined) => value === undefined || !Number.isFinite(value) ? '—' : new Intl.NumberFormat(getLocale()).format(value)
 
   return <div className="page-stack overview-page">
+    <div className="ui29d-overview-hero" aria-hidden="true">
+      <div className="ui29d-hero-copy">
+        <span className="ui29d-hero-kicker">P2WLAN CONTROL</span>
+        <strong>{tr('工作台')}</strong>
+        <span className="ui29d-hero-sub">{tr('资源概览')}</span>
+      </div>
+      <div className="ui29d-hero-ribbon"><DualLoopRibbon /></div>
+    </div>
     <div className="overview-primary">
       <section className="panel-v2 overview-attention-panel" aria-labelledby="overview-alert-title">
         <header className="overview-alert-header">
