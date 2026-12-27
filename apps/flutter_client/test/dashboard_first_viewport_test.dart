@@ -377,7 +377,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'Desktop diagnostic feedback reaches the rounded card edge in $brightness',
+      'Desktop diagnostic feedback reaches the compact header edge in $brightness',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1;
@@ -407,8 +407,10 @@ void main() {
         final card = tester.getRect(
           legacyPadding.evaluate().isEmpty ? details : legacyPadding,
         );
-        final nearEdge = Offset(card.left + 8, card.center.dy);
-        final centerGap = Offset(card.left + 49, card.center.dy);
+        // Compact single-line header: sample the blank top strip so text
+        // glyphs do not mask the continuous hover surface.
+        final nearEdge = Offset(card.left + 8, card.top + 4);
+        final centerGap = Offset(card.left + 49, card.top + 4);
         final outsideCorner = card.topLeft + const Offset(2, 2);
 
         Future<List<int>> pixels() async {
@@ -852,23 +854,26 @@ void main() {
     expect(relay, findsNothing);
     final halo = find.byKey(const Key('home-connection-halo'));
     final dot = find.byKey(const Key('home-connection-solid-dot'));
-    double haloScale() => tester.widget<Transform>(halo).transform.storage[0];
-    final bounds = tester.getSize(halo);
-    final start = haloScale();
+    Color dotColor() =>
+        (tester.widget<Container>(dot).decoration! as BoxDecoration).color!;
+    expect(halo, findsNothing);
+    expect(tester.getSize(dot), const Size.square(8));
+    final initialColor = dotColor();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(haloScale(), greaterThan(start));
-    expect(tester.getSize(halo), bounds);
-    expect(tester.getSize(dot), const Size.square(11));
+    expect(dotColor(), initialColor);
+    expect(tester.getSize(dot), const Size.square(8));
 
     await tester.pump(const Duration(seconds: 2));
-    final restingScale = haloScale();
+    expect(dotColor(), initialColor);
     await tester.pump(const Duration(milliseconds: 450));
-    expect(haloScale(), restingScale);
+    expect(dotColor(), initialColor);
 
     await tester.pumpWidget(host(reduceMotion: true));
-    final staticHalo = haloScale();
+    expect(halo, findsNothing);
+    expect(tester.getSize(dot), const Size.square(8));
+    expect(dotColor(), initialColor);
     await tester.pump(const Duration(seconds: 3));
-    expect(haloScale(), staticHalo);
+    expect(dotColor(), initialColor);
 
     final stop = tester.widget<TextButton>(
       find.descendant(
@@ -901,7 +906,8 @@ void main() {
       find.descendant(of: relay, matching: find.text('—')),
       findsOneWidget,
     );
-    expect(dot, findsNothing);
+    expect(dot, findsOneWidget);
+    expect(tester.getSize(dot), const Size.square(8));
 
     fixture.status.healthOnly = false;
     fixture.status.updatePrimary(null);
@@ -910,7 +916,8 @@ void main() {
     expect(relay, findsNothing);
     expect(find.byKey(const Key('home-devices-panel')), findsNothing);
     expect(details, findsNothing);
-    expect(dot, findsNothing);
+    expect(dot, findsOneWidget);
+    expect(tester.getSize(dot), const Size.square(8));
     final recovery = find.byKey(const Key('home-offline-troubleshooting'));
     await tester.ensureVisible(recovery);
     await tester.tap(recovery);

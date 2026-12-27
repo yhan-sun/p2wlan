@@ -115,47 +115,43 @@ class _NetworkHero extends StatelessWidget {
           _ => false,
         };
 
+    final colors = P2WlanColors.of(context);
+    final statusColor = status == _NetworkStatus.healthy
+        ? colors.successText
+        : status == _NetworkStatus.unavailable
+        ? colors.dangerText
+        : status == _NetworkStatus.degraded || status == _NetworkStatus.stale
+        ? colors.warningText
+        : theme.colorScheme.onSurfaceVariant;
     final header = hasSnapshot
-        ? Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AppTokens.space16,
-            runSpacing: AppTokens.space8,
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    status == _NetworkStatus.healthy
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.info_outline_rounded,
-                    size: 20,
-                    color: status == _NetworkStatus.healthy
-                        ? P2WlanColors.of(context).successText
-                        : P2WlanColors.of(context).warningText,
+              _ConnectionMark(
+                tone: _networkStatusTone(status),
+                color: statusColor,
+                transitioning: startupPending,
+              ),
+              const SizedBox(width: AppTokens.space8),
+              Flexible(
+                child: Text(
+                  status == _NetworkStatus.healthy
+                      ? strings.homeLocalNetworkConnected
+                      : status == _NetworkStatus.stale
+                      ? strings.homeLastKnownConnection
+                      : _networkStatusLabel(
+                          strings,
+                          status,
+                          canControlLocalDaemon,
+                        ),
+                  key: const Key('home-connection-heading'),
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
                   ),
-                  const SizedBox(width: AppTokens.space8),
-                  Flexible(
-                    child: Text(
-                      status == _NetworkStatus.healthy
-                          ? strings.homeLocalNetworkConnected
-                          : status == _NetworkStatus.stale
-                          ? strings.homeLastKnownConnection
-                          : _networkStatusLabel(
-                              strings,
-                              status,
-                              canControlLocalDaemon,
-                            ),
-                      key: const Key('home-connection-heading'),
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurface,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           )
@@ -163,15 +159,15 @@ class _NetworkHero extends StatelessWidget {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppTokens.space12,
-            runSpacing: AppTokens.space10,
+            runSpacing: AppTokens.space8,
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.hub_outlined,
-                    size: 19,
-                    color: theme.colorScheme.onSurfaceVariant,
+                  _ConnectionMark(
+                    tone: _networkStatusTone(status),
+                    color: statusColor,
+                    transitioning: startupPending,
                   ),
                   const SizedBox(width: AppTokens.space8),
                   Flexible(
@@ -286,14 +282,13 @@ class _NetworkHero extends StatelessWidget {
         ? _ConnectionVisual.error
         : _ConnectionVisual.offline;
     return _HeroSurface(
-      emphasized: !hasSnapshot,
       visual: visual,
       preferStacked: longVirtualIp,
       top: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          const SizedBox(height: AppTokens.space8),
+          const SizedBox(height: AppTokens.space4),
           ipBlock,
         ],
       ),
@@ -344,60 +339,20 @@ class _HeroSurface extends StatelessWidget {
   const _HeroSurface({
     required this.child,
     this.top,
-    this.emphasized = false,
     this.visual = _ConnectionVisual.connected,
     this.preferStacked = false,
   });
 
   final Widget child;
   final Widget? top;
-  final bool emphasized;
   final _ConnectionVisual visual;
   final bool preferStacked;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final accent = _ribbonGradient(visual, theme.brightness, colors)[1];
-    final List<Color> gradient;
-    if (emphasized) {
-      gradient = [colors.surface, colors.selectedSurface];
-    } else if (visual == _ConnectionVisual.connected ||
-        visual == _ConnectionVisual.connecting) {
-      gradient = dark
-          ? const [Color(0xFF17252A), Color(0xFF142A2D), Color(0xFF1A2538)]
-          : const [Color(0xFFFFFFFF), Color(0xFFF1FAF8), Color(0xFFF2F4FF)];
-    } else if (visual == _ConnectionVisual.attention) {
-      gradient = [
-        colors.surface,
-        Color.lerp(colors.surface, colors.warningSurface, .55)!,
-      ];
-    } else {
-      gradient = [colors.surface, colors.surfaceMuted];
-    }
     return Container(
       key: const ValueKey('home-hero-card'),
-      decoration: BoxDecoration(
-        color: colors.surface,
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradient,
-        ),
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(
-          color:
-              emphasized ||
-                  visual == _ConnectionVisual.connected ||
-                  visual == _ConnectionVisual.connecting
-              ? accent.withValues(alpha: dark ? .32 : .16)
-              : colors.border,
-        ),
-        boxShadow: dark ? const [] : AppTokens.shadowBorder,
-      ),
-      clipBehavior: Clip.antiAlias,
+      decoration: const BoxDecoration(),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
@@ -406,17 +361,16 @@ class _HeroSurface extends StatelessWidget {
           final ribbonWidth = showInlineRibbon
               ? (width * .24).clamp(132.0, 180.0).toDouble()
               : 0.0;
-          // Normal phones place the ring beside the status/IP block; only
-          // large text, long values, or insufficient width fall back to a
-          // dedicated band above the content.
+          // Compact normal phones keep the ring beside the status/IP block;
+          // large text, long values, or narrow width fall back to a band.
           final sideBySide =
               !showInlineRibbon &&
               top != null &&
               !preferStacked &&
               scale <= 1.35 &&
               width >= 340;
-          final sideRibbonWidth = width < 380 ? 100.0 : 112.0;
-          final compactRibbonWidth = width < 300 ? 104.0 : 128.0;
+          final sideRibbonWidth = width < 380 ? 120.0 : 128.0;
+          final compactRibbonWidth = width < 300 ? 120.0 : 128.0;
           final content = top == null
               ? child
               : Column(
@@ -432,70 +386,48 @@ class _HeroSurface extends StatelessWidget {
             height: ringWidth * 205 / 450,
             child: _ConnectionRibbon(visual: visual, compact: true),
           );
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: const Alignment(.78, -.3),
-                          radius: 1.2,
-                          colors: [
-                            accent.withValues(alpha: dark ? .16 : .08),
-                            accent.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(AppTokens.space16),
-                child: showInlineRibbon
-                    ? Row(
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.space8),
+            child: showInlineRibbon
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: content),
+                      const SizedBox(width: AppTokens.space12),
+                      ring(ribbonWidth),
+                    ],
+                  )
+                : sideBySide
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          Expanded(child: content),
-                          const SizedBox(width: AppTokens.space12),
-                          ring(ribbonWidth),
-                        ],
-                      )
-                    : sideBySide
-                    ? Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Expanded(child: top!),
-                              const SizedBox(width: AppTokens.space8),
-                              ring(sideRibbonWidth),
-                            ],
-                          ),
-                          const SizedBox(height: AppTokens.space8),
-                          child,
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: ring(compactRibbonWidth),
-                          ),
-                          const SizedBox(height: AppTokens.space8),
-                          if (top != null) ...[
-                            top!,
-                            const SizedBox(height: AppTokens.space8),
-                          ],
-                          child,
+                          Expanded(child: top!),
+                          const SizedBox(width: AppTokens.space8),
+                          ring(sideRibbonWidth),
                         ],
                       ),
-              ),
-            ],
+                      const SizedBox(height: AppTokens.space8),
+                      child,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: ring(compactRibbonWidth),
+                      ),
+                      const SizedBox(height: AppTokens.space8),
+                      if (top != null) ...[
+                        top!,
+                        const SizedBox(height: AppTokens.space8),
+                      ],
+                      child,
+                    ],
+                  ),
           );
         },
       ),

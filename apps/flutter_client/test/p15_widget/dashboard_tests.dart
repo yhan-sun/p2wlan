@@ -1176,9 +1176,10 @@ void _registerDashboardTests() {
     );
 
     expect(find.text('No other devices online'), findsOneWidget);
+    expect(find.byKey(const Key('home-device-empty')), findsOneWidget);
     expect(
       find.text('Invite another device to the same room to see it here.'),
-      findsOneWidget,
+      findsNothing,
     );
     await _expandHomeConnectionDetails(tester);
     expect(find.text('0 / 0'), findsOneWidget);

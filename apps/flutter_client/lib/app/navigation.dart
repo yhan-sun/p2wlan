@@ -342,17 +342,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         children: [
           SizedBox(
             width: sidebarWidth,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Ui29BVisual.sidebarTop(context),
-                    Ui29BVisual.sidebarBottom(context),
-                  ],
-                ),
-              ),
+            child: ColoredBox(
+              color: Ui29BVisual.sidebarSurface(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -374,7 +365,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
               ),
             ),
           ),
-          VerticalDivider(width: 1, color: Ui29BVisual.panelBorder(context)),
+          VerticalDivider(width: 1, color: Ui29BVisual.hairline(context)),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -438,8 +429,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
             : compactRail && _usesMacosChrome
             ? 44
             : shortWindow
-            ? AppTokens.space12
-            : AppTokens.space24,
+            ? AppTokens.space8
+            : AppTokens.space16,
       ),
       child: _DesktopHeaderWidth(
         child: LayoutBuilder(
@@ -449,9 +440,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
             final diagnosing = _section == P2WlanSection.troubleshooting;
             final headingStyle = theme.textTheme.headlineSmall!.copyWith(
               color: colors.textPrimary,
-              fontSize: shortWindow || compact
-                  ? 22
-                  : AppTokens.desktopTitleSize,
+              fontSize: shortWindow || compact ? 20 : 22,
               fontWeight: FontWeight.w600,
             );
             final heading = Semantics(
@@ -496,7 +485,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
                 gap;
             return ConstrainedBox(
               key: const Key('desktop-page-heading'),
-              constraints: const BoxConstraints(minHeight: 44),
+              constraints: const BoxConstraints(minHeight: 36),
               child: Row(
                 children: [
                   if (diagnosing) ...[

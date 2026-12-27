@@ -97,21 +97,24 @@ void main() {
         );
         final target = find.byKey(const Key('compact-sidebar-status-target'));
         final bounds = tester.getRect(target);
-        BorderSide ring() =>
-            ((tester.widget<AnimatedContainer>(target).decoration!
-                            as BoxDecoration)
-                        .border!
-                    as Border)
-                .top;
-        expect(ring().color, Colors.transparent);
+        BorderSide? ring() {
+          final border =
+              (tester.widget<AnimatedContainer>(target).decoration!
+                      as BoxDecoration)
+                  .border;
+          return border == null ? null : (border as Border).top;
+        }
+
+        // Compact navigation paints no border at rest; focus adds the ring.
+        expect(ring(), isNull);
         // Home, Devices, Rooms, Settings, then the status shortcut.
         for (int i = 0; i < 5; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.tab);
           await tester.pump();
         }
         final colors = theme.extension<P2WlanColors>()!;
-        expect(ring().color, colors.focus);
-        expect(ring().width, 2);
+        expect(ring()!.color, colors.focus);
+        expect(ring()!.width, 2);
         expect(tester.getRect(target), bounds);
         expect(
           tester.widget<AnimatedContainer>(target).duration,

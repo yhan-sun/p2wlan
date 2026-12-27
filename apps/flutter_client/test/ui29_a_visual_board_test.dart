@@ -641,7 +641,7 @@ class _Header extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                'Double-ring foundation · shared icons / app icon / tray',
+                'Original infinity identity · shared icons / app icon / tray',
                 style: TextStyle(fontSize: 12, color: colors.textSecondary),
               ),
               const SizedBox(height: 2),
@@ -906,7 +906,7 @@ class _BrandBoard extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            'Original double-ring vector mark · one-shot handshake · static fallback',
+                            'Original infinity mark · original blue→green gradient · connection ribbon unchanged',
                             style: TextStyle(
                               fontSize: 12,
                               color: colors.textSecondary,
@@ -929,7 +929,7 @@ class _BrandBoard extends StatelessWidget {
                 Divider(height: 1, color: colors.divider),
                 const SizedBox(height: 14),
                 Text(
-                  'Brand mark · 16 / 20 / 24 / 32 / 48 / 64 px · gradient + single-tone',
+                  'Original brand mark · 16 / 20 / 24 / 32 / 48 / 64 px · gradient + single-tone',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

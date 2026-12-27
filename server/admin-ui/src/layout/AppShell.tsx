@@ -100,7 +100,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
       <div className="sidebar-brand-row">
-        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol ui29d-brand-symbol"><P2WlanBrandIcon size={26} /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
+        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><P2WlanBrandIcon size={26} /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
         <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={<MotionIconSlot active={sidebarCollapsed ? 'open' : 'close'} icons={{ open: <PanelLeftOpen size={16} />, close: <PanelLeftClose size={16} /> }} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
         <button ref={navClose} type="button" className="icon-button-v2 sidebar-mobile-close" aria-label={tr('关闭导航')} onClick={closeNavigation}><X size={18} /></button>
       </div>

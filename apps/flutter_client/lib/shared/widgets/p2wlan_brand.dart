@@ -12,12 +12,17 @@ import '../../app/p2wlan_colors.dart';
 /// path/session state to these presentation phases.
 enum P2WlanDoubleRingState { idle, connecting, connected, degraded, offline }
 
-/// Original P2WLAN double-ring vector mark.
+/// Original P2WLAN infinity mark for static brand lockups.
 ///
-/// The mark keeps one optical grid from 16 to 32 px and uses the brand
-/// cyan -> blue -> violet gradient on dark surfaces (darkened siblings on
-/// light surfaces). Pass [color] for a single-tone lockup; [semanticLabel] is
-/// optional so decorative wordmarks never speak twice.
+/// This is the restored pre-replacement identity: the original blue -> green
+/// infinity silhouette on a transparent, box-free canvas (no tile, glow,
+/// endpoint nodes or center dot). It is intended for real 16 / 20 / 24 / 32 /
+/// 48 px slots in both light and dark surfaces; [opticalSizes] exposes those
+/// canonical sizes to callers. Pass [color] for a single-tone lockup (or set
+/// [useBrandGradient] to false). [secondaryColor] is retained for API
+/// compatibility but the recovered single-path mark does not paint a secondary
+/// layer. [semanticLabel] is optional so decorative wordmarks never speak
+/// twice, and connection animation stays owned by [P2WlanDoubleRing].
 class P2WlanBrandMark extends StatelessWidget {
   const P2WlanBrandMark({
     super.key,
@@ -27,6 +32,9 @@ class P2WlanBrandMark extends StatelessWidget {
     this.useBrandGradient = true,
     this.semanticLabel,
   });
+
+  /// Canonical native sizes covered by the shared brand-mark contract.
+  static const List<double> opticalSizes = <double>[16, 20, 24, 32, 48];
 
   final double size;
   final Color? color;
@@ -46,12 +54,8 @@ class P2WlanBrandMark extends StatelessWidget {
       child: CustomPaint(
         painter: _P2WlanBrandMarkPainter(
           size: size,
-          brightness: brightness,
           foreground: color ?? fallback,
-          secondary: secondaryColor,
-          gradient: useBrandGradient && color == null
-              ? _brandStops(dark)
-              : null,
+          gradient: useBrandGradient && color == null ? _brandMarkStops : null,
         ),
       ),
     );
@@ -181,6 +185,13 @@ List<Color> _brandStops(bool dark) => dark
         AppTokens.colorBrandDeepEnd,
       ];
 
+/// Original P2WLAN brand mark gradient (blue -> green) shared by the app,
+/// Dock and tray identity. Kept independent from the connection-ribbon tokens.
+const List<Color> _brandMarkStops = <Color>[
+  Color(0xFF46AEEB),
+  Color(0xFF6EE192),
+];
+
 // ---------------------------------------------------------------------------
 // Painters
 // ---------------------------------------------------------------------------
@@ -188,82 +199,69 @@ List<Color> _brandStops(bool dark) => dark
 class _P2WlanBrandMarkPainter extends CustomPainter {
   const _P2WlanBrandMarkPainter({
     required this.size,
-    required this.brightness,
     required this.foreground,
-    required this.secondary,
     required this.gradient,
   });
 
   final double size;
-  final Brightness brightness;
   final Color foreground;
-  final Color? secondary;
   final List<Color>? gradient;
 
+  static const double _grid = 24;
+  static const double _radiusX = 8.5;
+  static const double _radiusY = 6.05;
+  static const double _strokeWidth = 3.8;
+  static const int _segments = 320;
+
   Path _markPath() {
-    return Path()
-      ..moveTo(12, 12)
-      ..cubicTo(10.4, 9.5, 8.7, 8.4, 5.9, 8.4)
-      ..cubicTo(3.6, 8.4, 2.4, 10.4, 2.4, 12)
-      ..cubicTo(2.4, 13.6, 3.6, 15.6, 5.9, 15.6)
-      ..cubicTo(8.7, 15.6, 10.4, 14.5, 12, 12)
-      ..cubicTo(13.6, 9.5, 15.3, 8.4, 18.1, 8.4)
-      ..cubicTo(20.4, 8.4, 21.6, 10.4, 21.6, 12)
-      ..cubicTo(21.6, 13.6, 20.4, 15.6, 18.1, 15.6)
-      ..cubicTo(15.3, 15.6, 13.6, 14.5, 12, 12);
+    final path = Path();
+    for (var i = 0; i <= _segments; i++) {
+      final t = (i / _segments) * 2 * math.pi;
+      final x = _grid / 2 + _radiusX * math.sin(t);
+      final y = _grid / 2 + _radiusY * math.sin(t) * math.cos(t);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+    return path;
   }
 
   @override
   void paint(Canvas canvas, Size canvasSize) {
     if (canvasSize.isEmpty) return;
-    final scale = math.min(canvasSize.width, canvasSize.height) / 24;
-    canvas.save();
-    canvas.translate(
-      (canvasSize.width - 24 * scale) / 2,
-      (canvasSize.height - 24 * scale) / 2,
-    );
-    canvas.scale(scale);
-
-    final path = _markPath();
-    final stroke = Paint()
+    final scale = math.min(canvasSize.width, canvasSize.height) / _grid;
+    final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.05
+      ..strokeWidth = _strokeWidth
       ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeJoin = StrokeJoin.round
+      ..isAntiAlias = true;
     if (gradient != null) {
-      stroke.shader = ui.Gradient.linear(
-        const Offset(2.4, 12),
-        const Offset(21.6, 12),
+      paint.shader = ui.Gradient.linear(
+        Offset.zero,
+        const Offset(_grid, 0),
         gradient!,
-        const [0.0, 0.5, 1.0],
       );
     } else {
-      stroke.color = foreground;
+      paint.color = foreground;
     }
-    canvas.drawPath(path, stroke);
-
-    final nodeStroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
-      ..color = gradient?.last ?? secondary ?? foreground;
-    final nodeFill = Paint()
-      ..style = PaintingStyle.fill
-      ..color = brightness == Brightness.dark
-          ? AppTokens.colorBrandNode
-          : Colors.white;
-    for (final center in const [Offset(2.4, 12), Offset(21.6, 12)]) {
-      canvas.drawCircle(center, 1.25, nodeFill);
-      canvas.drawCircle(center, 1.25, nodeStroke);
-    }
+    canvas.save();
+    canvas.translate(
+      (canvasSize.width - _grid * scale) / 2,
+      (canvasSize.height - _grid * scale) / 2,
+    );
+    canvas.scale(scale);
+    canvas.drawPath(_markPath(), paint);
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _P2WlanBrandMarkPainter oldDelegate) =>
       oldDelegate.size != size ||
-      oldDelegate.brightness != brightness ||
       oldDelegate.foreground != foreground ||
-      oldDelegate.secondary != secondary ||
       oldDelegate.gradient != gradient;
 }
 

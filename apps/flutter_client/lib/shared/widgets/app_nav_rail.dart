@@ -51,16 +51,7 @@ class AppNavRail extends StatelessWidget {
     return Container(
       key: const Key('app-nav-rail-surface'),
       width: iconOnly ? compactWidth : expandedWidth,
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Ui29BVisual.sidebarTop(context),
-            Ui29BVisual.sidebarBottom(context),
-          ],
-        ),
-      ),
+      color: Ui29BVisual.sidebarSurface(context),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -77,21 +68,22 @@ class AppNavRail extends StatelessWidget {
                 children: [
                   for (final (index, group)
                       in P2WlanSection.sidebarGroups.indexed) ...[
-                    if (index > 0)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 5),
-                        child: Divider(indent: 8, endIndent: 8),
-                      ),
+                    if (index > 0) const SizedBox(height: AppTokens.space8),
                     for (final section in group)
-                      SidebarItem(
-                        key: ValueKey(section),
-                        icon: section.icon,
-                        desktopIcon: section.desktopIcon,
-                        shortcut: shortcuts[section],
-                        iconOnly: iconOnly,
-                        selected: selected == section,
-                        label: strings.sectionLabel(section.name),
-                        onTap: () => onSelect(section),
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          bottom: AppTokens.space2,
+                        ),
+                        child: SidebarItem(
+                          key: ValueKey(section),
+                          icon: section.icon,
+                          desktopIcon: section.desktopIcon,
+                          shortcut: shortcuts[section],
+                          iconOnly: iconOnly,
+                          selected: selected == section,
+                          label: strings.sectionLabel(section.name),
+                          onTap: () => onSelect(section),
+                        ),
                       ),
                   ],
                 ],
@@ -119,7 +111,7 @@ class _RailBrand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const mark = SidebarBrandMark(size: 26);
+    const mark = SidebarBrandMark(size: 24);
     if (iconOnly) {
       return Tooltip(
         message: strings.appName,
@@ -149,8 +141,9 @@ class _RailBrand extends StatelessWidget {
                   style: TextStyle(
                     color: theme.colorScheme.onSurface,
                     fontSize: 15,
+                    height: 1,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -.35,
+                    letterSpacing: -.25,
                   ),
                 ),
               ),
@@ -191,7 +184,6 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final strings = widget.strings;
     return AnimatedBuilder(
       animation: Listenable.merge([
@@ -201,7 +193,7 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
       builder: (context, _) {
         final (tone, label, detail) = _status(strings, widget.statusStore);
         final colors = P2WlanColors.of(context);
-        final radius = BorderRadius.circular(AppTokens.radiusMd);
+        final radius = BorderRadius.circular(AppTokens.radiusSm);
         final dotColor = switch (tone) {
           StatusTone.good => colors.connected,
           StatusTone.warn => colors.warningDot,
@@ -210,9 +202,6 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
         };
         return Container(
           key: const Key('compact-sidebar-status'),
-          decoration: BoxDecoration(
-            border: Border(top: BorderSide(color: theme.colorScheme.outline)),
-          ),
           child: Tooltip(
             message: [
               strings.openTroubleshooting,
@@ -250,10 +239,9 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
                         color: _hover.value
                             ? colors.hoverSurface
                             : colors.surfaceMuted,
-                        border: Border.all(
-                          width: 2,
-                          color: _focused ? colors.focus : Colors.transparent,
-                        ),
+                        border: _focused
+                            ? Border.all(color: colors.focus, width: 2)
+                            : null,
                       ),
                       child: Center(
                         child: Stack(

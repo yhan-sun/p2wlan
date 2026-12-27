@@ -27,9 +27,6 @@
 .ui29d-node-ring { fill: none; stroke: var(--ui29d-teal); }
 .ui29d-center-dot { fill: var(--ui29d-blue); }
 .ui29d-center-ring { fill: none; stroke: var(--ui29d-blue); }
-.ui29d-brand-icon { display: block; overflow: visible; }
-.ui29d-brand-icon .ui29d-brand-node-fill { fill: var(--ui29d-node-fill); stroke: var(--ui29d-teal); stroke-width: 1.1; }
-.ui29d-brand-icon .ui29d-center-dot { fill: var(--ui29d-node-fill); }
 
 .ui29d-ribbon {
   display: block;
@@ -75,16 +72,6 @@
     linear-gradient(180deg, color-mix(in srgb, var(--console-surface) 42%, transparent), transparent 32%);
 }
 .sidebar-brand-row { position: relative; }
-.sidebar-v2 .brand-symbol,
-.sidebar-v2 .brand-symbol.ui29d-brand-symbol {
-  background: linear-gradient(145deg,
-    color-mix(in srgb, var(--ui29d-teal) 18%, var(--console-surface)),
-    color-mix(in srgb, var(--ui29d-violet) 12%, var(--console-surface))) !important;
-  border: 1px solid color-mix(in srgb, var(--console-accent) 40%, var(--console-border)) !important;
-  color: var(--console-text) !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), 0 5px 14px color-mix(in srgb, var(--console-accent) 14%, transparent);
-}
-.brand-symbol .ui29d-brand-icon { filter: drop-shadow(0 0 2px color-mix(in srgb, var(--ui29d-blue) 45%, transparent)); }
 .app-layout .topbar-v2 {
   background: linear-gradient(180deg,
     color-mix(in srgb, var(--console-surface) 72%, var(--console-bg)),

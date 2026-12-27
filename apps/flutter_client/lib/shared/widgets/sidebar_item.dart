@@ -113,44 +113,32 @@ class _SidebarItemState extends State<SidebarItem> {
     final colors = P2WlanColors.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
     final accent = Ui29BVisual.accent(context);
+    final dark = theme.brightness == Brightness.dark;
+    // Selected rows get one quiet flat tint and an accented icon only.
+    // Unselected rows are transparent; hover/press/focus are added states.
     final foreground = widget.selected ? accent : colors.textSecondary;
-    final radius = BorderRadius.circular(AppTokens.radiusOverlay);
+    final textColor = widget.selected
+        ? colors.textPrimary
+        : colors.textSecondary;
+    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    // Rest uses the exact sidebar surface (visually transparent, flat) so the
+    // animated hover/selection transition never interpolates through black.
     final background = widget.selected
-        ? accent.withValues(alpha: .12)
+        ? accent.withValues(alpha: dark ? .14 : .09)
         : _hover.value
         ? colors.hoverSurface
-        // Both sidebar variants paint this same base below the row. Keeping
-        // the endpoints opaque avoids lerping RGB through transparent black.
         : colors.surfaceMuted;
     final fill = _pressed
-        ? Color.alphaBlend(foreground.withValues(alpha: .14), background)
+        ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
         : background;
-    final borderColor = _focused
-        ? theme.colorScheme.primary
-        : widget.selected
-        ? accent.withValues(alpha: .34)
-        : _hover.value
-        ? accent.withValues(alpha: .16)
-        : Colors.transparent;
     final row = AnimatedContainer(
       duration: AppMotion.durationOf(context),
       curve: AppMotion.curve,
       decoration: BoxDecoration(
         color: fill,
-        gradient: widget.selected
-            ? LinearGradient(
-                begin: AlignmentDirectional.centerStart,
-                end: AlignmentDirectional.centerEnd,
-                colors: [
-                  accent.withValues(alpha: _hover.value ? .22 : .17),
-                  accent.withValues(alpha: .035),
-                ],
-              )
-            : null,
         borderRadius: radius,
-        border: Border.all(color: borderColor),
-        boxShadow: widget.selected
-            ? [BoxShadow(color: accent.withValues(alpha: .10), blurRadius: 14)]
+        border: _focused
+            ? Border.all(color: theme.colorScheme.primary, width: 2)
             : null,
       ),
       child: Material(
@@ -165,108 +153,53 @@ class _SidebarItemState extends State<SidebarItem> {
           onHighlightChanged: (value) => setState(() => _pressed = value),
           onTap: widget.onTap,
           child: ExcludeSemantics(
-            child: Stack(
-              alignment: AlignmentDirectional.centerStart,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: AppTokens.isDesktopPlatform(theme.platform)
-                        ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
-                        : AppTokens.minTouchTarget,
-                  ),
-                  child: widget.iconOnly
-                      ? Center(child: _icon(foreground, AppTokens.iconMd))
-                      : Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            AppTokens.space10,
-                            AppTokens.space4,
-                            AppTokens.space10,
-                            AppTokens.space4,
-                          ),
-                          child: Row(
-                            children: [
-                              _icon(foreground, AppTokens.iconSm),
-                              const SizedBox(width: AppTokens.space10),
-                              Expanded(
-                                child: AnimatedDefaultTextStyle(
-                                  duration: AppMotion.feedbackDurationOf(
-                                    context,
-                                  ),
-                                  curve: AppMotion.curve,
-                                  style:
-                                      (theme.textTheme.labelLarge ??
-                                              const TextStyle())
-                                          .copyWith(
-                                            color: foreground,
-                                            fontSize: widget.desktopIcon == null
-                                                ? null
-                                                : 13,
-                                            fontWeight: widget.selected
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
-                                          ),
-                                  child: Text(
-                                    widget.label,
-                                    maxLines: largeText ? null : 1,
-                                    overflow: largeText
-                                        ? TextOverflow.clip
-                                        : TextOverflow.ellipsis,
-                                  ),
-                                ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: AppTokens.isDesktopPlatform(theme.platform)
+                    ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
+                    : AppTokens.minTouchTarget,
+              ),
+              child: widget.iconOnly
+                  ? Center(child: _icon(foreground, AppTokens.iconMd))
+                  : Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        AppTokens.space10,
+                        AppTokens.space4,
+                        AppTokens.space10,
+                        AppTokens.space4,
+                      ),
+                      child: Row(
+                        children: [
+                          _icon(foreground, AppTokens.iconSm),
+                          const SizedBox(width: AppTokens.space10),
+                          Expanded(
+                            child: AnimatedDefaultTextStyle(
+                              duration: AppMotion.feedbackDurationOf(context),
+                              curve: AppMotion.curve,
+                              style:
+                                  (theme.textTheme.labelLarge ??
+                                          const TextStyle())
+                                      .copyWith(
+                                        color: textColor,
+                                        fontSize: widget.desktopIcon == null
+                                            ? null
+                                            : 13,
+                                        fontWeight: widget.selected
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                      ),
+                              child: Text(
+                                widget.label,
+                                maxLines: largeText ? null : 1,
+                                overflow: largeText
+                                    ? TextOverflow.clip
+                                    : TextOverflow.ellipsis,
                               ),
-                              if (widget.shortcut != null &&
-                                  MediaQuery.textScalerOf(context).scale(11) <=
-                                      14)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                    start: 4,
-                                  ),
-                                  child: Text(
-                                    widget.shortcut!,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: widget.selected
-                                          ? foreground
-                                          : colors.textMuted,
-                                      fontFeatures:
-                                          AppTokens.tabularFontFeatures,
-                                    ),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
-                        ),
-                ),
-                PositionedDirectional(
-                  start: 2,
-                  top: 8,
-                  bottom: 8,
-                  child: IgnorePointer(
-                    child: AnimatedContainer(
-                      duration: AppMotion.durationOf(context),
-                      curve: AppMotion.curve,
-                      width: widget.selected ? 3 : 0,
-                      decoration: BoxDecoration(
-                        gradient: widget.selected
-                            ? LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: Ui29BVisual.brandStops(context),
-                              )
-                            : null,
-                        borderRadius: BorderRadius.circular(3),
-                        boxShadow: widget.selected
-                            ? [
-                                BoxShadow(
-                                  color: accent.withValues(alpha: .45),
-                                  blurRadius: 8,
-                                ),
-                              ]
-                            : null,
+                        ],
                       ),
                     ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),

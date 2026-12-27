@@ -1084,7 +1084,17 @@ class _PreviewMetrics extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       SizedBox(width: _previewAddressWidth, child: address),
-      SizedBox(width: _previewPathWidth, child: path),
+      SizedBox(
+        width: _previewPathWidth,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: path,
+          ),
+        ),
+      ),
       SizedBox(width: _previewRttWidth, child: latency),
     ],
   );

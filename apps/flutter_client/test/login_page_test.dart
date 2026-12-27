@@ -114,18 +114,26 @@ void main() {
       ),
     );
 
-    final decoratedColors = tester
-        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
-        .map((box) => box.decoration)
-        .whereType<BoxDecoration>()
-        .map((decoration) => decoration.color)
-        .whereType<Color>();
+    final solidColors = [
+      ...tester
+          .widgetList<ColoredBox>(find.byType(ColoredBox))
+          .map((box) => box.color)
+          .whereType<Color>(),
+      ...tester
+          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((decoration) => decoration.color)
+          .whereType<Color>(),
+    ];
     final inputDecorations = tester
         .widgetList<InputDecorator>(find.byType(InputDecorator))
         .map((decorator) => decorator.decoration);
 
-    expect(decoratedColors, contains(AppTokens.colorDarkSurface));
-    expect(decoratedColors, isNot(contains(AppTokens.colorSurface)));
+    // Compact login paints a flat neutral workspace (no card/frame); field
+    // surfaces still follow the dark semantic theme.
+    expect(solidColors, contains(AppTokens.colorDarkBg));
+    expect(solidColors, isNot(contains(AppTokens.colorDesktopCanvas)));
     expect(inputDecorations, hasLength(3));
     expect(
       inputDecorations.map((decoration) => decoration.fillColor),
@@ -1322,15 +1330,21 @@ void main() {
       addTearDown(stores.dispose);
       await _pumpLogin(tester, stores);
 
-      Iterable<Color> boxColors() => tester
-          .widgetList<DecoratedBox>(find.byType(DecoratedBox))
-          .map((box) => box.decoration)
-          .whereType<BoxDecoration>()
-          .map((decoration) => decoration.color)
-          .whereType<Color>();
+      Iterable<Color> surfaceColors() sync* {
+        yield* tester
+            .widgetList<ColoredBox>(find.byType(ColoredBox))
+            .map((box) => box.color)
+            .whereType<Color>();
+        yield* tester
+            .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+            .map((box) => box.decoration)
+            .whereType<BoxDecoration>()
+            .map((decoration) => decoration.color)
+            .whereType<Color>();
+      }
 
-      expect(boxColors(), contains(AppTokens.colorSurface));
-      expect(boxColors(), isNot(contains(AppTokens.colorDarkSurface)));
+      expect(surfaceColors(), contains(AppTokens.colorDesktopCanvas));
+      expect(surfaceColors(), isNot(contains(AppTokens.colorDarkBg)));
 
       await tester.tap(find.byKey(const ValueKey('login-theme-toggle')));
       await _waitFor(
@@ -1338,7 +1352,7 @@ void main() {
         () => stores.settingsStore.settings.themeMode == AppThemeMode.dark.code,
       );
       await tester.pumpAndSettle();
-      expect(boxColors(), contains(AppTokens.colorDarkSurface));
+      expect(surfaceColors(), contains(AppTokens.colorDarkBg));
 
       await tester.tap(find.byKey(const ValueKey('login-theme-toggle')));
       await _waitFor(
@@ -1347,7 +1361,7 @@ void main() {
             stores.settingsStore.settings.themeMode == AppThemeMode.light.code,
       );
       await tester.pumpAndSettle();
-      expect(boxColors(), contains(AppTokens.colorSurface));
+      expect(surfaceColors(), contains(AppTokens.colorDesktopCanvas));
       expect(tester.takeException(), isNull);
     },
   );

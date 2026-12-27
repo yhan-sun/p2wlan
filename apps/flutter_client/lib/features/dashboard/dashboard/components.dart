@@ -22,40 +22,54 @@ class _ConnectionDetails extends StatelessWidget {
     if (issues.isEmpty && snapshot.health.status.toLowerCase() != 'healthy') {
       issues.add(strings.homeConnectionNeedsReview);
     }
+    final summary = issues.isEmpty
+        ? '${strings.componentControlServer} · ${strings.componentStatusNormal}'
+        : issues.join(' · ');
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      side: BorderSide(color: colors.border),
+      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
     );
     return ExpansionTile(
       key: const Key('home-connection-details'),
       expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
-      childrenPadding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-      minTileHeight: 64,
+      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
+      childrenPadding: const EdgeInsets.fromLTRB(
+        AppTokens.space8,
+        0,
+        AppTokens.space8,
+        AppTokens.space8,
+      ),
+      minTileHeight: AppTokens.minTouchTarget,
       dense: true,
-      backgroundColor: colors.surface,
-      collapsedBackgroundColor: colors.surface,
+      backgroundColor: Colors.transparent,
+      collapsedBackgroundColor: Colors.transparent,
       shape: shape,
       collapsedShape: shape,
+      clipBehavior: Clip.antiAlias,
       initiallyExpanded: snapshot.health.status.toLowerCase() != 'healthy',
-      title: Text(
-        strings.homeConnectionDetails,
-        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-      ),
-      subtitle: Text(
-        issues.isEmpty
-            ? '${strings.componentControlServer} · ${_controlStatusLabel(strings, snapshot)}'
-            : issues.join(strings.semicolonSeparator),
-        key: const Key('home-connection-details-summary'),
-        style: TextStyle(
-          fontSize: 12,
-          height: 1.4,
-          color: overlayTone == StatusTone.bad
-              ? colors.dangerText
-              : issues.isNotEmpty
-              ? colors.warningText
-              : Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
+      title: Wrap(
+        spacing: AppTokens.space8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            strings.homeConnectionDetails,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          if (summary.isNotEmpty)
+            Text(
+              summary,
+              key: const Key('home-connection-details-summary'),
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: overlayTone == StatusTone.bad
+                    ? colors.dangerText
+                    : issues.isNotEmpty
+                    ? colors.warningText
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
       children: [_NetworkComponentsSection(snapshot: snapshot, counts: counts)],
     );

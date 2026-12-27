@@ -1057,9 +1057,6 @@ class _DesktopConnection extends StatelessWidget {
       primaryOnly: primaryOnly,
     );
     final colors = P2WlanColors.of(context);
-    final accent = transitioning
-        ? colors.progress
-        : _tonePanelColors(context, tone).text;
     final issue = primaryOnly
         ? _primaryIssue(strings, state)
         : _roomIssue(strings);
@@ -1168,82 +1165,80 @@ class _DesktopConnection extends StatelessWidget {
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
         : '';
-    final reserveRingGutter = MediaQuery.sizeOf(context).width < 560;
     final statusColor = switch (tone) {
       StatusTone.good => Theme.of(context).colorScheme.primary,
       StatusTone.warn => colors.warningText,
       StatusTone.bad => colors.dangerText,
       StatusTone.neutral => colors.textSecondary,
     };
+    final detailText = Text(
+      detail,
+      style: Theme.of(context).textTheme.bodySmall
+          ?.copyWith(color: colors.textSecondary, height: 1.3),
+    );
     final connection = Semantics(
       liveRegion: true,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          _ConnectionMark(
-            tone: tone,
-            accent: accent,
-            transitioning: transitioning,
-          ),
-          const SizedBox(width: AppTokens.space12),
-          Expanded(
-            child: AppEntrance(
-              identity: transitioning,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    networkTitle,
-                    key: const Key('home-current-network-title'),
-                    style: Theme.of(context).textTheme.titleMedium
-                        ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+      child: AppEntrance(
+        identity: transitioning,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppTokens.space8,
+              runSpacing: AppTokens.space2,
+              children: [
+                _ConnectionMark(
+                  tone: tone,
+                  color: statusColor,
+                  transitioning: transitioning,
+                ),
+                Text(
+                  networkTitle,
+                  key: const Key('home-current-network-title'),
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    height: 1.25,
                   ),
-                  const SizedBox(height: AppTokens.space2),
-                  Text(
-                    title,
-                    key: const Key('home-connection-heading'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: statusColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+                ),
+                Text(
+                  title,
+                  key: const Key('home-connection-heading'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: statusColor,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
                   ),
-                  if (!online || ip == null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppTokens.space4),
-                      child: Text(
-                        detail,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: colors.textSecondary),
-                      ),
-                    ),
-                  if (ip != null)
-                    Wrap(
-                      spacing: AppTokens.space10,
-                      runSpacing: 2,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        ip,
-                        if (online && deviceName.isNotEmpty)
-                          Padding(
-                            // Keep a wrapped hostname clear of the compact
-                            // double-ring at the card's lower right.
-                            padding: EdgeInsetsDirectional.only(
-                              end: reserveRingGutter ? 136 : 0,
-                            ),
-                            child: Text(
-                              deviceName,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: colors.textSecondary),
-                            ),
-                          ),
-                      ],
-                    ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ),
-        ],
+            const SizedBox(height: AppTokens.space4),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppTokens.space10,
+              runSpacing: AppTokens.space2,
+              children: [
+                ?ip,
+                if (ip != null && online && deviceName.isNotEmpty)
+                  Text(
+                    deviceName,
+                    key: const Key('home-device-name'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                      height: 1.3,
+                    ),
+                  ),
+                if ((!online || ip == null) && detail.trim().isNotEmpty)
+                  detailText,
+              ],
+            ),
+          ],
+        ),
       ),
     );
     final commands = Wrap(
@@ -1252,44 +1247,20 @@ class _DesktopConnection extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: actions,
     );
+    final singleTrailingAction =
+        actions.length == 1 && !canStartPrimary && !showPersonal;
     return _ConnectionHeroSurface(
       visual: visual,
       cardKey: offlineCard ? const Key('home-offline-connection-card') : null,
+      trailing: singleTrailingAction ? commands : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-                  if (actions.isEmpty) return connection;
-                  if (constraints.maxWidth >= 465 * scale &&
-                      actions.length == 1 &&
-                      !canStartPrimary &&
-                      !showPersonal) {
-                    return Row(
-                      children: [
-                        Expanded(child: connection),
-                        const SizedBox(width: AppTokens.space12),
-                        commands,
-                      ],
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      connection,
-                      const SizedBox(height: AppTokens.space8),
-                      commands,
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
+          connection,
+          if (actions.isNotEmpty && !singleTrailingAction) ...[
+            const SizedBox(height: AppTokens.space8),
+            commands,
+          ],
           if (issue != null) ...[
             const SizedBox(height: AppTokens.space8),
             issue,
@@ -1472,133 +1443,24 @@ class _DesktopConnection extends StatelessWidget {
 class _ConnectionMark extends StatelessWidget {
   const _ConnectionMark({
     required this.tone,
-    required this.accent,
+    required this.color,
     required this.transitioning,
   });
 
   final StatusTone tone;
-  final Color accent;
+  final Color color;
   final bool transitioning;
 
   @override
   Widget build(BuildContext context) {
-    if (tone == StatusTone.good && !transitioning) {
-      return const _ConnectedPulse();
-    }
-    final icon = switch (tone) {
-      StatusTone.good => Icons.check_rounded,
-      StatusTone.warn => Icons.priority_high_rounded,
-      StatusTone.bad => Icons.link_off_rounded,
-      StatusTone.neutral => Icons.hub_outlined,
-    };
-    return ExcludeSemantics(
-      child: AnimatedContainer(
-        duration: AppMotion.durationOf(context),
-        curve: AppMotion.curve,
-        width: AppTokens.space40,
-        height: AppTokens.space40,
-        decoration: BoxDecoration(
-          color: accent.withValues(alpha: 0.09),
-          border: Border.all(color: accent.withValues(alpha: 0.20)),
-          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        ),
-        child: Center(
-          child: transitioning && !MediaQuery.disableAnimationsOf(context)
-              ? _ButtonSpinner(color: accent)
-              : Icon(icon, color: accent, size: AppTokens.iconMd),
-        ),
-      ),
-    );
-  }
-}
-
-/// A single confirmation pulse when the connected state appears. A healthy
-/// idle connection is static; it does not compete with actual activity.
-class _ConnectedPulse extends StatefulWidget {
-  const _ConnectedPulse();
-
-  @override
-  State<_ConnectedPulse> createState() => _ConnectedPulseState();
-}
-
-class _ConnectedPulseState extends State<_ConnectedPulse>
-    with SingleTickerProviderStateMixin {
-  static const _sweep = AppTokens.durationConnectedPulse;
-  late final AnimationController _halo = AnimationController(
-    vsync: this,
-    duration: _sweep,
-  );
-  bool _shown = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final animate =
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled;
-    if (!animate) {
-      _halo.reset();
-    } else if (!_shown) {
-      _halo.repeat(reverse: true, count: 2);
-    }
-    _shown = true;
-  }
-
-  @override
-  void dispose() {
-    _halo.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
+    final dotColor = transitioning ? colors.progress : color;
     return ExcludeSemantics(
-      child: RepaintBoundary(
-        child: SizedBox.square(
-          dimension: 38,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.successSurface,
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox.expand(),
-              ),
-              AnimatedBuilder(
-                animation: _halo,
-                builder: (context, _) {
-                  final fraction = Curves.easeInOut.transform(_halo.value);
-                  return Transform.scale(
-                    key: const Key('home-connection-halo'),
-                    scale: 1 + .36 * fraction,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Color.lerp(
-                          colors.successBorder,
-                          colors.selectedSurface,
-                          fraction,
-                        ),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const SizedBox.square(dimension: 19),
-                    ),
-                  );
-                },
-              ),
-              DecoratedBox(
-                key: const Key('home-connection-solid-dot'),
-                decoration: BoxDecoration(
-                  color: colors.successDot,
-                  shape: BoxShape.circle,
-                ),
-                child: const SizedBox.square(dimension: 11),
-              ),
-            ],
-          ),
-        ),
+      child: Container(
+        key: const Key('home-connection-solid-dot'),
+        width: 8,
+        height: 8,
+        decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
       ),
     );
   }
@@ -1622,8 +1484,11 @@ class _DesktopGhostDanger extends StatelessWidget {
     return TextButton.icon(
       onPressed: onPressed,
       style: ButtonStyle(
+        animationDuration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : AppTokens.durationFast,
         minimumSize: const WidgetStatePropertyAll(
-          Size(64, AppTokens.desktopControlHeight),
+          Size(64, AppTokens.minTouchTarget),
         ),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -1680,127 +1545,14 @@ class _DesktopOnlineDevices extends StatelessWidget {
   final Widget? scopePicker;
 
   @override
-  Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    return DesktopCard(
-      key: const Key('home-devices-panel'),
-      padding: EdgeInsets.fromLTRB(
-        16,
-        MediaQuery.sizeOf(context).width < 900 ? 8 : 12,
-        16,
-        8,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AppTokens.space16,
-            runSpacing: AppTokens.space4,
-            children: [
-              Semantics(
-                header: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      summaryTitle,
-                      key: const Key('home-device-summary-title'),
-                      style: theme.textTheme.titleMedium,
-                    ),
-                    if (summaryDetail != null) ...[
-                      const SizedBox(height: AppTokens.space2),
-                      Text(
-                        summaryDetail!,
-                        key: const Key('home-device-summary-detail'),
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.warningText,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (scopePicker != null || onOpenDevices != null)
-                Wrap(
-                  alignment: WrapAlignment.end,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: AppTokens.space12,
-                  children: [
-                    ?scopePicker,
-                    if (onOpenDevices != null)
-                      TextButton.icon(
-                        key: const Key('home-view-all-devices'),
-                        onPressed: onOpenDevices,
-                        label: Text(strings.openDevices),
-                        icon: const Icon(
-                          Icons.arrow_forward_rounded,
-                          size: AppTokens.iconSm,
-                        ),
-                        iconAlignment: IconAlignment.end,
-                      ),
-                  ],
-                ),
-            ],
-          ),
-          if (peers.isEmpty)
-            DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.divider)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: AppTokens.space20,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.devices_outlined,
-                      size: AppTokens.iconMd,
-                      color: colors.textMuted,
-                    ),
-                    const SizedBox(width: AppTokens.space12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            hasCurrentData
-                                ? strings.noDevicesOnline
-                                : strings.unavailable,
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: AppTokens.space4),
-                          Text(
-                            hasCurrentData
-                                ? strings.noDevicesOnlineDetail
-                                : hasLastKnownDevices
-                                ? strings.homeStaleNote
-                                : strings.homeConnectToSeeOnlineDevices,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else ...[
-            const DesktopDeviceListHeader(showCopy: true),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: rows,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => HomeDevicesSection(
+    peers: peers,
+    rows: rows,
+    summaryTitle: summaryTitle,
+    summaryDetail: summaryDetail,
+    onOpenDevices: onOpenDevices,
+    hasCurrentData: hasCurrentData,
+    hasLastKnownDevices: hasLastKnownDevices,
+    scopePicker: scopePicker,
+  );
 }

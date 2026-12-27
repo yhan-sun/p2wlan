@@ -629,6 +629,29 @@ void main() {
       ];
       harness.store.parallelRooms.session(_roomOne)!.snapshot =
           DiagnosticsSnapshot.fromJson(roomRaw);
+      // The compact home can fit a single device row in a 500px-tall window;
+      // keep Room 2 scrollable so this test continues to exercise real offset
+      // restoration rather than an overscroll snapshot.
+      final roomTwoRaw = Map<String, dynamic>.from(_snapshot(_roomTwo, 2).raw);
+      final roomTwoPeer = Map<String, dynamic>.from(
+        (roomTwoRaw['peers'] as List).single as Map,
+      );
+      roomTwoRaw['peers'] = [
+        roomTwoPeer,
+        for (var i = 0; i < 4; i++)
+          {
+            ...roomTwoPeer,
+            'node_id': 'room-two-peer-$i',
+            'device_name': 'Shared room laptop $i',
+            'virtual_ip': '10.21.2.${10 + i}',
+          },
+      ];
+      roomTwoRaw['stats'] = {
+        ...(roomTwoRaw['stats'] as Map<String, dynamic>? ?? const {}),
+        'total_peers': 5,
+      };
+      harness.store.parallelRooms.session(_roomTwo)!.snapshot =
+          DiagnosticsSnapshot.fromJson(roomTwoRaw);
       await tester.pumpWidget(
         _app(
           P2WlanShell(
