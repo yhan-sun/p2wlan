@@ -1,0 +1,262 @@
+/* UI-29..37 group D: admin brand adapter and overview craft.
+   Loaded after the feature styles so it deliberately tunes appearance only;
+   layout, keyboard order, accessible names and density remain owned by the
+   existing console styles. */
+:root {
+  /* Aligned with group A shared brand tokens: light uses deep contrast colors. */
+  --ui29d-teal: #006c61;
+  --ui29d-blue: #2458a6;
+  --ui29d-violet: #5642b8;
+  --ui29d-trail: #ffffff;
+  --ui29d-trail-glow: #0fbfa5;
+  --ui29d-node-fill: #ffffff;
+}
+:root[data-theme='dark'] {
+  --ui29d-teal: #47f9da;
+  --ui29d-blue: #7bceff;
+  --ui29d-violet: #ac92ff;
+  --ui29d-trail: #ffffff;
+  --ui29d-trail-glow: #62e9ff;
+  --ui29d-node-fill: #f7fffd;
+}
+.ui29d-stop-start { stop-color: var(--ui29d-teal); }
+.ui29d-stop-mid { stop-color: var(--ui29d-blue); }
+.ui29d-stop-end { stop-color: var(--ui29d-violet); }
+.ui29d-node-glow { fill: var(--ui29d-teal); }
+.ui29d-node-fill { fill: var(--ui29d-node-fill); }
+.ui29d-node-ring { fill: none; stroke: var(--ui29d-teal); }
+.ui29d-center-dot { fill: var(--ui29d-blue); }
+.ui29d-center-ring { fill: none; stroke: var(--ui29d-blue); }
+.ui29d-brand-icon { display: block; overflow: visible; }
+.ui29d-brand-icon .ui29d-brand-node-fill { fill: var(--ui29d-node-fill); stroke: var(--ui29d-teal); stroke-width: 1.1; }
+.ui29d-brand-icon .ui29d-center-dot { fill: var(--ui29d-node-fill); }
+
+.ui29d-ribbon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.ui29d-ribbon-trail {
+  stroke: var(--ui29d-trail);
+  stroke-dasharray: 104 720;
+  stroke-dashoffset: 860;
+  opacity: 0;
+  filter: drop-shadow(0 0 3px var(--ui29d-trail-glow)) drop-shadow(0 0 7px color-mix(in srgb, var(--ui29d-trail-glow) 55%, transparent));
+}
+.ui29d-ribbon-trail.is-animating {
+  animation: ui29d-ribbon-trace 760ms cubic-bezier(.35, 0, .25, 1) 1 both;
+}
+@keyframes ui29d-ribbon-trace {
+  0% { stroke-dashoffset: 860; opacity: 0; }
+  8% { opacity: 1; }
+  82% { opacity: .98; }
+  100% { stroke-dashoffset: -104; opacity: 0; }
+}
+.ui29d-ribbon-compact .ui29d-ribbon-trail {
+  stroke-dasharray: 36 240;
+  stroke-dashoffset: 280;
+}
+.ui29d-ribbon-compact .ui29d-ribbon-trail.is-animating {
+  animation-name: ui29d-ribbon-trace-compact;
+}
+@keyframes ui29d-ribbon-trace-compact {
+  0% { stroke-dashoffset: 280; opacity: 0; }
+  8% { opacity: 1; }
+  82% { opacity: .98; }
+  100% { stroke-dashoffset: -36; opacity: 0; }
+}
+
+/* Shell: quiet brand aura and a crisp gradient rail, without touching controls. */
+.app-layout .sidebar-v2 {
+  background-image:
+    radial-gradient(ellipse 120% 44% at 8% 0%, color-mix(in srgb, var(--console-accent) 13%, transparent), transparent 68%),
+    linear-gradient(180deg, color-mix(in srgb, var(--console-surface) 42%, transparent), transparent 32%);
+}
+.sidebar-brand-row { position: relative; }
+.sidebar-v2 .brand-symbol,
+.sidebar-v2 .brand-symbol.ui29d-brand-symbol {
+  background: linear-gradient(145deg,
+    color-mix(in srgb, var(--ui29d-teal) 18%, var(--console-surface)),
+    color-mix(in srgb, var(--ui29d-violet) 12%, var(--console-surface))) !important;
+  border: 1px solid color-mix(in srgb, var(--console-accent) 40%, var(--console-border)) !important;
+  color: var(--console-text) !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), 0 5px 14px color-mix(in srgb, var(--console-accent) 14%, transparent);
+}
+.brand-symbol .ui29d-brand-icon { filter: drop-shadow(0 0 2px color-mix(in srgb, var(--ui29d-blue) 45%, transparent)); }
+.app-layout .topbar-v2 {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--console-surface) 72%, var(--console-bg)),
+    var(--console-bg));
+}
+.app-layout .topbar-v2::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent 2%, var(--ui29d-teal) 28%, var(--ui29d-blue) 58%, var(--ui29d-violet) 82%, transparent 98%);
+  opacity: .55;
+  pointer-events: none;
+}
+.nav-link.active {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--console-accent) 15%, transparent),
+    color-mix(in srgb, var(--console-accent) 4%, transparent)) !important;
+}
+.nav-link.active::before {
+  width: 3px !important;
+  inset-inline-start: 2px !important;
+  background: linear-gradient(180deg, var(--ui29d-teal), var(--ui29d-blue), var(--ui29d-violet)) !important;
+  opacity: 1 !important;
+}
+
+/* Overview hero: full-width double-loop stage above the command panels. */
+.overview-page { position: relative; }
+.ui29d-overview-hero {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 116px;
+  padding: 18px 24px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--console-accent) 22%, var(--console-border));
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse 62% 120% at 86% 48%, color-mix(in srgb, var(--ui29d-blue) 13%, transparent), transparent 72%),
+    radial-gradient(ellipse 52% 100% at 8% 20%, color-mix(in srgb, var(--ui29d-teal) 10%, transparent), transparent 70%),
+    linear-gradient(132deg, color-mix(in srgb, var(--console-accent) 7%, var(--console-surface)), var(--console-surface));
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--console-accent) 7%, rgb(15 24 30 / 8%));
+}
+.ui29d-hero-copy { min-width: 0; display: grid; gap: 4px; }
+.ui29d-hero-kicker {
+  color: var(--console-accent);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+}
+.ui29d-hero-copy strong {
+  color: var(--console-text);
+  font-size: clamp(22px, 2.3vw, 30px);
+  line-height: 1.15;
+  font-weight: 650;
+  letter-spacing: -.03em;
+}
+.ui29d-hero-sub { color: var(--console-text-soft); font-size: 12px; }
+.ui29d-hero-ribbon {
+  width: clamp(150px, 25vw, 318px);
+  height: 96px;
+  flex: 0 0 auto;
+}
+
+/* Scan-friendly surfaces: clearer hierarchy and depth, same density and rows. */
+.overview-page .panel-v2 {
+  border-radius: 14px;
+  border-color: color-mix(in srgb, var(--console-accent) 10%, var(--console-border));
+  box-shadow: 0 8px 26px rgb(15 24 30 / 5%);
+}
+:root[data-theme='dark'] .overview-page .panel-v2 {
+  box-shadow: 0 10px 30px rgb(0 0 0 / 18%);
+}
+.overview-page .overview-alert-header,
+.overview-page .panel-v2-header {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--console-accent) 4%, var(--console-surface)),
+    var(--console-surface));
+}
+.overview-metric {
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--console-accent) 3%, transparent),
+    transparent 62%);
+}
+.overview-metric:hover {
+  background: color-mix(in srgb, var(--console-accent) 7%, var(--console-surface));
+}
+.overview-metric-value { letter-spacing: -.025em; }
+.overview-metric-track { height: 5px; border-radius: 999px; }
+.overview-metric-track > span {
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--ui29d-teal), var(--ui29d-blue), var(--ui29d-violet));
+}
+.overview-attention-icon,
+.overview-empty-icon {
+  border: 1px solid color-mix(in srgb, var(--console-accent) 18%, var(--console-border));
+  background: linear-gradient(145deg,
+    color-mix(in srgb, var(--console-accent) 14%, var(--console-surface)),
+    color-mix(in srgb, var(--ui29d-blue) 8%, var(--console-surface)));
+  color: var(--console-accent);
+}
+.overview-attention-icon.warning {
+  border-color: var(--warning-border);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+.overview-attention-row:hover,
+.overview-account-row:hover {
+  background: color-mix(in srgb, var(--console-accent) 6%, var(--console-surface));
+}
+.overview-count {
+  border: 1px solid color-mix(in srgb, var(--console-accent) 16%, var(--console-border));
+  background: color-mix(in srgb, var(--console-accent) 8%, var(--console-surface));
+}
+.overview-account-row .account-mark.small {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--account-mark-color) 18%, transparent);
+}
+
+/* 44px minimum touch areas for header controls, expanded transparently without
+   visual inflation or overlap with the read-only indicator. */
+.app-layout .topbar-v2 .icon-button-v2 {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.app-layout .topbar-readonly {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 2px;
+  justify-content: center;
+}
+.ui29d-topbar-ribbon {
+  display: none;
+  width: 46px;
+  height: 22px;
+  flex: 0 0 46px;
+  align-items: center;
+  pointer-events: none;
+}
+@media (max-width: 900px) {
+  /* Keep alerts as the first-screen priority on narrow screens: integrate the
+     brand double-ring into the existing topbar instead of a separate banner. */
+  .ui29d-overview-hero { display: none; }
+  .app-layout .topbar-location > span.ui29d-topbar-ribbon {
+    display: block;
+    flex: 0 0 46px;
+    width: 46px;
+    height: 22px;
+  }
+  .app-layout .topbar-location > span.ui29d-topbar-ribbon .ui29d-ribbon {
+    width: 46px;
+    height: 22px;
+  }
+  .app-layout .topbar-v2 { gap: 8px; }
+}
+@media (max-width: 360px) {
+  .app-layout .topbar-location > span.ui29d-topbar-ribbon,
+  .app-layout .topbar-location > span.ui29d-topbar-ribbon .ui29d-ribbon { width: 36px; flex-basis: 36px; }
+}
+@media (max-width: 650px) {
+  .overview-page .panel-v2 { border-radius: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui29d-ribbon-trail,
+  .ui29d-ribbon-trail.is-animating { animation: none !important; opacity: 0; }
+  .overview-metric,
+  .overview-attention-row,
+  .overview-account-row { transition: none; }
+}

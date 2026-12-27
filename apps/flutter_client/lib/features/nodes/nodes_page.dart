@@ -46,6 +46,7 @@ import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/traffic_history_section.dart';
 import '../../shared/widgets/traffic_totals.dart';
 import '../../shared/widgets/windows_window_controls.dart';
+import 'nodes/dual_ring_art.dart';
 
 part 'nodes/local_node.dart';
 part 'nodes/toolbar.dart';
@@ -350,6 +351,23 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
                           scopes: scopes,
                           selectedId: selectedId,
                           onOpenRoom: widget.onOpenRoom,
+                        ),
+                      if (!overview.hasRooms &&
+                          snapshot != null &&
+                          MediaQuery.textScalerOf(context).scale(12) <= 16)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: SizedBox(
+                            height: 44,
+                            child: DualRingRibbon(
+                              height: 44,
+                              compact: true,
+                              active:
+                                  snapshot.health.controlConnected &&
+                                  !primaryStale,
+                              semanticLabel: stringsOf(context).thisDeviceTitle,
+                            ),
+                          ),
                         ),
                       _NodesSectionLabel(
                         showMetrics: visiblePeers.isNotEmpty,

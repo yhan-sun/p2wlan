@@ -469,6 +469,17 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                   crossAxisAlignment: CrossAxisAlignment.center,
                   spacing: AppTokens.space8,
                   children: [
+                    SizedBox(
+                      width: 72,
+                      height: 38,
+                      child: DualRingRibbon(
+                        height: 38,
+                        compact: true,
+                        active: !active || result != null,
+                        startOnMount: true,
+                        playKey: (active, result != null, error),
+                      ),
+                    ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -539,11 +550,23 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                         DecoratedBox(
                           key: const Key('node-speedtest-instrument'),
                           decoration: BoxDecoration(
-                            color: Color.alphaBlend(
-                              scheme.primary.withValues(alpha: 0.028),
-                              colors.surfaceElevated,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.alphaBlend(
+                                  scheme.primary.withValues(alpha: 0.09),
+                                  colors.surfaceElevated,
+                                ),
+                                colors.surfaceElevated,
+                              ],
                             ),
-                            border: Border.all(color: colors.divider),
+                            border: Border.all(
+                              color: Color.alphaBlend(
+                                scheme.primary.withValues(alpha: 0.20),
+                                colors.divider,
+                              ),
+                            ),
                             borderRadius: BorderRadius.circular(
                               AppTokens.radiusMd,
                             ),
@@ -553,21 +576,24 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _DesktopSpeedRates(
-                                  downloadMbps:
-                                      result?.downloadMbps ??
-                                      (active && _telemetry.hasCurrentEstimate
-                                          ? _telemetry.currentDownloadMbps
-                                          : null),
-                                  uploadMbps:
-                                      result?.uploadMbps ??
-                                      (active && _telemetry.hasCurrentEstimate
-                                          ? _telemetry.currentUploadMbps
-                                          : null),
+                                _SpeedResultReveal(
                                   completed: result != null,
-                                  strings: strings,
-                                  downloadColor: downloadColor,
-                                  uploadColor: uploadColor,
+                                  child: _DesktopSpeedRates(
+                                    downloadMbps:
+                                        result?.downloadMbps ??
+                                        (active && _telemetry.hasCurrentEstimate
+                                            ? _telemetry.currentDownloadMbps
+                                            : null),
+                                    uploadMbps:
+                                        result?.uploadMbps ??
+                                        (active && _telemetry.hasCurrentEstimate
+                                            ? _telemetry.currentUploadMbps
+                                            : null),
+                                    completed: result != null,
+                                    strings: strings,
+                                    downloadColor: downloadColor,
+                                    uploadColor: uploadColor,
+                                  ),
                                 ),
                                 Padding(
                                   padding: const EdgeInsets.symmetric(

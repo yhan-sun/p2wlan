@@ -6,6 +6,7 @@ import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../nodes/nodes/dual_ring_art.dart';
 import '../../core/api/wake_api.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
@@ -393,7 +394,24 @@ class _WakeDialogState extends State<WakeDialog> {
       _ => ('status-info', colors.textSecondary),
     };
     return AlertDialog(
-      title: Text(_s.title),
+      title: Row(
+        spacing: AppTokens.space8,
+        children: [
+          SizedBox(
+            width: 64,
+            height: 30,
+            child: DualRingRibbon(
+              height: 30,
+              compact: true,
+              active:
+                  canSend || _status?.availability == WakeAvailability.online,
+              startOnMount: true,
+              playKey: statusText,
+            ),
+          ),
+          Expanded(child: Text(_s.title)),
+        ],
+      ),
       scrollable: true,
       content: SizedBox(
         width: 360,
@@ -411,9 +429,24 @@ class _WakeDialogState extends State<WakeDialog> {
               liveRegion: true,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: colors.surfaceMuted,
-                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  border: Border.all(color: colors.border),
+                  gradient: LinearGradient(
+                    begin: AlignmentDirectional.topStart,
+                    end: AlignmentDirectional.bottomEnd,
+                    colors: [
+                      Color.alphaBlend(
+                        statusColor.withValues(alpha: 0.08),
+                        colors.surfaceMuted,
+                      ),
+                      colors.surfaceMuted,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
+                  border: Border.all(
+                    color: Color.alphaBlend(
+                      statusColor.withValues(alpha: 0.20),
+                      colors.border,
+                    ),
+                  ),
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(AppTokens.space12),
