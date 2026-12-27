@@ -387,27 +387,53 @@ class _HeroSurface extends StatelessWidget {
         boxShadow: dark ? const [] : AppTokens.shadowBorder,
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        children: [
-          Positioned(
-            right: -26,
-            top: -12,
-            width: 190,
-            height: 108,
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: Opacity(
-                  opacity: dark ? .78 : .60,
-                  child: _ConnectionRibbon(visual: visual, compact: true),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          final showRibbon = constraints.maxWidth >= 600 && scale <= 1.35;
+          final ribbonWidth = showRibbon
+              ? (constraints.maxWidth * .24).clamp(132.0, 180.0).toDouble()
+              : 0.0;
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(.78, -.3),
+                          radius: 1.2,
+                          colors: [
+                            accent.withValues(alpha: dark ? .16 : .08),
+                            accent.withValues(alpha: 0),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(AppTokens.space16),
-            child: child,
-          ),
-        ],
+              Padding(
+                padding: const EdgeInsets.all(AppTokens.space16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: child),
+                    if (showRibbon) ...[
+                      const SizedBox(width: AppTokens.space12),
+                      SizedBox(
+                        width: ribbonWidth,
+                        height: ribbonWidth * 205 / 450,
+                        child: _ConnectionRibbon(visual: visual, compact: true),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

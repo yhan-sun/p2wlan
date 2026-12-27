@@ -1168,6 +1168,7 @@ class _DesktopConnection extends StatelessWidget {
     final deviceName = representative?.isPrimary == true
         ? page.settingsStore.settings.deviceName.trim()
         : '';
+    final reserveRingGutter = MediaQuery.sizeOf(context).width < 560;
     final statusColor = switch (tone) {
       StatusTone.good => Theme.of(context).colorScheme.primary,
       StatusTone.warn => colors.warningText,
@@ -1218,15 +1219,23 @@ class _DesktopConnection extends StatelessWidget {
                     ),
                   if (ip != null)
                     Wrap(
-                      spacing: AppTokens.space8,
+                      spacing: AppTokens.space10,
+                      runSpacing: 2,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         ip,
                         if (online && deviceName.isNotEmpty)
-                          Text(
-                            '·  $deviceName',
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: colors.textSecondary),
+                          Padding(
+                            // Keep a wrapped hostname clear of the compact
+                            // double-ring at the card's lower right.
+                            padding: EdgeInsetsDirectional.only(
+                              end: reserveRingGutter ? 136 : 0,
+                            ),
+                            child: Text(
+                              deviceName,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: colors.textSecondary),
+                            ),
                           ),
                       ],
                     ),

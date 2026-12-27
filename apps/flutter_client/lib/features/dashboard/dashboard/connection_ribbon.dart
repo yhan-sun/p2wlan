@@ -179,6 +179,12 @@ class _ConnectionRibbonPainter extends CustomPainter {
     required this.compact,
   }) : super(repaint: animation);
 
+  static const _designWidth = 450.0;
+  static const _designHeight = 205.0;
+  static const _center = Offset(220, 102);
+  static const _left = Offset(48, 102);
+  static const _right = Offset(392, 102);
+
   final _ConnectionVisual visual;
   final Brightness brightness;
   final List<Color> gradient;
@@ -187,287 +193,211 @@ class _ConnectionRibbonPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width < 12 || size.height < 12) return;
+    if (size.isEmpty) return;
+    final scale = math.min(
+      size.width / _designWidth,
+      size.height / _designHeight,
+    );
+    if (scale <= 0) return;
     final energy = animation.value.clamp(0.0, 1.0);
-    final w = size.width;
-    final h = size.height;
-    final cx = w / 2;
-    final cy = h / 2;
-    final left = Offset(w * .09, cy);
-    final right = Offset(w * .91, cy);
-    final reach = right.dx - left.dx;
-    final accent = gradient[1];
     final dark = brightness == Brightness.dark;
-    final lineRect = Offset.zero & size;
-
     canvas.save();
-    canvas.clipRect(lineRect);
-
-    // Soft brand glow behind the ribbon; never a hard block of colour.
-    final glowRect = Rect.fromCenter(
-      center: Offset(cx, cy),
-      width: w * .78,
-      height: h * 1.08,
+    // The 450x205 design box already reserves margins for both endpoint nodes
+    // (x=48/392). Fit rather than fill so neither end is ever clipped.
+    canvas.translate(
+      (size.width - _designWidth * scale) / 2,
+      (size.height - _designHeight * scale) / 2,
     );
-    canvas.drawRect(
-      lineRect,
-      Paint()
-        ..shader = RadialGradient(
-          colors: [
-            accent.withValues(alpha: dark ? .20 : .12),
-            accent.withValues(alpha: 0),
-          ],
-        ).createShader(glowRect),
-    );
+    canvas.scale(scale);
 
-    final layers = compact ? 16 : 26;
-    final disconnected =
-        visual == _ConnectionVisual.offline ||
-        visual == _ConnectionVisual.error;
-    final dashed =
-        visual == _ConnectionVisual.stale ||
-        visual == _ConnectionVisual.connecting;
-    final visibility = switch (visual) {
-      _ConnectionVisual.connected => 1.0,
-      _ConnectionVisual.attention => .92,
-      _ConnectionVisual.connecting => .76,
-      _ConnectionVisual.stale => .62,
-      _ConnectionVisual.offline => .58,
-      _ConnectionVisual.error => .58,
+    final opacity = switch (visual) {
+      _ConnectionVisual.connected => .9 * (.44 + .56 * energy),
+      _ConnectionVisual.connecting => .28 + .58 * energy,
+      _ConnectionVisual.attention => .58,
+      _ConnectionVisual.stale => .38,
+      _ConnectionVisual.offline => .24,
+      _ConnectionVisual.error => .32,
     };
-    final ribbonEnergy = disconnected ? .55 + .45 * energy : .28 + .72 * energy;
-    final stroke = compact ? 1.05 : 1.3;
-    final layerFade = dark ? .76 : .74;
+    final dashed = visual == _ConnectionVisual.stale;
+    final filled =
+        visual == _ConnectionVisual.connected ||
+        visual == _ConnectionVisual.attention;
+    final halo = visual == _ConnectionVisual.connected;
+    final nodeStroke = gradient.first;
 
+    // 30 crisp vector strands (same optical family as the shared A-group
+    // double ring); no blur under-strokes and no oversized glow block.
+    const layers = 30;
     for (var i = 0; i < layers; i++) {
-      final f = i / (layers - 1);
-      final alpha =
-          (visibility *
-                  layerFade *
-                  (.08 + .92 * math.pow(1 - f, 1.35)) *
-                  ribbonEnergy)
-              .clamp(0.0, 1.0);
-      final colors = [
-        for (final color in gradient) color.withValues(alpha: alpha),
-      ];
+      final strandOpacity = ((.85 - i * .021) * opacity).clamp(0.0, 1.0);
       final pen = Paint()
-        ..shader = LinearGradient(colors: colors).createShader(lineRect)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = stroke
+        ..strokeWidth = 1.3
         ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round;
-      final path = disconnected
-          ? _lobePath(
-              h,
-              anchor: i.isEven ? left : right,
-              mirror: i.isEven,
-              cx: cx,
-              cy: cy,
-              reach: reach,
-              f: f,
-            )
-          : _figureEightPath(h, cx: cx, cy: cy, left: left, right: right, f: f);
-      if (i < 5 && visual == _ConnectionVisual.connected && !disconnected) {
-        // A few wide, very translucent under-strokes give the ribbon depth
-        // without a blur pass or per-frame layer allocation.
-        canvas.drawPath(
-          path,
-          Paint()
-            ..shader = LinearGradient(
-              colors: [
-                for (final color in gradient)
-                  color.withValues(alpha: alpha * .24),
-              ],
-            ).createShader(lineRect)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = stroke * 4.2
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
+        ..strokeJoin = StrokeJoin.round
+        ..shader = LinearGradient(
+          stops: const [0.0, .5, 1.0],
+          colors: [
+            for (final color in gradient)
+              color.withValues(alpha: strandOpacity),
+          ],
+        ).createShader(const Rect.fromLTRB(48, 0, 392, 205));
+      final path = _strandPath(i.toDouble());
+      canvas.drawPath(dashed ? _dashPath(path) : path, pen);
+    }
+
+    for (final center in const [_left, _right]) {
+      if (halo) {
+        canvas.drawCircle(
+          center,
+          12,
+          Paint()..color = nodeStroke.withValues(alpha: .14),
         );
       }
-      final strokePath = dashed ? _dashPath(path) : path;
-      canvas.drawPath(strokePath, pen);
+      if (filled) {
+        canvas.drawCircle(center, 7, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          center,
+          7,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3.2
+            ..color = nodeStroke,
+        );
+        canvas.drawCircle(center, 2.4, Paint()..color = nodeStroke);
+      } else {
+        canvas.drawCircle(
+          center,
+          7,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 3
+            ..color = nodeStroke.withValues(
+              alpha: visual == _ConnectionVisual.offline ? .78 : .92,
+            ),
+        );
+      }
     }
 
-    if (visual == _ConnectionVisual.connected && energy < .999) {
-      _paintPulse(canvas, w, h, cx, cy, left, right, energy, dark);
+    if ((visual == _ConnectionVisual.connected && energy < .999) ||
+        visual == _ConnectionVisual.connecting) {
+      _paintPulse(canvas, energy);
     }
-
-    _paintEndpoints(canvas, w, h, left, right, cx, cy, reach, energy, dark);
 
     if (visual == _ConnectionVisual.stale) {
       final slash = Paint()
-        ..color = gradient[0].withValues(alpha: .72)
-        ..strokeWidth = compact ? 1.6 : 2.0
+        ..color = gradient[0].withValues(alpha: .78)
+        ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round;
-      final r = compact ? 5.0 : 6.5;
+      const r = 8.0;
       canvas.drawLine(
-        Offset(cx - r, cy + r * .85),
-        Offset(cx + r, cy - r * .85),
+        Offset(_center.dx - r, _center.dy + r * .85),
+        Offset(_center.dx + r, _center.dy - r * .85),
         slash,
       );
     }
     if (visual == _ConnectionVisual.error) {
       final slash = Paint()
-        ..color = gradient[0].withValues(alpha: .78)
-        ..strokeWidth = compact ? 1.6 : 1.9
+        ..color = gradient[0].withValues(alpha: .82)
+        ..strokeWidth = 2.4
         ..strokeCap = StrokeCap.round;
-      final r = compact ? 4.5 : 5.5;
-      canvas.drawLine(Offset(cx - r, cy - r), Offset(cx + r, cy + r), slash);
-      canvas.drawLine(Offset(cx - r, cy + r), Offset(cx + r, cy - r), slash);
+      const r = 7.5;
+      canvas.drawLine(
+        Offset(_center.dx - r, _center.dy - r),
+        Offset(_center.dx + r, _center.dy + r),
+        slash,
+      );
+      canvas.drawLine(
+        Offset(_center.dx - r, _center.dy + r),
+        Offset(_center.dx + r, _center.dy - r),
+        slash,
+      );
     }
     if (visual == _ConnectionVisual.attention) {
       final amber = gradient[0];
-      final r = compact ? 3.4 : 4.2;
+      const r = 6.5;
       final path = Path()
-        ..moveTo(cx, cy - r)
-        ..lineTo(cx + r, cy)
-        ..lineTo(cx, cy + r)
-        ..lineTo(cx - r, cy)
+        ..moveTo(_center.dx, _center.dy - r)
+        ..lineTo(_center.dx + r, _center.dy)
+        ..lineTo(_center.dx, _center.dy + r)
+        ..lineTo(_center.dx - r, _center.dy)
         ..close();
-      canvas.drawPath(path, Paint()..color = amber.withValues(alpha: .95));
+      canvas.drawPath(
+        path,
+        Paint()..color = amber.withValues(alpha: dark ? 1.0 : .95),
+      );
       canvas.drawCircle(
-        Offset(cx, cy),
+        _center,
         r * .32,
-        Paint()..color = Colors.white.withValues(alpha: .92),
+        Paint()..color = Colors.white.withValues(alpha: .94),
       );
     }
 
     canvas.restore();
   }
 
+  Path _strandPath(double i) {
+    final a = 25 + i * 1.4;
+    final b = 205 - a;
+    return Path()
+      ..moveTo(220, 102)
+      ..cubicTo(140 - i * 2, a, 63, a - 53, 48, 102)
+      ..cubicTo(132, b + 48, 220, 102, 220, 102)
+      ..cubicTo(376, a - 55, 392, 102, 392, 102)
+      ..cubicTo(297 + i * 2, b + 42, 220, 102, 220, 102);
+  }
+
   Path _dashPath(Path source) {
     final result = Path();
+    final dash = compact ? 4.5 : 5.5;
+    final gap = compact ? 4.0 : 5.0;
     for (final metric in source.computeMetrics()) {
       var distance = 0.0;
       while (distance < metric.length) {
-        final end = math.min(distance + 5.0, metric.length);
+        final end = math.min(distance + dash, metric.length);
         result.addPath(metric.extractPath(distance, end), Offset.zero);
-        distance += 9.2;
+        distance += dash + gap;
       }
     }
     return result;
   }
 
-  Path _figureEightPath(
-    double h, {
-    required double cx,
-    required double cy,
-    required Offset left,
-    required Offset right,
-    required double f,
-  }) {
-    final reach = right.dx - left.dx;
-    final amp = h * (.34 + .11 * (1 - f));
-    final ctrlX = reach * (.13 + .035 * f);
-    final ctrlY = amp * (1.0 - .10 * f);
-    return Path()
-      ..moveTo(left.dx, cy)
-      ..cubicTo(left.dx + ctrlX, cy - ctrlY, cx - ctrlX, cy - ctrlY, cx, cy)
-      ..cubicTo(
-        cx + ctrlX,
-        cy - ctrlY,
-        right.dx - ctrlX,
-        cy - ctrlY,
-        right.dx,
-        cy,
-      )
-      ..cubicTo(right.dx - ctrlX, cy + ctrlY, cx + ctrlX, cy + ctrlY, cx, cy)
-      ..cubicTo(
-        cx - ctrlX,
-        cy + ctrlY,
-        left.dx + ctrlX,
-        cy + ctrlY,
-        left.dx,
-        cy,
-      )
-      ..close();
-  }
-
-  Path _lobePath(
-    double h, {
-    required Offset anchor,
-    required bool mirror,
-    required double cx,
-    required double cy,
-    required double reach,
-    required double f,
-  }) {
-    final direction = mirror ? 1.0 : -1.0;
-    final amp = h * (.34 + .11 * (1 - f));
-    final ctrlX = reach * (.13 + .035 * f);
-    final ctrlY = amp * (1.0 - .10 * f);
-    final inner = cx + direction * reach * .035;
-    return Path()
-      ..moveTo(anchor.dx, cy)
-      ..cubicTo(
-        anchor.dx + direction * ctrlX,
-        cy - ctrlY,
-        inner - direction * ctrlX * .5,
-        cy - ctrlY,
-        inner,
-        cy,
-      )
-      ..cubicTo(
-        inner - direction * ctrlX * .5,
-        cy + ctrlY,
-        anchor.dx + direction * ctrlX,
-        cy + ctrlY,
-        anchor.dx,
-        cy,
-      )
-      ..close();
-  }
-
-  void _paintPulse(
-    Canvas canvas,
-    double w,
-    double h,
-    double cx,
-    double cy,
-    Offset left,
-    Offset right,
-    double progress,
-    bool dark,
-  ) {
-    final reach = right.dx - left.dx;
-    final ctrlX = reach * .15;
-    final ctrlY = h * .38;
-    final t = progress * 2;
+  void _paintPulse(Canvas canvas, double progress) {
+    final ctrlX = 344 * .15;
+    final ctrlY = 205 * .38;
     final Offset point;
     if (progress <= .5) {
-      final p = Curves.easeInOut.transform(t);
+      final p = Curves.easeInOut.transform(progress * 2);
       point = _cubic(
-        left,
-        Offset(left.dx + ctrlX, cy - ctrlY),
-        Offset(cx - ctrlX, cy - ctrlY),
-        Offset(cx, cy),
+        _left,
+        Offset(_left.dx + ctrlX, _center.dy - ctrlY),
+        Offset(_center.dx - ctrlX, _center.dy - ctrlY),
+        _center,
         p,
       );
     } else {
       final p = Curves.easeInOut.transform((progress - .5) * 2);
       point = _cubic(
-        Offset(cx, cy),
-        Offset(cx + ctrlX, cy - ctrlY),
-        Offset(right.dx - ctrlX, cy - ctrlY),
-        right,
+        _center,
+        Offset(_center.dx + ctrlX, _center.dy - ctrlY),
+        Offset(_right.dx - ctrlX, _center.dy - ctrlY),
+        _right,
         p,
       );
     }
-    final glow = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          Colors.white.withValues(alpha: dark ? .85 : .92),
-          gradient[0].withValues(alpha: dark ? .38 : .26),
-          gradient[0].withValues(alpha: 0),
-        ],
-      ).createShader(Rect.fromCircle(center: point, radius: compact ? 13 : 18));
-    canvas.drawCircle(point, compact ? 13 : 18, glow);
+    final accent = gradient.first;
+    final head = gradient.last;
     canvas.drawCircle(
       point,
-      compact ? 2.1 : 2.7,
-      Paint()..color = Colors.white.withValues(alpha: .98),
+      11,
+      Paint()..color = accent.withValues(alpha: .20),
     );
+    canvas.drawCircle(
+      point,
+      5.5,
+      Paint()..color = Colors.white.withValues(alpha: .96),
+    );
+    canvas.drawCircle(point, 2.4, Paint()..color = head);
   }
 
   Offset _cubic(Offset p0, Offset p1, Offset p2, Offset p3, double t) {
@@ -482,95 +412,6 @@ class _ConnectionRibbonPainter extends CustomPainter {
           3 * mt * t * t * p2.dy +
           t * t * t * p3.dy,
     );
-  }
-
-  void _paintEndpoints(
-    Canvas canvas,
-    double w,
-    double h,
-    Offset left,
-    Offset right,
-    double cx,
-    double cy,
-    double reach,
-    double energy,
-    bool dark,
-  ) {
-    final connected =
-        visual == _ConnectionVisual.connected ||
-        visual == _ConnectionVisual.attention;
-    final r = compact ? 4.6 : 5.8;
-    final endpoints = <Offset>[left, right];
-    if (connected) {
-      final grow = .82 + .18 * energy;
-      for (final (index, point) in endpoints.indexed) {
-        final color = index == 0 ? gradient[0] : gradient.last;
-        canvas.drawCircle(
-          point,
-          r * 2.8 * grow,
-          Paint()
-            ..shader =
-                RadialGradient(
-                  colors: [
-                    color.withValues(alpha: dark ? .40 : .24),
-                    color.withValues(alpha: 0),
-                  ],
-                ).createShader(
-                  Rect.fromCircle(center: point, radius: r * 2.8 * grow),
-                ),
-        );
-        canvas.drawCircle(
-          point,
-          r * 1.24 * grow,
-          Paint()
-            ..color = color.withValues(alpha: .98)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = compact ? 2.2 : 2.8,
-        );
-        canvas.drawCircle(point, r * .78 * grow, Paint()..color = Colors.white);
-      }
-    } else {
-      final color = gradient[0];
-      final inner = visual == _ConnectionVisual.connecting;
-      for (final point in endpoints) {
-        canvas.drawCircle(
-          point,
-          r,
-          Paint()
-            ..color = color.withValues(alpha: .72)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = compact ? 1.4 : 1.7,
-        );
-        if (inner) {
-          canvas.drawCircle(
-            point,
-            r * .40,
-            Paint()..color = color.withValues(alpha: .65),
-          );
-        }
-      }
-      if (inner) {
-        final offset = reach * .16;
-        for (final point in [
-          Offset(cx - offset, cy),
-          Offset(cx + offset, cy),
-        ]) {
-          canvas.drawCircle(
-            point,
-            r * .74,
-            Paint()
-              ..color = gradient[1].withValues(alpha: .8)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = compact ? 1.3 : 1.6,
-          );
-          canvas.drawCircle(
-            point,
-            r * .22,
-            Paint()..color = Colors.white.withValues(alpha: .9),
-          );
-        }
-      }
-    }
   }
 
   @override
@@ -654,20 +495,9 @@ class _ConnectionHeroSurface extends StatelessWidget {
         ),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: border),
-        boxShadow: dark
-            ? const []
-            : [
-                BoxShadow(
-                  color: glow.withValues(alpha: .11),
-                  blurRadius: 28,
-                  offset: const Offset(0, 12),
-                ),
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: .04),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+        // Avoid the heavy tinted drop shadow on light cards; the hairline
+        // border and soft radial tint already separate the surface.
+        boxShadow: const [],
       ),
       clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
@@ -681,8 +511,11 @@ class _ConnectionHeroSurface extends StatelessWidget {
               : wide
               ? 300.0
               : (width * .31).clamp(140.0, 220.0).toDouble();
-          final ribbonHeight = wide ? 138.0 : (showRibbon ? 108.0 : 0.0);
+          final ribbonHeight = showRibbon ? ribbonWidth * 205 / 450 : 0.0;
           final padding = wide ? 18.0 : 16.0;
+          final showCompactRing = !showRibbon && scale <= 1.35;
+          final compactRingWidth = 136.0;
+          final compactRingHeight = compactRingWidth * 205 / 450;
           return Stack(
             children: [
               Positioned.fill(
@@ -703,18 +536,15 @@ class _ConnectionHeroSurface extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!showRibbon)
+              if (showCompactRing)
                 Positioned(
-                  right: -20,
-                  top: -10,
-                  width: 152,
-                  height: 88,
+                  right: 12,
+                  bottom: 10,
+                  width: compactRingWidth,
+                  height: compactRingHeight,
                   child: IgnorePointer(
                     child: ExcludeSemantics(
-                      child: Opacity(
-                        opacity: dark ? .58 : .52,
-                        child: _ConnectionRibbon(visual: visual, compact: true),
-                      ),
+                      child: _ConnectionRibbon(visual: visual, compact: true),
                     ),
                   ),
                 ),

@@ -103,6 +103,59 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+    'connection ring fits the card and narrow hostname drops the separator dot',
+    (tester) async {
+      final stores = await _fixture(tester);
+      addTearDown(stores.dispose);
+      await _pump(tester, stores: stores, size: const Size(390, 844));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('home-connection-card'));
+      final ribbon = find.byKey(const Key('home-connection-ribbon'));
+      expect(card, findsOneWidget);
+      expect(ribbon, findsOneWidget);
+      final cardRect = tester.getRect(card);
+      final ringRect = tester.getRect(ribbon);
+      expect(ringRect.left, greaterThanOrEqualTo(cardRect.left));
+      expect(ringRect.right, lessThanOrEqualTo(cardRect.right));
+      expect(ringRect.top, greaterThanOrEqualTo(cardRect.top));
+      expect(ringRect.bottom, lessThanOrEqualTo(cardRect.bottom));
+      expect(ringRect.width / ringRect.height, closeTo(450 / 205, .02));
+      expect(find.text('·'), findsNothing);
+      expect(find.text('demo-workstation'), findsOneWidget);
+      final container = tester.widget<Container>(card);
+      final decoration = container.decoration! as BoxDecoration;
+      expect(decoration.boxShadow, isEmpty);
+
+      await _pump(tester, stores: stores, size: const Size(1280, 800));
+      await tester.pumpAndSettle();
+      expect(find.text('·'), findsNothing);
+      expect(find.text('demo-workstation'), findsOneWidget);
+    },
+  );
+
+  testWidgets('traffic summary columns align across light zh and dark en', (
+    tester,
+  ) async {
+    Future<List<Offset>> measure(String language, bool dark) async {
+      final stores = await _fixture(tester, language: language);
+      addTearDown(stores.dispose);
+      await _pump(tester, stores: stores, dark: dark, language: language);
+      await tester.pumpAndSettle();
+      return [
+        for (final id in ['upload', 'download', 'total'])
+          tester.getTopLeft(find.byKey(ValueKey('home-traffic-current-$id'))),
+      ];
+    }
+
+    final zh = await measure('zh-Hans', false);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final en = await measure('en', true);
+    for (var i = 0; i < zh.length; i++) {
+      expect(en[i].dx, closeTo(zh[i].dx, 0.01));
+      expect(en[i].dy, closeTo(zh[i].dy, 0.01));
+    }
+  });
 }
 
 class _Fixture {
@@ -117,20 +170,23 @@ class _Fixture {
   }
 }
 
-Future<_Fixture> _fixture(WidgetTester tester) async {
+Future<_Fixture> _fixture(
+  WidgetTester tester, {
+  String language = 'zh-Hans',
+}) async {
   final snapshot = (await tester.runAsync(_loadSnapshot))!;
   final dir = Directory.systemTemp.createTempSync('p2wlan_c_visual_');
   final settings = SettingsStore(
     settingsFile: File('${dir.path}/settings.json'),
     tokenRepository: InMemorySecureTokenRepository(),
-    resolveSystemLanguageCode: () => 'zh-Hans',
+    resolveSystemLanguageCode: () => language,
   );
   await tester.runAsync(settings.load);
   await tester.runAsync(
     () => settings.updateSettings(
       settings.settings.copyWith(
         controlServer: 'https://control.example.com',
-        languageCode: 'zh-Hans',
+        languageCode: language,
         authToken: 'a.eyJ1c2VyX2lkIjoiZGVtbyJ9.b',
         deviceName: 'demo-workstation',
       ),
@@ -151,24 +207,27 @@ Future<void> _pump(
   required _Fixture stores,
   bool reduceMotion = false,
   bool tickerEnabled = true,
+  Size size = const Size(1280, 800),
+  bool dark = false,
+  String language = 'zh-Hans',
 }) async {
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.macOS),
+      darkTheme: AppTheme.darkTheme.copyWith(platform: TargetPlatform.macOS),
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       home: Builder(
         builder: (context) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            size: const Size(1280, 800),
-            disableAnimations: reduceMotion,
-          ),
+          data: MediaQuery.of(context)
+              .copyWith(size: size, disableAnimations: reduceMotion),
           child: TickerMode(
             enabled: tickerEnabled,
             child: AppStringsScope(
-              strings: AppStrings.fromCode('zh-Hans'),
+              strings: AppStrings.fromCode(language),
               child: Scaffold(
                 body: DashboardPage(
                   settingsStore: stores.settings,
