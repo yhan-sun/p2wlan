@@ -44,6 +44,22 @@ void main() {
       expect(en.troubleshooting, 'Troubleshooting');
     });
 
+    test('diagnostics scope caption describes scope, not active checking', () {
+      final en = AppStrings.fromCode('en');
+      final zh = AppStrings.fromCode('zh-Hans');
+      expect(
+        en.diagnosticsScopeDefaultLocal,
+        'Scope: default local connection',
+      );
+      expect(
+        en.diagnosticsScopeDefaultLocal.toLowerCase(),
+        isNot(contains('checking')),
+      );
+      expect(en.rechecking, 'Checking…');
+      expect(en.overviewUnavailableTitle, 'Diagnostics unavailable');
+      expect(zh.diagnosticsScopeDefaultLocal, '检查范围：本机默认连接');
+    });
+
     test('pending NAT classification uses a clear detection state', () {
       final zh = AppStrings.fromCode('zh-Hans');
       final en = AppStrings.fromCode('en');
