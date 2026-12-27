@@ -179,62 +179,96 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
     required String title,
   }) async {
     final strings = stringsOf(context);
-    final controller = TextEditingController(text: initialName);
     String? error;
-    try {
-      final result = await showDialog<String>(
-        context: context,
-        animationStyle: AppMotion.dialogStyleOf(context),
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              void submit() {
-                final name = controller.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() {
-                    error = strings.deviceNameRequired;
-                  });
-                  return;
+    final result = await showDialog<String>(
+      context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
+      builder: (dialogContext) {
+        return _DialogTextControllers(
+          initialTexts: [initialName],
+          builder: (context, controllers) {
+            final controller = controllers.single;
+            return StatefulBuilder(
+              builder: (context, setDialogState) {
+                void submit() {
+                  final name = controller.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(() {
+                      error = strings.deviceNameRequired;
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(name);
                 }
-                Navigator.of(dialogContext).pop(name);
-              }
 
-              return AlertDialog(
-                title: Text(title),
-                content: SingleChildScrollView(
-                  child: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    decoration: InputDecoration(
-                      labelText: strings.deviceName,
-                      errorText: error,
+                return AlertDialog(
+                  title: Text(title),
+                  content: SingleChildScrollView(
+                    child: TextField(
+                      controller: controller,
+                      autofocus: true,
+                      textInputAction: TextInputAction.done,
+                      decoration: InputDecoration(
+                        labelText: strings.deviceName,
+                        errorText: error,
+                      ),
+                      onChanged: (_) {
+                        if (error != null) setDialogState(() => error = null);
+                      },
+                      onSubmitted: (_) => submit(),
                     ),
-                    onChanged: (_) {
-                      if (error != null) setDialogState(() => error = null);
-                    },
-                    onSubmitted: (_) => submit(),
                   ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(strings.cancel),
-                  ),
-                  FilledButton(onPressed: submit, child: Text(strings.save)),
-                ],
-              );
-            },
-          );
-        },
-      );
-      final name = result?.trim();
-      if (name == null || name.isEmpty) return null;
-      return name;
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        controller.dispose();
-      });
-    }
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(strings.cancel),
+                    ),
+                    FilledButton(onPressed: submit, child: Text(strings.save)),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+    final name = result?.trim();
+    if (name == null || name.isEmpty) return null;
+    return name;
   }
+}
+
+/// Owns prompt controllers for the lifetime of the dialog route, including its
+/// exit animation, so mouse focus/hover rebuilds cannot touch disposed state.
+class _DialogTextControllers extends StatefulWidget {
+  const _DialogTextControllers({
+    required this.initialTexts,
+    required this.builder,
+  });
+
+  final List<String> initialTexts;
+  final Widget Function(
+    BuildContext context,
+    List<TextEditingController> controllers,
+  ) builder;
+
+  @override
+  State<_DialogTextControllers> createState() => _DialogTextControllersState();
+}
+
+class _DialogTextControllersState extends State<_DialogTextControllers> {
+  late final List<TextEditingController> _controllers = widget.initialTexts
+      .map((text) => TextEditingController(text: text))
+      .toList();
+
+  @override
+  void dispose() {
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controllers);
 }

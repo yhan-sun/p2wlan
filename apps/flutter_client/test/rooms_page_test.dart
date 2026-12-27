@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
@@ -4360,6 +4361,105 @@ void main() {
         'UI21 room stress rounds=4 joins=1 pageRebuilds=$pageRebuilds subtreeRebuilds=$subtreeRebuilds overlayAfterUnmount=${overlayEntries()}',
       );
     },
+  );
+
+  testWidgets(
+    'room input dialog fields accept mouse paste and right-click paste and retain drafts',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      String? clipboardText = 'Pasted Room';
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        switch (call.method) {
+          case 'Clipboard.getData':
+            return clipboardText == null
+                ? null
+                : <String, dynamic>{'text': clipboardText};
+          case 'Clipboard.setData':
+            clipboardText =
+                (call.arguments as Map<Object?, Object?>)['text'] as String?;
+            return null;
+          case 'Clipboard.hasStrings':
+            return <String, dynamic>{'value': (clipboardText ?? '').isNotEmpty};
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await pump(
+        tester,
+        empty: true,
+        platform: TargetPlatform.macOS,
+        languageCode: 'zh-CN',
+      );
+      await tester.tap(find.text('创建房间'));
+      await tester.pumpAndSettle();
+      final nameField = find.byKey(const ValueKey('房间名称'));
+      final passwordField = find.byKey(const ValueKey('房间密码'));
+      final nameInput = find.descendant(
+        of: nameField,
+        matching: find.byType(TextField),
+      );
+      final passwordInput = find.descendant(
+        of: passwordField,
+        matching: find.byType(TextField),
+      );
+      await tester.tap(nameInput, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(nameInput).controller!.text,
+        'Pasted Room',
+      );
+      clipboardText = 'password123';
+      await tester.tapAt(
+        tester.getCenter(passwordInput),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Paste'), findsOneWidget);
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(passwordInput).controller!.text,
+        'password123',
+      );
+      expect(tester.widget<TextField>(passwordInput).obscureText, isTrue);
+      await tester.tap(
+        find.descendant(
+          of: passwordField,
+          matching: find.byIcon(Icons.visibility_outlined),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(passwordInput).obscureText, isFalse);
+      expect(
+        tester.widget<TextField>(passwordInput).controller!.text,
+        'password123',
+      );
+      await tester.enterText(passwordInput, 'short');
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(find.text('密码需为 8–72 字节'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(nameInput).controller!.text,
+        'Pasted Room',
+      );
+      expect(tester.widget<TextField>(passwordInput).controller!.text, 'short');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 }
 
