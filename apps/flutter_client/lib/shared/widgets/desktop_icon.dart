@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 
 /// Typed index of locally packaged IconPark line icons.
@@ -47,15 +48,20 @@ abstract final class DesktopIcons {
     'power': 'power',
     'refresh': 'refresh',
     'search': 'search',
+    'security': 'shield',
     'server': 'server',
     'settings': 'settings',
     'shield': 'shield',
     'sliders': 'sliders',
     'smartphone': 'smartphone',
+    'speed-test': 'speed-test',
+    'speedtest': 'speed-test',
     'status-alert': 'status-alert',
     'status-check': 'status-check',
     'status-info': 'status-info',
+    'traffic': 'arrow-up-down',
     'users': 'users',
+    'wake': 'wake',
   };
 
   /// Size-dependent aliases kept for legacy call sites.
@@ -73,29 +79,61 @@ abstract final class DesktopIcons {
 }
 
 /// Line artwork shared by the desktop pages and sidebar.
+///
+/// All packaged glyphs use the same 24-unit optical grid and rounded line
+/// family. Primary strokes inherit [color] (or the semantic muted text token);
+/// secondary layers use [secondaryColor] when supplied, otherwise the same
+/// foreground at [AppTokens.iconSecondaryOpacity].
 class DesktopIcon extends StatelessWidget {
-  const DesktopIcon(this.name, {super.key, this.size = 18, this.color});
+  const DesktopIcon(
+    this.name, {
+    super.key,
+    this.size = 18,
+    this.color,
+    this.secondaryColor,
+  });
 
   final String name;
   final double size;
   final Color? color;
+  final Color? secondaryColor;
 
   @override
   Widget build(BuildContext context) {
     final foreground = color ?? P2WlanColors.of(context).textMuted;
+    final secondary = secondaryColor ?? foreground;
     final asset = DesktopIcons.assetFor(name, size: size);
     if (asset == null) {
       assert(false, 'Unknown DesktopIcon "$name"');
       return SizedBox.square(dimension: size);
     }
-    final file = asset == 'chevron-right-muted' ? 'chevron-right-muted' : asset;
     return SvgPicture.asset(
-      'assets/desktop_icons/$file.svg',
+      'assets/desktop_icons/$asset.svg',
       width: size,
       height: size,
       theme: SvgTheme(currentColor: foreground),
-      colorFilter: ColorFilter.mode(foreground, BlendMode.srcIn),
+      colorMapper: _DesktopIconColorMapper(secondary: secondary),
       excludeFromSemantics: true,
     );
+  }
+}
+
+/// Maps the shared SVG secondary-layer sentinel to the caller's secondary tone.
+class _DesktopIconColorMapper extends ColorMapper {
+  const _DesktopIconColorMapper({required this.secondary});
+
+  final Color secondary;
+
+  @override
+  Color substitute(
+    String? id,
+    String elementName,
+    String attributeName,
+    Color color,
+  ) {
+    if (color.toARGB32() == AppTokens.iconSecondaryColor.toARGB32()) {
+      return secondary;
+    }
+    return color;
   }
 }
