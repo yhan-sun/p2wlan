@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use socket2::{Domain, Protocol, Socket, Type};
 use tokio::net::{TcpSocket, TcpStream, UdpSocket};
 
+pub mod resolve;
 pub mod wake;
 
 /// The no-fragment properties that were actually installed on one UDP
@@ -675,12 +676,15 @@ fn protect_android_socket(_socket: &Socket) -> io::Result<()> {
 }
 
 /// Resolve and connect to a host, trying every address in resolver order.
+///
+/// Uses IPv4-first resolution to avoid AAAA lookup stalls on IPv4-only NAS
+/// networks while still following dynamic DNS changes on every reconnect.
 pub async fn connect_tcp_host(
     host: &str,
     port: u16,
     interface: Option<&str>,
 ) -> io::Result<TcpStream> {
-    let addresses = tokio::net::lookup_host((host, port)).await?;
+    let addresses = resolve::resolve_host_ipv4_first(host, port).await?;
     let mut last_error = None;
     for addr in addresses {
         match connect_tcp_addr(addr, interface).await {
