@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
@@ -410,6 +411,137 @@ void main() {
     );
   });
 
+  testWidgets('static original brand mark is transparent, gradient-colored and crisp '
+      'at every optical size in light and dark', (tester) async {
+    expect(P2WlanBrandMark.opticalSizes, [16.0, 20.0, 24.0, 32.0, 48.0]);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(160, 160);
+    Future<ByteData> capture(
+      double size, {
+      required bool dark,
+      Color? color,
+      bool gradient = true,
+    }) async {
+      final key = ValueKey('brand-$size-$dark-${color?.toARGB32()}-$gradient');
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: dark
+              ? AppTheme.darkThemeFor('en', operatingSystem: 'macos')
+              : AppTheme.lightThemeFor('en', operatingSystem: 'macos'),
+          home: Center(
+            child: RepaintBoundary(
+              key: key,
+              child: P2WlanBrandMark(
+                size: size,
+                color: color,
+                useBrandGradient: gradient,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(key),
+      );
+      final image = await tester.runAsync(() => boundary.toImage());
+      final data = await tester.runAsync(
+        () => image!.toByteData(format: ui.ImageByteFormat.rawRgba),
+      );
+      image!.dispose();
+      return data!;
+    }
+
+    for (final dark in [false, true]) {
+      for (final size in P2WlanBrandMark.opticalSizes) {
+        final data = await capture(size, dark: dark);
+        final rgba = data.buffer.asUint8List();
+        final n = size.toInt();
+        expect(data.lengthInBytes, n * n * 4);
+        // No background plate, tile or bounding box in any quadrant.
+        for (final idx in [0, (n - 1), ((n - 1) * n), (n * n - 1)]) {
+          expect(
+            rgba[idx * 4 + 3],
+            0,
+            reason:
+                '$n px ${dark ? 'dark' : 'light'} corner must stay transparent',
+          );
+        }
+        var visible = 0;
+        var bluePixels = 0;
+        var greenPixels = 0;
+        var minX = n, minY = n, maxX = -1, maxY = -1;
+        for (var y = 0; y < n; y++) {
+          for (var x = 0; x < n; x++) {
+            final i = (y * n + x) * 4;
+            final a = rgba[i + 3];
+            if (a == 0) continue;
+            visible++;
+            final r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+            if (b > r + 24 && b > g) bluePixels++;
+            if (g > r + 20 && g > b) greenPixels++;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+        expect(
+          visible,
+          greaterThan((n * n * 0.08).round()),
+          reason: '$n px mark must not render blank',
+        );
+        expect(
+          bluePixels,
+          greaterThan(0),
+          reason: '$n px mark keeps the original blue side',
+        );
+        expect(
+          greenPixels,
+          greaterThan(0),
+          reason: '$n px mark keeps the original green side',
+        );
+        // Painted coverage stays inside the canvas with a one-pixel margin
+        // so no edge is clipped at any real optical size.
+        expect(minX, greaterThan(0));
+        expect(minY, greaterThan(0));
+        expect(maxX, lessThan(n - 1));
+        expect(maxY, lessThan(n - 1));
+        expect(maxX - minX, greaterThanOrEqualTo((n * 0.45).round()));
+        expect(maxY - minY, greaterThanOrEqualTo((n * 0.2).round()));
+      }
+    }
+
+    final mono = await capture(
+      32,
+      dark: false,
+      color: const Color(0xFFCC6633),
+      gradient: false,
+    );
+    final monoRgba = mono.buffer.asUint8List();
+    var monoVisible = 0;
+    for (var i = 0; i < monoRgba.length; i += 4) {
+      if (monoRgba[i + 3] == 0) continue;
+      monoVisible++;
+      final r = monoRgba[i], g = monoRgba[i + 1], b = monoRgba[i + 2];
+      expect(
+        g <= r + 2,
+        isTrue,
+        reason: 'single-tone mark cannot contain the green gradient side',
+      );
+      expect(
+        b <= g + 2,
+        isTrue,
+        reason: 'single-tone mark cannot contain the blue gradient side',
+      );
+    }
+    expect(monoVisible, greaterThan(0));
+  });
+
   test('generated app and tray assets keep platform contracts', () async {
     (int, int, int) pngHeader(String path) {
       final bytes = File(path).readAsBytesSync();
@@ -431,8 +563,35 @@ void main() {
     for (final size in [16, 32, 64, 128, 256, 512, 1024]) {
       final (w, h, colorType) = pngHeader('$macosDir/app_icon_$size.png');
       expect((w, h), (size, size));
-      expect(colorType, 2, reason: 'macOS app icon must be opaque RGB');
+      expect(
+        colorType,
+        6,
+        reason: 'restored macOS app icon keeps its rounded-tile alpha',
+      );
     }
+    // The restored original Dock tile has transparent outer corners and an
+    // opaque interior; it must not regress into a solid flat square.
+    final macosBytes = File('$macosDir/app_icon_64.png').readAsBytesSync();
+    final macosCodec = await ui.instantiateImageCodec(macosBytes);
+    final macosFrame = await macosCodec.getNextFrame();
+    final macosRgba = (await macosFrame.image.toByteData(
+      format: ui.ImageByteFormat.rawRgba,
+    ))!;
+    final macosPixels = macosRgba.buffer.asUint8List();
+    expect(macosPixels[3], 0, reason: 'top-left corner is transparent');
+    final lastCorner = ((64 - 1) * 64 + 63) * 4;
+    expect(
+      macosPixels[lastCorner + 3],
+      0,
+      reason: 'bottom-right corner is transparent',
+    );
+    expect(
+      macosPixels[(32 * 64 + 32) * 4 + 3],
+      255,
+      reason: 'Dock tile center stays opaque',
+    );
+    macosFrame.image.dispose();
+    macosCodec.dispose();
     final (iosW, iosH, iosType) = pngHeader(
       'ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png',
     );
@@ -543,10 +702,19 @@ void main() {
       'assets/p2wlan_icon.svg',
     ]) {
       final source = File(asset).readAsStringSync();
-      expect(source, contains('linearGradient id="ribbon"'));
-      expect(source, contains('#47f9da'));
-      expect(source, contains('#ac92ff'));
-      expect(source, isNot(contains('feDropShadow')));
+      expect(source, contains('linearGradient id="tile"'));
+      expect(source, contains('linearGradient id="mark"'));
+      expect(source, contains('#46aeeb'));
+      expect(source, contains('#6ee192'));
+      expect(source, contains('#ffffff'));
+      expect(source, isNot(contains('id="ribbon"')));
+      expect(source, isNot(contains('#47f9da')));
+      expect(source, isNot(contains('#ac92ff')));
+    }
+    for (final state in ['off', 'on']) {
+      final bytes = File('../../client/tray/assets/tray_icon_$state.ico')
+          .readAsBytesSync();
+      expect(bytes.sublist(0, 4), [0, 0, 1, 0], reason: 'client tray $state');
     }
   });
 }

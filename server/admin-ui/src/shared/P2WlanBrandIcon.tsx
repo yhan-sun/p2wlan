@@ -1,25 +1,7 @@
-import { useId } from 'react'
-
-/**
- * Refined P2WLAN double-ring brand glyph for compact 24–32px slots.
- * Uses the shared A light/dark brand stops through CSS variables so the
- * original sidebar icon slot carries the brand without overlaying text.
- */
+// Matches the loop used by the Flutter client sidebar.
 export function P2WlanBrandIcon({ size = 24 }: { size?: number }) {
-  const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
-  const gradientId = `ui29d-brand-icon-${rawId}`
-  return <svg className="ui29d-brand-icon" viewBox="0 0 24 24" width={size} height={size}
-    fill="none" aria-hidden="true" focusable="false">
-    <defs>
-      <linearGradient id={gradientId} x1="2.5" y1="12" x2="21.5" y2="12" gradientUnits="userSpaceOnUse">
-        <stop offset="0" className="ui29d-stop-start" />
-        <stop offset=".52" className="ui29d-stop-mid" />
-        <stop offset="1" className="ui29d-stop-end" />
-      </linearGradient>
-    </defs>
-    <path d="M12 12 C10.1 6.6 5.4 4.1 3.1 8.3 C2.4 9.5 2.4 14.5 3.1 15.7 C5.4 19.9 10.1 17.4 12 12 C13.9 6.6 18.6 4.1 20.9 8.3 C21.6 9.5 21.6 14.5 20.9 15.7 C18.6 19.9 13.9 17.4 12 12 Z"
-      stroke={`url(#${gradientId})`} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    {[3.2, 20.8].map((x) => <circle key={x} cx={x} cy="12" r="1.55" className="ui29d-brand-node-fill" />)}
-    <circle cx="12" cy="12" r="1.15" className="ui29d-center-dot" />
+  return <svg viewBox="0 0 23 23" width={size} height={size} fill="none" stroke="currentColor"
+    strokeWidth={1.58125} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    <path d="M11.5 11.5C12.8896 7.7625 16.8667 6.42083 18.975 8.9125C19.6018 9.62877 19.9473 10.5482 19.9473 11.5C19.9473 12.4518 19.6018 13.3712 18.975 14.0875C16.8667 16.5792 12.8896 15.2375 11.5 11.5ZM11.5 11.5C10.1104 7.7625 6.13333 6.42083 4.025 8.9125C3.39821 9.62877 3.05272 10.5482 3.05272 11.5C3.05272 12.4518 3.39821 13.3712 4.025 14.0875C6.13333 16.5792 10.1104 15.2375 11.5 11.5Z" />
   </svg>
 }
