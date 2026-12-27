@@ -24,13 +24,13 @@ import '../features/rooms/rooms_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/update/update_banner.dart';
 import '../shared/layout/app_breakpoints.dart';
+import '../shared/layout/ui29_b_visual.dart';
 import '../shared/network_overview_presentation.dart';
 import '../shared/widgets/app_back_button.dart';
 import '../shared/widgets/app_nav_rail.dart';
 import '../shared/widgets/app_motion.dart';
 import '../shared/widgets/app_notice.dart';
 import '../shared/widgets/desktop_sidebar.dart';
-import '../shared/widgets/desktop_card.dart';
 import '../shared/widgets/desktop_icon.dart';
 import '../shared/widgets/status_badge.dart';
 import '../shared/widgets/windows_window_controls.dart';
@@ -211,6 +211,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
               autofocus: _isDesktopShell,
               skipTraversal: true,
               child: Scaffold(
+                backgroundColor: _isDesktopShell ? Colors.transparent : null,
                 appBar: _isDesktopShell
                     ? null
                     : _buildTopBar(strings, useBottomNav, useDesktopSidebar),
@@ -326,7 +327,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
     bool labeled, {
     required bool shortWindow,
   }) {
-    final colors = P2WlanColors.of(context);
     final sidebarWidth = labeled
         ? DesktopSidebar.width
         : AppNavRail.compactWidth;
@@ -337,58 +337,70 @@ class _P2WlanShellState extends State<P2WlanShell> {
       shortWindow: shortWindow,
       compactRail: !labeled,
     );
-    return Row(
-      children: [
-        SizedBox(
-          width: sidebarWidth,
-          child: ColoredBox(
-            color: colors.surfaceMuted,
+    return Ui29BBackdrop(
+      child: Row(
+        children: [
+          SizedBox(
+            width: sidebarWidth,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Ui29BVisual.sidebarTop(context),
+                    Ui29BVisual.sidebarBottom(context),
+                  ],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // AppKit draws its real traffic lights over this reserved area.
+                  if (_usesMacosChrome)
+                    const SizedBox(
+                      key: Key('desktop-native-chrome-slot'),
+                      height: 44,
+                    ),
+                  if (_usesWindowsChrome)
+                    const DragToMoveArea(
+                      child: SizedBox(
+                        key: Key('desktop-windows-drag-sidebar'),
+                        height: AppTokens.desktopToolbarHeight,
+                      ),
+                    ),
+                  Expanded(child: _buildNavigation(strings, labeled)),
+                ],
+              ),
+            ),
+          ),
+          VerticalDivider(width: 1, color: Ui29BVisual.panelBorder(context)),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // AppKit draws its real traffic lights over this reserved area.
-                if (_usesMacosChrome)
-                  const SizedBox(
-                    key: Key('desktop-native-chrome-slot'),
-                    height: 44,
+                if (!settings) heading,
+                if (update != null) _DesktopHeaderWidth(child: update),
+                Expanded(
+                  child: _buildBody(
+                    showPageHeader: false,
+                    settingsOverviewHeader: settings ? heading : null,
+                    settingsDetailRefresh: settings
+                        ? _ShellRefresh(
+                            statusStore: widget.statusStore,
+                            tooltip:
+                                '${strings.refresh}  ${_shortcutLabel('R')}',
+                            desktop: true,
+                            onRefresh: _refresh,
+                          )
+                        : null,
                   ),
-                if (_usesWindowsChrome)
-                  const DragToMoveArea(
-                    child: SizedBox(
-                      key: Key('desktop-windows-drag-sidebar'),
-                      height: AppTokens.desktopToolbarHeight,
-                    ),
-                  ),
-                Expanded(child: _buildNavigation(strings, labeled)),
+                ),
               ],
             ),
           ),
-        ),
-        VerticalDivider(width: 1, color: DesktopCard.borderOf(context)),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!settings) heading,
-              if (update != null) _DesktopHeaderWidth(child: update),
-              Expanded(
-                child: _buildBody(
-                  showPageHeader: false,
-                  settingsOverviewHeader: settings ? heading : null,
-                  settingsDetailRefresh: settings
-                      ? _ShellRefresh(
-                          statusStore: widget.statusStore,
-                          tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
-                          desktop: true,
-                          onRefresh: _refresh,
-                        )
-                      : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

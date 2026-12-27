@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
+import '../../shared/layout/ui29_b_visual.dart';
 import '../../core/update/update_models.dart';
 
 class UpdateBanner extends StatelessWidget {
@@ -30,15 +31,29 @@ class UpdateBanner extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: AppTokens.space4),
+          Container(
+            width: 30,
+            height: 30,
+            margin: const EdgeInsets.only(top: 1),
+            decoration: BoxDecoration(
+              gradient: Ui29BVisual.actionGradient(context),
+              borderRadius: BorderRadius.circular(9),
+              boxShadow: [
+                BoxShadow(
+                  color: Ui29BVisual.accent(context).withValues(alpha: .20),
+                  blurRadius: 10,
+                ),
+              ],
+            ),
             child: Icon(
-              Icons.system_update_outlined,
-              size: 19,
-              color: theme.colorScheme.primary,
+              Icons.system_update_rounded,
+              size: 17,
+              color: Ui29BVisual.isDark(context)
+                  ? const Color(0xFF061C1A)
+                  : Colors.white,
             ),
           ),
-          const SizedBox(width: AppTokens.space8),
+          const SizedBox(width: AppTokens.space10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,17 +79,20 @@ class UpdateBanner extends StatelessWidget {
         ],
       ),
     );
-    final open = TextButton(
+    final accent = Ui29BVisual.accent(context);
+    final open = TextButton.icon(
       key: const Key('automatic-update-open-button'),
       style: TextButton.styleFrom(
         minimumSize: const Size(0, AppTokens.minTouchTarget),
+        foregroundColor: accent,
         padding: const EdgeInsets.symmetric(
           horizontal: AppTokens.space8,
           vertical: AppTokens.space6,
         ),
       ),
       onPressed: onOpen,
-      child: Text(strings.viewNewVersion),
+      icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+      label: Text(strings.viewNewVersion),
     );
     final dismiss = IconButton(
       key: const Key('automatic-update-dismiss-button'),
@@ -93,13 +111,21 @@ class UpdateBanner extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsetsDirectional.fromSTEB(
           AppTokens.space16,
+          AppTokens.space10,
           AppTokens.space8,
-          AppTokens.space8,
-          AppTokens.space8,
+          AppTokens.space10,
         ),
         decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.centerStart,
+            end: AlignmentDirectional.centerEnd,
+            colors: [
+              accent.withValues(alpha: Ui29BVisual.isDark(context) ? .17 : .12),
+              theme.colorScheme.surface,
+            ],
+          ),
           border: Border(
-            bottom: BorderSide(color: theme.colorScheme.outlineVariant),
+            bottom: BorderSide(color: accent.withValues(alpha: .24)),
           ),
         ),
         child: LayoutBuilder(

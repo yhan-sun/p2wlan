@@ -7,6 +7,7 @@ import '../../app/p2wlan_colors.dart';
 import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
+import '../layout/ui29_b_visual.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
@@ -42,7 +43,16 @@ class DesktopSidebar extends StatelessWidget {
     return Container(
       key: const Key('desktop-sidebar-surface'),
       width: width,
-      color: P2WlanColors.of(context).surfaceMuted,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Ui29BVisual.sidebarTop(context),
+            Ui29BVisual.sidebarBottom(context),
+          ],
+        ),
+      ),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -115,7 +125,7 @@ class _SidebarBrandHeader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const SidebarBrandMark(),
+          const SidebarBrandMark(size: 30),
           const SizedBox(width: AppTokens.space10),
           Expanded(
             // The wordmark is an identifier, not a navigation label. Keep
@@ -127,11 +137,10 @@ class _SidebarBrandHeader extends StatelessWidget {
                 strings.appName,
                 maxLines: 1,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.brightness == Brightness.dark
-                      ? theme.colorScheme.primary
-                      : AppTokens.colorAccent,
-                  fontSize: 15,
+                  color: theme.colorScheme.onSurface,
+                  fontSize: 17,
                   fontWeight: FontWeight.w700,
+                  letterSpacing: -.35,
                 ),
               ),
             ),
@@ -204,8 +213,14 @@ class _SidebarFooterState extends State<_SidebarFooter> {
               duration: AppMotion.feedbackDurationOf(context),
               curve: AppMotion.revealCurve,
               decoration: BoxDecoration(
-                color: _hover.value ? colors.hoverSurface : colors.surfaceMuted,
-                border: Border.all(color: border),
+                color: _hover.value
+                    ? Ui29BVisual.accent(context).withValues(alpha: .10)
+                    : colors.surfaceElevated.withValues(alpha: .52),
+                border: Border.all(
+                  color: border == Colors.transparent
+                      ? Ui29BVisual.panelBorder(context)
+                      : border,
+                ),
                 borderRadius: radius,
               ),
               child: Tooltip(

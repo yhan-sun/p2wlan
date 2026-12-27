@@ -7,6 +7,7 @@ import '../../app/p2wlan_colors.dart';
 import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
+import '../layout/ui29_b_visual.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
@@ -50,7 +51,16 @@ class AppNavRail extends StatelessWidget {
     return Container(
       key: const Key('app-nav-rail-surface'),
       width: iconOnly ? compactWidth : expandedWidth,
-      color: P2WlanColors.of(context).surfaceMuted,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Ui29BVisual.sidebarTop(context),
+            Ui29BVisual.sidebarBottom(context),
+          ],
+        ),
+      ),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -109,7 +119,7 @@ class _RailBrand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const mark = SidebarBrandMark();
+    const mark = SidebarBrandMark(size: 26);
     if (iconOnly) {
       return Tooltip(
         message: strings.appName,
@@ -138,8 +148,9 @@ class _RailBrand extends StatelessWidget {
                   maxLines: 1,
                   style: TextStyle(
                     color: theme.colorScheme.onSurface,
-                    fontSize: 13,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
+                    letterSpacing: -.35,
                   ),
                 ),
               ),
