@@ -337,140 +337,71 @@ class _ConnectionHeroSurface extends StatelessWidget {
     required this.visual,
     required this.child,
     this.cardKey,
+    this.trailing,
   });
 
   final _ConnectionVisual visual;
   final Widget child;
   final Key? cardKey;
+  final Widget? trailing;
+
+  double _ribbonWidth(double width) {
+    if (width >= 900) return 144;
+    if (width >= 700) return 136;
+    return 120;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final accent = _ribbonGradient(visual, theme.brightness, colors)[1];
-    final connected =
-        visual == _ConnectionVisual.connected ||
-        visual == _ConnectionVisual.attention ||
-        visual == _ConnectionVisual.connecting;
-    final gradient = switch (visual) {
-      _ConnectionVisual.connected || _ConnectionVisual.connecting =>
-        dark
-            ? const [Color(0xFF0A1D2B), Color(0xFF102747), Color(0xFF1D1E49)]
-            : const [Color(0xFFFFFFFF), Color(0xFFF0FAF8), Color(0xFFF1F3FF)],
-      _ConnectionVisual.attention =>
-        dark
-            ? const [Color(0xFF251F2D), Color(0xFF1A283B), Color(0xFF1B2344)]
-            : const [Color(0xFFFFFDF8), Color(0xFFFFF6E8), Color(0xFFF2FAF7)],
-      _ConnectionVisual.stale =>
-        dark
-            ? const [Color(0xFF202630), Color(0xFF252D38), Color(0xFF292C3D)]
-            : const [Color(0xFFFAFBFD), Color(0xFFF0F4F8)],
-      _ConnectionVisual.offline =>
-        dark
-            ? [colors.surfaceElevated, colors.surface, colors.surfaceMuted]
-            : [colors.surface, colors.surface, colors.surfaceMuted],
-      _ConnectionVisual.error =>
-        dark
-            ? const [Color(0xFF2A2023), Color(0xFF1F252B), Color(0xFF1E242B)]
-            : const [Color(0xFFFFFCFA), Color(0xFFFFF5F0), Color(0xFFFBFDFC)],
-    };
-    final glow = switch (visual) {
-      _ConnectionVisual.error => colors.dangerText,
-      _ConnectionVisual.attention => colors.warningText,
-      _ => accent,
-    };
-    final border = connected
-        ? accent.withValues(alpha: dark ? .34 : .18)
-        : visual == _ConnectionVisual.error
-        ? colors.dangerBorder
-        : visual == _ConnectionVisual.attention
-        ? colors.warningBorder
-        : colors.border;
     return Container(
       key: cardKey ?? const Key('home-connection-card'),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: gradient,
-        ),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: border),
-        // Avoid the heavy tinted drop shadow on light cards; the hairline
-        // border and soft radial tint already separate the surface.
-        boxShadow: const [],
-      ),
-      clipBehavior: Clip.antiAlias,
+      decoration: const BoxDecoration(boxShadow: []),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
           final width = constraints.maxWidth;
-          final wide = width >= 860 && scale <= 1.35;
-          final showRibbon = width >= 520;
-          final ribbonWidth = !showRibbon
-              ? 0.0
-              : wide
-              ? 300.0
-              : (width * .31).clamp(140.0, 220.0).toDouble();
-          final ribbonHeight = showRibbon ? ribbonWidth * 205 / 450 : 0.0;
-          final padding = wide ? 18.0 : 16.0;
-          final showCompactRing = !showRibbon && scale <= 1.35;
-          final compactRingWidth = 136.0;
-          final compactRingHeight = compactRingWidth * 205 / 450;
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: ExcludeSemantics(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: const Alignment(.72, -.25),
-                          radius: 1.25,
-                          colors: [
-                            glow.withValues(alpha: dark ? .15 : .10),
-                            glow.withValues(alpha: 0),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              if (showCompactRing)
-                Positioned(
-                  right: 12,
-                  bottom: 10,
-                  width: compactRingWidth,
-                  height: compactRingHeight,
-                  child: IgnorePointer(
-                    child: ExcludeSemantics(
-                      child: _ConnectionRibbon(visual: visual, compact: true),
-                    ),
-                  ),
-                ),
-              Padding(
-                padding: EdgeInsets.all(padding),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: child),
-                    if (showRibbon) ...[
-                      SizedBox(width: wide ? 20 : 12),
-                      SizedBox(
-                        width: ribbonWidth,
-                        height: ribbonHeight,
-                        child: _ConnectionRibbon(
-                          visual: visual,
-                          compact: !wide,
-                        ),
-                      ),
-                    ],
+          final inline = scale <= 1.35 ? width >= 360 : width >= 620;
+          final ringWidth = _ribbonWidth(width);
+          final ringHeight = ringWidth * 205 / 450;
+          final ring = SizedBox(
+            width: ringWidth,
+            height: ringHeight,
+            child: _ConnectionRibbon(visual: visual, compact: true),
+          );
+          if (inline) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppTokens.space14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(child: child),
+                  if (trailing != null) ...[
+                    const SizedBox(width: AppTokens.space8),
+                    trailing!,
                   ],
-                ),
+                  const SizedBox(width: AppTokens.space12),
+                  ring,
+                ],
               ),
-            ],
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.space14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                child,
+                if (trailing != null) ...[
+                  const SizedBox(height: AppTokens.space8),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: trailing!,
+                  ),
+                ],
+                const SizedBox(height: AppTokens.space8),
+                Align(alignment: AlignmentDirectional.centerEnd, child: ring),
+              ],
+            ),
           );
         },
       ),
