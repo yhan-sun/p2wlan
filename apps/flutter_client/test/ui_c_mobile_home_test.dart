@@ -23,11 +23,12 @@ const _rootKey = ValueKey('c-mobile-shell-root');
 final _mobile = PlatformCapabilities.fromPlatform('android');
 final _evidenceDir = Platform.environment['P2WLAN_UI_C_MOBILE_DIR']?.trim();
 
-DiagnosticsSnapshot _snapshot({String health = 'healthy'}) {
+DiagnosticsSnapshot _snapshot({String health = 'healthy', String? virtualIp}) {
   final raw = jsonDecode(
     File('test/fixtures/status_connected.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   (raw['health'] as Map<String, dynamic>)['status'] = health;
+  if (virtualIp != null) raw['virtual_ip'] = virtualIp;
   return DiagnosticsSnapshot.fromJson(raw);
 }
 
@@ -229,6 +230,36 @@ void _disableAndroid() {
 Finder get _ribbon => find.byKey(const Key('home-connection-ribbon'));
 Finder get _ribbonCanvas =>
     find.byKey(const Key('home-connection-ribbon-canvas'));
+Finder get _heroCard => find.byKey(const Key('home-hero-card'));
+Finder get _heading => find.byKey(const Key('home-connection-heading'));
+
+double _heroHeight(WidgetTester tester) => tester.getRect(_heroCard).height;
+
+bool _heroSideBySide(WidgetTester tester) =>
+    tester.getRect(_ribbon).bottom > tester.getRect(_heading).top;
+
+bool _heroStacked(WidgetTester tester) =>
+    tester.getRect(_ribbon).bottom <= tester.getRect(_heading).top;
+
+String _heroLayout(WidgetTester tester) {
+  final heading = _heading.evaluate().isNotEmpty
+      ? _heading
+      : find.descendant(of: _heroCard, matching: find.byType(Text)).first;
+  final ring = tester.getRect(_ribbon);
+  final content = tester.getRect(heading);
+  return ring.bottom > content.top ? 'side_by_side' : 'stacked';
+}
+
+void _expectCopyAction(WidgetTester tester) {
+  final copy = find.byKey(const Key('home-virtual-ip'));
+  expect(copy, findsOneWidget);
+  final widget = tester.widget(copy);
+  expect(
+    widget is InkWell && widget.onTap != null,
+    isTrue,
+    reason: 'virtual IP copy operation must remain enabled',
+  );
+}
 
 void _expectNoRingObstruction(WidgetTester tester) {
   final ring = tester.getRect(_ribbon);
@@ -357,18 +388,79 @@ void main() {
         isNotNull,
         reason: 'mobile stop action must stay enabled',
       );
+      expect(
+        _heroHeight(tester),
+        lessThanOrEqualTo(230),
+        reason:
+            'normal 390 zh hero must not grow by the old dedicated ring band',
+      );
+      expect(
+        _heroSideBySide(tester),
+        isTrue,
+        reason: 'normal 390 ring must sit beside status/IP',
+      );
+      _expectCopyAction(tester);
       expect(tester.takeException(), isNull);
       _disableAndroid();
     },
   );
 
   testWidgets(
-    'mobile home ring holds at 390 and 200% in zh/en light/dark without obstruction',
+    'mobile home ring stays side-by-side at normal 390 and stacks at 200%/long IP across five languages',
     (tester) async {
       _enableAndroid();
       final connected = await tester.runAsync(() async => _snapshot());
+      final longIpSnapshot = await tester.runAsync(
+        () async =>
+            _snapshot(virtualIp: 'fd00:1234:5678:9abc:def0:1234:5678:9abc'),
+      );
+      const languages = ['zh-Hans', 'zh-Hant', 'ja', 'ko', 'en'];
       for (final dark in [false, true]) {
-        for (final language in ['zh-Hans', 'en']) {
+        for (final language in languages) {
+          final fixture = await _fixture(
+            tester,
+            language: language,
+            snapshot: connected,
+          );
+          addTearDown(fixture.dispose);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _pumpShell(tester, fixture, dark: dark, language: language);
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '$language dark=$dark normal 390',
+          );
+          expect(_ribbon, findsOneWidget, reason: '$language dark=$dark');
+          expect(
+            find.byType(P2WlanConnectionVisual),
+            findsOneWidget,
+            reason: '$language dark=$dark',
+          );
+          _expectNoRingObstruction(tester);
+          _expectCopyAction(tester);
+          expect(
+            _heroSideBySide(tester),
+            isTrue,
+            reason:
+                '$language dark=$dark: ring must be beside status/IP at 390',
+          );
+          expect(
+            _heroHeight(tester),
+            lessThanOrEqualTo(language == 'ja' ? 265 : 240),
+            reason: '$language dark=$dark hero height regression',
+          );
+          final stop = find.byKey(const Key('dashboard-stop-button'));
+          expect(stop, findsOneWidget);
+          final stopWidget = tester.widget(stop);
+          expect(
+            stopWidget is ButtonStyleButton ? stopWidget.onPressed : null,
+            isNotNull,
+            reason: '$language dark=$dark stop action must stay enabled',
+          );
+        }
+      }
+      for (final dark in [false, true]) {
+        for (final language in languages) {
           final fixture = await _fixture(
             tester,
             language: language,
@@ -386,7 +478,7 @@ void main() {
           expect(
             tester.takeException(),
             isNull,
-            reason: '$language dark=$dark',
+            reason: '$language dark=$dark 200%',
           );
           expect(_ribbon, findsOneWidget, reason: '$language dark=$dark');
           expect(
@@ -395,6 +487,12 @@ void main() {
             reason: '$language dark=$dark',
           );
           _expectNoRingObstruction(tester);
+          _expectCopyAction(tester);
+          expect(
+            _heroStacked(tester),
+            isTrue,
+            reason: '$language dark=$dark 200% must use the stacked band',
+          );
           final stop = find.byKey(const Key('dashboard-stop-button'));
           expect(stop, findsOneWidget);
           expect(tester.getRect(stop).height, greaterThanOrEqualTo(44));
@@ -405,6 +503,23 @@ void main() {
           );
         }
       }
+      final longFixture = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        snapshot: longIpSnapshot,
+      );
+      addTearDown(longFixture.dispose);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpShell(tester, longFixture);
+      expect(tester.takeException(), isNull);
+      expect(_ribbon, findsOneWidget);
+      _expectNoRingObstruction(tester);
+      _expectCopyAction(tester);
+      expect(
+        _heroStacked(tester),
+        isTrue,
+        reason: 'long IPv6 value must fall back to a dedicated ring band',
+      );
       expect(tester.takeException(), isNull);
       _disableAndroid();
     },
@@ -529,48 +644,50 @@ void main() {
       final manifest = <Map<String, Object>>[];
       final connected = await tester.runAsync(() async => _snapshot());
       final staleSnapshot = await tester.runAsync(() async => _snapshot());
+      const languageTags = [
+        ('zh-Hans', 'zh'),
+        ('zh-Hant', 'zh_hant'),
+        ('ja', 'ja'),
+        ('ko', 'ko'),
+        ('en', 'en'),
+      ];
+      for (final dark in [false, true]) {
+        for (final (language, tag) in languageTags) {
+          final name =
+              'shell_home_mobile_${dark ? 'dark' : 'light'}_${tag}_390.png';
+          final fixture = await _fixture(
+            tester,
+            language: language,
+            snapshot: connected,
+          );
+          addTearDown(fixture.dispose);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await _pumpShell(tester, fixture, dark: dark, language: language);
+          expect(tester.takeException(), isNull, reason: name);
+          await _saveFrame(tester, name, {
+            'kind': 'static',
+            'width': 390,
+            'height': 844,
+            'dark': dark,
+            'language': language,
+            'text_scale': 1.0,
+            'state': 'connected',
+            'ring_layout': _heroSideBySide(tester) ? 'side_by_side' : 'stacked',
+            'hero_height': _heroHeight(tester),
+            'entry': 'P2WlanShell/android-home',
+          }, manifest);
+        }
+      }
       for (final item in const [
-        (
-          name: 'shell_home_mobile_light_zh_390.png',
-          dark: false,
-          language: 'zh-Hans',
-          scale: 1.0,
-          state: 'connected',
-        ),
-        (
-          name: 'shell_home_mobile_dark_en_390.png',
-          dark: true,
-          language: 'en',
-          scale: 1.0,
-          state: 'connected',
-        ),
-        (
-          name: 'shell_home_mobile_dark_zh_390.png',
-          dark: true,
-          language: 'zh-Hans',
-          scale: 1.0,
-          state: 'connected',
-        ),
-        (
-          name: 'shell_home_mobile_light_en_390.png',
-          dark: false,
-          language: 'en',
-          scale: 1.0,
-          state: 'connected',
-        ),
         (
           name: 'shell_home_mobile_light_zh_390_200.png',
           dark: false,
           language: 'zh-Hans',
-          scale: 2.0,
-          state: 'connected',
         ),
         (
           name: 'shell_home_mobile_dark_en_390_200.png',
           dark: true,
           language: 'en',
-          scale: 2.0,
-          state: 'connected',
         ),
       ]) {
         final fixture = await _fixture(
@@ -585,7 +702,7 @@ void main() {
           fixture,
           dark: item.dark,
           language: item.language,
-          textScale: item.scale,
+          textScale: 2.0,
         );
         expect(tester.takeException(), isNull, reason: item.name);
         await _saveFrame(tester, item.name, {
@@ -594,11 +711,39 @@ void main() {
           'height': 844,
           'dark': item.dark,
           'language': item.language,
-          'text_scale': item.scale,
-          'state': item.state,
+          'text_scale': 2.0,
+          'state': 'connected',
+          'ring_layout': _heroLayout(tester),
+          'hero_height': _heroHeight(tester),
           'entry': 'P2WlanShell/android-home',
         }, manifest);
       }
+      final longIp = await tester.runAsync(
+        () async =>
+            _snapshot(virtualIp: 'fd00:1234:5678:9abc:def0:1234:5678:9abc'),
+      );
+      final longIpFixture = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        snapshot: longIp,
+      );
+      addTearDown(longIpFixture.dispose);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await _pumpShell(tester, longIpFixture);
+      expect(tester.takeException(), isNull, reason: 'long_ip');
+      await _saveFrame(tester, 'shell_home_mobile_light_zh_long_ip_390.png', {
+        'kind': 'static',
+        'width': 390,
+        'height': 844,
+        'dark': false,
+        'language': 'zh-Hans',
+        'text_scale': 1.0,
+        'state': 'connected_long_ip',
+        'ring_layout': _heroLayout(tester),
+        'hero_height': _heroHeight(tester),
+        'virtual_ip': 'fd00:1234:5678:9abc:def0:1234:5678:9abc',
+        'entry': 'P2WlanShell/android-home',
+      }, manifest);
 
       // State transition frames from connecting -> connected in the real shell.
       final motionFixture = await _fixture(
@@ -668,6 +813,8 @@ void main() {
         'language': 'zh-Hans',
         'text_scale': 1.0,
         'state': 'stale',
+        'ring_layout': _heroLayout(tester),
+        'hero_height': _heroHeight(tester),
         'entry': 'P2WlanShell/android-home',
       }, manifest);
       final offlineFixture = await _fixture(
@@ -686,6 +833,8 @@ void main() {
         'language': 'zh-Hans',
         'text_scale': 1.0,
         'state': 'offline',
+        'ring_layout': _heroLayout(tester),
+        'hero_height': _heroHeight(tester),
         'entry': 'P2WlanShell/android-home',
       }, manifest);
 
