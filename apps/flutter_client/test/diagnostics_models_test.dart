@@ -549,10 +549,7 @@ void main() {
       'bytes_received': 684,
       'direct': <String, dynamic>{},
       'relay': <String, dynamic>{},
-      'current_path_selection': {
-        'path': 'direct',
-        'direct_confirmed': true,
-      },
+      'current_path_selection': {'path': 'direct', 'direct_confirmed': true},
     });
     expect(oneWay.path, 'probing');
     expect(oneWay.connectionType, 'probing');
@@ -570,10 +567,7 @@ void main() {
       'bytes_received': 684,
       'direct': <String, dynamic>{},
       'relay': <String, dynamic>{},
-      'current_path_selection': {
-        'path': 'direct',
-        'direct_confirmed': true,
-      },
+      'current_path_selection': {'path': 'direct', 'direct_confirmed': true},
     });
     expect(bidirectional.path, 'direct');
     expect(bidirectional.isDirectVerified, isTrue);
