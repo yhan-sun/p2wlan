@@ -599,13 +599,24 @@ class _NetworkActivityState extends State<_NetworkActivity>
                 _inspect(event.localPosition.dx, width),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                border: _keyboardFocused
-                    ? Border.all(color: colors.direct)
-                    : null,
-                borderRadius: BorderRadius.circular(5),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    colors.surfaceElevated.withValues(alpha: .72),
+                    colors.surface.withValues(alpha: .92),
+                  ],
+                ),
+                border: Border.all(
+                  color: _keyboardFocused
+                      ? colors.direct
+                      : colors.divider.withValues(alpha: .72),
+                  width: _keyboardFocused ? 1.5 : 1,
+                ),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: BorderRadius.circular(11),
                 child: Stack(
                   children: [
                     RepaintBoundary(
@@ -812,10 +823,31 @@ class _ActivityPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final rule = Paint()..strokeWidth = 1;
-    for (final fraction in [0.0, .5, 1.0]) {
+    for (final fraction in [0.0, .33, .66, 1.0]) {
       final level = inset + (bottom - inset) * fraction;
-      rule.color = divider.withValues(alpha: fraction == 1 ? .85 : .55);
-      canvas.drawLine(Offset(0, level), Offset(size.width, level), rule);
+      rule.color = divider.withValues(
+        alpha: fraction == 1 ? .72 : (fraction == 0 ? .5 : .34),
+      );
+      _dashedLine(
+        canvas,
+        Offset(0, level),
+        Offset(size.width, level),
+        rule,
+        dash: fraction == 1 ? 0 : 3.2,
+      );
+    }
+    final verticalRule = Paint()
+      ..strokeWidth = 1
+      ..color = divider.withValues(alpha: .16);
+    for (final fraction in [.25, .5, .75]) {
+      final tickX = size.width * fraction;
+      _dashedLine(
+        canvas,
+        Offset(tickX, inset),
+        Offset(tickX, bottom),
+        verticalRule,
+        dash: 2.6,
+      );
     }
 
     // Both directions share a conventional positive scale. Each curve passes
@@ -825,11 +857,26 @@ class _ActivityPainter extends CustomPainter {
       final color = upload ? up : down;
       final pen = Paint()
         ..color = color
-        ..strokeWidth = 1.65
+        ..strokeWidth = 1.85
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-      final fill = Paint()..color = color.withValues(alpha: .07);
+      final glow = Paint()
+        ..color = color.withValues(alpha: .15)
+        ..strokeWidth = 5.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..style = PaintingStyle.stroke;
+      final fill = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            color.withValues(alpha: .18),
+            color.withValues(alpha: .035),
+            color.withValues(alpha: 0),
+          ],
+        ).createShader(Rect.fromLTRB(0, inset, size.width, bottom));
       final run = <({double left, double right, double y})>[];
       void drawRun() {
         if (run.isEmpty) return;
@@ -856,7 +903,20 @@ class _ActivityPainter extends CustomPainter {
           ..lineTo(first.left, bottom)
           ..close();
         canvas.drawPath(area, fill);
+        canvas.drawPath(trace, glow);
         canvas.drawPath(trace, pen);
+        final endPoint = Offset(run.last.right, run.last.y);
+        canvas.drawCircle(
+          endPoint,
+          5.2,
+          Paint()..color = color.withValues(alpha: .16),
+        );
+        canvas.drawCircle(endPoint, 2.5, Paint()..color = color);
+        canvas.drawCircle(
+          endPoint,
+          .9,
+          Paint()..color = markerBackground.withValues(alpha: .92),
+        );
         run.clear();
       }
 
@@ -884,17 +944,48 @@ class _ActivityPainter extends CustomPainter {
           Offset(center, inset),
           Offset(center, bottom),
           Paint()
-            ..color = divider
+            ..color = divider.withValues(alpha: .8)
             ..strokeWidth = 1.25,
         );
         for (final (upload, color) in [(false, down), (true, up)]) {
           final mark = Offset(center, visualY(point, upload));
-          canvas.drawCircle(mark, 3.5, Paint()..color = markerBackground);
-          canvas.drawCircle(mark, 2.25, Paint()..color = color);
+          canvas.drawCircle(
+            mark,
+            8.0,
+            Paint()..color = color.withValues(alpha: .14),
+          );
+          canvas.drawCircle(mark, 4.2, Paint()..color = markerBackground);
+          canvas.drawCircle(mark, 2.6, Paint()..color = color);
         }
       }
     }
     canvas.restore();
+  }
+
+  void _dashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end,
+    Paint paint, {
+    double dash = 0,
+  }) {
+    if (dash <= 0) {
+      canvas.drawLine(start, end, paint);
+      return;
+    }
+    final distance = (end - start).distance;
+    if (distance <= 0) return;
+    final direction = (end - start) / distance;
+    var offset = 0.0;
+    while (offset < distance) {
+      final segmentEnd = math.min(offset + dash, distance);
+      canvas.drawLine(
+        start + direction * offset,
+        start + direction * segmentEnd,
+        paint,
+      );
+      offset += dash * 2;
+    }
   }
 
   @override

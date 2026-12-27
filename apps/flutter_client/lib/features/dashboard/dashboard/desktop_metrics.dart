@@ -355,10 +355,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       key: const Key('home-traffic-panel'),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: colors.divider)),
-      ),
-      padding: const EdgeInsets.only(top: AppTokens.space8),
+      padding: const EdgeInsets.only(top: AppTokens.space4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -413,6 +410,10 @@ class _DesktopTrafficSummary extends StatelessWidget {
               ),
               TextButton.icon(
                 key: const Key('home-traffic-details'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
                 label: Text(strings.trafficDetails),
                 icon: DesktopIcon(
                   'chevron-right',

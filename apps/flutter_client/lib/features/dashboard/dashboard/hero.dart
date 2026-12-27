@@ -14,6 +14,7 @@ class _RemoteOnlyHero extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     return _HeroSurface(
+      visual: _ConnectionVisual.stale,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -275,8 +276,20 @@ class _NetworkHero extends StatelessWidget {
         _showPersonalStart(statusStore) &&
         (snapshot != null || issueBanner != null);
 
+    final visual = startupPending
+        ? _ConnectionVisual.connecting
+        : status == _NetworkStatus.healthy && hasSnapshot
+        ? _ConnectionVisual.connected
+        : status == _NetworkStatus.stale
+        ? _ConnectionVisual.stale
+        : status == _NetworkStatus.degraded
+        ? _ConnectionVisual.attention
+        : status == _NetworkStatus.unavailable
+        ? _ConnectionVisual.error
+        : _ConnectionVisual.offline;
     return _HeroSurface(
       emphasized: !hasSnapshot,
+      visual: visual,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -322,38 +335,79 @@ class _NetworkHero extends StatelessWidget {
 /// The primary Home surface: quiet elevation, product color, and generous
 /// spacing without the heavy default Material Card treatment.
 class _HeroSurface extends StatelessWidget {
-  const _HeroSurface({required this.child, this.emphasized = false});
+  const _HeroSurface({
+    required this.child,
+    this.emphasized = false,
+    this.visual = _ConnectionVisual.connected,
+  });
 
   final Widget child;
   final bool emphasized;
+  final _ConnectionVisual visual;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final accent = _ribbonGradient(visual, theme.brightness, colors)[1];
+    final List<Color> gradient;
+    if (emphasized) {
+      gradient = [colors.surface, colors.selectedSurface];
+    } else if (visual == _ConnectionVisual.connected ||
+        visual == _ConnectionVisual.connecting) {
+      gradient = dark
+          ? const [Color(0xFF17252A), Color(0xFF142A2D), Color(0xFF1A2538)]
+          : const [Color(0xFFFFFFFF), Color(0xFFF1FAF8), Color(0xFFF2F4FF)];
+    } else if (visual == _ConnectionVisual.attention) {
+      gradient = [
+        colors.surface,
+        Color.lerp(colors.surface, colors.warningSurface, .55)!,
+      ];
+    } else {
+      gradient = [colors.surface, colors.surfaceMuted];
+    }
     return Container(
       decoration: BoxDecoration(
         color: colors.surface,
-        gradient: emphasized
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [colors.surface, colors.selectedSurface],
-              )
-            : null,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradient,
+        ),
         borderRadius: BorderRadius.circular(AppTokens.radiusLg),
         border: Border.all(
-          color: emphasized
-              ? theme.colorScheme.primary.withValues(alpha: 0.18)
+          color:
+              emphasized ||
+                  visual == _ConnectionVisual.connected ||
+                  visual == _ConnectionVisual.connecting
+              ? accent.withValues(alpha: dark ? .32 : .16)
               : colors.border,
         ),
-        boxShadow: theme.brightness == Brightness.dark
-            ? const []
-            : AppTokens.shadowBorder,
+        boxShadow: dark ? const [] : AppTokens.shadowBorder,
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space16),
-        child: child,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -26,
+            top: -12,
+            width: 190,
+            height: 108,
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: Opacity(
+                  opacity: dark ? .78 : .60,
+                  child: _ConnectionRibbon(visual: visual, compact: true),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(AppTokens.space16),
+            child: child,
+          ),
+        ],
       ),
     );
   }

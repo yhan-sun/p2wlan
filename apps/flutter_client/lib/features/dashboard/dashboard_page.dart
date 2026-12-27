@@ -41,6 +41,7 @@ import '../rooms/room_strings.dart';
 part 'dashboard/actions.dart';
 part 'dashboard/activity.dart';
 part 'dashboard/components.dart';
+part 'dashboard/connection_ribbon.dart';
 part 'dashboard/devices.dart';
 part 'dashboard/desktop_overview.dart';
 part 'dashboard/desktop_metrics.dart';
