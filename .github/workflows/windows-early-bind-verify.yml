@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
-      - feature/windows-route-early-bind
+      - codex/windows-early-bind
 
 permissions:
   contents: read
