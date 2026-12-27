@@ -67,129 +67,174 @@ List<Color> _ribbonGradient(
   };
 }
 
-class _ConnectionRibbon extends StatefulWidget {
+/// Maps C presentation states onto the shared A-group double-ring states.
+///
+/// `stale` is painted by a static C-owned dashed fallback below because the
+/// shared API (v1) has no dashed/stale ring state; the shared ring and motion
+/// are never drawn underneath it. `error` reuses the shared offline ring plus
+/// a small C-owned X marker; no second ring or animation is layered.
+P2WlanDoubleRingState _doubleRingStateFor(_ConnectionVisual visual) =>
+    switch (visual) {
+      _ConnectionVisual.connected => P2WlanDoubleRingState.connected,
+      _ConnectionVisual.connecting => P2WlanDoubleRingState.connecting,
+      _ConnectionVisual.attention => P2WlanDoubleRingState.degraded,
+      _ConnectionVisual.offline ||
+      _ConnectionVisual.error => P2WlanDoubleRingState.offline,
+      _ConnectionVisual.stale => P2WlanDoubleRingState.idle,
+    };
+
+const _connectingProgress = .55;
+
+class _ConnectionRibbon extends StatelessWidget {
   const _ConnectionRibbon({required this.visual, this.compact = false});
 
   final _ConnectionVisual visual;
   final bool compact;
 
   @override
-  State<_ConnectionRibbon> createState() => _ConnectionRibbonState();
-}
-
-class _ConnectionRibbonState extends State<_ConnectionRibbon>
-    with SingleTickerProviderStateMixin {
-  static const _settle = Duration(milliseconds: 1100);
-  static const _retarget = Duration(milliseconds: 760);
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: _settle,
-  );
-  bool _started = false;
-  bool _wasTickerEnabled = true;
-
-  double _energyFor(_ConnectionVisual visual) => switch (visual) {
-    _ConnectionVisual.connected => 1,
-    _ConnectionVisual.attention => .9,
-    _ConnectionVisual.stale => .44,
-    _ConnectionVisual.connecting => .34,
-    _ConnectionVisual.offline => .12,
-    _ConnectionVisual.error => .08,
-  };
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    final ticker = TickerMode.valuesOf(context).enabled;
-    final target = _energyFor(widget.visual);
-    if (reduce || !ticker) {
-      _controller.stop();
-      _controller.value = target;
-      _started = true;
-    } else if (!_started) {
-      _started = true;
-      if (widget.visual == _ConnectionVisual.connected) {
-        // One-shot handshake on first appearance; it settles to a static ring.
-        _controller.value = 0;
-        _controller.forward();
-      } else {
-        _controller.value = target;
-      }
-    } else if (!_wasTickerEnabled) {
-      // TickerMode was disabled while offstage/backgrounded. Resume on the
-      // settled state rather than keeping an animation alive offscreen.
-      _controller.stop();
-      _controller.value = target;
-    }
-    _wasTickerEnabled = ticker;
-  }
-
-  @override
-  void didUpdateWidget(covariant _ConnectionRibbon oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.visual == widget.visual) return;
-    final target = _energyFor(widget.visual);
-    if (MediaQuery.disableAnimationsOf(context) ||
-        !TickerMode.valuesOf(context).enabled) {
-      _controller.stop();
-      _controller.value = target;
-      return;
-    }
-    _controller.animateTo(target, duration: _retarget, curve: AppMotion.curve);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final gradient = _ribbonGradient(widget.visual, theme.brightness, colors);
+    final gradient = _ribbonGradient(visual, theme.brightness, colors);
     return RepaintBoundary(
       key: const Key('home-connection-ribbon'),
       child: ExcludeSemantics(
-        child: SizedBox.expand(
-          child: CustomPaint(
-            key: const Key('home-connection-ribbon-canvas'),
-            painter: _ConnectionRibbonPainter(
-              visual: widget.visual,
-              brightness: theme.brightness,
-              gradient: gradient,
-              animation: _controller,
-              compact: widget.compact,
-            ),
-          ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (!constraints.hasBoundedWidth || !constraints.hasBoundedHeight) {
+              return const SizedBox.shrink();
+            }
+            final width = constraints.maxWidth;
+            final height = constraints.maxHeight;
+            if (width < 12 || height < 12) return const SizedBox.shrink();
+            if (visual == _ConnectionVisual.stale) {
+              return CustomPaint(
+                key: const Key('home-connection-ribbon-canvas'),
+                painter: _StaleConnectionPainter(
+                  gradient: gradient,
+                  compact: compact,
+                ),
+              );
+            }
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                P2WlanConnectionVisual(
+                  key: const Key('home-connection-ribbon-canvas'),
+                  phase: _doubleRingStateFor(visual),
+                  progress: visual == _ConnectionVisual.connecting
+                      ? _connectingProgress
+                      : 1.0,
+                  width: width,
+                  height: height,
+                  animate: true,
+                ),
+                if (visual == _ConnectionVisual.attention)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ConnectionStateMarkerPainter(
+                        kind: _ConnectionMarker.attention,
+                        color: gradient.first,
+                      ),
+                    ),
+                  ),
+                if (visual == _ConnectionVisual.error)
+                  IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ConnectionStateMarkerPainter(
+                        kind: _ConnectionMarker.error,
+                        color: gradient.first,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 }
 
-class _ConnectionRibbonPainter extends CustomPainter {
-  _ConnectionRibbonPainter({
-    required this.visual,
-    required this.brightness,
+enum _ConnectionMarker { attention, error }
+
+/// Tiny static state marker over the shared ring; never animates or repaints.
+class _ConnectionStateMarkerPainter extends CustomPainter {
+  const _ConnectionStateMarkerPainter({
+    required this.kind,
+    required this.color,
+  });
+
+  final _ConnectionMarker kind;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final scale = math.min(size.width / 450, size.height / 205);
+    if (scale <= 0) return;
+    canvas.save();
+    canvas.translate(
+      (size.width - 450 * scale) / 2,
+      (size.height - 205 * scale) / 2,
+    );
+    canvas.scale(scale);
+    const center = Offset(220, 102);
+    if (kind == _ConnectionMarker.attention) {
+      const r = 6.5;
+      final path = Path()
+        ..moveTo(center.dx, center.dy - r)
+        ..lineTo(center.dx + r, center.dy)
+        ..lineTo(center.dx, center.dy + r)
+        ..lineTo(center.dx - r, center.dy)
+        ..close();
+      canvas.drawPath(path, Paint()..color = color);
+      canvas.drawCircle(
+        center,
+        r * .32,
+        Paint()..color = Colors.white.withValues(alpha: .94),
+      );
+    } else {
+      final slash = Paint()
+        ..color = color
+        ..strokeWidth = 2.4
+        ..strokeCap = StrokeCap.round;
+      const r = 7.5;
+      canvas.drawLine(
+        Offset(center.dx - r, center.dy - r),
+        Offset(center.dx + r, center.dy + r),
+        slash,
+      );
+      canvas.drawLine(
+        Offset(center.dx - r, center.dy + r),
+        Offset(center.dx + r, center.dy - r),
+        slash,
+      );
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConnectionStateMarkerPainter oldDelegate) =>
+      oldDelegate.kind != kind || oldDelegate.color != color;
+}
+
+/// Static dashed ring for stale presentation. Shared API v1 has no dashed
+/// state, so this replaces (never overlays) the shared ring for `stale` only.
+class _StaleConnectionPainter extends CustomPainter {
+  const _StaleConnectionPainter({
     required this.gradient,
-    required this.animation,
     required this.compact,
-  }) : super(repaint: animation);
+  });
+
+  final List<Color> gradient;
+  final bool compact;
 
   static const _designWidth = 450.0;
   static const _designHeight = 205.0;
   static const _center = Offset(220, 102);
   static const _left = Offset(48, 102);
   static const _right = Offset(392, 102);
-
-  final _ConnectionVisual visual;
-  final Brightness brightness;
-  final List<Color> gradient;
-  final Animation<double> animation;
-  final bool compact;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -199,36 +244,15 @@ class _ConnectionRibbonPainter extends CustomPainter {
       size.height / _designHeight,
     );
     if (scale <= 0) return;
-    final energy = animation.value.clamp(0.0, 1.0);
-    final dark = brightness == Brightness.dark;
     canvas.save();
-    // The 450x205 design box already reserves margins for both endpoint nodes
-    // (x=48/392). Fit rather than fill so neither end is ever clipped.
     canvas.translate(
       (size.width - _designWidth * scale) / 2,
       (size.height - _designHeight * scale) / 2,
     );
     canvas.scale(scale);
 
-    final opacity = switch (visual) {
-      _ConnectionVisual.connected => .9 * (.44 + .56 * energy),
-      _ConnectionVisual.connecting => .28 + .58 * energy,
-      _ConnectionVisual.attention => .58,
-      _ConnectionVisual.stale => .38,
-      _ConnectionVisual.offline => .24,
-      _ConnectionVisual.error => .32,
-    };
-    final dashed = visual == _ConnectionVisual.stale;
-    final filled =
-        visual == _ConnectionVisual.connected ||
-        visual == _ConnectionVisual.attention;
-    final halo = visual == _ConnectionVisual.connected;
-    final nodeStroke = gradient.first;
-
-    // 30 crisp vector strands (same optical family as the shared A-group
-    // double ring); no blur under-strokes and no oversized glow block.
-    const layers = 30;
-    for (var i = 0; i < layers; i++) {
+    const opacity = .38;
+    for (var i = 0; i < 30; i++) {
       final strandOpacity = ((.85 - i * .021) * opacity).clamp(0.0, 1.0);
       final pen = Paint()
         ..style = PaintingStyle.stroke
@@ -243,96 +267,29 @@ class _ConnectionRibbonPainter extends CustomPainter {
           ],
         ).createShader(const Rect.fromLTRB(48, 0, 392, 205));
       final path = _strandPath(i.toDouble());
-      canvas.drawPath(dashed ? _dashPath(path) : path, pen);
+      canvas.drawPath(_dashPath(path), pen);
     }
-
+    final nodeStroke = gradient.first;
     for (final center in const [_left, _right]) {
-      if (halo) {
-        canvas.drawCircle(
-          center,
-          12,
-          Paint()..color = nodeStroke.withValues(alpha: .14),
-        );
-      }
-      if (filled) {
-        canvas.drawCircle(center, 7, Paint()..color = Colors.white);
-        canvas.drawCircle(
-          center,
-          7,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3.2
-            ..color = nodeStroke,
-        );
-        canvas.drawCircle(center, 2.4, Paint()..color = nodeStroke);
-      } else {
-        canvas.drawCircle(
-          center,
-          7,
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 3
-            ..color = nodeStroke.withValues(
-              alpha: visual == _ConnectionVisual.offline ? .78 : .92,
-            ),
-        );
-      }
-    }
-
-    if ((visual == _ConnectionVisual.connected && energy < .999) ||
-        visual == _ConnectionVisual.connecting) {
-      _paintPulse(canvas, energy);
-    }
-
-    if (visual == _ConnectionVisual.stale) {
-      final slash = Paint()
-        ..color = gradient[0].withValues(alpha: .78)
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round;
-      const r = 8.0;
-      canvas.drawLine(
-        Offset(_center.dx - r, _center.dy + r * .85),
-        Offset(_center.dx + r, _center.dy - r * .85),
-        slash,
-      );
-    }
-    if (visual == _ConnectionVisual.error) {
-      final slash = Paint()
-        ..color = gradient[0].withValues(alpha: .82)
-        ..strokeWidth = 2.4
-        ..strokeCap = StrokeCap.round;
-      const r = 7.5;
-      canvas.drawLine(
-        Offset(_center.dx - r, _center.dy - r),
-        Offset(_center.dx + r, _center.dy + r),
-        slash,
-      );
-      canvas.drawLine(
-        Offset(_center.dx - r, _center.dy + r),
-        Offset(_center.dx + r, _center.dy - r),
-        slash,
-      );
-    }
-    if (visual == _ConnectionVisual.attention) {
-      final amber = gradient[0];
-      const r = 6.5;
-      final path = Path()
-        ..moveTo(_center.dx, _center.dy - r)
-        ..lineTo(_center.dx + r, _center.dy)
-        ..lineTo(_center.dx, _center.dy + r)
-        ..lineTo(_center.dx - r, _center.dy)
-        ..close();
-      canvas.drawPath(
-        path,
-        Paint()..color = amber.withValues(alpha: dark ? 1.0 : .95),
-      );
       canvas.drawCircle(
-        _center,
-        r * .32,
-        Paint()..color = Colors.white.withValues(alpha: .94),
+        center,
+        7,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3
+          ..color = nodeStroke.withValues(alpha: .92),
       );
     }
-
+    final slash = Paint()
+      ..color = gradient.first.withValues(alpha: .78)
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    const r = 8.0;
+    canvas.drawLine(
+      Offset(_center.dx - r, _center.dy + r * .85),
+      Offset(_center.dx + r, _center.dy - r * .85),
+      slash,
+    );
     canvas.restore();
   }
 
@@ -362,71 +319,16 @@ class _ConnectionRibbonPainter extends CustomPainter {
     return result;
   }
 
-  void _paintPulse(Canvas canvas, double progress) {
-    final ctrlX = 344 * .15;
-    final ctrlY = 205 * .38;
-    final Offset point;
-    if (progress <= .5) {
-      final p = Curves.easeInOut.transform(progress * 2);
-      point = _cubic(
-        _left,
-        Offset(_left.dx + ctrlX, _center.dy - ctrlY),
-        Offset(_center.dx - ctrlX, _center.dy - ctrlY),
-        _center,
-        p,
-      );
-    } else {
-      final p = Curves.easeInOut.transform((progress - .5) * 2);
-      point = _cubic(
-        _center,
-        Offset(_center.dx + ctrlX, _center.dy - ctrlY),
-        Offset(_right.dx - ctrlX, _center.dy - ctrlY),
-        _right,
-        p,
-      );
-    }
-    final accent = gradient.first;
-    final head = gradient.last;
-    canvas.drawCircle(
-      point,
-      11,
-      Paint()..color = accent.withValues(alpha: .20),
-    );
-    canvas.drawCircle(
-      point,
-      5.5,
-      Paint()..color = Colors.white.withValues(alpha: .96),
-    );
-    canvas.drawCircle(point, 2.4, Paint()..color = head);
-  }
-
-  Offset _cubic(Offset p0, Offset p1, Offset p2, Offset p3, double t) {
-    final mt = 1 - t;
-    return Offset(
-      mt * mt * mt * p0.dx +
-          3 * mt * mt * t * p1.dx +
-          3 * mt * t * t * p2.dx +
-          t * t * t * p3.dx,
-      mt * mt * mt * p0.dy +
-          3 * mt * mt * t * p1.dy +
-          3 * mt * t * t * p2.dy +
-          t * t * t * p3.dy,
-    );
-  }
-
   @override
-  bool shouldRepaint(covariant _ConnectionRibbonPainter oldDelegate) =>
-      oldDelegate.visual != visual ||
-      oldDelegate.brightness != brightness ||
-      oldDelegate.compact != compact ||
-      !_sameGradient(oldDelegate.gradient, gradient);
-
-  bool _sameGradient(List<Color> left, List<Color> right) {
-    if (left.length != right.length) return false;
-    for (var i = 0; i < left.length; i++) {
-      if (left[i] != right[i]) return false;
+  bool shouldRepaint(covariant _StaleConnectionPainter oldDelegate) {
+    if (oldDelegate.compact != compact ||
+        oldDelegate.gradient.length != gradient.length) {
+      return true;
     }
-    return true;
+    for (var i = 0; i < gradient.length; i++) {
+      if (oldDelegate.gradient[i] != gradient[i]) return true;
+    }
+    return false;
   }
 }
 

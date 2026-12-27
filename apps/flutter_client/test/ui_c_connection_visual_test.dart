@@ -14,20 +14,37 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/p2wlan_brand.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/p2wlan_connection_visual.dart';
 
 final _desktop = PlatformCapabilities.fromPlatform('macos');
 
 void main() {
   testWidgets(
-    'connection ribbon is one-shot and respects reduced motion/offscreen',
+    'connection ribbon reuses shared double-ring and one-shot handshake/static fallbacks',
     (tester) async {
       final stores = await _fixture(tester);
       addTearDown(stores.dispose);
+      stores.status.daemonBusyValue = true;
       await _pump(tester, stores: stores);
       final ribbon = find.byKey(const Key('home-connection-ribbon'));
       expect(ribbon, findsOneWidget);
+      expect(find.byType(P2WlanConnectionVisual), findsOneWidget);
+      expect(find.byType(P2WlanHandshakeTrace), findsNothing);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      stores.status.setDaemonBusy(false);
+      await tester.pump();
+      expect(find.byType(P2WlanHandshakeTrace), findsOneWidget);
       expect(tester.binding.hasScheduledFrame, isTrue);
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byType(P2WlanHandshakeTrace), findsOneWidget);
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+      expect(find.byType(P2WlanHandshakeTrace), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pump(const Duration(seconds: 2));
       expect(
@@ -38,27 +55,130 @@ void main() {
 
       final reducedStores = await _fixture(tester);
       addTearDown(reducedStores.dispose);
+      reducedStores.status.daemonBusyValue = true;
       await _pump(tester, stores: reducedStores, reduceMotion: true);
       await tester.pumpAndSettle(
         const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate,
         const Duration(seconds: 2),
       );
+      reducedStores.status.setDaemonBusy(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 380));
+      expect(find.byType(P2WlanHandshakeTrace), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pump(const Duration(milliseconds: 600));
       expect(tester.binding.hasScheduledFrame, isFalse);
 
       final offStores = await _fixture(tester);
       addTearDown(offStores.dispose);
+      offStores.status.daemonBusyValue = true;
       await _pump(tester, stores: offStores, tickerEnabled: false);
       await tester.pumpAndSettle(
         const Duration(milliseconds: 100),
         EnginePhase.sendSemanticsUpdate,
         const Duration(seconds: 2),
       );
+      offStores.status.setDaemonBusy(false);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 380));
+      expect(find.byType(P2WlanHandshakeTrace), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
       await tester.pump(const Duration(milliseconds: 600));
       expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'handshake paints the trace without rebuilding page or shared ring',
+    (tester) async {
+      final stores = await _fixture(tester);
+      addTearDown(stores.dispose);
+      stores.status.daemonBusyValue = true;
+      await _pump(tester, stores: stores);
+      await tester.pump(const Duration(milliseconds: 50));
+      var pageRebuilds = 0;
+      var visualRebuilds = 0;
+      var ringRebuilds = 0;
+      var traceRebuilds = 0;
+      final previousHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        final widget = element.widget;
+        if (widget is DashboardPage) pageRebuilds += 1;
+        if (widget is P2WlanConnectionVisual) visualRebuilds += 1;
+        if (widget is P2WlanDoubleRing) ringRebuilds += 1;
+        if (widget is P2WlanHandshakeTrace) traceRebuilds += 1;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousHook);
+
+      stores.status.setDaemonBusy(false);
+      await tester.pump();
+      final pageAfterTransition = pageRebuilds;
+      final visualAfterTransition = visualRebuilds;
+      final ringAfterTransition = ringRebuilds;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        traceRebuilds,
+        greaterThan(0),
+        reason: 'trace paints while handshake runs',
+      );
+      expect(
+        pageRebuilds,
+        pageAfterTransition,
+        reason: 'handshake must not rebuild the page',
+      );
+      expect(
+        visualRebuilds,
+        visualAfterTransition,
+        reason: 'shared connection visual stays mounted without setState',
+      );
+      expect(
+        ringRebuilds,
+        ringAfterTransition,
+        reason: 'shared double ring does not rebuild while trace repaints',
+      );
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+      expect(tester.binding.hasScheduledFrame, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'stale keeps dashed static fallback; shared visual ring is not overlaid',
+    (tester) async {
+      final stores = await _fixture(tester);
+      addTearDown(stores.dispose);
+      await _pump(tester, stores: stores);
+      await tester.pumpAndSettle();
+      expect(find.byType(P2WlanConnectionVisual), findsOneWidget);
+      expect(
+        tester.widget(find.byKey(const Key('home-connection-ribbon-canvas'))),
+        isA<P2WlanConnectionVisual>(),
+      );
+
+      stores.status.snapshotStaleValue = true;
+      stores.status.notifyStale();
+      await tester.pumpAndSettle();
+      final staleCanvas = tester.widget(
+        find.byKey(const Key('home-connection-ribbon-canvas')),
+      );
+      expect(staleCanvas, isA<CustomPaint>());
+      expect(staleCanvas, isNot(isA<P2WlanConnectionVisual>()));
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home-connection-ribbon')),
+          matching: find.byType(P2WlanConnectionVisual),
+        ),
+        findsNothing,
+        reason: 'stale replaces the shared ring instead of overlaying it',
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -290,6 +410,18 @@ class _VisualStatus extends StatusStore {
       );
 
   DiagnosticsSnapshot? primary;
+  bool snapshotStaleValue = false;
+  bool daemonBusyValue = false;
+
+  void setPrimary(DiagnosticsSnapshot? snapshot) {
+    primary = snapshot;
+    notifyListeners();
+  }
+
+  void setDaemonBusy(bool value) {
+    daemonBusyValue = value;
+    notifyListeners();
+  }
 
   @override
   DiagnosticsSnapshot? get snapshot => primary;
@@ -297,6 +429,14 @@ class _VisualStatus extends StatusStore {
   bool get healthReachable => primary != null;
   @override
   bool get daemonReachable => primary != null;
+  @override
+  bool get daemonBusy => daemonBusyValue;
+  @override
+  bool get daemonStarting => daemonBusyValue;
+  @override
+  bool get snapshotStale => snapshotStaleValue;
+
+  void notifyStale() => notifyListeners();
 }
 
 Future<DiagnosticsSnapshot> _loadSnapshot() async {

@@ -319,16 +319,13 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final entries = <Map<String, Object>>[];
-      final stores = await _trafficStores(tester, language: 'zh-Hans');
-      addTearDown(stores.dispose);
-      final status = stores.statusStore as _VisualStatus;
-      final snapshot = status.primary!;
 
       Future<Uint8List> capture(
         String name,
         int simulatedMs,
-        String phase,
-      ) async {
+        String phase, {
+        Map<String, Object>? extra,
+      }) async {
         final bytes = await _capturePng(tester, _rootKey);
         await tester.runAsync(() async {
           final file = File('${_motionDir!}${Platform.pathSeparator}$name');
@@ -339,10 +336,19 @@ void main() {
           'name': name,
           'simulated_ms': simulatedMs,
           'phase': phase,
+          ...?extra,
         });
         return bytes;
       }
 
+      // 1) Offline static + connecting -> connected via shared double-ring.
+      final stores = await _trafficStores(tester, language: 'zh-Hans');
+      addTearDown(stores.dispose);
+      final status = stores.statusStore as _VisualStatus;
+      final snapshot = status.primary!;
+      status
+        ..daemonBusyValue = false
+        ..setPrimary(null);
       await _pumpMotionApp(
         tester,
         stores: stores,
@@ -350,60 +356,175 @@ void main() {
         reduceMotion: false,
         tickerEnabled: true,
       );
-      var previous = 0;
-      await capture('enter-0000.png', 0, 'enter');
-      for (final ms in [80, 180, 320, 520, 800, 1100]) {
-        await tester.pump(Duration(milliseconds: ms - previous));
-        previous = ms;
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
+      );
+      final offlineStart = await capture('offline-0000.png', 0, 'offline');
+      await tester.pump(const Duration(milliseconds: 600));
+      final offlineLater = await capture('offline-0600.png', 600, 'offline');
+      expect(
+        _bytesEqual(offlineStart, offlineLater),
+        isTrue,
+        reason: 'offline state must stay static',
+      );
+
+      status.setDaemonBusy(true);
+      status.setPrimary(snapshot);
+      await tester.pump();
+      await capture('connecting-0000.png', 0, 'connecting');
+      await tester.pump(const Duration(milliseconds: 80));
+      await capture('connecting-0080.png', 80, 'connecting');
+
+      // Entering connected starts the shared one-shot 760ms handshake.
+      status.setDaemonBusy(false);
+      await tester.pump();
+      var elapsed = 0;
+      await capture('enter-0000.png', elapsed, 'enter');
+      for (final step in [80, 100, 140, 200, 280, 200]) {
+        await tester.pump(Duration(milliseconds: step));
+        elapsed += step;
         await capture(
-          'enter-${ms.toString().padLeft(4, '0')}.png',
-          ms,
+          'enter-${elapsed.toString().padLeft(4, '0')}.png',
+          elapsed,
           'enter',
         );
       }
-      await tester.pumpAndSettle();
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+      await capture('enter-settled.png', elapsed + 300, 'enter');
 
-      status.setPrimary(null);
+      // 2) Cancel an in-flight handshake, settle offline, then re-enter.
+      status.setDaemonBusy(true);
       await tester.pump();
-      var cancelElapsed = 0;
-      await capture('cancel-0000.png', cancelElapsed, 'cancel');
-      for (final step in [120, 160]) {
-        await tester.pump(Duration(milliseconds: step));
-        cancelElapsed += step;
-        await capture(
-          'cancel-${cancelElapsed.toString().padLeft(4, '0')}.png',
-          cancelElapsed,
-          'cancel',
-        );
-      }
-      status.setPrimary(snapshot);
+      await tester.pump(const Duration(milliseconds: 40));
+      status.setDaemonBusy(false);
       await tester.pump();
-      await capture('reverse-0320.png', cancelElapsed, 'reverse');
-      for (final step in [120, 180, 260]) {
-        await tester.pump(Duration(milliseconds: step));
-        cancelElapsed += step;
-        await capture(
-          'reverse-${cancelElapsed.toString().padLeft(4, '0')}.png',
-          cancelElapsed,
-          'reverse',
-        );
-      }
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 150));
+      await capture('cancel-0000.png', 150, 'cancel');
+      status.setDaemonBusy(true);
+      await tester.pump();
+      await capture('cancel-0120.png', 120, 'cancel');
+      await tester.pump(const Duration(milliseconds: 90));
+      await capture('cancel-0210.png', 210, 'cancel');
+      // Connecting shows the existing spinner; wait a fixed window instead of
+      // pumpAndSettle while that spinner is intentionally active.
+      await tester.pump(const Duration(milliseconds: 500));
+      await capture('cancel-settled.png', 400, 'cancel');
+      status.setDaemonBusy(false);
+      await tester.pump();
+      await capture('reenter-0000.png', 0, 'reenter');
+      await tester.pump(const Duration(milliseconds: 180));
+      await capture('reenter-0180.png', 180, 'reenter');
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 3),
+      );
+      await capture('reenter-settled.png', 500, 'reenter');
+
+      // 3) Real measured traffic samples drive the production chart frames.
+      final trafficStores = await _trafficStores(tester, language: 'zh-Hans');
+      addTearDown(trafficStores.dispose);
+      final trafficStatus = trafficStores.statusStore as _VisualStatus;
+      await _pumpMotionApp(
+        tester,
+        stores: trafficStores,
+        status: trafficStatus,
+        reduceMotion: false,
+        tickerEnabled: true,
+      );
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
+      );
       await capture(
-        'reverse-settled.png',
-        cancelElapsed + 1000,
-        'reverse-settled',
+        'traffic-0000.png',
+        0,
+        'traffic',
+        extra: const {'update': 0, 'state': 'collecting'},
+      );
+      final base = DateTime.utc(2026, 1, 1, 12);
+      var trafficMs = 200;
+      for (var index = 0; index < 12; index++) {
+        final end = base.add(Duration(seconds: (index + 1) * 5));
+        final start = base.add(Duration(seconds: index * 5));
+        final rates = _trafficRatesAt(index, 12);
+        trafficStatus
+          ..sampledAt = end
+          ..sampledFrom = start
+          ..rates = rates;
+        trafficStatus.bumpTraffic();
+        await tester.pump();
+        final up = rates.values.fold<int>(
+          0,
+          (sum, rate) => sum + rate.uploadBytesPerSecond,
+        );
+        final down = rates.values.fold<int>(
+          0,
+          (sum, rate) => sum + rate.downloadBytesPerSecond,
+        );
+        final meta = <String, Object>{
+          'update': index + 1,
+          'up_bps': up,
+          'down_bps': down,
+          'source': 'injected_measured_fixture_samples',
+        };
+        await capture(
+          'traffic-u${index + 1}-000.png',
+          trafficMs,
+          'traffic',
+          extra: meta,
+        );
+        await tester.pump(const Duration(milliseconds: 90));
+        await capture(
+          'traffic-u${index + 1}-090.png',
+          trafficMs + 90,
+          'traffic',
+          extra: meta,
+        );
+        await tester.pumpAndSettle(
+          const Duration(milliseconds: 100),
+          EnginePhase.sendSemanticsUpdate,
+          const Duration(seconds: 2),
+        );
+        trafficMs += 300;
+      }
+      await capture(
+        'traffic-settled.png',
+        trafficMs,
+        'traffic',
+        extra: const {'update': 12, 'state': 'settled'},
       );
 
-      // Reduced motion must be static at the settled visual state.
+      // 4) Reduced motion: connecting -> connected must stay static.
       final reducedStores = await _trafficStores(tester, language: 'zh-Hans');
       addTearDown(reducedStores.dispose);
+      final reducedStatus = reducedStores.statusStore as _VisualStatus;
+      reducedStatus.daemonBusyValue = true;
       await _pumpMotionApp(
         tester,
         stores: reducedStores,
-        status: reducedStores.statusStore as _VisualStatus,
+        status: reducedStatus,
         reduceMotion: true,
         tickerEnabled: true,
+      );
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
+      );
+      reducedStatus.setDaemonBusy(false);
+      await tester.pump();
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
       );
       final reducedStart = await capture('reduced-0000.png', 0, 'reduced');
       await tester.pump(const Duration(milliseconds: 600));
@@ -411,18 +532,32 @@ void main() {
       expect(
         _bytesEqual(reducedStart, reducedLater),
         isTrue,
-        reason: 'reduced motion must not animate',
+        reason: 'reduced motion must not animate the handshake',
       );
 
-      // Offscreen/background TickerMode must stop the ribbon as well.
+      // 5) Offscreen/background TickerMode must also stay static.
       final offscreenStores = await _trafficStores(tester, language: 'zh-Hans');
       addTearDown(offscreenStores.dispose);
+      final offscreenStatus = offscreenStores.statusStore as _VisualStatus;
+      offscreenStatus.daemonBusyValue = true;
       await _pumpMotionApp(
         tester,
         stores: offscreenStores,
-        status: offscreenStores.statusStore as _VisualStatus,
+        status: offscreenStatus,
         reduceMotion: false,
         tickerEnabled: false,
+      );
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
+      );
+      offscreenStatus.setDaemonBusy(false);
+      await tester.pump();
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 2),
       );
       final offStart = await capture('ticker-off-0000.png', 0, 'ticker-off');
       await tester.pump(const Duration(milliseconds: 600));
@@ -443,7 +578,12 @@ void main() {
             'theme': 'light',
             'language': 'zh-Hans',
             'viewport': '1280x800',
-            'note': 'Actual production DashboardPage/connection ribbon frames; simulated timestamps, not wall-clock performance measurements.',
+            'note': 'Actual production DashboardPage frames driven by shared P2WlanConnectionVisual; traffic frames are production chart renders from injected measured fixture samples. Simulated timestamps, not wall-clock performance measurements.',
+            'shared_visual': [
+              'P2WlanConnectionVisual',
+              'P2WlanDoubleRing',
+              'P2WlanHandshakeTrace',
+            ],
             'frames': entries,
           }),
         );
@@ -461,27 +601,30 @@ Future<void> _save(WidgetTester tester, String name) async {
   });
 }
 
+Map<String, PeerTransferRate> _trafficRatesAt(int index, int total) {
+  final wave = index / (total - 1);
+  return {
+    'peer-direct-001': PeerTransferRate(
+      uploadBytesPerSecond: (18000 + 9000 * math.sin(wave * math.pi)).round(),
+      downloadBytesPerSecond: (42000 + 24000 * math.cos(wave * math.pi * 1.35))
+          .round(),
+    ),
+    'peer-relay-002': PeerTransferRate(
+      uploadBytesPerSecond: (3000 + 2200 * wave).round(),
+      downloadBytesPerSecond: (7000 + 5000 * wave).round(),
+    ),
+  };
+}
+
 Future<void> _seedTraffic(WidgetTester tester, _VisualStatus status) async {
   final base = DateTime.utc(2026, 1, 1, 12);
   for (var index = 0; index < 12; index++) {
     final end = base.add(Duration(seconds: (index + 1) * 5));
     final start = base.add(Duration(seconds: index * 5));
-    final wave = index / 11;
     status
       ..sampledAt = end
       ..sampledFrom = start
-      ..rates = {
-        'peer-direct-001': PeerTransferRate(
-          uploadBytesPerSecond: (18000 + 9000 * math.sin(wave * math.pi))
-              .round(),
-          downloadBytesPerSecond:
-              (42000 + 24000 * math.cos(wave * math.pi * 1.35)).round(),
-        ),
-        'peer-relay-002': PeerTransferRate(
-          uploadBytesPerSecond: (3000 + 2200 * wave).round(),
-          downloadBytesPerSecond: (7000 + 5000 * wave).round(),
-        ),
-      };
+      ..rates = _trafficRatesAt(index, 12);
     status.bumpTraffic();
     await tester.pump(const Duration(milliseconds: 16));
   }
@@ -533,6 +676,7 @@ class _VisualStatus extends StatusStore {
       );
 
   DiagnosticsSnapshot? primary;
+  bool daemonBusyValue = false;
   int sessionRevisionValue = 0;
   int trafficRevision = 0;
   DateTime? sampledAt;
@@ -541,6 +685,11 @@ class _VisualStatus extends StatusStore {
 
   void setPrimary(DiagnosticsSnapshot? snapshot) {
     primary = snapshot;
+    notifyListeners();
+  }
+
+  void setDaemonBusy(bool value) {
+    daemonBusyValue = value;
     notifyListeners();
   }
 
@@ -571,6 +720,10 @@ class _VisualStatus extends StatusStore {
   bool get healthReachable => primary != null;
   @override
   bool get daemonReachable => primary != null;
+  @override
+  bool get daemonBusy => daemonBusyValue;
+  @override
+  bool get daemonStarting => daemonBusyValue;
 }
 
 Future<void> _pumpMotionApp(
