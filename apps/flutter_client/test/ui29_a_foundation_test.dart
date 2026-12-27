@@ -462,13 +462,17 @@ void main() {
       'harmony/AppScope/resources/base/media/app_icon.png',
     );
     expect((harmony.$1, harmony.$2), (144, 144));
-    for (final asset in [
-      'assets/tray_icon_macos_off.png',
-      'assets/tray_icon_macos_busy.png',
-      'assets/tray_icon_macos_on.png',
-      'assets/tray_icon_macos_attention.png',
-    ]) {
+    const templateAssets = {
+      'off': 'assets/tray_icon_macos_off.png',
+      'busy': 'assets/tray_icon_macos_busy.png',
+      'on': 'assets/tray_icon_macos_on.png',
+      'attention': 'assets/tray_icon_macos_attention.png',
+    };
+    final templateBytes = <String, List<int>>{};
+    for (final entry in templateAssets.entries) {
+      final asset = entry.value;
       final bytes = await File(asset).readAsBytes();
+      templateBytes[entry.key] = bytes;
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
       final rgba = await frame.image.toByteData(
@@ -488,6 +492,52 @@ void main() {
       frame.image.dispose();
       codec.dispose();
     }
+    // The four menu-bar templates must stay distinguishable as silhouettes
+    // when the platform downsamples them to 16/22/32 px.
+    for (final size in [16, 22, 32]) {
+      final masks = <String, Set<int>>{};
+      for (final entry in templateBytes.entries) {
+        final codec = await ui.instantiateImageCodec(
+          Uint8List.fromList(entry.value),
+          targetWidth: size,
+          targetHeight: size,
+        );
+        final frame = await codec.getNextFrame();
+        final rgba = await frame.image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        final data = rgba!.buffer.asUint8List();
+        final pixels = <int>{};
+        for (var i = 0; i < data.length; i += 4) {
+          if (data[i + 3] > 32) pixels.add(i ~/ 4);
+        }
+        masks[entry.key] = pixels;
+        frame.image.dispose();
+        codec.dispose();
+      }
+      final states = masks.keys.toList();
+      for (var i = 0; i < states.length; i++) {
+        for (var j = i + 1; j < states.length; j++) {
+          expect(
+            masks[states[i]]!.difference(masks[states[j]]!).length +
+                masks[states[j]]!.difference(masks[states[i]]!).length,
+            greaterThanOrEqualTo(4),
+            reason: '${states[i]} and ${states[j]} collide at ${size}px',
+          );
+        }
+      }
+    }
+    final controllerSource = File('lib/app/desktop_tray_controller.dart')
+        .readAsStringSync();
+    expect(
+      controllerSource,
+      contains('isTemplate: trayIconUsesTemplateForTesting()'),
+    );
+    expect(
+      controllerSource,
+      contains('iconSize: Platform.isMacOS ? _macosTrayIconSize : 18'),
+    );
+    expect(controllerSource, contains('static const _macosTrayIconSize = 22;'));
     for (final asset in [
       '../../assets/p2wlan_icon.svg',
       'assets/p2wlan_icon.svg',

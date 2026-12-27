@@ -477,62 +477,105 @@ def make_colored_tray_icon(size: int = 256, compact: bool = False) -> Image.Imag
 
 
 def make_template_tray_icon(state: str, size: int = 256) -> Image.Image:
-    """macOS menu-bar template: black with alpha only; AppKit tints the glyph."""
-    supersample = 4
-    work = size * supersample
+    """macOS menu-bar template: black RGB0 with alpha; AppKit tints the glyph.
+
+    The mark is inset slightly so a large, unambiguous status silhouette fits
+    at the 16-22 pt menu-bar size: plain mark (off), ring/spinner (busy), solid
+    dot (on), warning triangle (attention). All four are static templates.
+    """
+    if state not in {"off", "busy", "on", "attention"}:
+        raise ValueError(f"unknown tray state: {state}")
+    work = size * 4
     canvas = Image.new("RGBA", (work, work), (0, 0, 0, 0))
-    # Slightly inset so the status badge can sit at bottom-right without
-    # colliding with the loop outline at 16-22 px.
     points, rx, ry = tray_points(work, compact=True)
-    scale = 0.84
-    cx = work / 2 - work * 0.015
-    cy = work / 2 - work * 0.015
+    scale = 0.76
+    cx = work * 0.475
+    cy = work * 0.455
     points = [
         (cx + (x - work / 2) * scale, cy + (y - work / 2) * scale) for x, y in points
     ]
     rx *= scale
     ry *= scale
-    width = max(2, round(work * 0.125))
-    draw = ImageDraw.Draw(canvas)
+    width = max(2, round(work * 0.12))
     mask = Image.new("L", (work, work), 0)
     draw_thick_path(ImageDraw.Draw(mask), points, width, 255)
-    canvas.alpha_composite(Image.merge("RGBA", (Image.new("L", (work, work), 0), Image.new("L", (work, work), 0), Image.new("L", (work, work), 0), mask)))
-    # Re-tint alpha to pure template ink (RGB 0).
-    alpha = canvas.getchannel("A")
-    canvas = Image.merge("RGBA", (Image.new("L", (work, work), 0), Image.new("L", (work, work), 0), Image.new("L", (work, work), 0), alpha))
+    alpha = mask
+    canvas = Image.merge(
+        "RGBA",
+        (
+            Image.new("L", (work, work), 0),
+            Image.new("L", (work, work), 0),
+            Image.new("L", (work, work), 0),
+            alpha,
+        ),
+    )
     draw = ImageDraw.Draw(canvas)
-    node_r = max(1.0, work * 0.052)
+    node_r = max(1.0, work * 0.055)
     for x in (cx - rx, cx + rx):
         draw.ellipse(
             (x - node_r, cy - node_r, x + node_r, cy + node_r),
             fill=TEMPLATE_INK,
         )
-    bx = work * 0.72
-    by = work * 0.72
+    if state == "off":
+        return canvas.resize((size, size), Image.Resampling.LANCZOS)
+    bx = work * 0.785
+    by = work * 0.755
+    cut = work * 0.155
+    # Clear a gap around the badge so the status silhouette never merges into
+    # the redrawn loop at small sizes.
+    draw.ellipse((bx - cut, by - cut, bx + cut, by + cut), fill=(0, 0, 0, 0))
     if state == "on":
-        cut = work * 0.105
-        dot = work * 0.070
-        draw.ellipse((bx - cut, by - cut, bx + cut, by + cut), fill=(0, 0, 0, 0))
+        dot = work * 0.092
         draw.ellipse((bx - dot, by - dot, bx + dot, by + dot), fill=TEMPLATE_INK)
-    elif state == "attention":
-        cut = work * 0.115
-        badge = work * 0.082
-        draw.ellipse((bx - cut, by - cut, bx + cut, by + cut), fill=(0, 0, 0, 0))
-        draw.ellipse((bx - badge, by - badge, bx + badge, by + badge), fill=TEMPLATE_INK)
-        ex = work * 0.020
-        draw.rectangle((bx - ex, by - badge * 0.55, bx + ex, by + badge * 0.10), fill=(0, 0, 0, 0))
-        draw.ellipse((bx - ex * 1.5, by + badge * 0.28, bx + ex * 1.5, by + badge * 0.28 + ex * 3.0), fill=(0, 0, 0, 0))
     elif state == "busy":
-        # Three orbiting dots read as activity without a permanent animation.
-        dot = work * 0.038
-        gap = work * 0.075
-        for dx, dy in [(0, -gap), (gap * 0.9, gap * 0.42), (gap * 0.55, gap * 0.86)]:
+        # Open spinner ring with rounded ends: distinct from a solid dot even
+        # when downsampled to 16 px.
+        outer = work * 0.115
+        stroke = max(2, round(work * 0.068))
+        draw.arc(
+            (bx - outer, by - outer, bx + outer, by + outer),
+            start=32,
+            end=312,
+            fill=TEMPLATE_INK,
+            width=stroke,
+        )
+        cap_r = stroke / 2
+        for angle_deg in (32, 312):
+            angle = math.radians(angle_deg)
+            px = bx + outer * math.cos(angle)
+            py = by + outer * math.sin(angle)
             draw.ellipse(
-                (bx + dx - dot, by + dy - dot, bx + dx + dot, by + dy + dot),
+                (px - cap_r, py - cap_r, px + cap_r, py + cap_r),
                 fill=TEMPLATE_INK,
             )
+    elif state == "attention":
+        # Warning triangle with a cut-out exclamation mark.
+        tri_top = work * 0.135
+        tri_half = work * 0.135
+        tri_bottom = work * 0.115
+        draw.polygon(
+            [
+                (bx, by - tri_top),
+                (bx + tri_half, by + tri_bottom),
+                (bx - tri_half, by + tri_bottom),
+            ],
+            fill=TEMPLATE_INK,
+        )
+        bar_w = max(1, round(work * 0.032))
+        bar_top = by - work * 0.068
+        bar_bottom = by + work * 0.006
+        draw.rounded_rectangle(
+            (bx - bar_w / 2, bar_top, bx + bar_w / 2, bar_bottom),
+            radius=bar_w / 2,
+            fill=(0, 0, 0, 0),
+        )
+        dot_r = max(1.0, work * 0.025)
+        dot_y = by + work * 0.052
+        draw.ellipse(
+            (bx - dot_r, dot_y - dot_r, bx + dot_r, dot_y + dot_r),
+            fill=(0, 0, 0, 0),
+        )
     return canvas.resize((size, size), Image.Resampling.LANCZOS)
-
 
 def make_client_tray_icon(state: str, size: int = 128) -> Image.Image:
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
