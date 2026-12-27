@@ -212,6 +212,71 @@ impl Daemon {
             self.route_manager.set_interface(tun.name().to_string());
         }
 
+        // The diagnostics endpoint is bound here, right after the TUN is up and
+        // before the route/firewall work below. That work is slow on Windows
+        // (a route probe plus a PowerShell firewall call can take 15+
+        // seconds), and the GUI only waits a short budget for the daemon to
+        // become reachable. Binding first lets the GUI observe a converging
+        // data plane instead of declaring the runtime unavailable.
+        if self.config.diagnostics.enabled {
+            let diagnostics_bind = self.config.diagnostics.bind.clone();
+            info!("[diagnostics] starting on {diagnostics_bind}");
+            #[cfg(target_os = "android")]
+            let runtime_incarnation = self.android_runtime_incarnation;
+            #[cfg(not(target_os = "android"))]
+            let runtime_incarnation = None;
+            let diagnostics_context = DiagnosticsContext::new(
+                self.config.clone(),
+                self.peers.clone(),
+                self.udp_transport.clone(),
+                self.candidate_snapshot.clone(),
+                self.nat_profile.clone(),
+                self.gateway_mapping_diagnostics.clone(),
+                self.relay_transport.clone(),
+                self.relay_selection.clone(),
+                self.health.clone(),
+                self.task_manager.clone(),
+                self.route_manager.clone(),
+                self.shutdown_tx.clone(),
+                self.timeline.clone(),
+                self.status_events.clone(),
+                self.config.diagnostics.log_path.clone(),
+                self.config.diagnostics.auth_token.clone(),
+                runtime_incarnation,
+            )
+            .with_startup_permission_evidence(tun.is_some())
+            .with_room_authorization(self.control.room_authorization().await)
+            .with_resource_capture(self.resource_capture.clone())
+            .with_wake_status(self.control.wake_status())
+            .with_subnet_status(subnet.as_ref().map(|subnet| subnet.status.clone()));
+            let shutdown_rx = self.shutdown_rx.clone();
+            let (diagnostics_ready_tx, diagnostics_ready_rx) = tokio::sync::oneshot::channel();
+            self.task_manager
+                .spawn("diagnostics", false, async move {
+                    if let Err(err) = run_diagnostics_server_with_retry_ready(
+                        diagnostics_bind,
+                        diagnostics_context,
+                        shutdown_rx,
+                        Some(diagnostics_ready_tx),
+                    )
+                    .await
+                    {
+                        warn!("Diagnostics endpoint stopped: {err}");
+                    }
+                })
+                .await;
+            let diagnostics_ready =
+                tokio::time::timeout(Duration::from_secs(5), diagnostics_ready_rx).await;
+            if !matches!(diagnostics_ready, Ok(Ok(()))) {
+                error!("[diagnostics] bind failed during startup");
+                self.task_manager.shutdown_all(Duration::from_secs(1)).await;
+                return Err(DaemonError::Network(
+                    "diagnostics bind failed during startup".to_string(),
+                ));
+            }
+
+        }
+
         // Detect ambient proxy / TUN-capture environments before any STUN
         // or relay traffic.  A proxied egress makes the observed public
         // endpoint meaningless and explains UdpBlocked profiles on an
@@ -501,62 +566,9 @@ impl Daemon {
             )
             .await;
         if self.config.diagnostics.enabled {
-            let diagnostics_bind = self.config.diagnostics.bind.clone();
-            info!("[diagnostics] starting on {diagnostics_bind}");
-            #[cfg(target_os = "android")]
-            let runtime_incarnation = self.android_runtime_incarnation;
-            #[cfg(not(target_os = "android"))]
-            let runtime_incarnation = None;
-            let diagnostics_context = DiagnosticsContext::new(
-                self.config.clone(),
-                self.peers.clone(),
-                self.udp_transport.clone(),
-                self.candidate_snapshot.clone(),
-                self.nat_profile.clone(),
-                self.gateway_mapping_diagnostics.clone(),
-                self.relay_transport.clone(),
-                self.relay_selection.clone(),
-                self.health.clone(),
-                self.task_manager.clone(),
-                self.route_manager.clone(),
-                self.shutdown_tx.clone(),
-                self.timeline.clone(),
-                self.status_events.clone(),
-                self.config.diagnostics.log_path.clone(),
-                self.config.diagnostics.auth_token.clone(),
-                runtime_incarnation,
-            )
-            .with_startup_permission_evidence(tun.is_some())
-            .with_room_authorization(self.control.room_authorization().await)
-            .with_resource_capture(self.resource_capture.clone())
-            .with_wake_status(self.control.wake_status())
-            .with_subnet_status(subnet.as_ref().map(|subnet| subnet.status.clone()));
-            let shutdown_rx = self.shutdown_rx.clone();
-            let (diagnostics_ready_tx, diagnostics_ready_rx) = tokio::sync::oneshot::channel();
-            self.task_manager
-                .spawn("diagnostics", false, async move {
-                    if let Err(err) = run_diagnostics_server_with_retry_ready(
-                        diagnostics_bind,
-                        diagnostics_context,
-                        shutdown_rx,
-                        Some(diagnostics_ready_tx),
-                    )
-                    .await
-                    {
-                        warn!("Diagnostics endpoint stopped: {err}");
-                    }
-                })
-                .await;
-            let diagnostics_ready =
-                tokio::time::timeout(Duration::from_secs(5), diagnostics_ready_rx).await;
-            if !matches!(diagnostics_ready, Ok(Ok(()))) {
-                error!("[diagnostics] bind failed during startup");
-                self.task_manager.shutdown_all(Duration::from_secs(1)).await;
-                return Err(DaemonError::Network(
-                    "diagnostics bind failed during startup".to_string(),
-                ));
-            }
-
+            // The speed-test endpoint stays where it always was: it is a
+            // measurement helper that only makes sense once the overlay
+            // route is installed.
             if tun.is_some() {
                 let speed_test_virtual_ip = self.config.network.virtual_ip.clone();
                 let speed_test_shutdown_rx = self.shutdown_rx.clone();
