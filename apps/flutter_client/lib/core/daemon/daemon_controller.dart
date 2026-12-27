@@ -203,8 +203,8 @@ class DaemonController {
   static const daemonBinaryName = 'p2wlan-daemon';
   static const envDaemonBin = 'P2WLAN_DAEMON_BIN';
   static const _readyPoll = Duration(milliseconds: 400);
-  static const _macosReadyTimeout = Duration(seconds: 60);
-  static const _directReadyTimeout = Duration(seconds: 60);
+  static const _macosReadyTimeout = Duration(seconds: 120);
+  static const _directReadyTimeout = Duration(seconds: 120);
   // The daemon runtime gives its task graph ten seconds to drain after a
   // shutdown signal. The GUI must allow that full budget plus scheduler
   // margin before it considers the authenticated shutdown failed.
