@@ -164,7 +164,7 @@ function diffRegion(before, after, rect, threshold = 18) {
 test('UI-36 admin real-browser ribbon motion frames, reduced-motion contrast, and offscreen non-replay', { timeout: 120000 }, async (t) => {
   const chrome = findChrome()
   assert.ok(chrome, 'Chrome/Chromium is required')
-  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-ui29d-admin-motion-'))
+  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-admin-browser-ui29d-motion-'))
   const profile = path.join(work, 'profile')
   mkdirSync(profile)
   const outputDir = process.env.P2WLAN_UI29D_ADMIN_MOTION_DIR

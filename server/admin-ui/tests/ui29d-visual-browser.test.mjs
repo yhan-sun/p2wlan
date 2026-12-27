@@ -88,7 +88,7 @@ const boxInside = (inner, outer) => Boolean(inner && outer &&
 test('UI-36 admin console real-browser overview captures desktop/mobile light/dark zh/en', { timeout: 120000 }, async (t) => {
   const chrome = findChrome()
   assert.ok(chrome, 'Chrome/Chromium is required')
-  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-ui29d-admin-'))
+  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-admin-browser-ui29d-'))
   const profile = path.join(work, 'profile')
   mkdirSync(profile)
   const outputDir = process.env.P2WLAN_UI29D_ADMIN_SCREENSHOT_DIR

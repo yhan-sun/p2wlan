@@ -104,7 +104,7 @@ function assertBrandState(state, label) {
 test('UI-36 admin sidebar single refined brand icon, collapse/focus, critical widths, and 200% layout', { timeout: 120000 }, async (t) => {
   const chrome = findChrome()
   assert.ok(chrome, 'Chrome/Chromium is required')
-  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-ui29d-admin-sidebar-'))
+  const work = mkdtempSync(path.join(tmpdir(), 'p2wlan-admin-browser-ui29d-sidebar-'))
   const profile = path.join(work, 'profile')
   mkdirSync(profile)
   const outputDir = process.env.P2WLAN_UI29D_ADMIN_SCREENSHOT_DIR
