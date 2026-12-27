@@ -317,11 +317,10 @@ class _DashboardPageState extends State<DashboardPage> {
                           peerTransferRates: peerTransferRates,
                           onOpenDevices: widget.onOpenDevices,
                           onOpenPeer: widget.onOpenPeer,
-                          onOpenRooms: widget.onOpenRooms,
                         ),
                       ),
                       if (!primaryStale) ...[
-                        const SizedBox(height: AppTokens.space12),
+                        const SizedBox(height: AppTokens.space8),
                         _ConnectionDetails(snapshot: snapshot, counts: counts),
                       ],
                     ],

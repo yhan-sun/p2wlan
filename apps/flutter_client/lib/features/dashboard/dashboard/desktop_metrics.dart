@@ -60,13 +60,14 @@ class _DesktopLiveMetrics extends StatelessWidget {
           header: true,
           child: Text(
             strings.homeLiveMetrics,
-            style: Theme.of(context).textTheme.titleMedium,
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w600),
           ),
         ),
-        const SizedBox(height: AppTokens.space8),
+        const SizedBox(height: AppTokens.space4),
         LayoutBuilder(
           builder: (context, constraints) {
-            const gap = AppTokens.space12;
+            const gap = AppTokens.space8;
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
             final width = constraints.maxWidth;
             final columns = switch (width / scale) {
@@ -135,18 +136,13 @@ class _DesktopLiveMetrics extends StatelessWidget {
                 tooltip: strings.homeRttSamplesTooltip(latency.length),
               ),
             ];
-            return DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: colors.divider)),
-              ),
-              child: Wrap(
-                spacing: gap,
-                runSpacing: AppTokens.space4,
-                children: [
-                  for (final field in fields)
-                    SizedBox(width: metricWidth, child: field),
-                ],
-              ),
+            return Wrap(
+              spacing: gap,
+              runSpacing: AppTokens.space2,
+              children: [
+                for (final field in fields)
+                  SizedBox(width: metricWidth, child: field),
+              ],
             );
           },
         ),
@@ -197,9 +193,9 @@ class _DesktopMetric extends StatelessWidget {
       color: colors.textSecondary,
     );
     final metric = Padding(
-      padding: const EdgeInsets.all(AppTokens.space8),
+      padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 44),
+        constraints: const BoxConstraints(minHeight: 40),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -358,7 +354,9 @@ class _DesktopTrafficSummary extends StatelessWidget {
       children: [
         Text(
           historical ? strings.trafficLastRecorded : strings.trafficUsage,
-          style: theme.textTheme.titleSmall,
+          style: theme.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
         ),
         if (!historical)
           Text(
@@ -414,7 +412,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
     );
     return Container(
       key: const Key('home-traffic-panel'),
-      padding: const EdgeInsets.only(top: AppTokens.space4),
+      padding: const EdgeInsets.only(top: AppTokens.space2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -439,7 +437,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
                           strings.trafficUpload,
                           counters.uploadBytes,
                           color: colors.successDot,
-                          labelWidth: 60,
+                          labelWidth: 56,
                         ),
                       ),
                     ),
@@ -452,7 +450,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
                           strings.trafficDownload,
                           counters.downloadBytes,
                           color: colors.probing,
-                          labelWidth: 60,
+                          labelWidth: 56,
                         ),
                       ),
                     ),
@@ -464,7 +462,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
                           'total',
                           strings.trafficTotal,
                           counters.totalBytes,
-                          labelWidth: 60,
+                          labelWidth: 56,
                         ),
                       ),
                     ),
@@ -472,7 +470,7 @@ class _DesktopTrafficSummary extends StatelessWidget {
                     // Fixed trailing slot keeps metric columns identical
                     // across languages and both themes.
                     SizedBox(
-                      width: 136,
+                      width: 144,
                       child: Align(
                         alignment: AlignmentDirectional.centerEnd,
                         child: buildDetails(singleLine: true),

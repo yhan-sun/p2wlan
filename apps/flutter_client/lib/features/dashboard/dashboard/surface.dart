@@ -33,8 +33,8 @@ class _DashboardDetailsLayout extends StatelessWidget {
         children: [
           Flexible(flex: wide ? 7 : 0, fit: FlexFit.tight, child: main),
           SizedBox(
-            width: wide ? AppTokens.space16 : 0,
-            height: wide ? 0 : AppTokens.space16,
+            width: wide ? AppTokens.space12 : 0,
+            height: wide ? 0 : AppTokens.space12,
           ),
           Flexible(flex: wide ? 3 : 0, fit: FlexFit.tight, child: aside),
         ],
@@ -43,52 +43,25 @@ class _DashboardDetailsLayout extends StatelessWidget {
   );
 }
 
-/// Supporting Home sections use the same restrained surface treatment as the
-/// rest of the product. On wide layouts they form the dashboard's two-column
-/// information grid; on narrow layouts they stack with unchanged reading
-/// order.
+/// Compact Home sections sit directly on the neutral workspace canvas.
+/// Structure comes from aligned type and spacing instead of nested frames,
+/// gradients, or shadows; callers keep unchanged reading order on narrow
+/// layouts and the two-column grid on wide ones.
 class _DashboardSectionSurface extends StatelessWidget {
   const _DashboardSectionSurface({required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: dark
-              ? const [Color(0xFF161D22), Color(0xFF121A1F)]
-              : const [Color(0xFFFFFFFF), Color(0xFFF8FBFC)],
-        ),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.border),
-        boxShadow: dark
-            ? const []
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: .035),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space16),
-        child: child,
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppTokens.space2),
+    child: child,
+  );
 }
 
-/// Groups the live chart and its real counters into one quiet material deck.
-/// The chart and summary keep their own keys/state and are only wrapped.
+/// The live chart and its real counters share the neutral canvas with the
+/// other Home sections. The wrapper only keeps the established key/ordering
+/// contract for the chart and summary widgets.
 class _TrafficDeck extends StatelessWidget {
   const _TrafficDeck({this.activity, this.summary});
 
@@ -97,43 +70,15 @@ class _TrafficDeck extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final colors = P2WlanColors.of(context);
-    return Container(
+    return Column(
       key: const Key('home-traffic-card'),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: dark
-              ? const [Color(0xFF151D24), Color(0xFF10181E)]
-              : const [Color(0xFFFFFFFF), Color(0xFFF6FBFA)],
-        ),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.border),
-        boxShadow: dark
-            ? const []
-            : [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: .035),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ?activity,
-            if (activity != null && summary != null)
-              const SizedBox(height: AppTokens.space8),
-            ?summary,
-          ],
-        ),
-      ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?activity,
+        if (activity != null && summary != null)
+          const SizedBox(height: AppTokens.space8),
+        ?summary,
+      ],
     );
   }
 }

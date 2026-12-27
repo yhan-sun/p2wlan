@@ -377,7 +377,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'Desktop diagnostic feedback reaches the rounded card edge in $brightness',
+      'Desktop diagnostic feedback reaches the compact header edge in $brightness',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1;
@@ -407,8 +407,10 @@ void main() {
         final card = tester.getRect(
           legacyPadding.evaluate().isEmpty ? details : legacyPadding,
         );
-        final nearEdge = Offset(card.left + 8, card.center.dy);
-        final centerGap = Offset(card.left + 49, card.center.dy);
+        // Compact single-line header: sample the blank top strip so text
+        // glyphs do not mask the continuous hover surface.
+        final nearEdge = Offset(card.left + 8, card.top + 4);
+        final centerGap = Offset(card.left + 49, card.top + 4);
         final outsideCorner = card.topLeft + const Offset(2, 2);
 
         Future<List<int>> pixels() async {

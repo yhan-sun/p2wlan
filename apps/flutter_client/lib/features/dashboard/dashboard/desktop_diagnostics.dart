@@ -36,23 +36,25 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
         scopes.length > 1 || scopes.any((scope) => !scope.isPrimary);
     final current = scopes.where((scope) => scope.isRunning).length;
     final confirmed = peers.where((item) => item.available).length;
+    final summaryParts = <String>[
+      if (snapshot != null && !snapshot.health.controlConnected)
+        '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
+      if (roomSummary) strings.homeActiveNetworksCount(current),
+      if (peers.isNotEmpty)
+        strings.homeConfirmedLinksRatio(confirmed, peers.length)
+      else if (snapshot != null && !roomSummary && current > 0)
+        '${strings.componentControlServer} · ${_controlStatusLabel(strings, snapshot)}',
+    ];
     final summary = current == 0
         ? strings.unavailable
-        : [
-            if (snapshot != null && !snapshot.health.controlConnected)
-              '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
-            if (roomSummary) strings.homeActiveNetworksCount(current),
-            if (peers.isNotEmpty)
-              strings.homeConfirmedLinksRatio(confirmed, peers.length)
-            else if (current > 0 && !roomSummary)
-              strings.noDevicesOnline,
-          ].join(' · ');
+        : summaryParts.isEmpty
+        ? strings.unavailable
+        : summaryParts.join(' · ');
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      side: BorderSide(color: DesktopCard.borderOf(context)),
+      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
     );
-    // One Material owns the surface, border and interaction across the full
-    // header. Keep insets inside the tile rather than around its InkWell.
+    // Flat expandable row on the neutral canvas; hover/focus still spans the
+    // complete header and clips to the focused/hover round corners.
     return ExpansionTile(
       controller: controller,
       key: Key(
@@ -60,16 +62,16 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
             ? 'home-room-connections-details'
             : 'home-connection-details',
       ),
-      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space16),
-      childrenPadding: const EdgeInsetsDirectional.fromSTEB(
-        AppTokens.space16,
-        0,
-        AppTokens.space16,
-        AppTokens.space16,
+      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
+      childrenPadding: const EdgeInsets.fromLTRB(
+        AppTokens.space8,
+        AppTokens.space4,
+        AppTokens.space8,
+        AppTokens.space8,
       ),
-      minTileHeight: AppTokens.desktopControlHeight,
-      backgroundColor: colors.surfaceElevated,
-      collapsedBackgroundColor: colors.surfaceElevated,
+      minTileHeight: 40,
+      backgroundColor: Colors.transparent,
+      collapsedBackgroundColor: Colors.transparent,
       shape: shape,
       collapsedShape: shape,
       clipBehavior: Clip.antiAlias,
@@ -77,19 +79,28 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
       leading: Icon(
         Icons.monitor_heart_outlined,
         color: colors.textSecondary,
-        size: AppTokens.iconMd,
+        size: 18,
       ),
-      title: Text(
-        strings.homeConnectionDiagnostics,
-        style: theme.textTheme.titleSmall,
-      ),
-      subtitle: Text(
-        summary,
-        key: const Key('home-connection-details-summary'),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: colors.textSecondary,
-          fontFeatures: AppTokens.tabularFontFeatures,
-        ),
+      title: Wrap(
+        spacing: AppTokens.space8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            strings.homeConnectionDiagnostics,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Text(
+            summary,
+            key: const Key('home-connection-details-summary'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.textSecondary,
+              fontFeatures: AppTokens.tabularFontFeatures,
+            ),
+          ),
+        ],
       ),
       children: [
         if (roomSummary)
@@ -145,7 +156,7 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
             ),
           ),
         if (liveMetrics case final metrics?) ...[
-          const SizedBox(height: AppTokens.space12),
+          const SizedBox(height: AppTokens.space8),
           metrics,
         ],
       ],

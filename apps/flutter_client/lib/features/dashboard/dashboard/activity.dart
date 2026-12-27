@@ -39,7 +39,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
   bool _inspectionGap = false;
   double _fromEnd = 0, _toEnd = 0, _fromPeak = 1, _toPeak = 1;
   static const _window = Duration(seconds: 60);
-  static const _chartHeight = 100.0;
+  static const _chartHeight = 88.0;
   double _axisCeiling(int bytes) {
     const kb = 1024.0;
     final unit = bytes >= kb * kb * kb
@@ -352,7 +352,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
         final chartReady = _points.isNotEmpty;
         final footerHeight =
             MediaQuery.textScalerOf(context).scale(12) * 1.35 +
-            AppTokens.space4;
+            AppTokens.space2;
         return KeyedSubtree(
           key: ValueKey('home-activity-state-${state.name}'),
           child: Column(
@@ -395,159 +395,124 @@ class _NetworkActivityState extends State<_NetworkActivity>
                         ),
                       ],
                     ),
-                  Text(
-                    label,
-                    key: const Key('home-activity-time'),
-                    style: style,
-                  ),
+                  // With no history the chart collapses to this compact
+                  // status line while counters stay in the summary below.
+                  if (chartReady)
+                    Text(
+                      label,
+                      key: const Key('home-activity-time'),
+                      style: style,
+                    )
+                  else
+                    stateBadge,
                 ],
               ),
-              const SizedBox(height: AppTokens.space8),
-              SizedBox(
-                height: _chartHeight,
-                child: chartReady
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          SizedBox(
-                            width: width,
-                            child: Stack(
-                              children: [
-                                Opacity(
-                                  opacity: measured ? 1 : .55,
-                                  child: _timeline(
-                                    context,
-                                    width,
-                                    selected,
-                                    showOverlay,
-                                    style,
-                                    strings,
-                                    colors,
-                                    statusMessage: measured
-                                        ? null
-                                        : stateMessage,
-                                  ),
-                                ),
-                                if (!measured)
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: Center(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            color: colors.surfaceElevated,
-                                            border: Border.all(
-                                              color: colors.divider,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              6,
-                                            ),
-                                          ),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 10,
-                                              vertical: 5,
-                                            ),
-                                            child: stateBadge,
-                                          ),
+              if (chartReady) ...[
+                const SizedBox(height: AppTokens.space6),
+                SizedBox(
+                  height: _chartHeight,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: width,
+                        child: Stack(
+                          children: [
+                            Opacity(
+                              opacity: measured ? 1 : .55,
+                              child: _timeline(
+                                context,
+                                width,
+                                selected,
+                                showOverlay,
+                                style,
+                                strings,
+                                colors,
+                                statusMessage: measured ? null : stateMessage,
+                              ),
+                            ),
+                            if (!measured)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: Center(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: colors.surfaceElevated
+                                            .withValues(alpha: .9),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 4,
                                         ),
+                                        child: stateBadge,
                                       ),
                                     ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (showAxis)
+                        SizedBox(
+                          width: axisWidth,
+                          height: _chartHeight,
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(start: 8),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final value in [_toPeak, _toPeak / 2, 0.0])
+                                  Text(
+                                    formatTransferRate(value.round()),
+                                    style: style?.copyWith(
+                                      color: colors.textMuted,
+                                      fontSize: 10,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                               ],
                             ),
                           ),
-                          if (showAxis)
-                            SizedBox(
-                              width: axisWidth,
-                              height: _chartHeight,
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  start: 8,
-                                ),
-                                child: Column(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    for (final value in [
-                                      _toPeak,
-                                      _toPeak / 2,
-                                      0.0,
-                                    ])
-                                      Text(
-                                        formatTransferRate(value.round()),
-                                        style: style?.copyWith(
-                                          color: colors.textMuted,
-                                          fontSize: 10,
-                                        ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                  ],
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppTokens.space2),
+                SizedBox(
+                  height: footerHeight,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SizedBox(
+                      width: width,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: AppTokens.space8,
+                        children: [
+                          Text(
+                            formatDateTime(_points.last.at.subtract(_window)),
+                            style: style,
+                          ),
+                          if (width >= 300 * textScale)
+                            Text(
+                              formatDateTime(
+                                _points.last.at.subtract(
+                                  const Duration(seconds: 30),
                                 ),
                               ),
+                              style: style,
                             ),
+                          Text(formatDateTime(_points.last.at), style: style),
                         ],
-                      )
-                    : Center(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: colors.surfaceMuted.withValues(alpha: .24),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 8,
-                            ),
-                            child: measured
-                                ? Text(
-                                    stateMessage,
-                                    key: const Key('home-activity-measured'),
-                                    style: style,
-                                  )
-                                : stateBadge,
-                          ),
-                        ),
                       ),
-              ),
-              const SizedBox(height: AppTokens.space4),
-              SizedBox(
-                height: footerHeight,
-                child: chartReady
-                    ? Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: SizedBox(
-                          width: width,
-                          child: Wrap(
-                            alignment: WrapAlignment.spaceBetween,
-                            spacing: AppTokens.space8,
-                            children: [
-                              Text(
-                                formatDateTime(
-                                  _points.last.at.subtract(_window),
-                                ),
-                                style: style,
-                              ),
-                              if (width >= 300 * textScale)
-                                Text(
-                                  formatDateTime(
-                                    _points.last.at.subtract(
-                                      const Duration(seconds: 30),
-                                    ),
-                                  ),
-                                  style: style,
-                                ),
-                              Text(
-                                formatDateTime(_points.last.at),
-                                style: style,
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : null,
-              ),
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -599,25 +564,16 @@ class _NetworkActivityState extends State<_NetworkActivity>
                 _inspect(event.localPosition.dx, width),
             child: DecoratedBox(
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    colors.surfaceElevated.withValues(alpha: .72),
-                    colors.surface.withValues(alpha: .92),
-                  ],
-                ),
-                border: Border.all(
-                  color: _keyboardFocused
-                      ? colors.direct
-                      : colors.divider.withValues(alpha: .72),
-                  width: _keyboardFocused ? 1.5 : 1,
-                ),
-                borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
+                border: _keyboardFocused
+                    ? Border.all(color: colors.direct, width: 1.5)
+                    : null,
+                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(
-                  AppTokens.radiusOverlay - 1,
+                  _keyboardFocused
+                      ? AppTokens.radiusSm - 1
+                      : AppTokens.radiusSm,
                 ),
                 child: Stack(
                   children: [
@@ -631,7 +587,8 @@ class _NetworkActivityState extends State<_NetworkActivity>
                           up: colors.direct,
                           down: colors.probing,
                           divider: colors.divider,
-                          markerBackground: colors.surface,
+                          markerBackground: Theme.of(context)
+                              .scaffoldBackgroundColor,
                           animation: _motion,
                           fromEnd: _fromEnd,
                           toEnd: _toEnd,
