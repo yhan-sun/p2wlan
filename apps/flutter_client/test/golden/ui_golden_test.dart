@@ -787,10 +787,29 @@ Future<void> _expectGolden(WidgetTester tester, String name) async {
       'No reviewed golden baseline for $platform; add goldens/$platform after review',
     );
   }
-  await expectLater(
-    find.byKey(_goldenKey),
-    matchesGoldenFile('goldens/$platform/$name.png'),
-  );
+  try {
+    await expectLater(
+      find.byKey(_goldenKey),
+      matchesGoldenFile('goldens/$platform/$name.png'),
+    );
+  } catch (_) {
+    if (platform == 'linux') {
+      final actual = File('test/golden/failures/${name}_testImage.png');
+      if (actual.existsSync()) {
+        final encoded = base64Encode(actual.readAsBytesSync());
+        stdout.writeln('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
+        for (var i = 0; i < encoded.length; i += 1000) {
+          final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
+          stdout.writeln(encoded.substring(i, end));
+        }
+        stdout.writeln('P2WLAN_LINUX_GOLDEN_END $name');
+      } else {
+        stdout.writeln('P2WLAN_LINUX_GOLDEN_MISSING $name ${actual.path}');
+      }
+    }
+    await stdout.flush();
+    rethrow;
+  }
 }
 
 Future<PermissionPreflight> _noopPermissionCheck() async =>
