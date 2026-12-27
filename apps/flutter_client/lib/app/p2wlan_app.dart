@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../app/app_localization.dart';
 import '../app/desktop_tray_controller.dart';
 import '../app/desktop_window_status_controller.dart';
 import '../app/app_strings.dart';
@@ -520,6 +521,9 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           navigatorKey: _navigatorKey,
           title: p2wlanAppName,
           debugShowCheckedModeBanner: false,
+          locale: appLocaleForLanguageCode(settings.languageCode),
+          supportedLocales: appSupportedLocales,
+          localizationsDelegates: appLocalizationsDelegates,
           theme: AppTheme.lightThemeFor(
             settings.languageCode,
             operatingSystem: _capabilities.platform,
