@@ -295,20 +295,34 @@ Future<void> _expectGolden(WidgetTester tester, String name) async {
     );
   } catch (_) {
     if (platform == 'linux') {
-      final actual = File('test/golden/failures/${name}_testImage.png');
-      if (actual.existsSync()) {
+      File? actual;
+      for (final candidate in [
+        File('test/golden/failures/${name}_testImage.png'),
+        File('apps/flutter_client/test/golden/failures/${name}_testImage.png'),
+      ]) {
+        if (candidate.existsSync()) {
+          actual = candidate;
+          break;
+        }
+      }
+      if (actual != null) {
         final encoded = base64Encode(actual.readAsBytesSync());
-        stdout.writeln('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
+        // ignore: avoid_print
+        print('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
         for (var i = 0; i < encoded.length; i += 1000) {
           final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
-          stdout.writeln(encoded.substring(i, end));
+          // ignore: avoid_print
+          print(encoded.substring(i, end));
         }
-        stdout.writeln('P2WLAN_LINUX_GOLDEN_END $name');
+        // ignore: avoid_print
+        print('P2WLAN_LINUX_GOLDEN_END $name');
       } else {
-        stdout.writeln('P2WLAN_LINUX_GOLDEN_MISSING $name ${actual.path}');
+        // ignore: avoid_print
+        print(
+          'P2WLAN_LINUX_GOLDEN_MISSING $name cwd=${Directory.current.path}',
+        );
       }
     }
-    await stdout.flush();
     rethrow;
   }
 }
