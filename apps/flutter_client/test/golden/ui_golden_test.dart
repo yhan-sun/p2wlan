@@ -46,6 +46,9 @@ import 'package:p2wlan_flutter_client/shared/widgets/status_badge.dart';
 const _goldenKey = ValueKey('golden-root');
 
 void main() {
+  if (Platform.operatingSystem == 'linux') {
+    goldenFileComparator = _DLinuxCaptureGoldenComparator(goldenFileComparator);
+  }
   setUpAll(_loadTestFonts);
 
   group('golden baselines', () {
@@ -941,4 +944,58 @@ class _FakeRoomApi extends RoomApi {
     }
     return <String, dynamic>{};
   }
+}
+
+/// Temporary D-only Linux one-shot capture wrapper (not for final commits).
+/// Mirrors A #373's proven comparator approach; it never changes comparison
+/// results, only prints the real Ubuntu-rendered test bytes on a mismatch.
+const _dLinuxCaptureNames = <String>{
+  'devices_desktop_light_zh',
+  'devices_desktop_dark_en',
+  'devices_min_window_dark_en_long_names',
+  'rooms_desktop_light_zh',
+  'rooms_desktop_dark_en',
+};
+
+class _DLinuxCaptureGoldenComparator extends GoldenFileComparator {
+  _DLinuxCaptureGoldenComparator(this._inner);
+
+  final GoldenFileComparator _inner;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    try {
+      return await _inner.compare(imageBytes, golden);
+    } catch (_) {
+      // Restrict capture strictly to the five synthetic golden fixture
+      // renders under goldens/linux; real app screenshots never use this
+      // comparator or this wrapper.
+      final segments = golden.pathSegments;
+      final isLinuxFixtureGolden =
+          segments.length >= 3 &&
+          segments[0] == 'goldens' &&
+          segments[1] == 'linux';
+      final fileName = segments.last;
+      final name = fileName.endsWith('.png')
+          ? fileName.substring(0, fileName.length - 4)
+          : fileName;
+      if (isLinuxFixtureGolden && _dLinuxCaptureNames.contains(name)) {
+        final encoded = base64Encode(imageBytes);
+        // ignore: avoid_print
+        print('P2WLAN_D_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
+        for (var i = 0; i < encoded.length; i += 1000) {
+          final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
+          // ignore: avoid_print
+          print(encoded.substring(i, end));
+        }
+        // ignore: avoid_print
+        print('P2WLAN_D_LINUX_GOLDEN_END $name');
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> update(Uri golden, Uint8List imageBytes) =>
+      _inner.update(golden, imageBytes);
 }
