@@ -1179,7 +1179,7 @@ const Map<String, String> appStringsEn = {
   'diagnosticsNoCriticalTasks':
       'No critical task details in the current snapshot.',
   'diagnosticsPreviousStateValue': 'Last reported: {0}',
-  'diagnosticsScopeDefaultLocal': 'Checking: default local connection',
+  'diagnosticsScopeDefaultLocal': 'Scope: default local connection',
   'nodesConnectingTitle': 'Connecting to the network',
   'nodesConnectingBody':
       'Device status will appear when the connection is ready.',
