@@ -30,6 +30,7 @@ import '../../core/update/update_preparation.dart';
 import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
 import '../../shared/layout/app_breakpoints.dart';
+import '../../shared/layout/ui29_b_visual.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/desktop_card.dart';
@@ -870,62 +871,64 @@ class _SettingsPageState extends State<SettingsPage> {
         final layout = expanded
             ? _SettingsLayout.expanded
             : _SettingsLayout.rootDetail;
-        final body = Padding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalInset,
-            desktop
-                ? showOverviewHeading
-                      ? AppTokens.space16
-                      : widget.desktopDetailTopInset
-                : isNarrow
-                ? AppTokens.space20
-                : AppTokens.space24,
-            horizontalInset,
-            desktop ? AppTokens.space12 : AppTokens.space20,
-          ),
-          child: Align(
-            alignment: const Alignment(0, -1),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: desktop
-                    ? AppTokens.desktopPageMaxWidth
-                    : settingsPageMaxWidth,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.showHeader &&
-                      (desktop
-                          ? showOverviewHeading
-                          : selected == null && !expanded)) ...[
-                    PageHeading(
-                      title: strings.settings,
-                      subtitle: strings.settingsSubtitle,
-                      compact: isNarrow,
+        final body = Ui29BBackdrop(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalInset,
+              desktop
+                  ? showOverviewHeading
+                        ? AppTokens.space16
+                        : widget.desktopDetailTopInset
+                  : isNarrow
+                  ? AppTokens.space20
+                  : AppTokens.space24,
+              horizontalInset,
+              desktop ? AppTokens.space12 : AppTokens.space20,
+            ),
+            child: Align(
+              alignment: const Alignment(0, -1),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: desktop
+                      ? AppTokens.desktopPageMaxWidth
+                      : settingsPageMaxWidth,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.showHeader &&
+                        (desktop
+                            ? showOverviewHeading
+                            : selected == null && !expanded)) ...[
+                      PageHeading(
+                        title: strings.settings,
+                        subtitle: strings.settingsSubtitle,
+                        compact: isNarrow,
+                      ),
+                      const SizedBox(height: AppTokens.space16),
+                    ],
+                    Expanded(
+                      child: _SettingsShell(
+                        layout: layout,
+                        categories: categories,
+                        selected: selected,
+                        onSelect: (category) {
+                          if (!desktop &&
+                              layout == _SettingsLayout.rootDetail &&
+                              !_capabilities.canUseSystemTray) {
+                            _openMobileCategory(category);
+                          } else {
+                            _selectInlineCategory(category);
+                          }
+                        },
+                        onBack: _handleBackRequest,
+                        strings: strings,
+                        credentialState: credentialState,
+                        state: this,
+                      ),
                     ),
-                    const SizedBox(height: AppTokens.space16),
                   ],
-                  Expanded(
-                    child: _SettingsShell(
-                      layout: layout,
-                      categories: categories,
-                      selected: selected,
-                      onSelect: (category) {
-                        if (!desktop &&
-                            layout == _SettingsLayout.rootDetail &&
-                            !_capabilities.canUseSystemTray) {
-                          _openMobileCategory(category);
-                        } else {
-                          _selectInlineCategory(category);
-                        }
-                      },
-                      onBack: _handleBackRequest,
-                      strings: strings,
-                      credentialState: credentialState,
-                      state: this,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

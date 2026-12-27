@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
+import '../layout/ui29_b_visual.dart';
+import 'p2wlan_brand.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 
@@ -110,31 +112,46 @@ class _SidebarItemState extends State<SidebarItem> {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
-    final foreground = widget.selected
-        ? theme.colorScheme.primary
-        : colors.textSecondary;
-    final radius = BorderRadius.circular(AppTokens.radiusMd);
+    final accent = Ui29BVisual.accent(context);
+    final foreground = widget.selected ? accent : colors.textSecondary;
+    final radius = BorderRadius.circular(AppTokens.radiusOverlay);
     final background = widget.selected
-        ? colors.selectedSurface
+        ? accent.withValues(alpha: .12)
         : _hover.value
         ? colors.hoverSurface
         // Both sidebar variants paint this same base below the row. Keeping
         // the endpoints opaque avoids lerping RGB through transparent black.
         : colors.surfaceMuted;
     final fill = _pressed
-        ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
-        : widget.selected && _hover.value
-        ? Color.alphaBlend(foreground.withValues(alpha: .05), background)
+        ? Color.alphaBlend(foreground.withValues(alpha: .14), background)
         : background;
+    final borderColor = _focused
+        ? theme.colorScheme.primary
+        : widget.selected
+        ? accent.withValues(alpha: .34)
+        : _hover.value
+        ? accent.withValues(alpha: .16)
+        : Colors.transparent;
     final row = AnimatedContainer(
-      duration: AppMotion.feedbackDurationOf(context),
+      duration: AppMotion.durationOf(context),
       curve: AppMotion.curve,
       decoration: BoxDecoration(
         color: fill,
+        gradient: widget.selected
+            ? LinearGradient(
+                begin: AlignmentDirectional.centerStart,
+                end: AlignmentDirectional.centerEnd,
+                colors: [
+                  accent.withValues(alpha: _hover.value ? .22 : .17),
+                  accent.withValues(alpha: .035),
+                ],
+              )
+            : null,
         borderRadius: radius,
-        border: Border.all(
-          color: _focused ? theme.colorScheme.primary : Colors.transparent,
-        ),
+        border: Border.all(color: borderColor),
+        boxShadow: widget.selected
+            ? [BoxShadow(color: accent.withValues(alpha: .10), blurRadius: 14)]
+            : null,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -184,7 +201,9 @@ class _SidebarItemState extends State<SidebarItem> {
                                             fontSize: widget.desktopIcon == null
                                                 ? null
                                                 : 13,
-                                            fontWeight: FontWeight.w500,
+                                            fontWeight: widget.selected
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
                                           ),
                                   child: Text(
                                     widget.label,
@@ -219,18 +238,30 @@ class _SidebarItemState extends State<SidebarItem> {
                 ),
                 PositionedDirectional(
                   start: 2,
-                  top: 9,
-                  bottom: 9,
+                  top: 8,
+                  bottom: 8,
                   child: IgnorePointer(
                     child: AnimatedContainer(
-                      duration: AppMotion.feedbackDurationOf(context),
+                      duration: AppMotion.durationOf(context),
                       curve: AppMotion.curve,
-                      width: 2,
+                      width: widget.selected ? 3 : 0,
                       decoration: BoxDecoration(
-                        color: widget.selected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.primary.withValues(alpha: 0),
-                        borderRadius: BorderRadius.circular(2),
+                        gradient: widget.selected
+                            ? LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: Ui29BVisual.brandStops(context),
+                              )
+                            : null,
+                        borderRadius: BorderRadius.circular(3),
+                        boxShadow: widget.selected
+                            ? [
+                                BoxShadow(
+                                  color: accent.withValues(alpha: .45),
+                                  blurRadius: 8,
+                                ),
+                              ]
+                            : null,
                       ),
                     ),
                   ),
@@ -270,9 +301,5 @@ class SidebarBrandMark extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => DesktopIcon(
-    'infinity',
-    size: size,
-    color: Theme.of(context).colorScheme.primary,
-  );
+  Widget build(BuildContext context) => P2WlanBrandMark(size: size);
 }
