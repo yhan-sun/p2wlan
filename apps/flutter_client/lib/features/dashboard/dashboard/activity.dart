@@ -613,10 +613,12 @@ class _NetworkActivityState extends State<_NetworkActivity>
                       : colors.divider.withValues(alpha: .72),
                   width: _keyboardFocused ? 1.5 : 1,
                 ),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(11),
+                borderRadius: BorderRadius.circular(
+                  AppTokens.radiusOverlay - 1,
+                ),
                 child: Stack(
                   children: [
                     RepaintBoundary(
