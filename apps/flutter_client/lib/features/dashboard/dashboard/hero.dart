@@ -390,10 +390,13 @@ class _HeroSurface extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-          final showRibbon = constraints.maxWidth >= 600 && scale <= 1.35;
-          final ribbonWidth = showRibbon
+          final showInlineRibbon = constraints.maxWidth >= 600 && scale <= 1.35;
+          final ribbonWidth = showInlineRibbon
               ? (constraints.maxWidth * .24).clamp(132.0, 180.0).toDouble()
               : 0.0;
+          // Mobile and large-text layouts keep the shared double ring in its
+          // own band so it never overlays status, IP, metrics, or actions.
+          final compactRibbonWidth = constraints.maxWidth < 300 ? 104.0 : 128.0;
           return Stack(
             children: [
               Positioned.fill(
@@ -416,20 +419,40 @@ class _HeroSurface extends StatelessWidget {
               ),
               Padding(
                 padding: const EdgeInsets.all(AppTokens.space16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(child: child),
-                    if (showRibbon) ...[
-                      const SizedBox(width: AppTokens.space12),
-                      SizedBox(
-                        width: ribbonWidth,
-                        height: ribbonWidth * 205 / 450,
-                        child: _ConnectionRibbon(visual: visual, compact: true),
+                child: showInlineRibbon
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: child),
+                          const SizedBox(width: AppTokens.space12),
+                          SizedBox(
+                            width: ribbonWidth,
+                            height: ribbonWidth * 205 / 450,
+                            child: _ConnectionRibbon(
+                              visual: visual,
+                              compact: true,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: SizedBox(
+                              width: compactRibbonWidth,
+                              height: compactRibbonWidth * 205 / 450,
+                              child: _ConnectionRibbon(
+                                visual: visual,
+                                compact: true,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: AppTokens.space8),
+                          child,
+                        ],
                       ),
-                    ],
-                  ],
-                ),
               ),
             ],
           );
