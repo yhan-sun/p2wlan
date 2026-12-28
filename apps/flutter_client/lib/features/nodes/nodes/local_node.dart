@@ -58,9 +58,9 @@ class _LocalNodePanel extends StatelessWidget {
         color: theme.colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(AppTokens.radiusSm),
       ),
-      child: Icon(
-        localDeviceIcon(context),
-        size: 17,
+      child: DesktopIcon(
+        'monitor-local',
+        size: 20,
         color: theme.colorScheme.primary,
       ),
     );
@@ -69,7 +69,11 @@ class _LocalNodePanel extends StatelessWidget {
       tooltip: strings.renameDevice,
       onPressed: onEdit,
       iconSize: 18,
-      icon: const Icon(Icons.edit_outlined),
+      icon: DesktopIcon(
+        'pencil',
+        size: 18,
+        color: theme.colorScheme.onSurfaceVariant,
+      ),
     );
     final status = Wrap(
       spacing: 6,
@@ -99,7 +103,14 @@ class _LocalNodePanel extends StatelessWidget {
           child: InkWell(
             key: const Key('nodes-local-row'),
             onTap: onEdit,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+            borderRadius: BorderRadius.circular(8),
+            hoverColor: Color.alphaBlend(
+              c.focus.withValues(alpha: 0.06),
+              c.surfaceElevated,
+            ),
+            focusColor: c.selectedSurface,
+            highlightColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
             child: Ink(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppTokens.space12,

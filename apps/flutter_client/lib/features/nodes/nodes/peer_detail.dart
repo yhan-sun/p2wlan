@@ -1,5 +1,20 @@
 part of '../nodes_page.dart';
 
+const _aRowHoverDuration = Duration(milliseconds: 130);
+
+Duration _aRowDurationOf(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context)
+    ? Duration.zero
+    : _aRowHoverDuration;
+
+Color _aRowWashOf(BuildContext context, P2WlanColors colors) =>
+    Color.alphaBlend(
+      colors.focus.withValues(
+        alpha: Theme.of(context).brightness == Brightness.dark ? 0.10 : 0.045,
+      ),
+      colors.surfaceElevated,
+    );
+
 class _DetailLine extends StatelessWidget {
   const _DetailLine({
     required this.label,
@@ -7,6 +22,7 @@ class _DetailLine extends StatelessWidget {
     this.onCopy,
     this.copyKey,
     this.animate = false,
+    this.dense = false,
   });
 
   final String label;
@@ -14,69 +30,118 @@ class _DetailLine extends StatelessWidget {
   final VoidCallback? onCopy;
   final Key? copyKey;
   final bool animate;
+  final bool dense;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final labelText = Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final labelText = Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w400,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        );
+        final reading = SelectableText(
+          value,
+          style: TextStyle(
+            fontSize: 13,
+            color: theme.colorScheme.onSurface,
+            fontFeatures: AppTokens.tabularFontFeatures,
+          ),
+        );
+        final valueText = animate
+            ? LiveReading(identity: value, child: reading)
+            : reading;
+        final stacked =
+            constraints.maxWidth < 220 ||
+            MediaQuery.textScalerOf(context).scale(12) > 16;
+        if (onCopy != null) {
+          final strings = stringsOf(context);
+          final copyButton = IconButton(
+            key: copyKey,
+            tooltip: strings.copyLabeled(label),
+            onPressed: onCopy,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              minimumSize: const Size(32, 32),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            icon: DesktopIcon(
+              'copy',
+              size: 15,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           );
-          final reading = SelectableText(
-            value,
-            style: TextStyle(
-              fontSize: 12,
-              color: theme.colorScheme.onSurface,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
-          );
-          final valueText = animate
-              ? LiveReading(identity: value, child: reading)
-              : reading;
-          if (onCopy != null) {
-            final strings = stringsOf(context);
-            return Row(
+          if (stacked) {
+            return Padding(
+              padding: EdgeInsets.symmetric(vertical: dense ? 3 : 5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: labelText),
+                      copyButton,
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  valueText,
+                ],
+              ),
+            );
+          }
+          return ConstrainedBox(
+            constraints: BoxConstraints(minHeight: dense ? 32 : 38),
+            child: Row(
               children: [
+                Flexible(flex: 2, child: labelText),
+                const SizedBox(width: AppTokens.space12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [labelText, const SizedBox(height: 3), valueText],
+                  flex: 3,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: valueText,
                   ),
                 ),
-                IconButton(
-                  key: copyKey,
-                  tooltip: strings.copyLabeled(label),
-                  onPressed: onCopy,
-                  icon: const Icon(Icons.copy_outlined, size: 17),
-                ),
+                copyButton,
               ],
-            );
-          }
-          if (constraints.maxWidth < 300 ||
-              MediaQuery.textScalerOf(context).scale(12) > 16) {
-            return Column(
+            ),
+          );
+        }
+        if (stacked) {
+          return Padding(
+            padding: EdgeInsets.symmetric(vertical: dense ? 3 : 5),
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [labelText, const SizedBox(height: 3), valueText],
-            );
-          }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(width: constraints.maxWidth * 0.38, child: labelText),
-              const SizedBox(width: AppTokens.space12),
-              Expanded(child: valueText),
-            ],
+            ),
           );
-        },
-      ),
+        }
+        return ConstrainedBox(
+          constraints: BoxConstraints(minHeight: dense ? 34 : 38),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Flexible(flex: 2, child: labelText),
+              const SizedBox(width: AppTokens.space12),
+              Expanded(
+                flex: 3,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: valueText,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -90,12 +155,14 @@ class _ConnectionSummary extends StatelessWidget {
     required this.strings,
     required this.current,
     this.onSpeedTest,
+    this.inspector = false,
   });
 
   final PeerSnapshot peer;
   final AppStrings strings;
   final bool current;
   final Future<void> Function(PeerSnapshot)? onSpeedTest;
+  final bool inspector;
 
   @override
   Widget build(BuildContext context) {
@@ -122,16 +189,21 @@ class _ConnectionSummary extends StatelessWidget {
         final latest = current ? peer.latestRttMs : null;
         final jitter = current ? peer.jitterMs : null;
         final stack =
-            constraints.maxWidth < 330 ||
-            MediaQuery.textScalerOf(context).scale(12) > 16;
+            !inspector &&
+            (constraints.maxWidth < 330 ||
+                MediaQuery.textScalerOf(context).scale(12) > 16);
         return Container(
           key: const Key('peer-detail-connection-summary'),
           width: double.infinity,
-          padding: const EdgeInsets.all(AppTokens.space14),
-          decoration: BoxDecoration(
-            color: colors.surfaceMuted,
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-          ),
+          padding: inspector
+              ? const EdgeInsets.symmetric(vertical: 2)
+              : const EdgeInsets.all(AppTokens.space14),
+          decoration: inspector
+              ? null
+              : BoxDecoration(
+                  color: colors.surfaceMuted,
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -155,9 +227,9 @@ class _ConnectionSummary extends StatelessWidget {
                     Expanded(child: metrics[0]),
                     Container(
                       width: 1,
-                      height: 48,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.space14,
+                      height: inspector ? 34 : 48,
+                      margin: EdgeInsets.symmetric(
+                        horizontal: inspector ? 10 : AppTokens.space14,
                       ),
                       color: colors.divider,
                     ),
@@ -165,7 +237,7 @@ class _ConnectionSummary extends StatelessWidget {
                   ],
                 ),
               if (latest != null || jitter != null || onSpeedTest != null) ...[
-                const SizedBox(height: AppTokens.space8),
+                SizedBox(height: inspector ? 4 : AppTokens.space8),
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: AppTokens.space14,
@@ -284,6 +356,7 @@ class _PeerDetailsContent extends StatelessWidget {
     this.inspector = false,
     this.speedTestInHeader = false,
     this.showDiagnostics = false,
+    this.onClose,
   });
 
   final PeerSnapshot peer;
@@ -302,6 +375,7 @@ class _PeerDetailsContent extends StatelessWidget {
   final bool inspector;
   final bool speedTestInHeader;
   final bool showDiagnostics;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -314,6 +388,114 @@ class _PeerDetailsContent extends StatelessWidget {
       inspector: inspector,
       initiallyExpanded: showDiagnostics,
     );
+    final endpointRows = [
+      _networkLine(
+        strings.endpoint,
+        peer.endpoint,
+        'endpoint',
+        dense: inspector,
+      ),
+      _networkLine(strings.relay, peer.relayServer, 'relay', dense: inspector),
+    ];
+    final jitterRow = _DetailLine(
+      label: strings.homeJitter,
+      value: formatLatency(current ? peer.jitterMs : null),
+      animate: current && peer.online && peer.jitterMs != null,
+      dense: inspector,
+    );
+    final lastSeenRow = _DetailLine(
+      label: strings.lastSeen,
+      value: _formatLastSeen(peer),
+      dense: inspector,
+    );
+    final packetLossRow = _DetailLine(
+      label: strings.homePacketLoss,
+      value: strings.unavailable,
+      dense: inspector,
+    );
+    final connectedForRow = _DetailLine(
+      label: strings.nodesConnectedFor,
+      value: formatElapsedTime(
+        current && peer.online ? peer.connectedForMs : null,
+        strings: strings,
+      ),
+      dense: inspector,
+    );
+    final natRow = _DetailLine(
+      label: strings.natType,
+      value: !current || peer.natType.trim().toLowerCase() == 'unknown'
+          ? '—'
+          : dash(peer.natType),
+      dense: inspector,
+    );
+    final networkSection = _DetailSection(
+      key: const Key('peer-detail-network-card'),
+      icon: Icons.lan_outlined,
+      title: strings.sectionNetwork,
+      inspector: inspector,
+      rows: inspector
+          ? [lastSeenRow, jitterRow, packetLossRow]
+          : [
+              lastSeenRow,
+              jitterRow,
+              packetLossRow,
+              connectedForRow,
+              natRow,
+              ...endpointRows,
+            ],
+    );
+    final endpointExtras = inspector
+        ? Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [connectedForRow, natRow, ...endpointRows],
+            ),
+          )
+        : const SizedBox.shrink();
+    final speedAction =
+        inspector &&
+            !speedTestInHeader &&
+            current &&
+            onSpeedTest != null &&
+            _canRunSpeedTest(peer)
+        ? Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: Key('node-detail-speedtest-${peer.nodeId}'),
+                onPressed: () => onSpeedTest!(peer),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 42),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: DesktopIcon(
+                  'speed-test',
+                  size: 18,
+                  color: Theme.of(context).colorScheme.onPrimary,
+                ),
+                label: Text(strings.startSpeedTest),
+              ),
+            ),
+          )
+        : const SizedBox.shrink();
+    final actions =
+        onEdit != null ||
+            onDelete != null ||
+            (current && onSpeedTest != null && !_canRunSpeedTest(peer))
+        ? _DetailActions(
+            peer: peer,
+            strings: strings,
+            busy: busy,
+            onEdit: onEdit,
+            onDelete: onDelete,
+            onSpeedTest: current ? onSpeedTest : null,
+            inspector: inspector,
+          )
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -324,13 +506,19 @@ class _PeerDetailsContent extends StatelessWidget {
           inspector: inspector,
           onCopy: onCopy,
           copied: copiedKey == '${peer.nodeId}:ip',
+          onClose: onClose,
         ),
-        const SizedBox(height: AppTokens.space12),
+        SizedBox(height: inspector ? 8 : AppTokens.space12),
         _ConnectionSummary(
           peer: peer,
           strings: strings,
           current: current,
-          onSpeedTest: current && !speedTestInHeader && _canRunSpeedTest(peer)
+          inspector: inspector,
+          onSpeedTest:
+              current &&
+                  !speedTestInHeader &&
+                  !inspector &&
+                  _canRunSpeedTest(peer)
               ? onSpeedTest
               : null,
         ),
@@ -338,7 +526,12 @@ class _PeerDetailsContent extends StatelessWidget {
           const SizedBox(height: AppTokens.space12),
           _DetailIssueNote(peer: peer, message: error, strings: strings),
         ],
-        const SizedBox(height: AppTokens.space8),
+        SizedBox(height: inspector ? 10 : AppTokens.space8),
+        if (inspector) ...[
+          networkSection,
+          speedAction,
+          const SizedBox(height: 8),
+        ],
         advanced,
         const SizedBox(height: AppTokens.space8),
         _PeerTrafficSection(
@@ -352,65 +545,30 @@ class _PeerDetailsContent extends StatelessWidget {
           peerId: peer.nodeId,
           inspector: inspector,
         ),
-        const SizedBox(height: AppTokens.space12),
-        _DetailSection(
-          key: const Key('peer-detail-network-card'),
-          icon: Icons.lan_outlined,
-          title: strings.sectionNetwork,
-          inspector: inspector,
-          rows: [
-            _DetailLine(label: strings.lastSeen, value: _formatLastSeen(peer)),
-            _DetailLine(
-              label: strings.homeJitter,
-              value: formatLatency(current ? peer.jitterMs : null),
-              animate: current && peer.online && peer.jitterMs != null,
-            ),
-            // Packet loss is only measured by the separate speed test.
-            // The peer snapshot has no current loss sample.
-            _DetailLine(
-              label: strings.homePacketLoss,
-              value: strings.unavailable,
-            ),
-            _DetailLine(
-              label: strings.nodesConnectedFor,
-              value: formatElapsedTime(
-                current && peer.online ? peer.connectedForMs : null,
-                strings: strings,
-              ),
-            ),
-            _DetailLine(
-              label: strings.natType,
-              value: !current || peer.natType.trim().toLowerCase() == 'unknown'
-                  ? '—'
-                  : dash(peer.natType),
-            ),
-            _networkLine(strings.endpoint, peer.endpoint, 'endpoint'),
-            _networkLine(strings.relay, peer.relayServer, 'relay'),
-          ],
-        ),
-        if (onEdit != null ||
-            onDelete != null ||
-            (current && onSpeedTest != null && !_canRunSpeedTest(peer))) ...[
+        if (!inspector) ...[
           const SizedBox(height: AppTokens.space12),
-          _DetailActions(
-            peer: peer,
-            strings: strings,
-            busy: busy,
-            onEdit: onEdit,
-            onDelete: onDelete,
-            onSpeedTest: current ? onSpeedTest : null,
-            inspector: inspector,
-          ),
+          networkSection,
+        ] else
+          endpointExtras,
+        if (actions != null) ...[
+          const SizedBox(height: AppTokens.space12),
+          actions,
         ],
       ],
     );
   }
 
-  Widget _networkLine(String label, String? rawValue, String field) {
+  Widget _networkLine(
+    String label,
+    String? rawValue,
+    String field, {
+    bool dense = false,
+  }) {
     final value = rawValue?.trim() ?? '';
     return _DetailLine(
       label: label,
       value: dash(value),
+      dense: dense,
       copyKey: Key('node-detail-copy-$field-${peer.nodeId}'),
       onCopy: value.isEmpty || onCopy == null
           ? null
@@ -429,6 +587,7 @@ class _DetailHeader extends StatelessWidget {
     required this.copied,
     this.inspector = false,
     this.onCopy,
+    this.onClose,
   });
 
   final PeerSnapshot peer;
@@ -437,6 +596,7 @@ class _DetailHeader extends StatelessWidget {
   final bool copied;
   final bool inspector;
   final Future<void> Function(String value, String key)? onCopy;
+  final VoidCallback? onClose;
 
   @override
   Widget build(BuildContext context) {
@@ -458,19 +618,21 @@ class _DetailHeader extends StatelessWidget {
     );
     return Padding(
       key: const Key('peer-detail-header'),
-      padding: const EdgeInsets.symmetric(vertical: AppTokens.space4),
+      padding: EdgeInsets.symmetric(vertical: inspector ? 2 : AppTokens.space4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: AppTokens.space2),
-            child: Icon(
-              peerDeviceIcon(peer),
-              size: 22,
-              color: colors.textSecondary,
+          if (!inspector) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: AppTokens.space2),
+              child: Icon(
+                peerDeviceIcon(peer),
+                size: 22,
+                color: colors.textSecondary,
+              ),
             ),
-          ),
-          const SizedBox(width: AppTokens.space12),
+            const SizedBox(width: AppTokens.space12),
+          ],
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -483,7 +645,9 @@ class _DetailHeader extends StatelessWidget {
                     Text(
                       dash(peer.displayName),
                       style: theme.textTheme.titleMedium?.copyWith(
+                        fontSize: inspector ? 17 : null,
                         fontWeight: FontWeight.w600,
+                        height: 1.25,
                       ),
                     ),
                     StatusBadge(
@@ -517,9 +681,12 @@ class _DetailHeader extends StatelessWidget {
                             : MaterialTapTargetSize.padded,
                       ),
                       onPressed: () => copy(address, '${peer.nodeId}:ip'),
-                      icon: Icon(
-                        copied ? Icons.check_rounded : Icons.copy_outlined,
+                      icon: DesktopIcon(
+                        copied ? 'status-check' : 'copy',
                         size: 16,
+                        color: copied
+                            ? colors.successText
+                            : colors.textSecondary,
                       ),
                       label: ipText,
                       iconAlignment: IconAlignment.end,
@@ -530,6 +697,22 @@ class _DetailHeader extends StatelessWidget {
               ],
             ),
           ),
+          if (onClose != null) ...[
+            const SizedBox(width: 8),
+            IconButton(
+              key: const Key('nodes-detail-close'),
+              tooltip: strings.close,
+              onPressed: onClose,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                Icons.close_rounded,
+                size: 20,
+                color: colors.textMuted,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -582,6 +765,8 @@ class _AdvancedSection extends StatefulWidget {
 
 class _AdvancedSectionState extends State<_AdvancedSection> {
   late var _expanded = widget.initiallyExpanded;
+  var _hovered = false;
+  var _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -592,9 +777,7 @@ class _AdvancedSectionState extends State<_AdvancedSection> {
     return Container(
       width: double.infinity,
       decoration: widget.inspector
-          ? BoxDecoration(
-              border: Border(top: BorderSide(color: colors.divider)),
-            )
+          ? null
           : BoxDecoration(
               color: colors.surface,
               borderRadius: BorderRadius.circular(AppTokens.radiusLg),
@@ -605,47 +788,80 @@ class _AdvancedSectionState extends State<_AdvancedSection> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            InkWell(
-              key: const Key('nodes-advanced-toggle'),
-              onTap: () => setState(() => _expanded = !_expanded),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minHeight: AppTokens.minTouchTarget,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTokens.space14,
-                    vertical: AppTokens.space10,
+            MouseRegion(
+              onEnter: (_) {
+                if (!_hovered) setState(() => _hovered = true);
+              },
+              onExit: (_) {
+                if (_hovered) setState(() => _hovered = false);
+              },
+              child: AnimatedContainer(
+                duration: _aRowDurationOf(context),
+                curve: AppMotion.curve,
+                decoration: BoxDecoration(
+                  color: _hovered || _focused
+                      ? _aRowWashOf(context, colors)
+                      : _aRowWashOf(context, colors).withValues(alpha: 0),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: _focused ? colors.focus : Colors.transparent,
+                    width: 1.5,
                   ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.tune_rounded,
-                        size: 18,
-                        color: theme.colorScheme.primary,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: InkWell(
+                    key: const Key('nodes-advanced-toggle'),
+                    onTap: () => setState(() => _expanded = !_expanded),
+                    onFocusChange: (value) {
+                      if (value != _focused) setState(() => _focused = value);
+                    },
+                    borderRadius: BorderRadius.circular(8),
+                    hoverColor: Colors.transparent,
+                    focusColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
+                    splashFactory: NoSplash.splashFactory,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: AppTokens.minTouchTarget,
                       ),
-                      const SizedBox(width: AppTokens.space10),
-                      Expanded(
-                        child: Text(
-                          strings.advancedInfo,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: theme.colorScheme.onSurface,
-                          ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppTokens.space12,
+                          vertical: AppTokens.space8,
+                        ),
+                        child: Row(
+                          children: [
+                            DesktopIcon(
+                              'sliders',
+                              size: 18,
+                              color: theme.colorScheme.primary,
+                            ),
+                            const SizedBox(width: AppTokens.space10),
+                            Expanded(
+                              child: Text(
+                                strings.advancedInfo,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            AnimatedRotation(
+                              turns: _expanded ? 0.5 : 0,
+                              duration: AppMotion.durationOf(context),
+                              curve: AppMotion.curve,
+                              child: Icon(
+                                Icons.expand_more_rounded,
+                                size: 20,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      AnimatedRotation(
-                        turns: _expanded ? 0.5 : 0,
-                        duration: AppMotion.durationOf(context),
-                        curve: AppMotion.curve,
-                        child: Icon(
-                          Icons.expand_more_rounded,
-                          size: 20,
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -774,12 +990,10 @@ class _DetailSection extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: inspector
-          ? const EdgeInsets.symmetric(vertical: AppTokens.space12)
+          ? const EdgeInsets.symmetric(vertical: 4)
           : const EdgeInsets.all(AppTokens.space14),
       decoration: inspector
-          ? BoxDecoration(
-              border: Border(top: BorderSide(color: colors.divider)),
-            )
+          ? null
           : BoxDecoration(
               color: colors.surface,
               borderRadius: BorderRadius.circular(AppTokens.radiusLg),
@@ -790,7 +1004,7 @@ class _DetailSection extends StatelessWidget {
         children: [
           Row(
             children: [
-              if (icon != null) ...[
+              if (icon != null && !inspector) ...[
                 Icon(icon, size: 18, color: theme.colorScheme.primary),
                 const SizedBox(width: AppTokens.space8),
               ],
@@ -798,7 +1012,7 @@ class _DetailSection extends StatelessWidget {
                 child: Text(
                   title,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: inspector ? 16 : 13,
                     fontWeight: FontWeight.w600,
                     color: theme.colorScheme.onSurface,
                   ),
@@ -806,9 +1020,10 @@ class _DetailSection extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: AppTokens.space8),
+          SizedBox(height: inspector ? 4 : AppTokens.space8),
           for (var index = 0; index < rows.length; index++) ...[
-            if (index > 0) Divider(height: 1, color: colors.divider),
+            if (!inspector && index > 0)
+              Divider(height: 1, color: colors.divider),
             rows[index],
           ],
         ],
@@ -981,9 +1196,7 @@ class _DetailActions extends StatelessWidget {
           ? const EdgeInsets.symmetric(vertical: AppTokens.space12)
           : const EdgeInsets.all(AppTokens.space14),
       decoration: inspector
-          ? BoxDecoration(
-              border: Border(top: BorderSide(color: colors.divider)),
-            )
+          ? null
           : BoxDecoration(
               color: colors.surface,
               borderRadius: BorderRadius.circular(AppTokens.radiusLg),
@@ -995,7 +1208,11 @@ class _DetailActions extends StatelessWidget {
             if (onEdit != null)
               OutlinedButton.icon(
                 onPressed: busy ? null : () => onEdit!(peer),
-                icon: const Icon(Icons.edit_outlined, size: 17),
+                icon: DesktopIcon(
+                  'pencil',
+                  size: 17,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
                 label: Text(strings.renameDevice),
               ),
             if (onDelete != null)
@@ -1165,8 +1382,10 @@ class DeviceDetailsDialog extends StatelessWidget {
             },
       onSpeedTest: onSpeedTest,
       inspector: desktopInspector,
-      speedTestInHeader: desktopInspector && !fullScreen,
+      speedTestInHeader:
+          desktopInspector && !fullScreen && onCloseInspector == null,
       showDiagnostics: showDiagnostics,
+      onClose: desktopInspector ? onCloseInspector : null,
     );
 
     Widget speedShortcut() {
@@ -1200,13 +1419,21 @@ class DeviceDetailsDialog extends StatelessWidget {
             key: actionKey,
             tooltip: strings.speedTest,
             onPressed: () => startSpeedTest(candidate),
-            icon: const Icon(Icons.speed_rounded, size: 18),
+            icon: DesktopIcon(
+              'speed-test',
+              size: 18,
+              color: Theme.of(context).colorScheme.onSecondaryContainer,
+            ),
           );
         }
         return FilledButton.tonalIcon(
           key: actionKey,
           onPressed: () => startSpeedTest(candidate),
-          icon: const Icon(Icons.speed_rounded, size: 18),
+          icon: DesktopIcon(
+            'speed-test',
+            size: 18,
+            color: Theme.of(context).colorScheme.onSecondaryContainer,
+          ),
           label: Text(strings.speedTest),
         );
       }
@@ -1221,7 +1448,9 @@ class DeviceDetailsDialog extends StatelessWidget {
 
     final scrollContent = SingleChildScrollView(
       primary: onCloseInspector == null ? null : false,
-      padding: const EdgeInsets.all(AppTokens.space20),
+      padding: desktopInspector && onCloseInspector != null
+          ? const EdgeInsets.symmetric(horizontal: 22, vertical: 18)
+          : const EdgeInsets.all(AppTokens.space20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1311,6 +1540,25 @@ class DeviceDetailsDialog extends StatelessWidget {
       ),
     );
     if (onCloseInspector != null) {
+      if (desktopInspector) {
+        return AppStringsScope(
+          strings: strings,
+          child: Material(
+            key: const Key('nodes-detail-pane'),
+            color: Colors.transparent,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceMuted,
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(15),
+                child: FocusTraversalGroup(child: scrollContent),
+              ),
+            ),
+          ),
+        );
+      }
       return AppStringsScope(
         strings: strings,
         child: Material(

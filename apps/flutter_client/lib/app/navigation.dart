@@ -20,13 +20,18 @@ import '../core/update/update_service.dart';
 import '../features/dashboard/dashboard_page.dart';
 import '../features/diagnostics/diagnostics_page.dart';
 import '../features/nodes/nodes_page.dart';
+import '../features/wake/wake_catalog.dart';
+import '../features/wake/wake_strings.dart';
 import '../features/rooms/rooms_page.dart';
+import '../features/rooms/room_strings.dart';
 import '../features/settings/settings_page.dart';
 import '../features/update/update_banner.dart';
 import '../shared/layout/app_breakpoints.dart';
 import '../shared/layout/ui29_b_visual.dart';
 import '../shared/network_overview_presentation.dart';
 import '../shared/widgets/app_back_button.dart';
+import '../shared/widgets/page_scaffold.dart';
+import '../shared/widgets/app_hover.dart';
 import '../shared/widgets/app_nav_rail.dart';
 import '../shared/widgets/app_motion.dart';
 import '../shared/widgets/app_notice.dart';
@@ -81,6 +86,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
   String? _pendingRoomDeviceId;
   P2WlanSection? _roomDeviceReturnSection;
   final _uiState = SessionUiState();
+  final _pageTitleController = ShellPageTitleController();
+  RoomsHeaderActionsState? _roomsHeaderActions;
   var _roomsPageKey = GlobalKey<RoomsPageState>();
   (StatusStore, int)? _roomsOwner;
   DateTime? _roomsSampledAt;
@@ -138,6 +145,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
   void dispose() {
     widget.settingsStore.removeListener(_handleSettingsChanged);
     widget.statusStore.removeListener(_handleSessionChanged);
+    _pageTitleController.dispose();
     super.dispose();
   }
 
@@ -153,6 +161,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
       // reused across shell epochs would reparent the old room state.
       _roomsOwner = roomsOwner;
       _roomsPageKey = GlobalKey<RoomsPageState>();
+      _roomsHeaderActions = null;
       _roomsSampledAt = null;
       _roomsRefreshRequested = false;
     }
@@ -240,6 +249,11 @@ class _P2WlanShellState extends State<P2WlanShell> {
     }
   }
 
+  void _handleRoomsHeaderActions(RoomsHeaderActionsState state) {
+    if (!mounted || state == _roomsHeaderActions) return;
+    setState(() => _roomsHeaderActions = state);
+  }
+
   void _handleSessionChanged() {
     if (!mounted ||
         !_uiState.synchronize(
@@ -252,6 +266,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
       _pendingRoomDeviceId = null;
       _roomDeviceReturnSection = null;
       _selectedRoomId = null;
+      _roomsHeaderActions = null;
       _roomsSampledAt = null;
       // The mounted Settings page owns its draft state across its own session
       // transition; receive its onDirtyChanged callback instead of clearing it.
@@ -332,18 +347,23 @@ class _P2WlanShellState extends State<P2WlanShell> {
         : AppNavRail.compactWidth;
     final update = _updateBanner();
     final settings = _section == P2WlanSection.settings;
-    final heading = _buildDesktopHeader(
-      strings,
-      shortWindow: shortWindow,
-      compactRail: !labeled,
+    final heading = ListenableBuilder(
+      listenable: _pageTitleController,
+      builder: (context, _) => _buildDesktopHeader(
+        strings,
+        shortWindow: shortWindow,
+        compactRail: !labeled,
+      ),
     );
     return Ui29BBackdrop(
       child: Row(
         children: [
           SizedBox(
             width: sidebarWidth,
-            child: ColoredBox(
-              color: Ui29BVisual.sidebarSurface(context),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: Ui29BVisual.sidebarGradient(context),
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -360,12 +380,21 @@ class _P2WlanShellState extends State<P2WlanShell> {
                         height: AppTokens.desktopToolbarHeight,
                       ),
                     ),
-                  Expanded(child: _buildNavigation(strings, labeled)),
+                  Expanded(
+                    child: _buildNavigation(
+                      strings,
+                      labeled,
+                      brandTopPadding: _usesMacosChrome
+                          ? 14
+                          : _usesWindowsChrome
+                          ? 10
+                          : 58,
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
-          VerticalDivider(width: 1, color: Ui29BVisual.hairline(context)),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -395,16 +424,45 @@ class _P2WlanShellState extends State<P2WlanShell> {
     );
   }
 
+  String _roomsDetailTitle(AppStrings strings) {
+    if (_selectedRoomId == null) {
+      return strings.sectionLabel(P2WlanSection.interconnect.name);
+    }
+    return _roomsPageKey.currentState?.selectedRoomName ??
+        strings.sectionLabel(P2WlanSection.interconnect.name);
+  }
+
+  String _primaryPageTitle(AppStrings strings) => switch (_section) {
+    P2WlanSection.home => strings.shellHomeTitle,
+    P2WlanSection.devices => strings.devices,
+    P2WlanSection.interconnect => strings.sectionLabel(
+      P2WlanSection.interconnect.name,
+    ),
+    P2WlanSection.settings => strings.settings,
+    P2WlanSection.troubleshooting => strings.troubleshooting,
+  };
+
+  /// Title of a shell-embedded subpage reported by PageScaffold (Traffic
+  /// details, Subnet access, recent logs...). Primary page titles stay on the
+  /// shell's own section copy, and room details keep their room-name title.
+  String? _subpageTitleFor(AppStrings strings) {
+    if (_section == P2WlanSection.interconnect) return null;
+    final title = _pageTitleController.title?.trim();
+    if (title == null || title.isEmpty) return null;
+    if (title == _primaryPageTitle(strings)) return null;
+    return title;
+  }
+
   Widget _buildDesktopHeader(
     AppStrings strings, {
     required bool shortWindow,
     required bool compactRail,
   }) {
-    final (title, subtitle) = switch (_section) {
+    final (baseTitle, subtitle) = switch (_section) {
       P2WlanSection.home => (strings.shellHomeTitle, strings.shellHomeSubtitle),
       P2WlanSection.devices => (strings.devices, strings.shellDevicesSubtitle),
       P2WlanSection.interconnect => (
-        strings.sectionLabel(_section.name),
+        _roomsDetailTitle(strings),
         strings.shellRoomsSubtitle,
       ),
       P2WlanSection.settings => (
@@ -416,10 +474,21 @@ class _P2WlanShellState extends State<P2WlanShell> {
         strings.diagnosticsSubtitle,
       ),
     };
+    final subpageTitle = _subpageTitleFor(strings);
+    final subpage = subpageTitle != null;
+    final title = subpageTitle ?? baseTitle;
     final colors = P2WlanColors.of(context);
     final theme = Theme.of(context);
     final rooms = _section == P2WlanSection.interconnect;
     final settings = _section == P2WlanSection.settings;
+    final headerActions = _pageTitleController.actions;
+    final hasHeaderActions = headerActions.isNotEmpty && !settings && !rooms;
+    final roomsHeader = rooms && _selectedRoomId == null && !subpage
+        ? _roomsHeaderActions
+        : null;
+    final showRoomsHeaderActions =
+        roomsHeader != null && roomsHeader.showActions;
+    final hasShellActions = hasHeaderActions || showRoomsHeaderActions;
     final header = Padding(
       padding: EdgeInsets.only(
         // Keep right-hand Windows controls clear. The narrow macOS rail is
@@ -428,9 +497,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
             ? 0
             : compactRail && _usesMacosChrome
             ? 44
-            : shortWindow
-            ? AppTokens.space8
-            : AppTokens.space16,
+            : 0,
       ),
       child: _DesktopHeaderWidth(
         child: LayoutBuilder(
@@ -440,8 +507,12 @@ class _P2WlanShellState extends State<P2WlanShell> {
             final diagnosing = _section == P2WlanSection.troubleshooting;
             final headingStyle = theme.textTheme.headlineSmall!.copyWith(
               color: colors.textPrimary,
-              fontSize: shortWindow || compact ? 20 : 22,
+              fontSize: shortWindow || compact
+                  ? 20
+                  : AppTokens.desktopTitleSize,
+              height: 1.2,
               fontWeight: FontWeight.w600,
+              letterSpacing: -.65,
             );
             final heading = Semantics(
               header: true,
@@ -454,41 +525,67 @@ class _P2WlanShellState extends State<P2WlanShell> {
               ),
             );
             final titleWidth = _textWidth(context, title, headingStyle);
-            const gap = AppTokens.space12;
-            const actionSize = AppTokens.desktopControlHeight;
-            const actionPadding = EdgeInsets.symmetric(
-              horizontal: AppTokens.space10,
-              vertical: AppTokens.space6,
-            );
-            final actionStyle = theme.textButtonTheme.style?.textStyle?.resolve(
-              {},
-            );
+            const gap = 21.0;
+            const actionSize = AppTokens.designControlHeight;
+            const actionPadding = EdgeInsets.symmetric(horizontal: 4);
+            final actionStyle =
+                theme.textTheme.labelMedium?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ) ??
+                const TextStyle(fontSize: 13, fontWeight: FontWeight.w500);
             final labelWidth =
-                _textWidth(context, strings.openTroubleshooting, actionStyle) +
+                _textWidth(context, strings.troubleshooting, actionStyle) +
                 actionPadding.horizontal +
                 AppTokens.iconSm +
-                AppTokens.space8;
+                8;
+            final wakeSection =
+                _section == P2WlanSection.devices &&
+                _closeDeviceInspector == null &&
+                widget.settingsStore.settings.hasAuthenticatedConnection;
+            final wakeStrings = WakeStrings.forLanguage(strings.appLanguage);
+            final wakeLabel = wakeStrings.catalogAction;
+            final wakeWidth =
+                _textWidth(context, wakeLabel, actionStyle) +
+                actionPadding.horizontal +
+                AppTokens.iconSm +
+                8;
+            final actionLabelWidth = wakeSection ? wakeWidth : labelWidth;
             final availableForDetails =
                 constraints.maxWidth - titleWidth - gap - actionSize;
             final showLabel =
-                !diagnosing && availableForDetails >= labelWidth + gap;
+                !diagnosing && availableForDetails >= actionLabelWidth + gap;
+            // Devices shows remote wake in the title; while an inspector is
+            // open it falls back to troubleshooting, matching the reference.
+            final showWake =
+                wakeSection && (showLabel || !compact) && !largeText;
             // Settings has its own Diagnostics category; the workspace
             // shortcut and status button remain available.
             final showDiagnostics =
-                !diagnosing && !settings && (showLabel || !compact);
+                !diagnosing &&
+                !settings &&
+                !showWake &&
+                !subpage &&
+                !hasShellActions &&
+                (showLabel || !compact);
             // Allocate freshness text from the space not needed by the title
             // or actions. A new/stale sample can never move either button.
             final availableForSample =
                 availableForDetails -
-                (showDiagnostics ? (showLabel ? labelWidth : actionSize) : 0) -
-                (diagnosing ? actionSize + AppTokens.space8 : 0) -
+                ((showDiagnostics || showWake)
+                    ? (showLabel ? actionLabelWidth : actionSize)
+                    : 0) -
+                (diagnosing ? actionSize + gap : 0) -
                 gap;
             return ConstrainedBox(
               key: const Key('desktop-page-heading'),
-              constraints: const BoxConstraints(minHeight: 36),
+              constraints: const BoxConstraints(
+                minHeight: AppTokens.desktopShellTitleHeight,
+              ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  if (diagnosing) ...[
+                  if (diagnosing && !subpage) ...[
                     AppBackButton(onPressed: _handleSystemBack),
                     const SizedBox(width: AppTokens.space8),
                   ],
@@ -497,7 +594,54 @@ class _P2WlanShellState extends State<P2WlanShell> {
                         ? DragToMoveArea(child: heading)
                         : heading,
                   ),
+                  if (hasHeaderActions) ...[
+                    const SizedBox(width: gap),
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: SingleChildScrollView(
+                          key: const Key('shell-header-actions'),
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (
+                                var i = 0;
+                                i < headerActions.length;
+                                i++
+                              ) ...[
+                                if (i > 0)
+                                  const SizedBox(width: AppTokens.space8),
+                                headerActions[i],
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else if (showRoomsHeaderActions) ...[
+                    const SizedBox(width: gap),
+                    Flexible(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: SingleChildScrollView(
+                          key: const Key('shell-rooms-actions'),
+                          scrollDirection: Axis.horizontal,
+                          reverse: true,
+                          child: _buildRoomsHeaderActions(
+                            context,
+                            strings,
+                            roomsHeader,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (!settings &&
+                      !showWake &&
+                      !subpage &&
+                      !hasShellActions &&
                       !largeText &&
                       !shortWindow &&
                       availableForSample >= 128)
@@ -511,7 +655,55 @@ class _P2WlanShellState extends State<P2WlanShell> {
                         roomsSampledAt: _roomsSampledAt,
                       ),
                     ),
-                  const SizedBox(width: gap),
+                  if (!hasShellActions)
+                    if (!largeText)
+                      const SizedBox(width: gap)
+                    else
+                      const SizedBox(width: 8),
+                  if (showWake)
+                    Tooltip(
+                      key: const Key('shell-desktop-wake'),
+                      message: wakeLabel,
+                      child: showLabel
+                          ? TextButton.icon(
+                              key: const ValueKey('devices-remote-wake'),
+                              onPressed: () => showWakeCatalog(
+                                context,
+                                settingsStore: widget.settingsStore,
+                                strings: wakeStrings,
+                                networkId:
+                                    widget.settingsStore.settings.networkId,
+                                includeDevices: true,
+                              ),
+                              style: TextButton.styleFrom(
+                                foregroundColor: colors.textSecondary,
+                                padding: actionPadding,
+                              ),
+                              icon: DesktopIcon(
+                                'power',
+                                size: AppTokens.iconSm,
+                                color: colors.textSecondary,
+                              ),
+                              label: Text(wakeLabel),
+                            )
+                          : IconButton(
+                              key: const ValueKey('devices-remote-wake'),
+                              onPressed: () => showWakeCatalog(
+                                context,
+                                settingsStore: widget.settingsStore,
+                                strings: wakeStrings,
+                                networkId:
+                                    widget.settingsStore.settings.networkId,
+                                includeDevices: true,
+                              ),
+                              tooltip: wakeLabel,
+                              icon: DesktopIcon(
+                                'power',
+                                size: AppTokens.iconSm,
+                                color: colors.textSecondary,
+                              ),
+                            ),
+                    ),
                   if (showDiagnostics)
                     Tooltip(
                       key: const Key('shell-desktop-diagnostics'),
@@ -524,27 +716,47 @@ class _P2WlanShellState extends State<P2WlanShell> {
                               style: TextButton.styleFrom(
                                 foregroundColor: colors.textSecondary,
                                 padding: actionPadding,
+                                minimumSize: const Size(0, actionSize),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                textStyle: actionStyle,
                               ),
-                              icon: const DesktopIcon(
+                              icon: DesktopIcon(
                                 'nav-diagnostics',
                                 size: AppTokens.iconSm,
+                                color: colors.textSecondary,
                               ),
-                              label: Text(strings.openTroubleshooting),
+                              label: Text(strings.troubleshooting),
                             )
                           : IconButton(
                               onPressed: () =>
                                   _select(P2WlanSection.troubleshooting),
-                              icon: const DesktopIcon('nav-diagnostics'),
+                              icon: DesktopIcon(
+                                'nav-diagnostics',
+                                size: 18,
+                                color: colors.textSecondary,
+                              ),
                             ),
                     ),
-                  _ShellRefresh(
-                    statusStore: widget.statusStore,
-                    tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
-                    desktop: true,
-                    onRefresh: _refresh,
-                    forRooms: rooms,
-                    roomsRefreshing: _roomsRefreshRequested,
-                  ),
+                  if (!hasShellActions)
+                    _ShellRefresh(
+                      statusStore: widget.statusStore,
+                      tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
+                      desktop: true,
+                      onRefresh: _refresh,
+                      forRooms: rooms,
+                      roomsRefreshing: _roomsRefreshRequested,
+                    )
+                  else if (showRoomsHeaderActions) ...[
+                    const SizedBox(width: AppTokens.space8),
+                    _ShellRefresh(
+                      statusStore: widget.statusStore,
+                      tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
+                      desktop: true,
+                      onRefresh: _refresh,
+                      forRooms: rooms,
+                      roomsRefreshing: _roomsRefreshRequested,
+                    ),
+                  ],
                 ],
               ),
             );
@@ -571,6 +783,68 @@ class _P2WlanShellState extends State<P2WlanShell> {
     );
   }
 
+  Widget _buildRoomsHeaderActions(
+    BuildContext context,
+    AppStrings strings,
+    RoomsHeaderActionsState state,
+  ) {
+    final colors = P2WlanColors.of(context);
+    final roomStrings = RoomStrings.fromCode(strings.appLanguage.code);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTokens.designButtonRadius),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (state.canManage) ...[
+          TextButton(
+            key: const Key('shell-rooms-manage'),
+            onPressed: () => _roomsPageKey.currentState?.openManageOwnedRoom(),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            child: Text(roomStrings.text('管理我的房间')),
+          ),
+          const SizedBox(width: AppTokens.space8),
+        ],
+        OutlinedButton(
+          key: const Key('shell-rooms-join'),
+          onPressed: state.canJoin
+              ? () => _roomsPageKey.currentState?.openJoinDialog()
+              : null,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, AppTokens.designControlHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            backgroundColor: colors.surfaceMuted,
+            foregroundColor: colors.textPrimary,
+            disabledBackgroundColor: colors.surfaceMuted,
+            disabledForegroundColor: colors.textMuted,
+            side: BorderSide.none,
+            shape: shape,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          child: Text(roomStrings.text('加入房间')),
+        ),
+        const SizedBox(width: AppTokens.space8),
+        FilledButton.icon(
+          key: const Key('shell-rooms-create'),
+          onPressed: state.canCreate
+              ? () => _roomsPageKey.currentState?.openCreateDialog()
+              : null,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, AppTokens.designControlHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            shape: shape,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          icon: const DesktopIcon('plus', size: 16, color: Colors.white),
+          label: Text(roomStrings.text('创建房间')),
+        ),
+      ],
+    );
+  }
+
   double _textWidth(BuildContext context, String text, TextStyle? style) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
@@ -583,7 +857,11 @@ class _P2WlanShellState extends State<P2WlanShell> {
     return width;
   }
 
-  Widget _buildNavigation(AppStrings strings, bool useDesktopSidebar) {
+  Widget _buildNavigation(
+    AppStrings strings,
+    bool useDesktopSidebar, {
+    double brandTopPadding = 58,
+  }) {
     final selected = P2WlanSection.primary.contains(_section) ? _section : null;
     final shortcuts = <P2WlanSection, String>{
       if (_isDesktopShell)
@@ -596,6 +874,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         strings: strings,
         statusStore: widget.statusStore,
         shortcuts: shortcuts,
+        brandTopPadding: brandTopPadding,
         onSelect: _select,
         onFooterTap: () => _select(P2WlanSection.troubleshooting),
       );
@@ -629,7 +908,10 @@ class _P2WlanShellState extends State<P2WlanShell> {
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       leading: diagnosing ? AppBackButton(onPressed: _handleSystemBack) : null,
       title: isMobileLayout
-          ? Text(_appBarTitle(strings))
+          ? ListenableBuilder(
+              listenable: _pageTitleController,
+              builder: (context, _) => Text(_appBarTitle(strings)),
+            )
           : Text(
               strings.appName,
               style: TextStyle(
@@ -686,6 +968,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
         onOpenRoomDevice: _openRoomDeviceFromHome,
+        onOpenSettings: () => _select(P2WlanSection.settings),
         onReauthenticate: widget.onReauthenticate,
       ),
       P2WlanSection.devices => NodesPage(
@@ -695,6 +978,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         showHeader: showPageHeader,
         capabilities: widget.capabilities,
         onInspectorCloseChanged: (close) => _closeDeviceInspector = close,
+        showWakeToolbarAction: false,
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
         onOpenRoomDevice: _openRoomDevice,
@@ -709,6 +993,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onReauthenticate: widget.onReauthenticate,
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
+        onOpenHome: () => _select(P2WlanSection.home),
       ),
       P2WlanSection.interconnect => RoomsPage(
         key: roomsKey,
@@ -725,7 +1010,13 @@ class _P2WlanShellState extends State<P2WlanShell> {
         initialDeviceId: _pendingRoomDeviceId,
         onInitialDeviceOpened: () => _pendingRoomDeviceId = null,
         onDeviceDetailsClosed: _handleRoomDeviceDetailsClosed,
-        onRoomSelected: (id) => _selectedRoomId = id,
+        onRoomSelected: (id) {
+          if (_selectedRoomId != id && mounted) {
+            setState(() => _selectedRoomId = id);
+          } else {
+            _selectedRoomId = id;
+          }
+        },
         onInvitationHandled: widget.onRoomInvitationHandled,
         onReauthenticate: widget.onReauthenticate,
         settingsStore: widget.settingsStore,
@@ -733,6 +1024,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         capabilities: widget.capabilities,
         embedded: true,
         showHeader: showPageHeader,
+        showOverviewActions: !_isDesktopShell,
+        onHeaderActionsChanged: _handleRoomsHeaderActions,
       ),
       P2WlanSection.settings => SettingsPage(
         settingsStore: widget.settingsStore,
@@ -775,18 +1068,25 @@ class _P2WlanShellState extends State<P2WlanShell> {
           ? null
           : widget.statusStore.sessionRevision,
     );
-    return SizedBox.expand(
-      // Navigation feedback stays in the bars. Swap live content in place:
-      // no full-window opacity layer, moving hit boxes or outgoing listeners.
-      child: ClipRect(
-        key: const Key('shell-page-content'),
-        child: KeyedSubtree(key: ValueKey(identity), child: page),
+    return ShellPageTitleScope(
+      controller: _pageTitleController,
+      child: SizedBox.expand(
+        // Navigation feedback stays in the bars. Swap live content in place:
+        // no full-window opacity layer, moving hit boxes or outgoing listeners.
+        child: ClipRect(
+          key: const Key('shell-page-content'),
+          child: KeyedSubtree(key: ValueKey(identity), child: page),
+        ),
       ),
     );
   }
 
   String _appBarTitle(AppStrings strings) {
-    return strings.sectionLabel(_section.name);
+    if (_section == P2WlanSection.interconnect && _selectedRoomId != null) {
+      return _roomsPageKey.currentState?.selectedRoomName ??
+          strings.sectionLabel(_section.name);
+    }
+    return _subpageTitleFor(strings) ?? strings.sectionLabel(_section.name);
   }
 
   void _select(P2WlanSection section) {
@@ -802,6 +1102,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
   }
 
   void _doSelect(P2WlanSection section) {
+    _pageTitleController.reset();
     setState(() {
       _section = section;
       if (section != P2WlanSection.interconnect) {
@@ -1052,6 +1353,7 @@ class _MobileShellMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
+    final iconColor = theme.colorScheme.onSurfaceVariant;
     return PopupMenuButton<_MobileMenuAction>(
       icon: const Icon(Icons.more_horiz_rounded),
       popUpAnimationStyle: AppMotion.menuStyleOf(context),
@@ -1062,23 +1364,22 @@ class _MobileShellMenu extends StatelessWidget {
       elevation: AppTokens.elevationMenu,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        side: BorderSide(color: P2WlanColors.of(context).border),
+        borderRadius: BorderRadius.circular(AppTokens.designPanelRadius),
       ),
       onSelected: (action) => switch (action) {
         _MobileMenuAction.troubleshooting => onOpenTroubleshooting(),
         _MobileMenuAction.refresh => statusStore.refresh(),
       },
       itemBuilder: (context) => [
-        PopupMenuItem(
+        AppPopupMenuItem<_MobileMenuAction>(
           value: _MobileMenuAction.troubleshooting,
-          height: AppTokens.minTouchTarget,
+          minHeight: AppTokens.minTouchTarget,
           child: Row(
             children: [
               DesktopIcon(
                 P2WlanSection.troubleshooting.desktopIcon,
                 size: 18,
-                color: theme.colorScheme.onSurfaceVariant,
+                color: iconColor,
               ),
               const SizedBox(width: 12),
               Flexible(child: Text(strings.troubleshooting)),
@@ -1086,17 +1387,13 @@ class _MobileShellMenu extends StatelessWidget {
           ),
         ),
         const PopupMenuDivider(),
-        PopupMenuItem(
+        AppPopupMenuItem<_MobileMenuAction>(
           value: _MobileMenuAction.refresh,
-          height: AppTokens.minTouchTarget,
+          minHeight: AppTokens.minTouchTarget,
           enabled: !statusStore.refreshActivityVisible,
           child: Row(
             children: [
-              Icon(
-                Icons.refresh,
-                size: 18,
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+              DesktopIcon('refresh', size: 18, color: iconColor),
               const SizedBox(width: 12),
               Flexible(child: Text(strings.refresh)),
             ],
@@ -1132,6 +1429,7 @@ class _ShellStatusActions extends StatelessWidget {
           strings,
           NetworkOverview.read(statusStore),
         );
+        final colors = P2WlanColors.of(context);
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1147,7 +1445,11 @@ class _ShellStatusActions extends StatelessWidget {
                 key: const Key('shell-open-troubleshooting'),
                 tooltip: strings.openTroubleshooting,
                 onPressed: onOpenTroubleshooting,
-                icon: const DesktopIcon('nav-diagnostics'),
+                icon: DesktopIcon(
+                  'nav-diagnostics',
+                  size: 18,
+                  color: colors.textSecondary,
+                ),
               ),
             _ShellRefresh(statusStore: statusStore, tooltip: strings.refresh),
           ],
@@ -1189,13 +1491,15 @@ class _ShellRefresh extends StatelessWidget {
         onPressed: refreshing ? null : onRefresh ?? statusStore.refresh,
         style: desktop
             ? IconButton.styleFrom(
-                fixedSize: const Size.square(AppTokens.desktopControlHeight),
-                minimumSize: const Size.square(AppTokens.desktopControlHeight),
+                fixedSize: const Size.square(AppTokens.designControlHeight),
+                minimumSize: const Size.square(AppTokens.designControlHeight),
                 padding: EdgeInsets.zero,
                 foregroundColor: colors.textPrimary,
                 backgroundColor: Colors.transparent,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  borderRadius: BorderRadius.circular(
+                    AppTokens.designButtonRadius,
+                  ),
                 ),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               )
@@ -1214,8 +1518,8 @@ class _ShellRefresh extends StatelessWidget {
                       key: const ValueKey(true),
                       dimension: AppTokens.iconSm,
                       child: MediaQuery.disableAnimationsOf(context)
-                          ? Icon(
-                              Icons.more_horiz,
+                          ? DesktopIcon(
+                              'more',
                               size: AppTokens.iconSm,
                               color: colors.progress,
                             )
@@ -1226,16 +1530,11 @@ class _ShellRefresh extends StatelessWidget {
                     )
                   : KeyedSubtree(
                       key: const ValueKey(false),
-                      child: desktop
-                          ? DesktopIcon(
-                              'refresh',
-                              size: AppTokens.iconSm,
-                              color: colors.textPrimary,
-                            )
-                          : const Icon(
-                              Icons.refresh_rounded,
-                              size: AppTokens.iconMd,
-                            ),
+                      child: DesktopIcon(
+                        'refresh',
+                        size: desktop ? 18 : AppTokens.iconMd,
+                        color: colors.textSecondary,
+                      ),
                     ),
             ),
           ),
@@ -1279,6 +1578,9 @@ class _ShellSampleTime extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: P2WlanColors.of(context).textMuted,
+          fontSize: 13,
+          height: 1.2,
+          fontWeight: FontWeight.w400,
           fontFeatures: AppTokens.tabularFontFeatures,
         ),
       );

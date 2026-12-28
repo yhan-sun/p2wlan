@@ -37,13 +37,25 @@ class _PersonalNetworkStart extends StatelessWidget {
         ? _ButtonSpinner(color: prominent ? null : primaryColor)
         : const _HomeActionIcon('power');
     final label = Text(
-      busy ? strings.daemonWorking : strings.homeStartPersonalNetwork,
+      busy
+          ? strings.daemonWorking
+          : prominent && isolatedStart
+          ? firstCopy(strings, 'startMainNetwork')
+          : strings.homeStartPersonalNetwork,
     );
     const key = Key('dashboard-start-button');
     final button = prominent
         ? FilledButton.icon(
             key: key,
             onPressed: action,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(64, 33),
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             icon: icon,
             label: label,
           )

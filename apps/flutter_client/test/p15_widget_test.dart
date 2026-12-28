@@ -35,6 +35,7 @@ import 'package:p2wlan_flutter_client/core/presentation/network_overview.dart';
 import 'package:p2wlan_flutter_client/core/update/update_models.dart';
 import 'package:p2wlan_flutter_client/core/update/update_service.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
+import 'package:p2wlan_flutter_client/features/dashboard/first_design_copy.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_model.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';

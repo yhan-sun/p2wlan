@@ -54,11 +54,25 @@ class _AccountSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final saving = state._saving;
+    final desktop = _usesDesktopSettings(context);
+    final gap = SizedBox(height: desktop ? 8 : 16);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SettingsGroup(
-          title: strings.settingsAccountGroup,
+          title: strings.settingsAccountCurrentLabel,
+          headingAction: state.widget.onLogout == null
+              ? null
+              : TextButton(
+                  key: const Key('settings-sign-out'),
+                  onPressed: saving ? null : () => _confirmSignOut(context),
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  child: Text(strings.signOut),
+                ),
           children: [
             if (state.widget.settingsStore.settings.authToken.trim().isNotEmpty)
               UsernameSettings(
@@ -86,16 +100,22 @@ class _AccountSection extends StatelessWidget {
                 strings: strings,
               ),
             if (state.widget.onReauthenticate != null) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  key: const ValueKey('settings-reauthenticate'),
-                  onPressed: saving ? null : state.widget.onReauthenticate,
-                  icon: const Icon(Icons.login_rounded, size: 18),
-                  label: Text(strings.signInAgain),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const ValueKey('settings-reauthenticate'),
+                    onPressed: saving ? null : state.widget.onReauthenticate,
+                    icon: const Icon(Icons.login_rounded, size: 16),
+                    label: Text(strings.signInAgain),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                  ),
                 ),
               ),
-              const SizedBox(height: AppTokens.space12),
             ],
             _PreferenceRow(
               label: strings.credentialSectionTitle,
@@ -118,13 +138,12 @@ class _AccountSection extends StatelessWidget {
                 obscureText: true,
                 textInputAction: TextInputAction.next,
               ),
-              const SizedBox(height: 16),
+              gap,
             ],
           ],
         ),
         _SettingsGroup(
-          title: strings.settingsConnectionGroup,
-          subtitle: strings.settingsConnectionHint,
+          title: strings.settingsConnectionSectionLabel,
           children: [
             _SettingsField(
               controller: state._controlServerController,
@@ -140,7 +159,7 @@ class _AccountSection extends StatelessWidget {
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
             _SettingsField(
               controller: state._networkIdController,
               focusNode: state._focusFor(state._networkIdController),
@@ -154,7 +173,7 @@ class _AccountSection extends StatelessWidget {
               helper: strings.networkIdHelper,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
             _SettingsField(
               controller: state._virtualIpController,
               focusNode: state._focusFor(state._virtualIpController),
@@ -173,22 +192,6 @@ class _AccountSection extends StatelessWidget {
             ),
           ],
         ),
-        if (state.widget.onLogout != null) ...[
-          const SizedBox(height: AppTokens.space16),
-          const Divider(height: 1),
-          const SizedBox(height: AppTokens.space12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: saving ? null : () => _confirmSignOut(context),
-              icon: const Icon(Icons.logout_outlined, size: 16),
-              label: Text(strings.signOut),
-              style: TextButton.styleFrom(
-                foregroundColor: theme.colorScheme.error,
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }
@@ -207,46 +210,35 @@ class _CachedAccountIdentity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest.withValues(
-            alpha: .45,
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            username.trim().isEmpty
+                ? strings.settingsUsernameNotSet
+                : username.trim(),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: colors.textPrimary,
+            ),
           ),
-          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                username.trim().isEmpty
-                    ? strings.settingsUsernameNotSet
-                    : username.trim(),
-                style: theme.textTheme.titleMedium,
-              ),
-              if (email.trim().isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  email.trim(),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                strings.settingsAccountCached,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
+          if (email.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              email.trim(),
+              style: TextStyle(fontSize: 13, color: colors.textSecondary),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Text(
+            strings.settingsAccountCached,
+            style: TextStyle(fontSize: 12, color: colors.textMuted),
           ),
-        ),
+        ],
       ),
     );
   }

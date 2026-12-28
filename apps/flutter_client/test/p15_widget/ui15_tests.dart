@@ -554,7 +554,10 @@ void _registerUi15Tests() {
         ),
       );
       await tester.pump();
-      expect(find.text('Default local connection is healthy'), findsOneWidget);
+      expect(
+        find.text(firstCopy(AppStrings.fromCode('en'), 'healthyTitle')),
+        findsOneWidget,
+      );
 
       api.snapshot = _ui15Snapshot(base, (raw) {
         raw['relay_connected'] = false;

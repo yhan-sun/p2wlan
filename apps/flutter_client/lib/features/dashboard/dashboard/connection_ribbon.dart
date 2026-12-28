@@ -345,22 +345,32 @@ class _ConnectionHeroSurface extends StatelessWidget {
   final Key? cardKey;
   final Widget? trailing;
 
-  double _ribbonWidth(double width) {
-    if (width >= 900) return 144;
-    if (width >= 700) return 136;
-    return 120;
-  }
+  double _ribbonWidth(double width) => width >= 560 ? 132 : 120;
 
   @override
   Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final theme = Theme.of(context);
+    final fade = Color.alphaBlend(
+      theme.colorScheme.primary.withValues(alpha: 0.075),
+      colors.surface,
+    );
     return Container(
       key: cardKey ?? const Key('home-connection-card'),
-      decoration: const BoxDecoration(boxShadow: []),
+      decoration: BoxDecoration(
+        boxShadow: const [],
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          begin: AlignmentDirectional.centerStart,
+          end: AlignmentDirectional.centerEnd,
+          colors: [fade, colors.surface],
+        ),
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
           final width = constraints.maxWidth;
-          final inline = scale <= 1.35 ? width >= 360 : width >= 620;
+          final inline = scale <= 1.35 ? width >= 560 : width >= 700;
           final ringWidth = _ribbonWidth(width);
           final ringHeight = ringWidth * 205 / 450;
           final ring = SizedBox(
@@ -369,24 +379,32 @@ class _ConnectionHeroSurface extends StatelessWidget {
             child: _ConnectionRibbon(visual: visual, compact: true),
           );
           if (inline) {
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: AppTokens.space14),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(child: child),
-                  if (trailing != null) ...[
-                    const SizedBox(width: AppTokens.space8),
-                    trailing!,
+            return ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 87),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  start: 19,
+                  end: 9,
+                  top: AppTokens.space12,
+                  bottom: AppTokens.space12,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(child: child),
+                    const SizedBox(width: AppTokens.space12),
+                    ring,
+                    if (trailing != null) ...[
+                      const SizedBox(width: AppTokens.space12),
+                      trailing!,
+                    ],
                   ],
-                  const SizedBox(width: AppTokens.space12),
-                  ring,
-                ],
+                ),
               ),
             );
           }
           return Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppTokens.space14),
+            padding: const EdgeInsets.fromLTRB(19, 14, 12, 14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

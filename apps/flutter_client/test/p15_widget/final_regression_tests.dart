@@ -44,7 +44,7 @@ void _registerFinalRegressionTests() {
 
   // --- Permission locale: Onboarding ---
   for (final (name, code, expectCjk, englishHint, chineseHint) in [
-    ('English', 'en', false, 'Administrator authorization', ''),
+    ('English', 'en', false, 'admin rights', ''),
     ('Chinese', 'zh-Hans', true, '', '管理员授权'),
   ]) {
     testWidgets('Onboarding permission step $name locale has no leak', (

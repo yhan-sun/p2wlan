@@ -64,43 +64,34 @@ class _RoomPrompt extends StatelessWidget {
 class _DesktopRoomRow extends StatelessWidget {
   const _DesktopRoomRow({
     required this.name,
-    required this.membership,
-    required this.longLabels,
-    required this.code,
-    required this.onCopy,
+    required this.meta,
+    required this.status,
+    required this.glyph,
+    this.latencyText,
     required this.copyLabel,
-    required this.owner,
-    required this.members,
-    required this.connection,
+    required this.onCopy,
     required this.notes,
     this.lockedLabel,
     this.action,
-    this.latency,
   });
 
   final String name;
-  final String membership;
-  final bool longLabels;
-  final String code;
+  final String meta;
+  final Widget status;
+  final String glyph;
+  final String? latencyText;
   final String copyLabel;
   final VoidCallback? onCopy;
-  final String owner;
-  final Widget members;
-  final Widget connection;
-  final Widget? latency;
   final List<String> notes;
   final String? lockedLabel;
   final Widget? action;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final metadata = theme.textTheme.bodySmall!.copyWith(
-      color: colors.textSecondary,
-    );
     final identity = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           children: [
@@ -112,213 +103,155 @@ class _DesktopRoomRow extends StatelessWidget {
                   name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
                 ),
               ),
             ),
             if (lockedLabel != null) ...[
-              const SizedBox(width: AppTokens.space4),
+              const SizedBox(width: 6),
               Tooltip(
-                message: lockedLabel,
+                message: lockedLabel!,
                 child: Icon(
                   Icons.lock_outline_rounded,
+                  size: 14,
                   color: colors.textMuted,
-                  size: AppTokens.iconSm,
                 ),
               ),
             ],
           ],
         ),
-        const SizedBox(height: AppTokens.space4),
-        Wrap(
-          spacing: AppTokens.space8,
-          runSpacing: AppTokens.space4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text(membership, style: metadata),
-            Tooltip(
-              message: owner,
-              excludeFromSemantics: true,
-              child: Text(
-                owner,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: metadata,
-              ),
-            ),
-          ],
+        const SizedBox(height: 2),
+        Text(
+          meta,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.35,
+            color: colors.textSecondary,
+          ),
         ),
-      ],
-    );
-    final roomCode = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            code,
-            style: metadata.copyWith(
+        if (latencyText != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            latencyText!,
+            style: TextStyle(
+              fontSize: 12,
+              color: colors.textSecondary,
               fontFeatures: AppTokens.tabularFontFeatures,
             ),
           ),
-        ),
-        IconButton(
-          onPressed: onCopy,
-          tooltip: copyLabel,
-          constraints: const BoxConstraints.tightFor(
-            width: AppTokens.desktopControlHeight,
-            height: AppTokens.desktopControlHeight,
-          ),
-          padding: EdgeInsets.zero,
-          icon: const DesktopIcon('copy', size: 14),
-        ),
+        ],
       ],
+    );
+    final glyphBox = Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        color: colors.surfaceMuted,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      alignment: Alignment.center,
+      child: DesktopIcon(glyph, size: 19, color: colors.textSecondary),
+    );
+    final copyButton = IconButton(
+      onPressed: onCopy,
+      tooltip: copyLabel,
+      constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+      padding: EdgeInsets.zero,
+      icon: const DesktopIcon('copy', size: 14),
+      color: colors.textMuted,
     );
     final disclosure = DesktopIcon(
       'chevron-right',
       size: 16,
       color: colors.textMuted,
     );
-    final primary = theme.colorScheme.primary;
-    final dark = theme.brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: AlignmentDirectional.topStart,
-          end: AlignmentDirectional.bottomEnd,
-          colors: [
-            Color.alphaBlend(
-              primary.withValues(alpha: dark ? 0.14 : 0.055),
-              colors.surfaceElevated,
-            ),
-            colors.surfaceElevated,
-          ],
-        ),
-        border: Border.all(color: colors.border),
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        boxShadow: [
-          BoxShadow(
-            color: Color.fromARGB(dark ? 44 : 12, 11, 31, 36),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked =
+                  constraints.maxWidth < 640 ||
+                  MediaQuery.textScalerOf(context).scale(14) > 18;
+              if (stacked) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        glyphBox,
+                        const SizedBox(width: 12),
+                        Expanded(child: identity),
+                        copyButton,
+                        disclosure,
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 10,
+                      runSpacing: 6,
+                      children: [
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: (constraints.maxWidth - 12).clamp(
+                              120.0,
+                              240.0,
+                            ),
+                          ),
+                          child: status,
+                        ),
+                        ?action,
+                      ],
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  glyphBox,
+                  const SizedBox(width: 12),
+                  Expanded(child: identity),
+                  copyButton,
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 160),
+                    child: status,
+                  ),
+                  if (action != null) ...[
+                    const SizedBox(width: 12),
+                    SizedBox(width: 88, child: action!),
+                  ],
+                  const SizedBox(width: 6),
+                  disclosure,
+                ],
+              );
+            },
           ),
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final note in notes)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  note,
+                  style: TextStyle(fontSize: 12, color: colors.warningText),
+                ),
+              ),
+          ],
         ],
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final scale = (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(
-            1.0,
-            double.infinity,
-          );
-          // Keep actions and this device's state aligned even if an owner
-          // has no owner-latency reading. Long translations need more space.
-          final wide =
-              constraints.maxWidth >= (longLabels ? 880 : 700) * scale &&
-              scale <= 1.2;
-          final medium = constraints.maxWidth >= 480 * scale && scale <= 1.4;
-          final buttonWidth = (longLabels ? 146 : 114) * scale.clamp(1.0, 1.4);
-          final columns = [
-            SizedBox(width: (longLabels ? 119 : 84) * scale, child: members),
-            SizedBox(width: (longLabels ? 104 : 80) * scale, child: latency),
-            if (wide)
-              SizedBox(width: (longLabels ? 170 : 138) * scale, child: roomCode)
-            else if (medium)
-              const Spacer(),
-            SizedBox(
-              width: (longLabels ? 200 : 106) * scale,
-              child: connection,
-            ),
-            if (action != null) SizedBox(width: buttonWidth, child: action),
-          ];
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (wide)
-                Row(
-                  spacing: AppTokens.space12,
-                  children: [
-                    Expanded(child: identity),
-                    ...columns,
-                    disclosure,
-                  ],
-                )
-              else ...[
-                Row(
-                  spacing: AppTokens.space8,
-                  children: [
-                    Expanded(child: identity),
-                    if (medium) roomCode,
-                    disclosure,
-                  ],
-                ),
-                const SizedBox(height: AppTokens.space8),
-                if (medium)
-                  Row(
-                    spacing: AppTokens.space8,
-                    children: longLabels && constraints.maxWidth < 625 * scale
-                        ? [
-                            Expanded(flex: 10, child: members),
-                            Expanded(
-                              flex: 10,
-                              child: latency ?? const SizedBox.shrink(),
-                            ),
-                            Expanded(flex: 13, child: connection),
-                            if (action != null)
-                              SizedBox(width: buttonWidth, child: action),
-                          ]
-                        : columns,
-                  )
-                else
-                  Wrap(
-                    spacing: AppTokens.space16,
-                    runSpacing: AppTokens.space8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      roomCode,
-                      members,
-                      ?latency,
-                      connection,
-                      ?action,
-                    ],
-                  ),
-              ],
-              if (notes.isNotEmpty) ...[
-                const SizedBox(height: AppTokens.space8),
-                for (final note in notes)
-                  Text(
-                    note,
-                    style: metadata.copyWith(color: colors.warningText),
-                  ),
-              ],
-            ],
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _RoomRowMetric extends StatelessWidget {
-  const _RoomRowMetric({required this.label, required this.value});
-
-  final String label;
-  final Widget value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall
-              ?.copyWith(color: P2WlanColors.of(context).textSecondary),
-        ),
-        const SizedBox(height: AppTokens.space4),
-        value,
-      ],
     );
   }
 }

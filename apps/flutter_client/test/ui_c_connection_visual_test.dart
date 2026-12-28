@@ -254,7 +254,7 @@ void main() {
     },
   );
 
-  testWidgets('traffic summary columns align across light zh and dark en', (
+  testWidgets('traffic section origin aligns across light zh and dark en', (
     tester,
   ) async {
     Future<List<Offset>> measure(String language, bool dark) async {
@@ -262,10 +262,7 @@ void main() {
       addTearDown(stores.dispose);
       await _pump(tester, stores: stores, dark: dark, language: language);
       await tester.pumpAndSettle();
-      return [
-        for (final id in ['upload', 'download', 'total'])
-          tester.getTopLeft(find.byKey(ValueKey('home-traffic-current-$id'))),
-      ];
+      return [tester.getTopLeft(find.byKey(const Key('home-traffic-card')))];
     }
 
     final zh = await measure('zh-Hans', false);

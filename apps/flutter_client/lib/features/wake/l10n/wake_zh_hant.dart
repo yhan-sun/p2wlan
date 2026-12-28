@@ -23,6 +23,8 @@ const Map<String, String> wakeStringsZhHant = {
   'noTargets': '尚未新增手動喚醒目標。',
   'add': '新增喚醒目標',
   'edit': '編輯喚醒目標',
+
+  'actionsLabel': '更多操作',
   'remove': '刪除喚醒目標',
   'save': '儲存',
   'name': '名稱',
@@ -52,4 +54,9 @@ const Map<String, String> wakeStringsZhHant = {
   'errSendFailed': '代理端未能發送喚醒封包。請檢查代理端的區域網路介面。',
   'errUnreachable': '無法連線控制伺服器，請檢查網路後重新整理。',
   'errFallback': '遠端喚醒操作失敗，請重新整理後重試。',
+  'description': '選擇一台線上裝置，代為傳送喚醒封包。',
+  'targetDevice': '目標裝置',
+  'wakeAgentLabel': '喚醒代理',
+  'agentOnline': '線上',
+  'note': '封包傳出後，仍需等待目標裝置上線。',
 };

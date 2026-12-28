@@ -15,6 +15,7 @@ import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
 import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_back_button.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
 
 Future<void> _mount(
   WidgetTester tester,
@@ -126,10 +127,13 @@ void main() {
           tester.renderObject<RenderParagraph>(action).didExceedMaxLines,
           isFalse,
         );
-        final rows = find.byWidgetPredicate((w) => w is PopupMenuItem);
+        final rows = find.byWidgetPredicate((w) => w is AppPopupMenuItem);
         expect(rows, findsNWidgets(2));
         for (final row in rows.evaluate()) {
-          expect(row.size!.height, greaterThanOrEqualTo(48));
+          expect(
+            tester.getSize(find.byWidget(row.widget)).height,
+            greaterThanOrEqualTo(48),
+          );
         }
         await tester.tap(action);
         await tester.pumpAndSettle();

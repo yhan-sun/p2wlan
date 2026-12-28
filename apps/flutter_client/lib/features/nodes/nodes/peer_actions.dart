@@ -110,13 +110,14 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
     final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(strings.removeDevice),
-        content: _RemoveDeviceDialogContent(peer: peer, strings: strings),
+      builder: (dialogContext) => DeviceModalFrame(
+        title: strings.removeDevice,
+        closeTooltip: strings.close,
+        onClose: () => Navigator.of(dialogContext).pop(false),
         actions: [
-          TextButton(
+          deviceSoftAction(
+            label: strings.cancel,
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(strings.cancel),
           ),
           FilledButton.icon(
             style: AppButtonStyles.dangerFilled(context),
@@ -125,6 +126,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
             label: Text(strings.removeDevice),
           ),
         ],
+        child: _RemoveDeviceDialogContent(peer: peer, strings: strings),
       ),
     );
     if (confirmed != true ||
@@ -201,30 +203,38 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
                   Navigator.of(dialogContext).pop(name);
                 }
 
-                return AlertDialog(
-                  title: Text(title),
-                  content: SingleChildScrollView(
-                    child: TextField(
-                      controller: controller,
-                      autofocus: true,
-                      textInputAction: TextInputAction.done,
-                      decoration: InputDecoration(
-                        labelText: strings.deviceName,
-                        errorText: error,
-                      ),
-                      onChanged: (_) {
-                        if (error != null) setDialogState(() => error = null);
-                      },
-                      onSubmitted: (_) => submit(),
-                    ),
-                  ),
+                return DeviceModalFrame(
+                  title: title,
+                  closeTooltip: strings.close,
+                  onClose: () => Navigator.of(dialogContext).pop(),
                   actions: [
-                    TextButton(
+                    deviceSoftAction(
+                      label: strings.cancel,
                       onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(strings.cancel),
                     ),
-                    FilledButton(onPressed: submit, child: Text(strings.save)),
+                    devicePrimaryAction(label: strings.save, onPressed: submit),
                   ],
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DeviceFieldLabel(strings.deviceName),
+                      TextField(
+                        controller: controller,
+                        autofocus: true,
+                        textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontSize: 14),
+                        decoration: deviceInputDecoration(
+                          context,
+                          errorText: error,
+                        ),
+                        onChanged: (_) {
+                          if (error != null) setDialogState(() => error = null);
+                        },
+                        onSubmitted: (_) => submit(),
+                      ),
+                    ],
+                  ),
                 );
               },
             );

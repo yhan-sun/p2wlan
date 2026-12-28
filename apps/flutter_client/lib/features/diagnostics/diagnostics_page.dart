@@ -1,8 +1,8 @@
 import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,13 +26,15 @@ import '../../shared/log_tail.dart';
 import '../../shared/log_presentation.dart';
 import '../../shared/network_overview_presentation.dart';
 import '../../shared/widgets/console_surface.dart';
+import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
-import '../../shared/widgets/page_scaffold.dart';
 import '../../app/ui_perf_probe.dart';
 import '../../shared/widgets/status_badge.dart';
 import 'diagnostics/subnet_routing_panel.dart';
 import 'diagnostics_model.dart';
+import '../dashboard/first_design_copy.dart';
+import '../dashboard/first_hover.dart';
 
 part 'diagnostics/actions.dart';
 part 'diagnostics/advanced.dart';
@@ -47,6 +49,7 @@ part 'diagnostics/status_panels.dart';
 part 'diagnostics/raw_json.dart';
 part 'diagnostics/recent_logs.dart';
 part 'diagnostics/helpers.dart';
+part 'diagnostics/first_design.dart';
 
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage({
@@ -63,6 +66,7 @@ class DiagnosticsPage extends StatefulWidget {
     this.onReauthenticate,
     this.onOpenRooms,
     this.onOpenRoom,
+    this.onOpenHome,
   });
 
   final StatusStore statusStore;
@@ -99,6 +103,9 @@ class DiagnosticsPage extends StatefulWidget {
   final VoidCallback? onOpenRooms;
   final ValueChanged<String>? onOpenRoom;
 
+  /// Shell callback for the design's "Back to Home" link.
+  final VoidCallback? onOpenHome;
+
   @override
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
 }
@@ -107,6 +114,8 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   late final PlatformCapabilities _capabilities;
   var _advancedExpanded = false;
   var _roomsExpanded = false;
+  var _subnetOpen = false;
+  var _logsOpen = false;
   final _modelCache = DiagnosticsModelCache();
   final _advancedKey = GlobalKey();
   final _advancedFocus = FocusNode(debugLabel: 'Advanced diagnostics');
@@ -154,9 +163,26 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       builder: (context, _) {
         final statusStore = widget.statusStore;
         final snapshot = statusStore.snapshot;
-        final overview = NetworkOverview.read(statusStore);
         final stale =
             statusStore.snapshotStale || statusStore.statusSnapshotTimedOut;
+        if (_subnetOpen) {
+          return _FirstSubnetAccessPage(
+            statusStore: statusStore,
+            settingsStore: widget.settingsStore,
+            showHeader: widget.showHeader,
+            stale: stale,
+            onBack: () => setState(() => _subnetOpen = false),
+          );
+        }
+        if (_logsOpen) {
+          return _FirstLogsPage(
+            showHeader: widget.showHeader,
+            logPreviewLoader: widget.logPreviewLoader,
+            openLogs: widget.openLogs,
+            onBack: () => setState(() => _logsOpen = false),
+          );
+        }
+        final overview = NetworkOverview.read(statusStore);
         final model = UiPerfProbe.measure(
           'diagnostics.model',
           () => _modelCache.resolve(
@@ -174,6 +200,17 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
         // The overview already explains these conditions. Keep distinct
         // recovery issues without repeating the same warning and retry.
         final primary = model.primaryIssue;
+        final primaryAction = primary == null
+            ? null
+            : _issueAction(
+                context,
+                primary,
+                strings,
+                onOpenDevices: widget.onOpenDevices,
+                onOpenSettings: widget.onOpenSettings,
+                onReauthenticate: widget.onReauthenticate,
+                onOpenTechnicalDetails: _openAdvanced,
+              );
         final visibleIssues = model.issues.where((issue) {
           if (identical(issue, primary)) return false;
           return !(model.overall == DiagnosticOverall.unavailable &&
@@ -181,31 +218,37 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               !(model.overall == DiagnosticOverall.stale &&
                   issue.kind == DiagnosticIssueKind.stale);
         }).toList();
-        return PageScaffold(
+        return FirstPageScaffold(
           title: strings.troubleshooting,
-          subtitle: strings.diagnosticsSubtitle,
+          subtitle: '',
           showHeader: widget.showHeader,
           maxWidth: diagnosticsPageMaxWidth,
           children: [
-            _SystemStatusCard(
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: const Key('diagnostics-back-home'),
+                onPressed: widget.onOpenHome ?? () {},
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 24),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(firstCopy(strings, 'backHome')),
+              ),
+            ),
+            const SizedBox(height: 21),
+            _FirstDiagnosticsStatus(
               model: model,
               primary: primary,
-              primaryAction: primary == null
-                  ? null
-                  : _issueAction(
-                      primary,
-                      strings,
-                      onOpenDevices: widget.onOpenDevices,
-                      onOpenSettings: widget.onOpenSettings,
-                      onReauthenticate: widget.onReauthenticate,
-                      onOpenTechnicalDetails: _openAdvanced,
-                    ),
+              primaryAction: primaryAction,
+              onCopySummary: () => _copySummary(context, statusStore),
+              onOpenSettings: widget.onOpenSettings,
+              strings: strings,
             ),
-            // Issues only appear when there is something to do; a healthy page
-            // never shows a redundant "no issues" card (the status card above
-            // already says everything is fine).
             if (visibleIssues.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.space14),
+              const SizedBox(height: AppTokens.space12),
               _IssuesPanel(
                 issues: visibleIssues,
                 onOpenDevices: widget.onOpenDevices,
@@ -214,16 +257,19 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 onOpenTechnicalDetails: _openAdvanced,
               ),
             ],
-            const SizedBox(height: AppTokens.space12),
-            _DiagnosticsActions(
-              refreshing: refreshing,
-              onRecheck: refreshing ? null : statusStore.refresh,
-              onCopySummary: model.issues.isEmpty
-                  ? null
-                  : () => _copySummary(context, statusStore),
-            ),
+            if (widget.showHeader) ...[
+              const SizedBox(height: AppTokens.space10),
+              _DiagnosticsActions(
+                refreshing: refreshing,
+                onRecheck: refreshing ? null : statusStore.refresh,
+                onCopySummary: model.overall == DiagnosticOverall.healthy
+                    ? null
+                    : () => _copySummary(context, statusStore),
+              ),
+              const SizedBox(height: AppTokens.space8),
+            ] else
+              const SizedBox(height: 34),
             if (overview.hasRooms) ...[
-              const SizedBox(height: AppTokens.space16),
               _RoomConnectionsPanel(
                 scopes: overview.rooms.toList(),
                 open: _roomsExpanded,
@@ -232,12 +278,27 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 onOpenRoom: widget.onOpenRoom,
                 onOpenRooms: widget.onOpenRooms,
               ),
+              const SizedBox(height: AppTokens.space4),
             ],
-            if (model.checks.isNotEmpty) ...[
-              const SizedBox(height: AppTokens.space14),
-              _ChecksPanel(checks: model.checks),
-            ],
-            const SizedBox(height: AppTokens.space14),
+            _FirstConnectionChecks(
+              model: model,
+              snapshot: snapshot,
+              healthReachable: statusStore.healthReachable,
+              stale: stale,
+              onOpenPaths: _openAdvanced,
+            ),
+            const SizedBox(height: 24),
+            _FirstMoreInfoSection(
+              canShowLogs: _capabilities.canOpenLocalLogs,
+              onOpenLogs:
+                  (_capabilities.canOpenLocalLogs ||
+                      widget.openLogs != null ||
+                      widget.logPreviewLoader != null)
+                  ? () => setState(() => _logsOpen = true)
+                  : null,
+              onOpenAdvanced: () =>
+                  setState(() => _advancedExpanded = !_advancedExpanded),
+            ),
             _AdvancedDisclosure(
               headingKey: _advancedKey,
               focusNode: _advancedFocus,
@@ -249,7 +310,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 snapshot: snapshot,
                 links: model.links,
                 canLocal: canLocal,
-                showSupportTools: model.issues.isEmpty,
+                showSupportTools: model.issues.isEmpty || !widget.showHeader,
               ),
             ),
           ],
@@ -270,6 +331,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     required bool showSupportTools,
   }) {
     if (!_advancedExpanded) return const [];
+    final strings = AppStringsScope.of(context);
     final children = <Widget>[];
     final current = _currentDiagnosticSnapshot(statusStore);
 
@@ -307,6 +369,18 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
               !statusStore.healthReachable ||
               statusStore.snapshotStale ||
               statusStore.statusSnapshotTimedOut,
+        ),
+      );
+      children.add(
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton.icon(
+            key: const Key('diagnostics-subnet-page-open'),
+            onPressed: () => setState(() => _subnetOpen = true),
+            iconAlignment: IconAlignment.end,
+            icon: const DesktopIcon('chevron-right', size: 15),
+            label: Text(strings.subnetRouting),
+          ),
         ),
       );
       children.add(const SizedBox(height: AppTokens.space14));

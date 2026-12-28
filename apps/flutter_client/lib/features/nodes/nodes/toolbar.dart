@@ -11,6 +11,7 @@ class _NodeToolbar extends StatelessWidget {
     required this.totalCount,
     required this.onlineCount,
     this.desktop = false,
+    this.showWakeAction = true,
     this.scopeConnections = false,
     required this.onFilterChanged,
     required this.onSortChanged,
@@ -26,6 +27,7 @@ class _NodeToolbar extends StatelessWidget {
   final int totalCount;
   final int onlineCount;
   final bool desktop;
+  final bool showWakeAction;
   final bool scopeConnections;
   final ValueChanged<_NodeFilter> onFilterChanged;
   final ValueChanged<_NodeSort> onSortChanged;
@@ -42,71 +44,113 @@ class _NodeToolbar extends StatelessWidget {
     final wakeLabel = wakeStrings.catalogAction;
     final fullSearchHint = strings.searchDevicesPlaceholder;
     final compactSearchHint = strings.nodesSearchPlaceholder;
-    final controlHeight = desktop
-        ? AppTokens.desktopControlHeight
-        : AppTokens.minTouchTarget;
+    final controlHeight = desktop ? 33.0 : AppTokens.minTouchTarget;
 
     Widget buildSearch({required bool compactHint}) {
       final hint = compactHint ? compactSearchHint : fullSearchHint;
+      final search = TextField(
+        key: const Key('nodes-search-field'),
+        controller: searchController,
+        focusNode: searchFocusNode,
+        onChanged: (_) => onQueryChanged(),
+        textInputAction: TextInputAction.search,
+        style: TextStyle(fontSize: 13, color: colors.textPrimary, height: 1.2),
+        decoration: InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(fontSize: 13, color: colors.textMuted),
+          prefixIcon: desktop
+              ? Center(
+                  widthFactor: 1,
+                  child: DesktopIcon(
+                    'search',
+                    size: 17,
+                    color: colors.textMuted,
+                  ),
+                )
+              : const Icon(Icons.search_rounded, size: 18),
+          prefixIconConstraints: BoxConstraints(
+            minWidth: controlHeight,
+            minHeight: controlHeight,
+          ),
+          suffixIcon: searchController.text.isEmpty
+              ? null
+              : IconButton(
+                  key: const Key('nodes-search-clear'),
+                  padding: EdgeInsets.zero,
+                  constraints: BoxConstraints.tightFor(
+                    width: controlHeight,
+                    height: controlHeight,
+                  ),
+                  tooltip: strings.clearSearch,
+                  onPressed: onClearSearch,
+                  visualDensity: desktop
+                      ? VisualDensity.compact
+                      : VisualDensity.standard,
+                  icon: const Icon(Icons.close_rounded, size: 17),
+                ),
+          suffixIconConstraints: BoxConstraints(
+            minWidth: controlHeight,
+            minHeight: controlHeight,
+          ),
+          isDense: true,
+          filled: desktop ? true : null,
+          fillColor: colors.surfaceMuted,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: desktop ? 10 : AppTokens.space12,
+            vertical: desktop ? 7 : AppTokens.space12,
+          ),
+          border: desktop
+              ? OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide.none,
+                )
+              : null,
+          enabledBorder: desktop
+              ? OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide.none,
+                )
+              : OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+                  borderSide: BorderSide(color: colors.border),
+                ),
+          disabledBorder: desktop ? InputBorder.none : null,
+          focusedBorder: desktop
+              ? OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide.none,
+                )
+              : null,
+        ),
+      );
       return Semantics(
         label: fullSearchHint,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: controlHeight),
-          child: TextField(
-            key: const Key('nodes-search-field'),
-            controller: searchController,
-            focusNode: searchFocusNode,
-            onChanged: (_) => onQueryChanged(),
-            textInputAction: TextInputAction.search,
-            style: const TextStyle(fontSize: 13),
-            decoration: InputDecoration(
-              hintText: hint,
-              prefixIcon: desktop
-                  ? const Center(
-                      widthFactor: 1,
-                      child: DesktopIcon('search', size: 16),
-                    )
-                  : const Icon(Icons.search_rounded, size: 18),
-              prefixIconConstraints: BoxConstraints(
-                minWidth: controlHeight,
-                minHeight: controlHeight,
-              ),
-              suffixIcon: searchController.text.isEmpty
-                  ? null
-                  : IconButton(
-                      key: const Key('nodes-search-clear'),
-                      padding: EdgeInsets.zero,
-                      constraints: BoxConstraints.tightFor(
-                        width: controlHeight,
-                        height: controlHeight,
-                      ),
-                      tooltip: strings.clearSearch,
-                      onPressed: onClearSearch,
-                      visualDensity: desktop
-                          ? VisualDensity.compact
-                          : VisualDensity.standard,
-                      icon: const Icon(Icons.close_rounded, size: 17),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              search,
+              if (desktop)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ListenableBuilder(
+                      listenable: searchFocusNode,
+                      builder: (context, _) => searchFocusNode.hasFocus
+                          ? DecoratedBox(
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: colors.focus,
+                                  width: 1.5,
+                                ),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
-              suffixIconConstraints: BoxConstraints(
-                minWidth: controlHeight,
-                minHeight: controlHeight,
-              ),
-              isDense: true,
-              filled: desktop ? true : null,
-              fillColor: desktop ? colors.surfaceElevated : colors.surfaceMuted,
-              contentPadding: EdgeInsets.symmetric(
-                horizontal: AppTokens.space12,
-                vertical: desktop ? AppTokens.space6 : AppTokens.space12,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                borderSide: BorderSide(
-                  color: desktop
-                      ? DesktopCard.borderOf(context)
-                      : colors.border,
+                  ),
                 ),
-              ),
-            ),
+            ],
           ),
         ),
       );
@@ -134,27 +178,28 @@ class _NodeToolbar extends StatelessWidget {
       ],
     );
 
-    final wakeAction = onOpenWakeCatalog == null
+    final wakeAction = onOpenWakeCatalog == null || !showWakeAction
         ? null
         : TextButton.icon(
             key: const ValueKey('devices-remote-wake'),
             onPressed: onOpenWakeCatalog,
             style: TextButton.styleFrom(
               minimumSize: Size(0, controlHeight),
-              padding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
+              padding: const EdgeInsets.symmetric(horizontal: AppTokens.space4),
               visualDensity: desktop
                   ? VisualDensity.compact
                   : VisualDensity.standard,
               tapTargetSize: desktop
                   ? MaterialTapTargetSize.shrinkWrap
                   : MaterialTapTargetSize.padded,
-              foregroundColor: colors.textPrimary,
+              foregroundColor: colors.textSecondary,
             ),
-            icon: const Icon(Icons.power_settings_new_rounded, size: 18),
+            icon: DesktopIcon('power', size: 17, color: colors.textSecondary),
             label: Text(
               wakeLabel,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
             ),
           );
 
@@ -189,11 +234,7 @@ class _NodeToolbar extends StatelessWidget {
                 value: 'wake',
                 child: Row(
                   children: [
-                    Icon(
-                      Icons.power_settings_new_rounded,
-                      size: 18,
-                      color: colors.textSecondary,
-                    ),
+                    DesktopIcon('power', size: 18, color: colors.textSecondary),
                     const SizedBox(width: AppTokens.space8),
                     Expanded(child: Text(wakeLabel)),
                   ],
@@ -216,10 +257,8 @@ class _NodeToolbar extends StatelessWidget {
                 ? _filterLabel(strings, filter)
                 : strings.filter,
             initialValue: extraFilter ? filter : null,
-            icon: Icon(
-              extraFilter
-                  ? Icons.filter_alt_rounded
-                  : Icons.filter_alt_outlined,
+            icon: DesktopIcon(
+              'sliders',
               size: 18,
               color: extraFilter
                   ? theme.colorScheme.primary
@@ -248,17 +287,20 @@ class _NodeToolbar extends StatelessWidget {
           final scaledLabel = MediaQuery.textScalerOf(context).scale(13);
           final effectiveWidth =
               constraints.maxWidth / (scaledLabel / 13).clamp(1, 1.3);
-          if (effectiveWidth >= 900 && scaledLabel <= 17) {
+          if (effectiveWidth >= 760 && scaledLabel <= 17) {
             return Row(
               children: [
                 Expanded(child: buildSearch(compactHint: false)),
-                const SizedBox(width: AppTokens.space12),
+                const SizedBox(width: 10),
                 segment,
-                const SizedBox(width: AppTokens.space4),
+                const SizedBox(width: 10),
                 pathFilter,
-                const SizedBox(width: AppTokens.space4),
+                const SizedBox(width: 10),
                 sortButton(),
-                ?wakeAction,
+                if (wakeAction != null) ...[
+                  const SizedBox(width: 10),
+                  wakeAction,
+                ],
               ],
             );
           }
@@ -373,72 +415,50 @@ class _DeviceStatusSegment extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = stringsOf(context);
     final colors = P2WlanColors.of(context);
-    final border = DesktopCard.borderOf(context);
     final primary = Theme.of(context).colorScheme.primary;
     final scaledLabel = MediaQuery.textScalerOf(context).scale(13);
-    final fixedSize = scaledLabel <= 17
-        ? Size(
-            66 * (scaledLabel / 13).clamp(1, 1.3),
-            AppTokens.desktopControlHeight - 4,
-          )
-        : null;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted,
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-        border: Border.all(color: border),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(1),
-        child: Wrap(
-          spacing: AppTokens.space2,
-          runSpacing: AppTokens.space2,
-          children: [
-            for (final item in _desktopNodeFilters)
-              Semantics(
-                selected: filter == item,
-                child: TextButton(
-                  key: Key('nodes-filter-${item.name}'),
-                  onPressed: () => onChanged(item),
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size(56, 28),
-                    fixedSize: fixedSize,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppTokens.space8,
-                    ),
-                    foregroundColor: filter == item
-                        ? primary
-                        : colors.textSecondary,
-                    backgroundColor: filter == item
-                        ? colors.surfaceElevated
-                        : null,
-                    textStyle: TextStyle(
-                      fontSize: 13,
-                      fontFamily: AppTokens.primaryFontFamily,
-                      fontFamilyFallback: AppTokens.fontFamilyFallback,
-                      fontWeight: filter == item
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                      side: filter == item
-                          ? BorderSide(color: border)
-                          : BorderSide.none,
-                    ),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.standard,
-                  ),
-                  child: Text(
-                    _filterLabel(strings, item),
-                    maxLines: fixedSize == null ? null : 1,
-                    overflow: fixedSize == null ? null : TextOverflow.ellipsis,
-                  ),
+    final compactLabel = scaledLabel <= 17;
+    return Wrap(
+      spacing: 4,
+      runSpacing: AppTokens.space4,
+      children: [
+        for (final item in _desktopNodeFilters)
+          Semantics(
+            selected: filter == item,
+            child: TextButton(
+              key: Key('nodes-filter-${item.name}'),
+              onPressed: () => onChanged(item),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 33),
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                foregroundColor: filter == item
+                    ? primary
+                    : colors.textSecondary,
+                backgroundColor: filter == item ? colors.selectedSurface : null,
+                textStyle: TextStyle(
+                  fontSize: 13,
+                  fontFamily: AppTokens.primaryFontFamily,
+                  fontFamilyFallback: AppTokens.fontFamilyFallback,
+                  fontWeight: filter == item
+                      ? FontWeight.w600
+                      : FontWeight.w500,
                 ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: compactLabel
+                    ? VisualDensity.compact
+                    : VisualDensity.standard,
               ),
-          ],
-        ),
-      ),
+              child: Text(
+                _filterLabel(strings, item),
+                maxLines: compactLabel ? 1 : null,
+                overflow: compactLabel ? TextOverflow.ellipsis : null,
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -473,7 +493,7 @@ class _MenuButton<T> extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     final fixedWidth =
         desktop && MediaQuery.textScalerOf(context).scale(13) <= 17;
-    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    final radius = BorderRadius.circular(9);
     final button = PopupMenuButton<T>(
       key: buttonKey,
       borderRadius: radius,
@@ -501,10 +521,8 @@ class _MenuButton<T> extends StatelessWidget {
           ? null
           : ConstrainedBox(
               constraints: BoxConstraints(
-                minHeight: desktop
-                    ? AppTokens.desktopControlHeight
-                    : AppTokens.minTouchTarget,
-                minWidth: desktop ? 120 : AppTokens.minTouchTarget,
+                minHeight: desktop ? 33 : AppTokens.minTouchTarget,
+                minWidth: desktop ? 0 : AppTokens.minTouchTarget,
                 maxWidth: fixedWidth ? 120 : double.infinity,
               ),
               child: Builder(
@@ -513,25 +531,15 @@ class _MenuButton<T> extends StatelessWidget {
                   // InkWell. A painted child covers its hover/press/focus ink.
                   final focused = desktop && Focus.of(context).hasFocus;
                   return Ink(
-                    decoration: desktop
+                    decoration: focused
                         ? BoxDecoration(
-                            color: colors.surfaceElevated,
+                            color: colors.selectedSurface,
                             borderRadius: radius,
-                            border: Border.all(
-                              color: focused
-                                  ? colors.focus
-                                  : DesktopCard.borderOf(context),
-                              width: focused ? 2 : 1,
-                            ),
                           )
                         : null,
                     padding: EdgeInsets.symmetric(
-                      horizontal: desktop
-                          ? AppTokens.space12 - (focused ? 1 : 0)
-                          : AppTokens.space8,
-                      vertical: desktop
-                          ? AppTokens.space6 - (focused ? 1 : 0)
-                          : AppTokens.space12,
+                      horizontal: desktop ? 4 : AppTokens.space8,
+                      vertical: desktop ? 4 : AppTokens.space12,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -542,8 +550,8 @@ class _MenuButton<T> extends StatelessWidget {
                         if (desktop)
                           DesktopIcon(
                             'chevron-down',
-                            size: 14,
-                            color: colors.textPrimary,
+                            size: 15,
+                            color: colors.textSecondary,
                           )
                         else
                           Icon(
@@ -558,8 +566,9 @@ class _MenuButton<T> extends StatelessWidget {
                             maxLines: fixedWidth ? 1 : null,
                             overflow: fixedWidth ? TextOverflow.ellipsis : null,
                             style: theme.textTheme.bodySmall!.copyWith(
+                              fontSize: 13,
                               fontWeight: FontWeight.w500,
-                              color: colors.textPrimary,
+                              color: colors.textSecondary,
                             ),
                           ),
                         ),

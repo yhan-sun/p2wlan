@@ -9,7 +9,6 @@ import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/app_tokens.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
-import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/api/control_api.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
@@ -20,6 +19,7 @@ import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/auth/login_page.dart';
 import 'package:p2wlan_flutter_client/shared/layout/ui29_b_visual.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/sidebar_item.dart';
 
 class _StaticStatus extends StatusStore {
@@ -145,7 +145,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  testWidgets('compact shell: brand safe area, flat nav, compact title', (
+  testWidgets('first-design shell: brand safe area, quiet nav, 82px title', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 752);
@@ -170,10 +170,11 @@ void main() {
       expect(tester.takeException(), isNull);
 
       final sidebar = find.byKey(const Key('desktop-sidebar-surface'));
-      expect(
-        tester.widget<Container>(sidebar).color,
-        AppTokens.colorSurfaceSubtle,
-      );
+      final sidebarBox = tester.widget<Container>(sidebar);
+      expect(tester.getSize(sidebar).width, AppTokens.desktopSidebarWidth);
+      final sidebarDecoration = sidebarBox.decoration! as BoxDecoration;
+      expect(sidebarDecoration.gradient, isNotNull);
+      expect(sidebarDecoration.color, isNull);
       expect(
         find.descendant(of: sidebar, matching: find.byType(Divider)),
         findsNothing,
@@ -185,16 +186,15 @@ void main() {
         reason: 'shortcuts stay functional without permanent label noise',
       );
       final verticalDivider = find.byType(VerticalDivider);
-      expect(verticalDivider, findsOneWidget);
       expect(
-        tester.widget<VerticalDivider>(verticalDivider).color,
-        P2WlanColors.light.divider,
+        verticalDivider,
+        findsNothing,
+        reason: 'first design separates the sidebar without a rule',
       );
-      expect(tester.widget<VerticalDivider>(verticalDivider).width, 1);
 
       // macOS traffic lights reserve the top 44 px; the brand sits below it.
       final chrome = find.byKey(const Key('desktop-native-chrome-slot'));
-      expect(tester.getSize(chrome), const Size(180, 44));
+      expect(tester.getSize(chrome), const Size(181, 44));
       final brand = find.byKey(const Key('desktop-sidebar-brand'));
       final brandRect = tester.getRect(brand);
       expect(brandRect.top, greaterThanOrEqualTo(44));
@@ -222,26 +222,34 @@ void main() {
 
       // Selected row: one pale flat layer + accented icon only; no outline,
       // gradient, glow or left indicator. Rest rows use the sidebar surface.
-      AnimatedContainer rowSurface(String key) =>
-          tester.widget<AnimatedContainer>(
-            find
-                .descendant(
-                  of: find.byKey(ValueKey(key)),
-                  matching: find.byType(AnimatedContainer),
-                )
-                .first,
-          );
-      final selected = rowSurface('sidebar-home').decoration! as BoxDecoration;
+      BoxDecoration rowSurface(String key) {
+        final surface = find
+            .descendant(
+              of: find.byKey(ValueKey(key)),
+              matching: find.byType(AppHoverSurface),
+            )
+            .first;
+        final container = tester.widget<Container>(
+          find.descendant(of: surface, matching: find.byType(Container)).first,
+        );
+        return container.decoration! as BoxDecoration;
+      }
+
+      final selected = rowSurface('sidebar-home');
       expect(selected.gradient, isNull);
       expect(selected.boxShadow, isNull);
       expect(selected.border, isNull);
       expect(selected.color!.a, greaterThan(0));
       expect(selected.color!.a, lessThan(.2));
-      final rest = rowSurface('sidebar-devices').decoration! as BoxDecoration;
+      expect(
+        selected.borderRadius,
+        BorderRadius.circular(AppTokens.designHoverRadius),
+      );
+      final rest = rowSurface('sidebar-devices');
       expect(rest.gradient, isNull);
       expect(rest.boxShadow, isNull);
       expect(rest.border, isNull);
-      expect(rest.color, P2WlanColors.light.surfaceMuted);
+      expect(rest.color!.a, 0);
       final selectedIcon = find.descendant(
         of: find.byKey(const ValueKey('sidebar-home')),
         matching: find.byType(DesktopIcon),
@@ -263,19 +271,29 @@ void main() {
       expect(tester.getRect(heading).top, lessThanOrEqualTo(18));
 
       // Footer is flat at rest and keeps its semantic button affordance.
-      final footer = tester.widget<AnimatedContainer>(
-        find.byKey(const Key('desktop-sidebar-status')),
+      final footer = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byKey(const Key('desktop-sidebar-status')),
+              matching: find.byType(Container),
+            )
+            .first,
       );
       final footerDecoration = footer.decoration! as BoxDecoration;
+      expect(footer.foregroundDecoration, isNull);
       expect(footerDecoration.border, isNull);
-      expect(footerDecoration.color, P2WlanColors.light.surfaceMuted);
+      expect(footerDecoration.color!.a, 0);
+      expect(
+        footerDecoration.borderRadius,
+        BorderRadius.circular(AppTokens.designHoverRadius),
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });
 
   testWidgets(
-    'compact login: 37% flat brand area, no outer frame, flat ribbon',
+    'first-design login: 45% brand area, no outer frame, wave ribbon',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
@@ -308,11 +326,10 @@ void main() {
         final brandRect = tester.getRect(brand);
         final formRect = tester.getRect(form);
         final share = brandRect.width / (formRect.right - brandRect.left);
-        expect(share, inInclusiveRange(.35, .40));
-        expect(
-          tester.widget<ColoredBox>(brand).color,
-          AppTokens.colorDesktopCanvas,
-        );
+        expect(share, inInclusiveRange(.44, .46));
+        final brandDecoration =
+            tester.widget<DecoratedBox>(brand).decoration as BoxDecoration;
+        expect(brandDecoration.gradient, isA<RadialGradient>());
         expect(
           tester.widget<ColoredBox>(form).color,
           AppTokens.colorDesktopCanvas,
@@ -368,8 +385,13 @@ void main() {
         await tester.pumpAndSettle();
         final ribbon = find.byKey(const Key('login-compact-ribbon'));
         final ribbonContainer = tester.widget<Container>(ribbon);
-        expect(ribbonContainer.decoration, isNull);
-        expect(tester.getSize(ribbon).height, 84);
+        final ribbonDecoration = ribbonContainer.decoration! as BoxDecoration;
+        expect(
+          ribbonDecoration.gradient,
+          isA<LinearGradient>(),
+          reason: 'mobile splash keeps the design gradient without a frame',
+        );
+        expect(tester.getSize(ribbon).height, greaterThan(84));
         expect(find.byKey(const Key('login-compact-ring')), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {

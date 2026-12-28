@@ -5,16 +5,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../../app/app_constants.dart';
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/capabilities/permission_preflight.dart';
 import '../../core/capabilities/platform_capabilities.dart';
+import '../../core/models/diagnostics_models.dart';
 import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
 import '../../shared/permission_copy.dart';
 import '../../shared/layout/ui29_b_visual.dart';
 import '../../shared/widgets/p2wlan_brand.dart';
+import '../../shared/widgets/app_select.dart';
+import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/windows_window_controls.dart';
 import 'onboarding_model.dart';
 
@@ -66,6 +70,7 @@ class _OnboardingPageState extends State<OnboardingPage> {
   bool _busy = false;
   bool _completing = false;
   bool _completionNotified = false;
+  String? _languageCode;
   String? _error;
   Timer? _waitTimer;
   bool _waitingForIp = false;
@@ -200,15 +205,6 @@ class _OnboardingPageState extends State<OnboardingPage> {
     );
   }
 
-  /// The visible node-setup steps (auth is handled by LoginPage before this
-  /// page, so onboarding starts at the permission step).
-  static const _visibleSteps = [
-    OnboardingStep.permission,
-    OnboardingStep.daemon,
-    OnboardingStep.virtualIp,
-    OnboardingStep.discover,
-  ];
-
   Future<void> _completeOnce() async {
     if (_completing || _completionNotified) return;
     final strings = AppStringsScope.of(context);
@@ -295,23 +291,194 @@ class _OnboardingPageState extends State<OnboardingPage> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppStringsScope.of(context);
-    return AnimatedBuilder(
-      animation: Listenable.merge([widget.settingsStore, widget.statusStore]),
-      builder: (context, _) {
-        final facts = _facts();
-        final step = _model.step(facts);
-        final retryPreflight =
-            step == OnboardingStep.permission && _preflightUnavailable;
-        final preflightProgress = _checkingPermissions && !retryPreflight;
-        final size = MediaQuery.sizeOf(context);
-        final showHero = size.width >= 600 && size.height >= 700;
-        return Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Stack(
+    final scopedStrings = AppStringsScope.of(context);
+    final strings = AppStrings.fromCode(
+      _languageCode ?? scopedStrings.appLanguage.code,
+    );
+    return AppStringsScope(
+      strings: strings,
+      child: AnimatedBuilder(
+        animation: Listenable.merge([widget.settingsStore, widget.statusStore]),
+        builder: (context, _) {
+          final facts = _facts();
+          final step = _model.step(facts);
+          final retryPreflight =
+              step == OnboardingStep.permission && _preflightUnavailable;
+          final theme = Theme.of(context);
+          final colors = P2WlanColors.of(context);
+          final size = MediaQuery.sizeOf(context);
+          final desktop = AppTokens.isDesktopPlatform(theme.platform);
+          final wide = desktop && size.width >= 900;
+          final compactWide = !wide && size.width >= 600;
+          final narrow = size.width < 400;
+          final (title, subtitle) = _stepCopy(step, strings);
+
+          final stepRows = _OnboardingStepRows(
+            step: step,
+            done: (s) => _stepDone(s, facts, step),
+            strings: strings,
+            preflight: _preflight,
+          );
+
+          final article = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_usesWindowsOnboardingChrome)
-                const Positioned(
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  key: const Key('onboarding-step-title'),
+                  style: TextStyle(
+                    color: colors.textPrimary,
+                    fontSize: 24,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -.65,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 11),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.75,
+                  color: colors.textMuted,
+                ),
+              ),
+              const SizedBox(height: 16),
+              stepRows,
+              if (retryPreflight) ...[
+                const SizedBox(height: 10),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    '${strings.platformPermissions}: ${strings.unavailable}',
+                    key: const Key('onboarding-preflight-unavailable'),
+                    style: TextStyle(fontSize: 12, color: colors.dangerText),
+                  ),
+                ),
+              ],
+              if (step == OnboardingStep.virtualIp) ...[
+                const SizedBox(height: 12),
+                ValueListenableBuilder<int>(
+                  valueListenable: _waitSeconds,
+                  builder: (context, seconds, _) =>
+                      _WaitingForIpProgress(seconds: seconds),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _error!,
+                    style: TextStyle(color: colors.dangerText),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              if (retryPreflight)
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    key: const Key('onboarding-retry-preflight'),
+                    onPressed: _busy || _checkingPermissions
+                        ? null
+                        : _refreshPreflight,
+                    icon:
+                        _checkingPermissions &&
+                            !MediaQuery.disableAnimationsOf(context)
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const DesktopIcon(
+                            'refresh',
+                            size: 18,
+                            color: Colors.white,
+                          ),
+                    label: Text(
+                      _checkingPermissions
+                          ? strings.refreshing
+                          : strings.checkAgain,
+                    ),
+                    style: _primaryStyle(context, desktop),
+                  ),
+                )
+              else
+                _PrimaryAction(
+                  step: step,
+                  strings: strings,
+                  busy: _busy || _checkingPermissions,
+                  skippable: _model.canSkip(step),
+                  onPrimary: () => _onPrimaryAction(step),
+                  onSkip: () {
+                    if (step == OnboardingStep.virtualIp) {
+                      // A VIP may take a moment; virtual IP is not skippable.
+                    } else if (_model.canSkip(step)) {
+                      _completeOnce();
+                    }
+                  },
+                ),
+              if (step != OnboardingStep.done &&
+                  (widget.onOpenConnectionSettings != null ||
+                      widget.onReauthenticate != null)) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: AppTokens.space8,
+                  runSpacing: AppTokens.space4,
+                  children: [
+                    if (widget.onOpenConnectionSettings != null)
+                      TextButton.icon(
+                        key: const ValueKey('onboarding-connection-settings'),
+                        onPressed: _busy
+                            ? null
+                            : widget.onOpenConnectionSettings,
+                        icon: const DesktopIcon('settings', size: 18),
+                        label: Text(strings.onboardingServerOrAccount),
+                      ),
+                    if (step != OnboardingStep.auth &&
+                        widget.onReauthenticate != null)
+                      TextButton.icon(
+                        key: const ValueKey('onboarding-reauthenticate'),
+                        onPressed: _busy ? null : widget.onReauthenticate,
+                        icon: const DesktopIcon('log-in', size: 18),
+                        label: Text(strings.signInAgain),
+                      ),
+                  ],
+                ),
+              ],
+              if (widget.onSignOut != null) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('onboarding-sign-out'),
+                    onPressed: _busy ? null : widget.onSignOut,
+                    icon: const DesktopIcon('power', size: 16),
+                    label: Text(strings.signOut),
+                  ),
+                ),
+              ],
+            ],
+          );
+
+          final controls = _OnboardingLanguageSelect(
+            strings: strings,
+            submitting: _busy,
+            onChanged: (code) {
+              setState(() => _languageCode = code);
+              unawaited(widget.settingsStore.updateLanguageCode(code));
+            },
+          );
+
+          final windowsDrag = _usesWindowsOnboardingChrome
+              ? const Positioned(
                   top: 0,
                   left: 0,
                   right: WindowsWindowControls.width,
@@ -320,493 +487,206 @@ class _OnboardingPageState extends State<OnboardingPage> {
                     key: Key('desktop-windows-drag-onboarding'),
                     child: SizedBox.expand(),
                   ),
-                ),
-              Ui29BBackdrop(
-                showRibbon: true,
-                child: SafeArea(
-                  minimum: EdgeInsets.only(
-                    top: _usesWindowsOnboardingChrome
-                        ? AppTokens.desktopToolbarHeight
-                        : 0,
-                  ),
-                  child: Center(
-                    child: SingleChildScrollView(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 620),
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: MediaQuery.sizeOf(context).width < 600
-                                ? 20
-                                : 28,
-                            vertical: 28,
-                          ),
-                          child: Ui29BPanel(
-                            radius: 26,
-                            padding: EdgeInsets.fromLTRB(
-                              26,
-                              showHero ? 22 : 14,
-                              26,
-                              showHero ? 22 : 14,
-                            ),
-                            shadows: Ui29BVisual.panelShadow(context),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    const P2WlanBrandMark(size: 28),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        strings.appName,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w700,
-                                              letterSpacing: -.35,
+                )
+              : null;
+          final safeTop = _usesWindowsOnboardingChrome
+              ? AppTokens.desktopToolbarHeight
+              : 0.0;
+
+          if (wide) {
+            return Scaffold(
+              backgroundColor: Colors.transparent,
+              body: Stack(
+                children: [
+                  ?windowsDrag,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 45,
+                        child: _OnboardingSplash(strings: strings),
+                      ),
+                      Expanded(
+                        flex: 55,
+                        child: ColoredBox(
+                          key: const Key('onboarding-form-panel'),
+                          color: Ui29BVisual.workspaceSurface(context),
+                          child: Stack(
+                            children: [
+                              Positioned(top: 23, right: 30, child: controls),
+                              Positioned.fill(
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final largeText =
+                                        MediaQuery.textScalerOf(context)
+                                            .scale(14) >
+                                        18;
+                                    final comfortable =
+                                        !largeText &&
+                                        constraints.maxHeight >= 620;
+                                    final topPad = comfortable ? 24.0 : 72.0;
+                                    return SingleChildScrollView(
+                                      key: const Key('onboarding-wide-scroll'),
+                                      padding: EdgeInsets.fromLTRB(
+                                        24,
+                                        topPad,
+                                        24,
+                                        24,
+                                      ),
+                                      child: ConstrainedBox(
+                                        constraints: BoxConstraints(
+                                          minHeight:
+                                              (constraints.maxHeight -
+                                                      topPad -
+                                                      24)
+                                                  .clamp(0.0, double.infinity),
+                                        ),
+                                        child: Center(
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: AppTokens
+                                                  .designLoginFormWidth,
                                             ),
-                                      ),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Ui29BVisual.accent(context)
-                                            .withValues(alpha: .11),
-                                        borderRadius: BorderRadius.circular(
-                                          999,
-                                        ),
-                                        border: Border.all(
-                                          color: Ui29BVisual.accent(context)
-                                              .withValues(alpha: .26),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '${_visibleSteps.contains(step) ? _visibleSteps.indexOf(step) + 1 : _visibleSteps.length} / ${_visibleSteps.length}',
-                                        style: TextStyle(
-                                          color: Ui29BVisual.accent(context),
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          fontFeatures:
-                                              AppTokens.tabularFontFeatures,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (showHero) ...[
-                                  const SizedBox(height: 12),
-                                  const SizedBox(
-                                    height: 74,
-                                    child: Center(
-                                      child: P2WlanDoubleRing(
-                                        width: 74 * (450 / 205),
-                                        height: 74,
-                                        state: P2WlanDoubleRingState.connected,
-                                        progress: 1,
-                                        showNodes: false,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 14),
-                                ] else
-                                  const SizedBox(height: 10),
-                                Semantics(
-                                  header: true,
-                                  child: Text(
-                                    strings.onboardingTitle,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineSmall,
-                                  ),
-                                ),
-                                const SizedBox(height: AppTokens.space6),
-                                Text(
-                                  strings.onboardingSubtitle,
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(
-                                        color: P2WlanColors.of(context)
-                                            .textSecondary,
-                                      ),
-                                ),
-                                const SizedBox(height: AppTokens.space24),
-                                _OnboardingStepper(
-                                  model: _model,
-                                  step: step,
-                                  visible: _visibleSteps,
-                                  facts: facts,
-                                  permissionGranted: facts.permissionGranted,
-                                ),
-                                const SizedBox(height: AppTokens.space24),
-                                _StepBody(
-                                  step: step,
-                                  strings: strings,
-                                  busy: _busy || preflightProgress,
-                                  preflight: _preflight,
-                                ),
-                                if (retryPreflight) ...[
-                                  const SizedBox(height: AppTokens.space8),
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(
-                                      '${strings.platformPermissions}: ${strings.unavailable}',
-                                      key: const Key(
-                                        'onboarding-preflight-unavailable',
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                if (step == OnboardingStep.virtualIp) ...[
-                                  const SizedBox(height: AppTokens.space16),
-                                  ValueListenableBuilder<int>(
-                                    valueListenable: _waitSeconds,
-                                    builder: (context, seconds, _) =>
-                                        _WaitingForIpProgress(seconds: seconds),
-                                  ),
-                                ],
-                                if (_error != null) ...[
-                                  const SizedBox(height: AppTokens.space16),
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: Text(
-                                      _error!,
-                                      style: TextStyle(
-                                        color: P2WlanColors.of(context)
-                                            .dangerText,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                                const SizedBox(height: AppTokens.space24),
-                                if (retryPreflight)
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: FilledButton.icon(
-                                      key: const Key(
-                                        'onboarding-retry-preflight',
-                                      ),
-                                      onPressed: _busy || _checkingPermissions
-                                          ? null
-                                          : _refreshPreflight,
-                                      icon:
-                                          _checkingPermissions &&
-                                              !MediaQuery.disableAnimationsOf(
-                                                context,
-                                              )
-                                          ? const SizedBox.square(
-                                              dimension: 16,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(
-                                              Icons.refresh_rounded,
-                                              size: 18,
-                                            ),
-                                      label: Text(
-                                        _checkingPermissions
-                                            ? strings.refreshing
-                                            : strings.checkAgain,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  _PrimaryAction(
-                                    step: step,
-                                    strings: strings,
-                                    busy: _busy || _checkingPermissions,
-                                    skippable: _model.canSkip(step),
-                                    onPrimary: () => _onPrimaryAction(step),
-                                    onSkip: () {
-                                      if (step == OnboardingStep.virtualIp) {
-                                        // A VIP may take a moment; virtual IP step is not
-                                        // skippable but we allow "keep waiting" (no-op).
-                                      } else if (_model.canSkip(step)) {
-                                        _completeOnce();
-                                      }
-                                    },
-                                  ),
-                                if (step != OnboardingStep.done &&
-                                    (widget.onOpenConnectionSettings != null ||
-                                        widget.onReauthenticate != null)) ...[
-                                  const SizedBox(height: AppTokens.space12),
-                                  Wrap(
-                                    spacing: AppTokens.space8,
-                                    runSpacing: AppTokens.space4,
-                                    children: [
-                                      if (widget.onOpenConnectionSettings !=
-                                          null)
-                                        TextButton.icon(
-                                          key: const ValueKey(
-                                            'onboarding-connection-settings',
-                                          ),
-                                          onPressed: _busy
-                                              ? null
-                                              : widget.onOpenConnectionSettings,
-                                          icon: const Icon(
-                                            Icons.settings_outlined,
-                                            size: 18,
-                                          ),
-                                          label: Text(
-                                            strings.onboardingServerOrAccount,
+                                            child: article,
                                           ),
                                         ),
-                                      if (step != OnboardingStep.auth &&
-                                          widget.onReauthenticate != null)
-                                        TextButton.icon(
-                                          key: const ValueKey(
-                                            'onboarding-reauthenticate',
-                                          ),
-                                          onPressed: _busy
-                                              ? null
-                                              : widget.onReauthenticate,
-                                          icon: const Icon(
-                                            Icons.login_rounded,
-                                            size: 18,
-                                          ),
-                                          label: Text(strings.signInAgain),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                                if (widget.onSignOut != null) ...[
-                                  const SizedBox(height: AppTokens.space12),
-                                  Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: TextButton.icon(
-                                      key: const Key('onboarding-sign-out'),
-                                      onPressed: _busy
-                                          ? null
-                                          : widget.onSignOut,
-                                      icon: const Icon(
-                                        Icons.logout_outlined,
-                                        size: 16,
                                       ),
-                                      label: Text(strings.signOut),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
+
+          final horizontal = narrow ? 20.0 : 24.0;
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Stack(
+              children: [
+                ?windowsDrag,
+                ColoredBox(
+                  color: Ui29BVisual.workspaceSurface(context),
+                  child: SafeArea(
+                    minimum: EdgeInsets.only(top: safeTop),
+                    child: SingleChildScrollView(
+                      key: const Key('onboarding-compact-scroll'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (compactWide) ...[
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: _OnboardingBrandLockup(
+                                      strings: strings,
+                                    ),
+                                  ),
+                                  controls,
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(
+                                24,
+                                16,
+                                24,
+                                16,
+                              ),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 420,
+                                  ),
+                                  child: article,
+                                ),
+                              ),
+                            ),
+                          ] else ...[
+                            _OnboardingMobileHeader(
+                              strings: strings,
+                              controls: controls,
+                            ),
+                            Padding(
+                              padding: EdgeInsets.fromLTRB(
+                                horizontal,
+                                narrow ? 16 : 24,
+                                horizontal,
+                                narrow ? 20 : 28,
+                              ),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 420,
+                                  ),
+                                  child: article,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  bool get _usesWindowsOnboardingChrome =>
-      !kIsWeb &&
-      (widget.capabilities?.platform ?? Platform.operatingSystem) == 'windows';
-}
-
-class _OnboardingStepper extends StatelessWidget {
-  const _OnboardingStepper({
-    required this.model,
-    required this.step,
-    required this.visible,
-    required this.facts,
-    required this.permissionGranted,
-  });
-
-  final OnboardingModel model;
-  final OnboardingStep step;
-  final List<OnboardingStep> visible;
-  final OnboardingFacts facts;
-  final bool permissionGranted;
-
-  bool _done(OnboardingStep s) {
-    switch (s) {
-      case OnboardingStep.permission:
-        return !model.capabilities.canRequestElevation || permissionGranted;
-      case OnboardingStep.daemon:
-        return facts.daemonReachable;
-      case OnboardingStep.virtualIp:
-        return facts.virtualIp.trim().isNotEmpty;
-      case OnboardingStep.discover:
-        return facts.onlinePeerCount > 0;
-      case OnboardingStep.auth:
-        return facts.hasCredential;
-      case OnboardingStep.done:
-        return true;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final current = step;
-    final strings = AppStringsScope.of(context);
-    final activeIndex = visible.indexOf(current);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-        final compact = constraints.maxWidth < 400 * scale;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              spacing: AppTokens.space8,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (index, item) in visible.indexed)
-                  Expanded(
-                    child: _StepSegment(
-                      number: index + 1,
-                      label: _label(item, strings),
-                      state: _dotState(item, current),
-                      compact: compact,
-                    ),
-                  ),
               ],
             ),
-            if (compact && activeIndex >= 0) ...[
-              const SizedBox(height: AppTokens.space8),
-              ExcludeSemantics(
-                child: Text(
-                  '${activeIndex + 1} / ${visible.length} · ${_label(step, strings)}',
-                  key: const Key('onboarding-current-step'),
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontFeatures: AppTokens.tabularFontFeatures,
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  String _label(OnboardingStep s, AppStrings strings) {
-    switch (s) {
-      case OnboardingStep.permission:
-        return strings.onboardingStepPermission;
-      case OnboardingStep.daemon:
-        return strings.onboardingStepStart;
-      case OnboardingStep.virtualIp:
-        return strings.onboardingStepVirtualIp;
-      case OnboardingStep.discover:
-        return strings.onboardingStepDiscover;
-      case OnboardingStep.auth:
-        return strings.signIn;
-      case OnboardingStep.done:
-        return strings.onboardingStepDone;
-    }
-  }
-
-  _DotState _dotState(OnboardingStep s, OnboardingStep current) {
-    final done = _done(s);
-    if (done && s != current) return _DotState.done;
-    if (s == current) return _DotState.current;
-    return _DotState.pending;
-  }
-}
-
-enum _DotState { pending, current, done }
-
-class _StepSegment extends StatelessWidget {
-  const _StepSegment({
-    required this.number,
-    required this.label,
-    required this.state,
-    required this.compact,
-  });
-  final int number;
-  final String label;
-  final _DotState state;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final palette = P2WlanColors.of(context);
-    final active = state == _DotState.current;
-    final done = state == _DotState.done;
-    final accent = Ui29BVisual.accent(context);
-    final brandStops = Ui29BVisual.brandStops(context);
-    final color = active ? accent : palette.textSecondary;
-    return Semantics(
-      selected: active,
-      label: '$number · $label',
-      excludeSemantics: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            height: 3,
-            decoration: BoxDecoration(
-              gradient: active
-                  ? LinearGradient(colors: brandStops)
-                  : done
-                  ? LinearGradient(
-                      colors: [
-                        palette.successDot,
-                        brandStops.first.withValues(alpha: .7),
-                      ],
-                    )
-                  : null,
-              color: active || done ? null : palette.border,
-              borderRadius: BorderRadius.circular(3),
-            ),
-          ),
-          if (!compact) ...[
-            const SizedBox(height: AppTokens.space8),
-            Row(
-              children: [
-                if (done)
-                  Icon(Icons.check_rounded, size: 14, color: color)
-                else
-                  Text(
-                    '$number',
-                    style: theme.textTheme.labelSmall?.copyWith(color: color),
-                  ),
-                const SizedBox(width: AppTokens.space4),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: color,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ],
+          );
+        },
       ),
     );
   }
-}
 
-class _StepBody extends StatelessWidget {
-  const _StepBody({
-    required this.step,
-    required this.strings,
-    required this.busy,
-    this.preflight,
-  });
+  ButtonStyle _primaryStyle(
+    BuildContext context,
+    bool desktop,
+  ) => FilledButton.styleFrom(
+    backgroundColor: P2WlanColors.actionFor(context),
+    foregroundColor: Colors.white,
+    minimumSize: Size(
+      0,
+      desktop ? AppTokens.designLoginButtonHeight : AppTokens.minTouchTarget,
+    ),
+    padding: const EdgeInsets.symmetric(horizontal: 18),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTokens.designButtonRadius),
+    ),
+    textStyle:
+        Theme.of(context).textTheme.labelLarge?.copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.2,
+        ) ??
+        const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.2),
+  );
 
-  final OnboardingStep step;
-  final AppStrings strings;
-  final bool busy;
-  final PermissionPreflight? preflight;
+  bool _stepDone(
+    OnboardingStep s,
+    OnboardingFacts facts,
+    OnboardingStep current,
+  ) {
+    return switch (s) {
+      OnboardingStep.permission =>
+        !_model.capabilities.canRequestElevation || facts.permissionGranted,
+      OnboardingStep.daemon => facts.daemonReachable,
+      OnboardingStep.virtualIp => facts.virtualIp.trim().isNotEmpty,
+      OnboardingStep.discover => facts.onlinePeerCount > 0,
+      OnboardingStep.auth => facts.hasCredential,
+      OnboardingStep.done => current == OnboardingStep.done,
+    };
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final (title, subtitle) = switch (step) {
+  (String, String) _stepCopy(OnboardingStep step, AppStrings strings) {
+    return switch (step) {
       OnboardingStep.auth => (
         strings.onboardingAuthTitle,
         strings.onboardingAuthSubtitle,
@@ -832,101 +712,255 @@ class _StepBody extends StatelessWidget {
         strings.onboardingReadySubtitle,
       ),
     };
+  }
+
+  bool get _usesWindowsOnboardingChrome =>
+      !kIsWeb &&
+      (widget.capabilities?.platform ?? Platform.operatingSystem) == 'windows';
+}
+
+class _OnboardingStepRows extends StatelessWidget {
+  const _OnboardingStepRows({
+    required this.step,
+    required this.done,
+    required this.strings,
+    required this.preflight,
+  });
+
+  final OnboardingStep step;
+  final bool Function(OnboardingStep) done;
+  final AppStrings strings;
+  final PermissionPreflight? preflight;
+
+  static const _rows = [
+    OnboardingStep.permission,
+    OnboardingStep.daemon,
+    OnboardingStep.virtualIp,
+    OnboardingStep.discover,
+    OnboardingStep.done,
+  ];
+
+  String _label(OnboardingStep s) => switch (s) {
+    OnboardingStep.permission => strings.onboardingStepPermission,
+    OnboardingStep.daemon => strings.onboardingStepStart,
+    OnboardingStep.virtualIp => strings.onboardingStepVirtualIp,
+    OnboardingStep.discover => strings.onboardingStepDiscover,
+    OnboardingStep.done => strings.onboardingStepDone,
+    OnboardingStep.auth => strings.signIn,
+  };
+
+  String _status(OnboardingStep s) {
+    if (s == OnboardingStep.permission) {
+      if (preflight == null) return _waitingLabel(strings.appLanguage);
+      return preflight!.satisfied || done(s)
+          ? strings.onboardingPermissionSatisfied
+          : strings.onboardingPermissionNeeded;
+    }
+    if (done(s)) return _completedLabel(strings.appLanguage);
+    return _waitingLabel(strings.appLanguage);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final theme = Theme.of(context);
+    final accent = Ui29BVisual.accent(context);
+    final permissionTooltip = preflight == null
+        ? null
+        : '${preflight!.satisfied ? strings.onboardingPermissionSatisfied : strings.onboardingPermissionNeeded}\n'
+              '${preflight!.canCreateTun == true
+                  ? strings.onboardingTunAvailable
+                  : preflight!.canCreateTun == null
+                  ? strings.onboardingTunRuntimeVerify
+                  : strings.onboardingTunUnavailable}\n'
+              '${preflight!.canModifyRoutes == true
+                  ? strings.onboardingRoutesAvailable
+                  : preflight!.canModifyRoutes == null
+                  ? strings.onboardingRoutesRuntimeVerify
+                  : strings.onboardingRoutesUnavailable}';
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            if (busy && !MediaQuery.disableAnimationsOf(context)) ...[
-              const SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              const SizedBox(width: AppTokens.space10),
-            ],
-            Expanded(
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
+        for (final row in _rows)
+          ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 53),
+            child: Align(
+              alignment: Alignment.center,
+              child:
+                  row == OnboardingStep.permission && permissionTooltip != null
+                  ? Tooltip(
+                      message: permissionTooltip,
+                      child: _rowContent(row, colors, theme, accent),
+                    )
+                  : _rowContent(row, colors, theme, accent),
+            ),
+          ),
+        if (MediaQuery.textScalerOf(context).scale(14) > 18 ||
+            MediaQuery.sizeOf(context).width < 360) ...[
+          const SizedBox(height: 8),
+          ExcludeSemantics(
+            child: Text(
+              '${(_rows.contains(step) ? _rows.indexOf(step) : 0) + 1} / ${_rows.length} · ${_label(step)}',
+              key: const Key('onboarding-current-step'),
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: accent,
+                fontFeatures: AppTokens.tabularFontFeatures,
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: AppTokens.space6),
-        Text(
-          subtitle,
-          style: Theme.of(context).textTheme.bodyMedium
-              ?.copyWith(color: P2WlanColors.of(context).textMuted),
-        ),
-        if (step == OnboardingStep.permission && preflight != null) ...[
-          const SizedBox(height: AppTokens.space12),
-          _PermissionSummary(preflight: preflight!),
+          ),
         ],
       ],
     );
   }
+
+  Widget _rowContent(
+    OnboardingStep row,
+    P2WlanColors colors,
+    ThemeData theme,
+    Color accent,
+  ) => Row(
+    children: [
+      DesktopIcon(
+        row == OnboardingStep.permission ? 'shield' : 'clock',
+        size: 18,
+        color: colors.textSecondary,
+      ),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Text(
+          _label(row),
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: colors.textPrimary,
+            fontSize: 14,
+            height: 1.3,
+          ),
+        ),
+      ),
+      const SizedBox(width: 12),
+      Flexible(
+        child: Text(
+          _status(row),
+          textAlign: TextAlign.right,
+          softWrap: true,
+          style: TextStyle(
+            color: row == OnboardingStep.permission || done(row)
+                ? accent
+                : colors.textMuted,
+            fontSize: 13,
+            height: 1.3,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
-/// Real preflight summary for the permission step: shows what the live
-/// platform check found, so the user grants permission from evidence rather
-/// than a blind click.
-class _PermissionSummary extends StatelessWidget {
-  const _PermissionSummary({required this.preflight});
+class _OnboardingLanguageSelect extends StatelessWidget {
+  const _OnboardingLanguageSelect({
+    required this.strings,
+    required this.submitting,
+    required this.onChanged,
+  });
 
-  final PermissionPreflight preflight;
+  final AppStrings strings;
+  final bool submitting;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => AppSelect<String>(
+    width: 142,
+    tooltip: strings.languageSelectorTooltip,
+    menuTitle: strings.language,
+    value: strings.appLanguage.code,
+    options: [
+      for (final language in AppLanguage.values)
+        AppSelectOption(
+          value: language.code,
+          label: strings.languageLabel(language.code),
+        ),
+    ],
+    onChanged: submitting ? null : onChanged,
+  );
+}
+
+class _OnboardingSplash extends StatelessWidget {
+  const _OnboardingSplash({required this.strings});
+
+  final AppStrings strings;
 
   @override
   Widget build(BuildContext context) {
-    final c = P2WlanColors.of(context);
-    final tone = preflight.bad
-        ? c.dangerText
-        : preflight.warn
-        ? c.probing
-        : c.relay;
-    final strings = AppStringsScope.of(context);
-    final label = preflight.satisfied
-        ? strings.onboardingPermissionSatisfied
-        : strings.onboardingPermissionNeeded;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppTokens.space12),
+    final colors = P2WlanColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fade = dark ? AppTokens.designFadeDark : AppTokens.designFadeLight;
+    final side = dark ? AppTokens.designSideDark : AppTokens.designSideLight;
+    return DecoratedBox(
+      key: const Key('onboarding-brand-panel'),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+        gradient: RadialGradient(
+          center: const Alignment(-0.2, -0.24),
+          radius: 1.05,
+          colors: [fade, side],
+          stops: const [0, .78],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
+        fit: StackFit.expand,
         children: [
-          Row(
-            children: [
-              Icon(Icons.security_rounded, size: 16, color: tone),
-              const SizedBox(width: AppTokens.space6),
-              Expanded(
-                child: Text(label, style: TextStyle(fontSize: 12, color: tone)),
+          Positioned(
+            top: 53,
+            left: 30,
+            child: _OnboardingBrandLockup(strings: strings),
+          ),
+          Positioned.fill(
+            child: LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Ui29BBrandReveal(
+                            key: Key('onboarding-brand-ring'),
+                            width: 240,
+                            height: 240 * (100 / 220),
+                            showNodes: false,
+                          ),
+                          const SizedBox(height: 32),
+                          Text(
+                            _authTagline(strings.appLanguage),
+                            maxLines: 3,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.textPrimary,
+                              fontSize: 24,
+                              height: 1.2,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -.65,
+                            ),
+                          ),
+                          const SizedBox(height: 11),
+                          Text(
+                            _authBrandBody(strings.appLanguage),
+                            maxLines: 4,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 13,
+                              height: 1.75,
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-            ],
-          ),
-          const SizedBox(height: AppTokens.space6),
-          Text(
-            '${preflight.canCreateTun == true
-                ? strings.onboardingTunAvailable
-                : preflight.canCreateTun == null
-                ? strings.onboardingTunRuntimeVerify
-                : strings.onboardingTunUnavailable} · ${preflight.canModifyRoutes == true
-                ? strings.onboardingRoutesAvailable
-                : preflight.canModifyRoutes == null
-                ? strings.onboardingRoutesRuntimeVerify
-                : strings.onboardingRoutesUnavailable}',
-            style: TextStyle(fontSize: 12, height: 1.35, color: tone),
-          ),
-          const SizedBox(height: AppTokens.space6),
-          Text(
-            permissionRecommendedAction(strings, preflight),
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.4,
-              color: P2WlanColors.of(context).textSecondary,
             ),
           ),
         ],
@@ -934,6 +968,143 @@ class _PermissionSummary extends StatelessWidget {
     );
   }
 }
+
+class _OnboardingBrandLockup extends StatelessWidget {
+  const _OnboardingBrandLockup({required this.strings});
+
+  final AppStrings strings;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const P2WlanBrandMark(size: 29),
+      const SizedBox(width: 10),
+      Flexible(
+        child: Text(
+          p2wlanAppName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 19,
+            height: 1,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.65,
+            color: P2WlanColors.of(context).textPrimary,
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _OnboardingMobileHeader extends StatelessWidget {
+  const _OnboardingMobileHeader({
+    required this.strings,
+    required this.controls,
+  });
+
+  final AppStrings strings;
+  final Widget controls;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fade = dark ? AppTokens.designFadeDark : AppTokens.designFadeLight;
+    final side = dark ? AppTokens.designSideDark : AppTokens.designSideLight;
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [fade, side],
+        ),
+      ),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            runSpacing: 10,
+            spacing: 12,
+            children: [
+              _OnboardingBrandLockup(strings: strings),
+              controls,
+            ],
+          ),
+          const SizedBox(height: 18),
+          const Center(
+            child: Ui29BBrandReveal(
+              key: Key('onboarding-compact-ring'),
+              width: 190,
+              height: 190 * (100 / 220),
+              showNodes: false,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            _authTagline(strings.appLanguage),
+            maxLines: 3,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.textPrimary,
+              fontSize: 20,
+              height: 1.25,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -.4,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            _authBrandBody(strings.appLanguage),
+            maxLines: 3,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: colors.textMuted,
+              fontSize: 13,
+              height: 1.6,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _waitingLabel(AppLanguage language) => switch (language) {
+  AppLanguage.simplifiedChinese => '等待',
+  AppLanguage.traditionalChinese => '等待',
+  AppLanguage.english => 'Waiting',
+  AppLanguage.japanese => '待機中',
+  AppLanguage.korean => '대기 중',
+};
+
+String _completedLabel(AppLanguage language) => switch (language) {
+  AppLanguage.simplifiedChinese => '已完成',
+  AppLanguage.traditionalChinese => '已完成',
+  AppLanguage.english => 'Done',
+  AppLanguage.japanese => '完了',
+  AppLanguage.korean => '완료',
+};
+
+String _authTagline(AppLanguage language) => switch (language) {
+  AppLanguage.simplifiedChinese => '让远方的设备，近在手边。',
+  AppLanguage.traditionalChinese => '讓遠方的裝置，近在手邊。',
+  AppLanguage.english => 'Keep distant devices close at hand.',
+  AppLanguage.japanese => '離れたデバイスを、すぐ手の届く場所へ。',
+  AppLanguage.korean => '멀리 있는 기기를 가까이에서.',
+};
+
+String _authBrandBody(AppLanguage language) => switch (language) {
+  AppLanguage.simplifiedChinese => '连接你的电脑、手机和家庭服务器。',
+  AppLanguage.traditionalChinese => '連接你的電腦、手機和家庭伺服器。',
+  AppLanguage.english => 'Connect your computers, phone and home servers.',
+  AppLanguage.japanese => 'パソコン、スマートフォン、自宅サーバーをつなぎます。',
+  AppLanguage.korean => '컴퓨터, 휴대폰, 홈 서버를 연결하세요.',
+};
 
 class _PrimaryAction extends StatelessWidget {
   const _PrimaryAction({
@@ -964,14 +1135,49 @@ class _PrimaryAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final waiting = step == OnboardingStep.virtualIp;
+    final desktop = AppTokens.isDesktopPlatform(Theme.of(context).platform);
+    final primaryStyle = FilledButton.styleFrom(
+      backgroundColor: P2WlanColors.actionFor(context),
+      foregroundColor: Colors.white,
+      minimumSize: Size(
+        0,
+        desktop ? AppTokens.designLoginButtonHeight : AppTokens.minTouchTarget,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.designButtonRadius),
+      ),
+      textStyle:
+          Theme.of(context).textTheme.labelLarge?.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ) ??
+          const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ),
+    );
     final primary = FilledButton(
       onPressed: busy ? null : onPrimary,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppTokens.space8,
-          vertical: AppTokens.space4,
-        ),
-        child: Text(_label, textAlign: TextAlign.center),
+      style: primaryStyle,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (busy && !MediaQuery.disableAnimationsOf(context)) ...[
+            const SizedBox.square(
+              dimension: 15,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Colors.white,
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+          Flexible(child: Text(_label, textAlign: TextAlign.center)),
+        ],
       ),
     );
     final skip = TextButton(
@@ -984,15 +1190,22 @@ class _PrimaryAction extends StatelessWidget {
         child: FilledButton.icon(
           key: const ValueKey('onboarding-recheck'),
           onPressed: busy ? null : onPrimary,
+          style: primaryStyle,
           icon: busy && !MediaQuery.disableAnimationsOf(context)
               ? const SizedBox.square(
                   dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
                 )
-              : const Icon(Icons.refresh_rounded, size: 18),
+              : const DesktopIcon('refresh', size: 18, color: Colors.white),
           label: Text(strings.checkAgain),
         ),
       );
+    }
+    if (!skippable) {
+      return SizedBox(width: double.infinity, child: primary);
     }
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1002,13 +1215,10 @@ class _PrimaryAction extends StatelessWidget {
         if (stacked) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              primary,
-              if (skippable) ...[const SizedBox(height: 8), skip],
-            ],
+            children: [primary, const SizedBox(height: 8), skip],
           );
         }
-        return Row(children: [if (skippable) skip, const Spacer(), primary]);
+        return Row(children: [skip, const Spacer(), primary]);
       },
     );
   }
@@ -1038,8 +1248,8 @@ class _WaitingForIpProgress extends StatelessWidget {
         children: [
           Row(
             children: [
-              Icon(
-                Icons.check_circle_outline_rounded,
+              DesktopIcon(
+                'status-check',
                 size: 18,
                 color: theme.colorScheme.primary,
               ),

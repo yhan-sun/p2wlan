@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../update/update_prompt.dart';
 import 'username_settings.dart';
 
 import '../../app/app_constants.dart';
@@ -33,11 +34,9 @@ import '../../shared/layout/app_breakpoints.dart';
 import '../../shared/layout/ui29_b_visual.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
-import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/local_connection_restart_feedback.dart';
 import '../../shared/widgets/page_heading.dart';
-import '../../shared/widgets/sidebar_item.dart' show SidebarHoverIntent;
 import '../../shared/widgets/windows_window_controls.dart';
 
 part 'settings_page/categories.dart';

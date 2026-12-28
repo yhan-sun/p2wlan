@@ -446,8 +446,8 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final error = widget.statusStore.speedTestErrorFor(widget.peer);
     final eligible = _canRunCurrentPeer;
     final size = MediaQuery.sizeOf(context);
-    final width = math.min(752.0, math.max(0.0, size.width - 32));
-    final height = math.min(730.0, math.max(0.0, size.height - 36));
+    final width = math.min(620.0, math.max(0.0, size.width - 32));
+    final height = math.min(700.0, math.max(0.0, size.height - 36));
     final chartHeight = _desktopChartHeight(
       width: width,
       dialogHeight: height,
@@ -457,7 +457,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final active = _runningForPeer;
     final downloadColor = scheme.primary;
     final uploadColor = colors.probing;
-    final horizontal = width < 560 ? AppTokens.space14 : AppTokens.space20;
+    final horizontal = width < 560 ? AppTokens.space16 : 24.0;
     void close() => Navigator.of(context).pop();
 
     final dialog = Dialog(
@@ -465,9 +465,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
       clipBehavior: Clip.antiAlias,
       backgroundColor: colors.surfaceElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: SizedBox(
         width: width,
         child: ConstrainedBox(
@@ -478,45 +476,46 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
             children: [
               Padding(
                 key: const Key('node-speedtest-header'),
-                padding: EdgeInsets.fromLTRB(horizontal, 14, horizontal, 12),
+                padding: EdgeInsets.fromLTRB(horizontal, 20, 16, 8),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: AppTokens.space8,
                   children: [
-                    SizedBox(
-                      width: 72,
-                      height: 38,
-                      child: DualRingRibbon(
-                        height: 38,
-                        compact: true,
-                        active: !active || result != null,
-                        startOnMount: true,
-                        playKey: (active, result != null, error),
-                      ),
-                    ),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: AppTokens.space4,
+                        spacing: 8,
                         children: [
                           Semantics(
                             header: true,
                             child: Text(
                               strings.speedTestTitle,
                               style: theme.textTheme.titleLarge?.copyWith(
-                                fontWeight: FontWeight.w700,
+                                fontSize: 19,
+                                fontWeight: FontWeight.w600,
+                                height: 1.25,
                               ),
                             ),
                           ),
                           Wrap(
                             key: const Key('node-speedtest-link-info'),
-                            spacing: AppTokens.space10,
+                            spacing: 10,
                             crossAxisAlignment: WrapCrossAlignment.center,
-                            runSpacing: AppTokens.space4,
+                            runSpacing: 4,
                             children: [
                               Text(
                                 peer.displayName,
-                                style: theme.textTheme.bodyMedium,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                              Text(
+                                '·',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: colors.textMuted,
+                                ),
                               ),
                               Tooltip(
                                 message: strings.virtualIp,
@@ -526,10 +525,26 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                                       : '—',
                                   semanticsLabel:
                                       '${strings.virtualIp}: ${_currentPeerFresh ? dash(peer.virtualIp) : '—'}',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.textSecondary,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: colors.textMuted,
                                     fontFeatures: AppTokens.tabularFontFeatures,
                                   ),
+                                ),
+                              ),
+                              Text(
+                                '·',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: colors.textMuted,
+                                ),
+                              ),
+                              Text(
+                                _currentRowPathLabel(strings),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: _currentPathColor(context),
                                 ),
                               ),
                             ],
@@ -537,14 +552,15 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                         ],
                       ),
                     ),
-                    _DesktopPathBadge(
-                      label: _currentRowPathLabel(strings),
-                      color: _currentPathColor(context),
-                    ),
                     IconButton(
                       tooltip: strings.close,
                       onPressed: close,
                       visualDensity: VisualDensity.compact,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
                       icon: const Icon(Icons.close_rounded, size: 20),
                     ),
                   ],
@@ -564,26 +580,8 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                         DecoratedBox(
                           key: const Key('node-speedtest-instrument'),
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Color.alphaBlend(
-                                  scheme.primary.withValues(alpha: 0.09),
-                                  colors.surfaceElevated,
-                                ),
-                                colors.surfaceElevated,
-                              ],
-                            ),
-                            border: Border.all(
-                              color: Color.alphaBlend(
-                                scheme.primary.withValues(alpha: 0.20),
-                                colors.divider,
-                              ),
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              AppTokens.radiusMd,
-                            ),
+                            color: colors.surfaceMuted.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(14),
                           ),
                           child: Padding(
                             padding: const EdgeInsets.fromLTRB(14, 11, 14, 4),
@@ -700,31 +698,41 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                 child: Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: horizontal,
-                    vertical: 7,
+                    vertical: 12,
                   ),
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: FilledButton.icon(
-                      key: const Key('node-speedtest-start'),
-                      style: _speedTestStartButtonStyle(context),
-                      onPressed:
-                          eligible && !widget.statusStore.speedTestRunning
-                          ? _run
-                          : null,
-                      icon: Icon(
-                        active
-                            ? Icons.hourglass_top_rounded
-                            : Icons.speed_rounded,
-                        size: 17,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        key: const Key('node-speedtest-cancel'),
+                        onPressed: close,
+                        style: deviceSoftButtonStyle(context),
+                        child: Text(strings.cancel),
                       ),
-                      label: Text(
-                        active || _runningElsewhere
-                            ? strings.speedTesting
-                            : result != null || error != null
-                            ? strings.retrySpeedTest
-                            : strings.startSpeedTest,
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        key: const Key('node-speedtest-start'),
+                        style: devicePrimaryButtonStyle(context)
+                            .merge(_speedTestStartButtonStyle(context)),
+                        onPressed:
+                            eligible && !widget.statusStore.speedTestRunning
+                            ? _run
+                            : null,
+                        icon: Icon(
+                          active
+                              ? Icons.hourglass_top_rounded
+                              : Icons.speed_rounded,
+                          size: 17,
+                        ),
+                        label: Text(
+                          active || _runningElsewhere
+                              ? strings.speedTesting
+                              : result != null || error != null
+                              ? strings.retrySpeedTest
+                              : strings.startSpeedTest,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
                 ),
               ),

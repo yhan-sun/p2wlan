@@ -27,6 +27,17 @@ enum SettingsCategory {
     };
   }
 
+  String get iconAsset {
+    return switch (this) {
+      SettingsCategory.general => 'sliders',
+      SettingsCategory.appearance => 'layers',
+      SettingsCategory.accountNetwork => 'shield',
+      SettingsCategory.advancedNetwork => 'network',
+      SettingsCategory.developer => 'activity',
+      SettingsCategory.about => 'status-info',
+    };
+  }
+
   IconData get icon {
     return switch (this) {
       SettingsCategory.general => Icons.tune_rounded,
@@ -86,10 +97,82 @@ extension _PreferenceCopy on AppStrings {
 
   String get aboutLabel => switch (appLanguage) {
     AppLanguage.english => 'About & updates',
-    AppLanguage.simplifiedChinese => '关于与更新',
-    AppLanguage.traditionalChinese => '關於與更新',
+    AppLanguage.simplifiedChinese => '关于',
+    AppLanguage.traditionalChinese => '關於',
     AppLanguage.japanese => '情報と更新',
     AppLanguage.korean => '정보 및 업데이트',
+  };
+
+  String get settingsDeviceSectionLabel => switch (appLanguage) {
+    AppLanguage.english => 'Device',
+    AppLanguage.simplifiedChinese => '设备',
+    AppLanguage.traditionalChinese => '裝置',
+    AppLanguage.japanese => 'デバイス',
+    AppLanguage.korean => '기기',
+  };
+
+  String get settingsConnectionSectionLabel => switch (appLanguage) {
+    AppLanguage.english => 'Connection',
+    AppLanguage.simplifiedChinese => '连接',
+    AppLanguage.traditionalChinese => '連線',
+    AppLanguage.japanese => '接続',
+    AppLanguage.korean => '연결',
+  };
+
+  String get settingsAccountCurrentLabel => switch (appLanguage) {
+    AppLanguage.english => 'Current account',
+    AppLanguage.simplifiedChinese => '当前账户',
+    AppLanguage.traditionalChinese => '目前帳戶',
+    AppLanguage.japanese => '現在のアカウント',
+    AppLanguage.korean => '현재 계정',
+  };
+
+  String get settingsRemoteWakeSectionLabel => switch (appLanguage) {
+    AppLanguage.english => 'Remote wake',
+    AppLanguage.simplifiedChinese => '远程开机',
+    AppLanguage.traditionalChinese => '遠端開機',
+    AppLanguage.japanese => 'リモート起動',
+    AppLanguage.korean => '원격 깨우기',
+  };
+
+  String get settingsDiagnosticsServiceGroup => switch (appLanguage) {
+    AppLanguage.english => 'Local service',
+    AppLanguage.simplifiedChinese => '本机服务',
+    AppLanguage.traditionalChinese => '本機服務',
+    AppLanguage.japanese => 'ローカルサービス',
+    AppLanguage.korean => '로컬 서비스',
+  };
+
+  String get settingsLogsBuildGroup => switch (appLanguage) {
+    AppLanguage.english => 'Logs & build',
+    AppLanguage.simplifiedChinese => '日志与构建',
+    AppLanguage.traditionalChinese => '日誌與建置',
+    AppLanguage.japanese => 'ログとビルド',
+    AppLanguage.korean => '로그 및 빌드',
+  };
+
+  String get settingsAboutP2wlanLabel => switch (appLanguage) {
+    AppLanguage.english => 'About P2WLAN',
+    AppLanguage.simplifiedChinese => '关于 P2WLAN',
+    AppLanguage.traditionalChinese => '關於 P2WLAN',
+    AppLanguage.japanese => 'P2WLAN について',
+    AppLanguage.korean => 'P2WLAN 정보',
+  };
+
+  String get settingsCopyPathLabel => switch (appLanguage) {
+    AppLanguage.english => 'Copy path',
+    AppLanguage.simplifiedChinese => '复制路径',
+    AppLanguage.traditionalChinese => '複製路徑',
+    AppLanguage.japanese => 'パスをコピー',
+    AppLanguage.korean => '경로 복사',
+  };
+
+  String get settingsOpenTroubleshootingLabel => switch (appLanguage) {
+    AppLanguage.english => 'Open troubleshooting',
+    AppLanguage.simplifiedChinese => '打开故障排查',
+    AppLanguage.traditionalChinese => '開啟故障排解',
+    AppLanguage.japanese => 'トラブルシューティングを開く',
+    AppLanguage.korean => '문제 해결 열기',
   };
 
   String get signOutImpact => switch (appLanguage) {

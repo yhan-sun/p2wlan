@@ -17,6 +17,7 @@ import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
+import 'package:p2wlan_flutter_client/features/dashboard/first_design_copy.dart';
 
 const _routes = RoutesResponse(
   contractVersion: 1,
@@ -279,14 +280,14 @@ void main() {
     );
     expect(
       _text(tester, const Key('home-connection-heading')),
-      strings.homeLocalNetworkConnected,
+      firstCopy(strings, 'connected'),
     );
     expect(find.text('10.20.0.10'), findsOneWidget);
     expect(find.byKey(const Key('dashboard-stop-button')), findsOneWidget);
     expect(find.byKey(const Key('home-view-all-devices')), findsOneWidget);
     expect(
       _text(tester, const Key('home-device-summary-title')),
-      strings.homeOnlineAndConfirmed(3, 2),
+      strings.onlineDevices,
     );
     expect(
       _text(tester, const Key('home-device-summary-detail')),
@@ -446,7 +447,7 @@ void main() {
     );
     expect(
       _text(tester, const Key('home-device-summary-title')),
-      strings.homeOnlineAndConfirmed(3, 2),
+      strings.onlineDevices,
     );
     for (final item in peers) {
       expect(
@@ -463,7 +464,7 @@ void main() {
     expect(_text(tester, const Key('home-current-network-title')), 'Room 1');
     expect(
       _text(tester, const Key('home-device-summary-title')),
-      strings.homeOnlineAndConfirmed(1, 1),
+      strings.onlineDevices,
     );
     final roomPeer = peers.firstWhere((item) => item.roomId == _roomId(1));
     expect(
@@ -532,9 +533,12 @@ void main() {
     final strings = AppStrings.fromCode('en');
     expect(
       _text(tester, const Key('home-device-summary-title')),
-      strings.homeOnlineAndConfirmed(2, 2),
+      strings.onlineDevices,
     );
-    expect(find.byKey(const Key('home-device-summary-detail')), findsNothing);
+    expect(
+      _text(tester, const Key('home-device-summary-detail')),
+      firstCopy(strings, 'pathsConfirmed', 2),
+    );
     expect(tester.takeException(), isNull);
   });
 

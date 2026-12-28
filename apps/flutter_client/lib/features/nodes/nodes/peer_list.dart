@@ -49,7 +49,7 @@ class _PeerList extends StatelessWidget {
   }
 }
 
-class _PeerListRow extends StatelessWidget {
+class _PeerListRow extends StatefulWidget {
   const _PeerListRow({
     required this.peer,
     required this.speedBytesPerSecond,
@@ -73,37 +73,85 @@ class _PeerListRow extends StatelessWidget {
   final VoidCallback? onWake;
 
   @override
+  State<_PeerListRow> createState() => _PeerListRowState();
+}
+
+class _PeerListRowState extends State<_PeerListRow> {
+  var _hovered = false;
+  var _focused = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: Key('node-row-${scopeIdentity ?? peer.nodeId}'),
-        onTap: () => onTap(peer),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: 14,
-            vertical: compact ? 10 : 8,
+    final colors = P2WlanColors.of(context);
+    final radius = BorderRadius.circular(8);
+    return MouseRegion(
+      onEnter: (_) {
+        if (!_hovered) setState(() => _hovered = true);
+      },
+      onExit: (_) {
+        if (_hovered) setState(() => _hovered = false);
+      },
+      child: AnimatedContainer(
+        duration: _aRowDurationOf(context),
+        curve: AppMotion.curve,
+        decoration: BoxDecoration(
+          color: _hovered || _focused
+              ? _aRowWashOf(context, colors)
+              : _aRowWashOf(context, colors).withValues(alpha: 0),
+          borderRadius: radius,
+          border: Border.all(
+            color: _focused ? colors.focus : Colors.transparent,
+            width: 1.5,
           ),
-          child: Row(
-            children: [
-              Expanded(
-                child: _RowContent(
-                  peer: peer,
-                  speedBytesPerSecond: speedBytesPerSecond,
-                  strings: strings,
-                  pathKey: Key('node-path-${scopeIdentity ?? peer.nodeId}'),
-                  compact: compact,
-                  scopeLabel: scopeLabel,
-                  current: current,
-                ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: Key('node-row-${widget.scopeIdentity ?? widget.peer.nodeId}'),
+            onTap: () => widget.onTap(widget.peer),
+            onFocusChange: (value) {
+              if (value != _focused) setState(() => _focused = value);
+            },
+            borderRadius: radius,
+            hoverColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: widget.compact ? 10 : 8,
               ),
-              if (onWake != null)
-                IconButton(
-                  tooltip: WakeStrings.forLanguage(strings.appLanguage).title,
-                  icon: const Icon(Icons.power_settings_new_rounded, size: 18),
-                  onPressed: onWake,
-                ),
-            ],
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _RowContent(
+                      peer: widget.peer,
+                      speedBytesPerSecond: widget.speedBytesPerSecond,
+                      strings: widget.strings,
+                      pathKey: Key(
+                        'node-path-${widget.scopeIdentity ?? widget.peer.nodeId}',
+                      ),
+                      compact: widget.compact,
+                      scopeLabel: widget.scopeLabel,
+                      current: widget.current,
+                    ),
+                  ),
+                  if (widget.onWake != null)
+                    IconButton(
+                      tooltip: WakeStrings.forLanguage(
+                        widget.strings.appLanguage,
+                      ).title,
+                      icon: DesktopIcon(
+                        'power',
+                        size: 18,
+                        color: P2WlanColors.of(context).textSecondary,
+                      ),
+                      onPressed: widget.onWake,
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -200,9 +248,9 @@ class _RowContent extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppTokens.space6),
-        Icon(
-          Icons.chevron_right_rounded,
-          size: 20,
+        DesktopIcon(
+          'chevron-right',
+          size: 18,
           color: theme.colorScheme.onSurfaceVariant,
         ),
       ],
@@ -260,9 +308,9 @@ class _CompactRowContent extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppTokens.space4),
-            Icon(
-              Icons.chevron_right_rounded,
-              size: 20,
+            DesktopIcon(
+              'chevron-right',
+              size: 16,
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ],
@@ -467,6 +515,7 @@ class _NodesEmptyState extends StatelessWidget {
     required this.body,
     this.actionLabel,
     this.onAction,
+    this.compact = false,
   });
 
   final IconData icon;
@@ -474,11 +523,72 @@ class _NodesEmptyState extends StatelessWidget {
   final String body;
   final String? actionLabel;
   final VoidCallback? onAction;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    if (compact) {
+      final action = actionLabel != null && onAction != null
+          ? TextButton.icon(
+              onPressed: onAction,
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.primary,
+                minimumSize: const Size(0, 32),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+              icon: DesktopIcon(
+                'chevron-right',
+                size: 15,
+                color: theme.colorScheme.primary,
+              ),
+              label: Text(
+                actionLabel!,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            )
+          : null;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 50),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            DesktopIcon('nav-devices', size: 35, color: colors.textPrimary),
+            const SizedBox(height: 10),
+            Text(
+              title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              body,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: colors.textMuted,
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+            if (action != null) ...[const SizedBox(height: 9), action],
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 20, 24),
       child: Row(
@@ -522,8 +632,14 @@ class _NodesEmptyState extends StatelessWidget {
                 ),
                 if (actionLabel != null && onAction != null) ...[
                   const SizedBox(height: AppTokens.space12),
-                  OutlinedButton.icon(
+                  TextButton.icon(
                     onPressed: onAction,
+                    style: TextButton.styleFrom(
+                      foregroundColor: theme.colorScheme.primary,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppTokens.space8,
+                      ),
+                    ),
                     icon: Icon(
                       actionLabel == stringsOf(context).clearSearch ||
                               actionLabel == stringsOf(context).clearFilter

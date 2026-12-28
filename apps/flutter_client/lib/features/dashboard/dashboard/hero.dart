@@ -442,12 +442,14 @@ class _VirtualIpBlock extends StatefulWidget {
     this.compact = false,
     this.stale = false,
     this.inline = false,
+    this.showLabel = true,
   });
 
   final String virtualIp;
   final bool compact;
   final bool stale;
   final bool inline;
+  final bool showLabel;
 
   @override
   State<_VirtualIpBlock> createState() => _VirtualIpBlockState();
@@ -521,13 +523,17 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                           dash(widget.virtualIp),
                           maxLines: 1,
                           style: TextStyle(
-                            color: theme.colorScheme.onSurface,
+                            color: widget.inline
+                                ? theme.colorScheme.onSurfaceVariant
+                                : theme.colorScheme.onSurface,
                             fontSize: widget.inline
                                 ? 13
                                 : widget.compact
                                 ? 16
                                 : 24,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: widget.inline
+                                ? FontWeight.w400
+                                : FontWeight.w600,
                             height: 1.1,
                             fontFeatures: AppTokens.tabularFontFeatures,
                           ),
@@ -548,7 +554,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                       child: Icon(
                         _copied ? Icons.check_rounded : Icons.copy_rounded,
                         key: ValueKey(_copied),
-                        size: 17,
+                        size: widget.inline ? 15 : 17,
                         color: _copied
                             ? P2WlanColors.of(context).successText
                             : theme.colorScheme.onSurfaceVariant,
@@ -566,7 +572,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
       return Wrap(
         spacing: AppTokens.space6,
         crossAxisAlignment: WrapCrossAlignment.center,
-        children: [label, address],
+        children: [if (widget.showLabel) label, address],
       );
     }
     return Column(

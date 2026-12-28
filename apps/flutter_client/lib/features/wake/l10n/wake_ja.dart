@@ -26,6 +26,8 @@ const Map<String, String> wakeStringsJa = {
   'noTargets': '手動 Wake 対象はまだありません。',
   'add': 'Wake 対象を追加',
   'edit': 'Wake 対象を編集',
+
+  'actionsLabel': 'その他の操作',
   'remove': 'Wake 対象を削除',
   'save': '保存',
   'name': '名前',
@@ -58,4 +60,9 @@ const Map<String, String> wakeStringsJa = {
       'エージェントが Wake パケットを送信できませんでした。エージェントの LAN インターフェースを確認してください。',
   'errUnreachable': 'コントロールサーバーに到達できません。接続を確認して更新してください。',
   'errFallback': 'リモート起動に失敗しました。更新して再試行してください。',
+  'description': 'オンラインのデバイスを選択して、代わりにウェイクパケットを送信します。',
+  'targetDevice': 'ターゲットデバイス',
+  'wakeAgentLabel': 'ウェイクプロキシ',
+  'agentOnline': 'オンライン',
+  'note': 'パケット送信後、対象デバイスがオンラインになるまで待つ必要があります。',
 };

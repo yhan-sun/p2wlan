@@ -12,7 +12,7 @@ void _registerDashboardLayoutTests() {
       addTearDown(stores.dispose);
       await stores.statusStore.refresh();
       var rooms = 0;
-      var devices = 0;
+      var troubleshooting = 0;
       await tester.pumpWidget(
         _DesignSystemHost(
           dark: width < 700,
@@ -27,8 +27,7 @@ void _registerDashboardLayoutTests() {
                 capabilities: PlatformCapabilities.fromPlatform('macos'),
                 showHeader: false,
                 onOpenRooms: () => rooms++,
-                onOpenDevices: () => devices++,
-                onOpenTroubleshooting: () {},
+                onOpenTroubleshooting: () => troubleshooting++,
               ),
             ),
           ),
@@ -44,18 +43,20 @@ void _registerDashboardLayoutTests() {
         of: card,
         matching: find.byKey(const Key('dashboard-start-button')),
       );
-      expect(room, findsOneWidget);
+      // First design stopped home has one primary start action; room selection
+      // stays reachable from Rooms navigation.
+      expect(room, findsNothing);
       expect(start, findsOneWidget);
       expect(find.byKey(const Key('home-live-direct')), findsNothing);
       expect(find.byKey(const Key('home-live-relay')), findsNothing);
+      // The shared header owns troubleshooting; the stopped empty state must
+      // not repeat the same recovery link inside the page body.
       expect(
         find.byKey(const Key('home-offline-troubleshooting')),
         findsNothing,
       );
-      await tester.tap(room);
-      await tester.tap(find.byKey(const Key('home-view-all-devices')));
-      expect(rooms, 1);
-      expect(devices, 1);
+      expect(troubleshooting, 0);
+      expect(rooms, 0);
       expect(tester.takeException(), isNull);
 
       // A reachable service with a missing snapshot is not a stopped network.
@@ -63,6 +64,10 @@ void _registerDashboardLayoutTests() {
       await stores.statusStore.refresh();
       await tester.pumpAndSettle();
       expect(card, findsNothing);
+      final details = find.byKey(const Key('home-connection-details'));
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('home-live-direct')), findsOneWidget);
       expect(tester.takeException(), isNull);
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
@@ -154,23 +159,18 @@ void _registerDashboardLayoutTests() {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       final home = find.byKey(const ValueKey('sidebar-home'));
-      final decoration =
-          tester
-                  .widget<AnimatedContainer>(
-                    find
-                        .descendant(
-                          of: home,
-                          matching: find.byType(AnimatedContainer),
-                        )
-                        .first,
-                  )
-                  .decoration!
-              as BoxDecoration;
+      final container = tester.widget<Container>(
+        find.descendant(of: home, matching: find.byType(Container)).first,
+      );
+      final foreground = container.foregroundDecoration! as BoxDecoration;
       final theme = dark ? AppTheme.darkTheme : AppTheme.lightTheme;
       expect(
-        (decoration.border! as Border).top.color,
+        (foreground.border! as Border).top.color,
         theme.colorScheme.primary,
       );
+      // The ring is painted in the foreground and never shifts geometry.
+      expect(container.decoration, isA<BoxDecoration>());
+      expect((container.decoration! as BoxDecoration).border, isNull);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();

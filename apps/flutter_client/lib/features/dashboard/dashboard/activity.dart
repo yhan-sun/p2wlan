@@ -6,15 +6,22 @@ typedef _TrafficPoint = ({DateTime start, DateTime at, int up, int down});
 /// empty; a slow but valid sample covers its measured interval, not a dot.
 class _NetworkActivity extends StatefulWidget {
   const _NetworkActivity({
+    super.key,
     required this.scope,
     required this.store,
     required this.rate,
     this.ignoreSampleAtOrBefore,
+    this.homeDesign = false,
+    this.detailsDesign = false,
+    this.chartHeight,
   });
 
   final NetworkScopeSnapshot scope;
   final StatusStore store;
   final PeerTransferRate? rate;
+  final bool homeDesign;
+  final bool detailsDesign;
+  final double? chartHeight;
 
   /// A sample already in the store at or before this instant predates the
   /// current activity scope/session/network generation and must not seed a
@@ -307,19 +314,32 @@ class _NetworkActivityState extends State<_NetworkActivity>
     final measured = state == _TrafficRateState.measured;
     final current = measured ? effectiveRate : null;
     final selected = _inspected;
+    final designMode = widget.homeDesign || widget.detailsDesign;
     final stateMessage = _trafficRateStateMessage(strings, state);
+    final effectiveStateMessage =
+        widget.homeDesign &&
+            _points.isEmpty &&
+            widget.scope.peers.isEmpty &&
+            (state == _TrafficRateState.unavailable ||
+                state == _TrafficRateState.noSample)
+        ? firstCopy(strings, 'awaitingSamples')
+        : stateMessage;
     final stateBadge = Semantics(
       liveRegion: true,
       child: Text(
-        stateMessage,
+        effectiveStateMessage,
         key: const Key('home-activity-pending'),
         style: style?.copyWith(color: colors.textSecondary),
       ),
     );
+    final chartHeight = widget.chartHeight ?? _chartHeight;
+    final counters = widget.scope.snapshot == null
+        ? null
+        : TrafficCounters.fromSnapshot(widget.scope.snapshot!);
     return LayoutBuilder(
       builder: (context, constraints) {
         final textScale = MediaQuery.textScalerOf(context).scale(12) / 12;
-        final showAxis = constraints.maxWidth >= 255 * textScale;
+        final showAxis = !designMode && constraints.maxWidth >= 255 * textScale;
         final axisWidth = showAxis ? 72 * textScale : 0.0;
         final width = constraints.maxWidth - axisWidth;
         final showOverlay = width >= 245 && textScale <= 1.35;
@@ -353,64 +373,112 @@ class _NetworkActivityState extends State<_NetworkActivity>
         final footerHeight =
             MediaQuery.textScalerOf(context).scale(12) * 1.35 +
             AppTokens.space2;
+        final ratesWrap = Wrap(
+          spacing: designMode ? 28 : AppTokens.space16,
+          runSpacing: AppTokens.space4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final direction in directions)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: AppTokens.space4,
+                children: [
+                  DesktopIcon(direction.$1, size: 14, color: direction.$4),
+                  Flexible(
+                    child: LiveReading(
+                      identity: formatTransferRate(direction.$3),
+                      child: Text.rich(
+                        TextSpan(
+                          text: '${direction.$2}  ',
+                          children: [
+                            TextSpan(
+                              text: formatTransferRate(direction.$3),
+                              style: style?.copyWith(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: style,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            if (!designMode && chartReady)
+              Text(label, key: const Key('home-activity-time'), style: style),
+            if (!designMode && !chartReady) stateBadge,
+          ],
+        );
+        final sessionTotal = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              firstCopy(strings, 'currentSession'),
+              style: style?.copyWith(color: colors.textSecondary),
+            ),
+            const SizedBox(width: AppTokens.space8),
+            Text(
+              formatOptionalBytes(counters?.totalBytes),
+              key: const Key('home-traffic-current-total'),
+              style: style?.copyWith(
+                color: colors.textPrimary,
+                fontWeight: FontWeight.w500,
+                fontFeatures: AppTokens.tabularFontFeatures,
+              ),
+            ),
+          ],
+        );
+        final sessionSplit = Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppTokens.space8,
+          runSpacing: AppTokens.space2,
+          children: [
+            Text(
+              firstCopy(strings, 'currentSession'),
+              style: style?.copyWith(color: colors.textSecondary),
+            ),
+            Text(
+              '${strings.trafficUpload} ${formatOptionalBytes(counters?.uploadBytes)}    ${strings.trafficDownload} ${formatOptionalBytes(counters?.downloadBytes)}',
+              style: style?.copyWith(
+                color: colors.textSecondary,
+                fontFeatures: AppTokens.tabularFontFeatures,
+              ),
+            ),
+          ],
+        );
+        if (widget.homeDesign && !chartReady) {
+          return KeyedSubtree(
+            key: ValueKey('home-activity-state-${state.name}'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [stateBadge, const SizedBox(height: 19), sessionSplit],
+            ),
+          );
+        }
         return KeyedSubtree(
           key: ValueKey('home-activity-state-${state.name}'),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Wrap(
-                spacing: AppTokens.space16,
-                runSpacing: AppTokens.space4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final direction in directions)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: AppTokens.space4,
-                      children: [
-                        DesktopIcon(
-                          direction.$1,
-                          size: 14,
-                          color: direction.$4,
-                        ),
-                        Flexible(
-                          child: LiveReading(
-                            identity: formatTransferRate(direction.$3),
-                            child: Text.rich(
-                              TextSpan(
-                                text: '${direction.$2}  ',
-                                children: [
-                                  TextSpan(
-                                    text: formatTransferRate(direction.$3),
-                                    style: style?.copyWith(
-                                      color: colors.textPrimary,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              style: style,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  // With no history the chart collapses to this compact
-                  // status line while counters stay in the summary below.
-                  if (chartReady)
-                    Text(
-                      label,
-                      key: const Key('home-activity-time'),
-                      style: style,
-                    )
-                  else
-                    stateBadge,
-                ],
-              ),
+              if (widget.homeDesign)
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppTokens.space12,
+                  runSpacing: AppTokens.space4,
+                  children: [ratesWrap, if (chartReady) sessionTotal],
+                )
+              else if (widget.detailsDesign)
+                ratesWrap
+              else
+                ratesWrap,
               if (chartReady) ...[
-                const SizedBox(height: AppTokens.space6),
+                SizedBox(height: widget.detailsDesign ? 0 : AppTokens.space6),
                 SizedBox(
-                  height: _chartHeight,
+                  height: chartHeight,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -458,7 +526,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
                       if (showAxis)
                         SizedBox(
                           width: axisWidth,
-                          height: _chartHeight,
+                          height: chartHeight,
                           child: Padding(
                             padding: const EdgeInsetsDirectional.only(start: 8),
                             child: Column(
@@ -482,33 +550,62 @@ class _NetworkActivityState extends State<_NetworkActivity>
                     ],
                   ),
                 ),
-                const SizedBox(height: AppTokens.space2),
+                SizedBox(height: widget.detailsDesign ? 6 : AppTokens.space2),
                 SizedBox(
                   height: footerHeight,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: SizedBox(
                       width: width,
-                      child: Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        spacing: AppTokens.space8,
-                        children: [
-                          Text(
-                            formatDateTime(_points.last.at.subtract(_window)),
-                            style: style,
-                          ),
-                          if (width >= 300 * textScale)
-                            Text(
-                              formatDateTime(
-                                _points.last.at.subtract(
-                                  const Duration(seconds: 30),
+                      child: designMode
+                          ? Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                for (var i = 0; i < 5; i++)
+                                  Text(
+                                    _clockLabel(
+                                      _points.last.at.subtract(
+                                        Duration(
+                                          milliseconds:
+                                              (_window.inMilliseconds *
+                                                      (4 - i) /
+                                                      4)
+                                                  .round(),
+                                        ),
+                                      ),
+                                    ),
+                                    key: i == 0
+                                        ? const Key('home-activity-time')
+                                        : null,
+                                    style: style,
+                                  ),
+                              ],
+                            )
+                          : Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: AppTokens.space8,
+                              children: [
+                                Text(
+                                  formatDateTime(
+                                    _points.last.at.subtract(_window),
+                                  ),
+                                  style: style,
                                 ),
-                              ),
-                              style: style,
+                                if (width >= 300 * textScale)
+                                  Text(
+                                    formatDateTime(
+                                      _points.last.at.subtract(
+                                        const Duration(seconds: 30),
+                                      ),
+                                    ),
+                                    style: style,
+                                  ),
+                                Text(
+                                  formatDateTime(_points.last.at),
+                                  style: style,
+                                ),
+                              ],
                             ),
-                          Text(formatDateTime(_points.last.at), style: style),
-                        ],
-                      ),
                     ),
                   ),
                 ),
@@ -518,6 +615,12 @@ class _NetworkActivityState extends State<_NetworkActivity>
         );
       },
     );
+  }
+
+  String _clockLabel(DateTime value) {
+    final local = value.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(local.hour)}:${two(local.minute)}:${two(local.second)}';
   }
 
   Widget _timeline(
@@ -580,7 +683,10 @@ class _NetworkActivityState extends State<_NetworkActivity>
                     RepaintBoundary(
                       child: CustomPaint(
                         key: const Key('home-activity-plot'),
-                        size: const Size(double.infinity, _chartHeight),
+                        size: Size(
+                          double.infinity,
+                          widget.chartHeight ?? _chartHeight,
+                        ),
                         painter: _ActivityPainter(
                           points: _points,
                           window: _window,

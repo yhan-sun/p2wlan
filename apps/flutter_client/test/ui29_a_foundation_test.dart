@@ -108,7 +108,17 @@ void main() {
     for (final file in files) {
       final source = file.readAsStringSync();
       expect(source, contains('viewBox="0 0 24 24"'), reason: file.path);
-      expect(source, contains('stroke-width="1.8"'), reason: file.path);
+      final strokeMatches = RegExp(r'stroke-width="([0-9.]+)"')
+          .allMatches(source)
+          .map((m) => double.parse(m.group(1)!));
+      expect(strokeMatches, isNotEmpty, reason: file.path);
+      for (final width in strokeMatches) {
+        expect(
+          width,
+          inInclusiveRange(AppTokens.iconStrokeMin, AppTokens.iconStrokeMax),
+          reason: '${file.path} has out-of-family stroke $width',
+        );
+      }
       expect(source, contains('stroke-linecap="round"'), reason: file.path);
       expect(source, contains('stroke-linejoin="round"'), reason: file.path);
       expect(source, contains('stroke="currentColor"'), reason: file.path);

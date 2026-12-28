@@ -14,62 +14,82 @@ class _DesktopThemeOptions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: AppTokens.space8),
-        Text(strings.themeMode, style: theme.textTheme.titleSmall),
-        const SizedBox(height: AppTokens.space4),
-        Text(
-          strings.themeModeHelper,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: colors.textSecondary,
+    final desktop = _usesDesktopSettings(context);
+    final inset =
+        desktop &&
+            MediaQuery.sizeOf(context).width >= 520 &&
+            MediaQuery.textScalerOf(context).scale(14) < 18
+        ? 10.0
+        : 0.0;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            strings.themeMode,
+            style: TextStyle(
+              fontSize: 17,
+              height: 1.25,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.35,
+              color: colors.textPrimary,
+            ),
           ),
-        ),
-        const SizedBox(height: AppTokens.space16),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 576),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final stacked =
-                  constraints.maxWidth < 560 ||
-                  MediaQuery.textScalerOf(context).scale(14) > 18;
-              return Flex(
-                key: const ValueKey('settings-theme-select'),
-                direction: stacked ? Axis.vertical : Axis.horizontal,
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: stacked
-                    ? CrossAxisAlignment.stretch
-                    : CrossAxisAlignment.start,
-                spacing: stacked ? AppTokens.space8 : AppTokens.space12,
-                children: [
-                  for (final entry in [
-                    (AppThemeMode.system, strings.themeSystem),
-                    (AppThemeMode.light, strings.themeLight),
-                    (AppThemeMode.dark, strings.themeDark),
-                  ])
-                    Flexible(
-                      key: ValueKey(entry.$1),
-                      flex: stacked ? 0 : 1,
-                      fit: FlexFit.tight,
-                      child: _DesktopThemeOption(
-                        mode: entry.$1,
-                        label: entry.$2,
-                        selected: selected == entry.$1,
-                        compact: stacked,
-                        onPressed: onChanged == null
-                            ? null
-                            : () => onChanged!(entry.$1.code),
+          const SizedBox(height: 8),
+          Text(
+            strings.themeModeHelper,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 18),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 430),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked =
+                    MediaQuery.sizeOf(context).width < 760 ||
+                    constraints.maxWidth < 320 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 18;
+                return Flex(
+                  key: const ValueKey('settings-theme-select'),
+                  direction: stacked ? Axis.vertical : Axis.horizontal,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: stacked
+                      ? CrossAxisAlignment.stretch
+                      : CrossAxisAlignment.start,
+                  spacing: stacked ? 12 : 18,
+                  children: [
+                    for (final entry in [
+                      (AppThemeMode.system, strings.themeSystem),
+                      (AppThemeMode.light, strings.themeLight),
+                      (AppThemeMode.dark, strings.themeDark),
+                    ])
+                      Flexible(
+                        key: ValueKey(entry.$1),
+                        flex: stacked ? 0 : 1,
+                        fit: FlexFit.tight,
+                        child: _DesktopThemeOption(
+                          mode: entry.$1,
+                          label: entry.$2,
+                          selected: selected == entry.$1,
+                          compact: stacked,
+                          onPressed: onChanged == null
+                              ? null
+                              : () => onChanged!(entry.$1.code),
+                        ),
                       ),
-                    ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -92,51 +112,109 @@ class _DesktopThemeOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
-    final primary = Theme.of(context).colorScheme.primary;
-    final preview = ClipRRect(
-      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-      child: CustomPaint(
-        key: ValueKey('settings-palette-preview-${mode.code}'),
-        painter: _PaletteSample(mode),
-        child: const AspectRatio(aspectRatio: 1.85),
+    final primary = colors.successText;
+    final preview = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF19B99C), Color(0xFF8B83F0)],
+        ),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(3.5),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: CustomPaint(
+            key: ValueKey('settings-palette-preview-${mode.code}'),
+            painter: _PaletteSample(mode),
+            child: const AspectRatio(aspectRatio: 1.82),
+          ),
+        ),
       ),
     );
     final caption = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Expanded(child: Text(label)),
-        if (selected) const Icon(Icons.check_rounded, size: 16),
+        if (selected) ...[
+          Icon(Icons.check_circle_outline_rounded, size: 15, color: primary),
+          const SizedBox(width: 5),
+        ],
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.35,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              color: selected ? primary : colors.textSecondary,
+            ),
+          ),
+        ),
       ],
     );
-    return Semantics(
+    final card = Semantics(
       selected: selected,
       inMutuallyExclusiveGroup: true,
+      button: true,
       child: OutlinedButton(
         key: ValueKey('settings-palette-${mode.code}'),
         onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          alignment: AlignmentDirectional.centerStart,
-          padding: const EdgeInsets.all(AppTokens.space10),
-          foregroundColor: selected ? primary : colors.textPrimary,
-          side: BorderSide(
-            color: selected ? primary : colors.border,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
+        style:
+            OutlinedButton.styleFrom(
+              padding: const EdgeInsets.all(4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+              side: BorderSide.none,
+              backgroundColor: Colors.transparent,
+              foregroundColor: colors.textPrimary,
+              overlayColor: Colors.transparent,
+              splashFactory: NoSplash.splashFactory,
+              animationDuration: _dHoverFadeDuration,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ).copyWith(
+              backgroundColor: WidgetStateProperty.resolveWith((states) {
+                const active = {
+                  WidgetState.hovered,
+                  WidgetState.focused,
+                  WidgetState.pressed,
+                };
+                return states.any(active.contains)
+                    ? colors.surfaceMuted.withValues(alpha: 0.72)
+                    : Colors.transparent;
+              }),
+              side: WidgetStateProperty.resolveWith((states) {
+                return BorderSide(
+                  color: states.contains(WidgetState.focused)
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
+                  width: 1.5,
+                );
+              }),
+            ),
         child: compact
             ? Row(
-                spacing: AppTokens.space12,
+                spacing: 12,
                 children: [
-                  SizedBox(width: 76, child: preview),
+                  SizedBox(width: 104, child: preview),
                   Expanded(child: caption),
                 ],
               )
             : Column(
                 mainAxisSize: MainAxisSize.min,
-                spacing: AppTokens.space8,
+                spacing: 10,
                 children: [preview, caption],
               ),
       ),
     );
+    return card;
   }
 }
 
@@ -149,51 +227,58 @@ class _PaletteSample extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint();
-    void sample(P2WlanColors colors, bool dark) {
-      final accent = dark ? AppTokens.colorDarkAccent : AppTokens.colorAccent;
-      void block(
-        double x,
-        double y,
-        double w,
-        double h,
-        Color color, [
-        double radius = 2,
-      ]) {
-        final rect = Rect.fromLTWH(
-          size.width * x,
-          size.height * y,
-          size.width * w,
-          size.height * h,
-        );
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, Radius.circular(radius)),
-          paint..color = color,
-        );
-      }
-
-      block(0, 0, 1, 1, colors.surface, 0);
-      block(0, 0, .27, 1, colors.surfaceMuted, 0);
-      block(.04, .13, .12, .055, accent);
-      block(.04, .33, .19, .1, colors.selectedSurface);
-      block(.065, .37, .11, .026, accent);
-      block(.065, .54, .13, .026, colors.textMuted);
-      block(.065, .70, .09, .026, colors.textMuted);
-      block(.34, .14, .27, .07, colors.textPrimary);
-      block(.34, .36, .52, .04, colors.borderStrong);
-      block(.34, .52, .38, .04, colors.borderStrong);
-      block(.34, .72, .22, .12, accent, 3);
-    }
-
-    if (mode != AppThemeMode.dark) sample(P2WlanColors.light, false);
-    if (mode == AppThemeMode.light) return;
-    canvas.save();
-    if (mode == AppThemeMode.system) {
-      canvas.clipRect(
-        Rect.fromLTRB(size.width / 2, 0, size.width, size.height),
+    void rrect(double x, double y, double w, double h, Color color, double r) {
+      final rect = Rect.fromLTWH(
+        size.width * x,
+        size.height * y,
+        size.width * w,
+        size.height * h,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(r)),
+        paint..color = color,
       );
     }
-    sample(P2WlanColors.dark, true);
-    canvas.restore();
+
+    void lightSample() {
+      rrect(0, 0, 1, 1, const Color(0xFFF8FAFC), 0);
+      rrect(0, 0, .30, 1, const Color(0xFFE8EDF2), 0);
+      rrect(.04, .22, .13, .08, const Color(0xFF16A88D), 3);
+      rrect(.04, .42, .21, .08, const Color(0xFFCBD4DC), 3);
+      rrect(.04, .60, .16, .08, const Color(0xFFCBD4DC), 3);
+      rrect(.36, .22, .24, .08, const Color(0xFF16A88D), 3);
+      rrect(.36, .42, .51, .08, const Color(0xFFCED7DF), 3);
+      rrect(.36, .62, .40, .08, const Color(0xFFCED7DF), 3);
+    }
+
+    void darkSample() {
+      rrect(0, 0, 1, 1, const Color(0xFF191D22), 0);
+      rrect(0, 0, .30, 1, const Color(0xFF242A31), 0);
+      rrect(.04, .22, .13, .08, const Color(0xFF35C4A6), 3);
+      rrect(.04, .42, .21, .08, const Color(0xFF46515C), 3);
+      rrect(.04, .60, .16, .08, const Color(0xFF46515C), 3);
+      rrect(.36, .22, .24, .08, const Color(0xFF35C4A6), 3);
+      rrect(.36, .42, .51, .08, const Color(0xFF596572), 3);
+      rrect(.36, .62, .40, .08, const Color(0xFF596572), 3);
+    }
+
+    if (mode == AppThemeMode.light) {
+      lightSample();
+    } else if (mode == AppThemeMode.dark) {
+      darkSample();
+    } else {
+      lightSample();
+      canvas.save();
+      canvas.clipRect(
+        Rect.fromLTWH(size.width / 2, 0, size.width / 2, size.height),
+      );
+      darkSample();
+      canvas.restore();
+      // Keep the horizontal text bars crossing the split like the reference.
+      rrect(.36, .22, .18, .08, const Color(0xFF18B99C), 3);
+      rrect(.36, .42, .40, .08, const Color(0xFFB8C3CC), 3);
+      rrect(.36, .62, .32, .08, const Color(0xFFB8C3CC), 3);
+    }
   }
 
   @override

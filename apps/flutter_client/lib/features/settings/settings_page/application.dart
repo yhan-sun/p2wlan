@@ -2,10 +2,17 @@ part of '../settings_page.dart';
 
 /// Application: close-window behavior and per-user desktop login startup.
 class _ApplicationSection extends StatelessWidget {
-  const _ApplicationSection({required this.state, required this.strings});
+  const _ApplicationSection({
+    required this.state,
+    required this.strings,
+    this.includeStartup = true,
+    this.includeWake = true,
+  });
 
   final _SettingsPageState state;
   final AppStrings strings;
+  final bool includeStartup;
+  final bool includeWake;
 
   @override
   Widget build(BuildContext context) {
@@ -13,49 +20,52 @@ class _ApplicationSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (state._startupRegistration.isSupported) ...[
-          _StartupRegistrationPreference(
-            registration: state._startupRegistration,
-            strings: strings,
-          ),
-          if (!_usesDesktopSettings(context))
-            const SizedBox(height: AppTokens.space16),
+        if (includeStartup) ...[
+          if (state._startupRegistration.isSupported) ...[
+            _StartupRegistrationPreference(
+              registration: state._startupRegistration,
+              strings: strings,
+            ),
+            if (!_usesDesktopSettings(context))
+              const SizedBox(height: AppTokens.space16),
+          ],
+          if (state._capabilities.canAutoStartPersonalNetwork)
+            _PersonalStartupPreference(
+              store: state.widget.settingsStore,
+              strings: strings,
+            ),
+          if (state._capabilities.canUseSystemTray)
+            _PreferenceRow(
+              showDivider: false,
+              label: strings.closeBehavior,
+              subtitle: strings.closeBehaviorHelper,
+              trailing: AppSelect<String>(
+                width: _settingsControlWidth,
+                key: const ValueKey('settings-close-behavior-select'),
+                menuTitle: strings.closeBehavior,
+                value: state._closeBehavior,
+                options: [
+                  AppSelectOption(
+                    value: 'keep-running',
+                    label: strings.closeBehaviorKeepRunning,
+                  ),
+                  AppSelectOption(
+                    value: 'stop-and-quit',
+                    label: strings.closeBehaviorStopAndQuit,
+                  ),
+                ],
+                onChanged: saving
+                    ? null
+                    : (value) => state._updateState(
+                        () => state._closeBehavior = value,
+                      ),
+              ),
+            ),
         ],
-        if (state._capabilities.canAutoStartPersonalNetwork)
-          _PersonalStartupPreference(
-            store: state.widget.settingsStore,
-            strings: strings,
-          ),
-        if (state._capabilities.canConfigureWakeTarget)
+        if (includeWake && state._capabilities.canConfigureWakeTarget)
           _WakeTargetPreference(
             store: state.widget.settingsStore,
             strings: strings,
-          ),
-        if (state._capabilities.canUseSystemTray)
-          _PreferenceRow(
-            showDivider: false,
-            label: strings.closeBehavior,
-            subtitle: strings.closeBehaviorHelper,
-            trailing: AppSelect<String>(
-              width: _settingsControlWidth,
-              key: const ValueKey('settings-close-behavior-select'),
-              menuTitle: strings.closeBehavior,
-              value: state._closeBehavior,
-              options: [
-                AppSelectOption(
-                  value: 'keep-running',
-                  label: strings.closeBehaviorKeepRunning,
-                ),
-                AppSelectOption(
-                  value: 'stop-and-quit',
-                  label: strings.closeBehaviorStopAndQuit,
-                ),
-              ],
-              onChanged: saving
-                  ? null
-                  : (value) =>
-                        state._updateState(() => state._closeBehavior = value),
-            ),
           ),
       ],
     );

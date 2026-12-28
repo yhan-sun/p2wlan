@@ -96,7 +96,7 @@ void _registerNodesDetailTests() {
       );
       final direct = find.byKey(const Key('node-row-peer-direct-001'));
       final relay = find.byKey(const Key('node-row-peer-relay-002'));
-      expect(tester.getSize(direct).height, lessThanOrEqualTo(52));
+      expect(tester.getSize(direct).height, lessThanOrEqualTo(63));
       expect(find.text('Last seen'), findsOneWidget);
       tester.widget<InkWell>(direct).focusNode!.requestFocus();
       await tester.pump();

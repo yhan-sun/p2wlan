@@ -59,7 +59,7 @@ void _registerLocalizationTests() {
     );
     await tester.pumpAndSettle();
     expect(find.text('登录'), findsOneWidget);
-    expect(find.textContaining('创建账号'), findsOneWidget);
+    expect(find.textContaining('创建账户'), findsOneWidget);
     expect(find.text('密码'), findsOneWidget);
     expect(find.text('Sign in'), findsNothing);
     expect(find.text('Create account'), findsNothing);
@@ -84,8 +84,15 @@ void _registerLocalizationTests() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('状态检查'), findsOneWidget);
-    expect(find.textContaining('P2WLAN'), findsWidgets);
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('zh-Hans'), 'connectionChecks')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('zh-Hans'), 'healthyTitle')),
+      findsOneWidget,
+    );
+    expect(find.text('Network is healthy'), findsNothing);
     expect(find.text('No action needed'), findsNothing);
     expect(tester.takeException(), isNull);
   });

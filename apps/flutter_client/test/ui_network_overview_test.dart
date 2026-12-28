@@ -54,6 +54,7 @@ DiagnosticsSnapshot _snapshot(
   bool stale = false,
   bool capturedMismatch = false,
   bool online = true,
+  bool controlConnected = true,
   Map<String, dynamic>? stats,
 }) => DiagnosticsSnapshot.fromJson({
   'network_id': networkId,
@@ -68,7 +69,8 @@ DiagnosticsSnapshot _snapshot(
   'stats': ?stats,
   'health': {
     'status': 'healthy',
-    'control_connected': true,
+    'control_connected': controlConnected,
+    'control_api_reachable': controlConnected,
     'device_lease_healthy': true,
   },
   'peers': [
@@ -173,9 +175,50 @@ class _Runtime implements RoomRuntime {
   void close() {}
 }
 
+class _IsolatedDaemonController extends DaemonController {
+  _IsolatedDaemonController() : super(diagnosticsApi: DiagnosticsApi());
+
+  int stopCalls = 0;
+
+  @override
+  Future<DaemonCommandResult> start(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+  }) async =>
+      const DaemonCommandResult(ok: true, message: 'isolated fixture start');
+
+  @override
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async =>
+      const DaemonCommandResult(ok: true, message: 'isolated fixture start');
+
+  @override
+  Future<DaemonCommandResult> stop(String diagnosticsUrl) async {
+    stopCalls++;
+    return const DaemonCommandResult(
+      ok: true,
+      message: 'isolated fixture stop',
+      graceful: true,
+    );
+  }
+}
+
 class _Store extends StatusStore {
-  _Store({required super.settingsStore, required super.parallelRooms})
-    : super(diagnosticsApi: DiagnosticsApi(), enableEventPolling: false);
+  _Store({
+    required super.settingsStore,
+    required super.parallelRooms,
+    required this.isolatedDaemon,
+  }) : super(
+         diagnosticsApi: DiagnosticsApi(),
+         daemonController: isolatedDaemon,
+         enableEventPolling: false,
+       );
+
+  final _IsolatedDaemonController isolatedDaemon;
   DiagnosticsSnapshot? primary;
   var personalStarts = 0;
 
@@ -292,7 +335,11 @@ Future<_Harness> _harness({
     supported: true,
     refreshInterval: Duration.zero,
   );
-  final store = _Store(settingsStore: settings, parallelRooms: manager);
+  final store = _Store(
+    settingsStore: settings,
+    parallelRooms: manager,
+    isolatedDaemon: _IsolatedDaemonController(),
+  );
   for (var index = 1; index <= rooms; index++) {
     expect(
       (await manager.connect(_room(index, name: nameFor?.call(index)))).ok,
@@ -1532,7 +1579,7 @@ void main() {
               .dy,
         ),
       );
-      expect(find.text('Diagnostics unavailable'), findsOneWidget);
+      expect(find.text('Cannot reach control server'), findsOneWidget);
       expect(find.text('Default local connection is healthy'), findsNothing);
       expect(find.text('Check again'), findsOneWidget);
       final action = find.byKey(ValueKey('diagnostics-room-$_roomTwo'));
@@ -1558,6 +1605,24 @@ void main() {
     expect(find.text('Check again'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'shell status treats a control-plane disconnect as attention, not healthy',
+    (tester) async {
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.replacePrimary(
+        _snapshot('default', 0, controlConnected: false),
+      );
+      final overview = NetworkOverview.read(harness.store);
+      final status = networkOverviewStatus(AppStrings.fromCode('en'), overview);
+      final en = AppStrings.fromCode('en');
+      expect(status.$2, en.shellStatusAttention);
+      expect(status.$2, isNot(en.shellStatusHealthy));
+      expect(overview.scopes.first.snapshot!.health.controlConnected, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'disconnected device catalog explains its scope and opens rooms',
@@ -2521,5 +2586,6 @@ void main() {
       isEmpty,
       reason: 'old account parallel room peers must not cross session cache',
     );
+    expect(harness.store.isolatedDaemon.stopCalls, 1);
   });
 }

@@ -60,7 +60,7 @@ void main() {
       );
       expect(connection, findsOneWidget);
       expect(
-        find.descendant(of: card, matching: find.text('已加入')),
+        find.descendant(of: card, matching: find.textContaining('已加入')),
         findsOneWidget,
       );
       expect(
@@ -86,6 +86,19 @@ void main() {
       expect(
         find.byKey(const ValueKey('room-detail-heading-$_roomId')),
         findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('desktop-page-heading')),
+          matching: find.text('研发协作房间'),
+        ),
+        findsOneWidget,
+        reason: 'the shell header carries the selected room title',
+      );
+      expect(
+        find.text('研发协作房间'),
+        findsOneWidget,
+        reason: 'the embedded room detail must not repeat the room title',
       );
       expect(find.byKey(const ValueKey('rooms-detail-back')), findsOneWidget);
       final options = find.byKey(
@@ -163,7 +176,21 @@ void main() {
       );
       await _openRooms(tester);
       expect(find.byKey(const ValueKey('room-empty')), findsOneWidget);
-      await tester.tap(find.text('加入房间'));
+      // B desktop titlebar owns the room overview actions; the page omits the
+      // extra inline row and there is exactly one visible join entry.
+      final roomJoin = find.byKey(const Key('shell-rooms-join'));
+      final roomCreate = find.byKey(const Key('shell-rooms-create'));
+      expect(roomJoin, findsOneWidget);
+      expect(roomCreate, findsOneWidget);
+      expect(find.text('加入房间'), findsOneWidget);
+      expect(find.text('创建房间'), findsOneWidget);
+      expect(
+        tester.getTopLeft(roomJoin).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const ValueKey('room-empty'))).dy,
+        ),
+      );
+      await tester.tap(roomJoin);
       await tester.pumpAndSettle();
       expect(find.byType(AlertDialog), findsOneWidget);
       expect(find.byKey(const Key('room-join-scope-note')), findsOneWidget);
@@ -194,7 +221,7 @@ void main() {
       final card = find.byKey(const ValueKey('room-card-$_joinedRoomId'));
       expect(card, findsOneWidget);
       expect(
-        find.descendant(of: card, matching: find.text('已加入')),
+        find.descendant(of: card, matching: find.textContaining('已加入')),
         findsOneWidget,
       );
       expect(
@@ -291,6 +318,8 @@ void main() {
       );
       expect(find.bySemanticsLabel(RegExp(sharedDirect)), findsOneWidget);
       semantics.dispose();
+      await tester.tap(find.byKey(const ValueKey('room-tab-manage')));
+      await tester.pumpAndSettle();
       final leave = find.byKey(const ValueKey('room-leave-$_joinedRoomId'));
       await tester.ensureVisible(leave);
       await tester.pumpAndSettle();

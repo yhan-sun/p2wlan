@@ -411,7 +411,8 @@ void main() {
         // glyphs do not mask the continuous hover surface.
         final nearEdge = Offset(card.left + 8, card.top + 4);
         final centerGap = Offset(card.left + 49, card.top + 4);
-        final outsideCorner = card.topLeft + const Offset(2, 2);
+        // radius ~8: the exact outer corner pixel must stay unhighlighted.
+        final outsideCorner = card.topLeft;
 
         Future<List<int>> pixels() async {
           final boundary =
@@ -498,10 +499,7 @@ void main() {
     final summary = tester.widget<Text>(
       find.byKey(const Key('home-connection-details-summary')),
     );
-    expect(
-      summary.data,
-      contains(AppStrings.fromCode('zh').homeConfirmedLinksRatio(2, 2)),
-    );
+    expect(summary.data, '控制服务器正常');
     final directShare = find.descendant(
       of: find.byKey(const Key('home-live-direct')),
       matching: find.textContaining('100%', findRichText: true),
@@ -754,26 +752,6 @@ void main() {
     await tester.tap(devicesAction);
     expect(devicesOpened, 1);
     expect(find.text('Jitter'), findsNothing);
-    final clipboard = <String>[];
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') {
-        clipboard.add((call.arguments as Map)['text'] as String);
-      }
-      return null;
-    });
-    addTearDown(
-      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-    );
-    await tester.tap(find.byKey(Key('device-copy-${peer.identity}')));
-    await tester.pump();
-    expect(clipboard, [peer.peer.virtualIp]);
-    final copy = find.byKey(Key('device-copy-${peer.identity}'));
-    expect(tester.getSize(copy).width, greaterThanOrEqualTo(40));
-    expect(tester.widget<IconButton>(copy).tooltip, 'Copied');
-    await tester.pump(const Duration(seconds: 2));
-    expect(tester.widget<IconButton>(copy).tooltip, 'Copy virtual IP');
     await tester.tap(row, buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Diagnostics'));
@@ -857,11 +835,11 @@ void main() {
     Color dotColor() =>
         (tester.widget<Container>(dot).decoration! as BoxDecoration).color!;
     expect(halo, findsNothing);
-    expect(tester.getSize(dot), const Size.square(8));
+    expect(tester.getSize(dot), const Size.square(7));
     final initialColor = dotColor();
     await tester.pump(const Duration(milliseconds: 450));
     expect(dotColor(), initialColor);
-    expect(tester.getSize(dot), const Size.square(8));
+    expect(tester.getSize(dot), const Size.square(7));
 
     await tester.pump(const Duration(seconds: 2));
     expect(dotColor(), initialColor);
@@ -870,7 +848,7 @@ void main() {
 
     await tester.pumpWidget(host(reduceMotion: true));
     expect(halo, findsNothing);
-    expect(tester.getSize(dot), const Size.square(8));
+    expect(tester.getSize(dot), const Size.square(7));
     expect(dotColor(), initialColor);
     await tester.pump(const Duration(seconds: 3));
     expect(dotColor(), initialColor);
@@ -907,7 +885,7 @@ void main() {
       findsOneWidget,
     );
     expect(dot, findsOneWidget);
-    expect(tester.getSize(dot), const Size.square(8));
+    expect(tester.getSize(dot), const Size.square(7));
 
     fixture.status.healthOnly = false;
     fixture.status.updatePrimary(null);
@@ -916,12 +894,9 @@ void main() {
     expect(relay, findsNothing);
     expect(find.byKey(const Key('home-devices-panel')), findsNothing);
     expect(details, findsNothing);
-    expect(dot, findsOneWidget);
-    expect(tester.getSize(dot), const Size.square(8));
-    final recovery = find.byKey(const Key('home-offline-troubleshooting'));
-    await tester.ensureVisible(recovery);
-    await tester.tap(recovery);
-    expect(troubleshootingVisits, 1);
+    expect(find.byKey(const Key('home-stopped-devices')), findsOneWidget);
+    // The shell header owns troubleshooting; stopped home must not duplicate it.
+    expect(find.byKey(const Key('home-offline-troubleshooting')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

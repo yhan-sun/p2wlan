@@ -33,7 +33,6 @@ import '../../shared/formatters.dart';
 import '../../shared/layout/app_breakpoints.dart';
 import '../../shared/widgets/app_back_button.dart';
 import '../../shared/widgets/app_motion.dart';
-import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
 import '../../shared/widgets/peer_path_indicator.dart';
@@ -46,7 +45,7 @@ import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/traffic_history_section.dart';
 import '../../shared/widgets/traffic_totals.dart';
 import '../../shared/widgets/windows_window_controls.dart';
-import 'nodes/dual_ring_art.dart';
+import 'nodes/device_modal.dart';
 
 part 'nodes/local_node.dart';
 part 'nodes/toolbar.dart';
@@ -82,6 +81,7 @@ class NodesPage extends StatefulWidget {
     this.onOpenRoom,
     this.onOpenRoomDevice,
     this.uiState,
+    this.showWakeToolbarAction = true,
   });
 
   final SettingsStore settingsStore;
@@ -104,6 +104,10 @@ class NodesPage extends StatefulWidget {
   final ValueChanged<String>? onOpenRoom;
   final void Function(String roomId, String deviceId)? onOpenRoomDevice;
   final DevicesUiState? uiState;
+
+  /// The desktop shell can own the wake action in its title bar; then the
+  /// page toolbar must not render a second identical key.
+  final bool showWakeToolbarAction;
 
   @override
   State<NodesPage> createState() => _NodesPageState();
@@ -352,23 +356,6 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
                           selectedId: selectedId,
                           onOpenRoom: widget.onOpenRoom,
                         ),
-                      if (!overview.hasRooms &&
-                          snapshot != null &&
-                          MediaQuery.textScalerOf(context).scale(12) <= 16)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                          child: SizedBox(
-                            height: 44,
-                            child: DualRingRibbon(
-                              height: 44,
-                              compact: true,
-                              active:
-                                  snapshot.health.controlConnected &&
-                                  !primaryStale,
-                              semanticLabel: stringsOf(context).thisDeviceTitle,
-                            ),
-                          ),
-                        ),
                       _NodesSectionLabel(
                         showMetrics: visiblePeers.isNotEmpty,
                         showCompactTitle: !overview.hasRooms,
@@ -464,6 +451,7 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
     }),
     onQueryChanged: () => setState(() {}),
     onClearSearch: _clearPeerSearch,
+    showWakeAction: widget.showWakeToolbarAction,
     onOpenWakeCatalog: widget.settingsStore.settings.hasAuthenticatedConnection
         ? _openWakeCatalog
         : null,
@@ -481,7 +469,11 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
     child: TextButton.icon(
       key: const ValueKey('devices-remote-wake'),
       onPressed: _openWakeCatalog,
-      icon: const Icon(Icons.power_settings_new_rounded, size: 18),
+      icon: DesktopIcon(
+        'power',
+        size: 18,
+        color: Theme.of(context).colorScheme.primary,
+      ),
       label: Text(
         WakeStrings.forLanguage(stringsOf(context).appLanguage).catalogAction,
       ),
@@ -850,56 +842,58 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
                   );
                 }
 
-                return AlertDialog(
-                  title: Text(strings.editThisDevice),
-                  content: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextField(
-                            controller: nameController,
-                            autofocus: true,
-                            textInputAction: TextInputAction.next,
-                            decoration: InputDecoration(
-                              labelText: strings.deviceName,
-                              errorText: nameError,
-                            ),
-                            onChanged: (_) {
-                              if (nameError != null) {
-                                setDialogState(() => nameError = null);
-                              }
-                            },
-                          ),
-                          const SizedBox(height: AppTokens.space12),
-                          TextField(
-                            controller: ipController,
-                            textInputAction: TextInputAction.done,
-                            decoration: InputDecoration(
-                              labelText: strings.requestedVirtualIp,
-                              helperText: strings.requestedVirtualIpHelper,
-                              errorText: ipError,
-                            ),
-                            keyboardType: TextInputType.number,
-                            onChanged: (_) {
-                              if (ipError != null) {
-                                setDialogState(() => ipError = null);
-                              }
-                            },
-                            onSubmitted: (_) => submit(),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                return DeviceModalFrame(
+                  title: strings.editThisDevice,
+                  closeTooltip: strings.close,
+                  onClose: () => Navigator.of(dialogContext).pop(),
                   actions: [
-                    TextButton(
+                    deviceSoftAction(
+                      label: strings.cancel,
                       onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: Text(strings.cancel),
                     ),
-                    FilledButton(onPressed: submit, child: Text(strings.save)),
+                    devicePrimaryAction(label: strings.save, onPressed: submit),
                   ],
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      DeviceFieldLabel(strings.deviceName),
+                      TextField(
+                        controller: nameController,
+                        autofocus: true,
+                        textInputAction: TextInputAction.next,
+                        style: const TextStyle(fontSize: 14),
+                        decoration: deviceInputDecoration(
+                          context,
+                          errorText: nameError,
+                        ),
+                        onChanged: (_) {
+                          if (nameError != null) {
+                            setDialogState(() => nameError = null);
+                          }
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      DeviceFieldLabel(strings.requestedVirtualIp),
+                      TextField(
+                        controller: ipController,
+                        textInputAction: TextInputAction.done,
+                        style: const TextStyle(fontSize: 14),
+                        decoration: deviceInputDecoration(
+                          context,
+                          helperText: strings.requestedVirtualIpHelper,
+                          errorText: ipError,
+                        ),
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) {
+                          if (ipError != null) {
+                            setDialogState(() => ipError = null);
+                          }
+                        },
+                        onSubmitted: (_) => submit(),
+                      ),
+                    ],
+                  ),
                 );
               },
             );

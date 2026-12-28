@@ -16,6 +16,7 @@ import 'package:p2wlan_flutter_client/core/rooms/room_api.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/shell_status_summary.dart';
@@ -98,10 +99,11 @@ void main() {
         final target = find.byKey(const Key('compact-sidebar-status-target'));
         final bounds = tester.getRect(target);
         BorderSide? ring() {
+          final container = tester.widget<Container>(
+            find.descendant(of: target, matching: find.byType(Container)).first,
+          );
           final border =
-              (tester.widget<AnimatedContainer>(target).decoration!
-                      as BoxDecoration)
-                  .border;
+              (container.foregroundDecoration as BoxDecoration?)?.border;
           return border == null ? null : (border as Border).top;
         }
 
@@ -116,10 +118,7 @@ void main() {
         expect(ring()!.color, colors.focus);
         expect(ring()!.width, 2);
         expect(tester.getRect(target), bounds);
-        expect(
-          tester.widget<AnimatedContainer>(target).duration,
-          Duration.zero,
-        );
+        expect(tester.widget<AppHoverSurface>(target), isA<AppHoverSurface>());
         final first = colors.focus.computeLuminance();
         final second = colors.surfaceMuted.computeLuminance();
         final contrast = first >= second

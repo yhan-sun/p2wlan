@@ -53,6 +53,11 @@ class WakeStrings {
   String get title => _t('title');
   String get catalogAction => _t('catalogAction');
   String get close => _t('close');
+  String get description => _t('description');
+  String get targetDevice => _t('targetDevice');
+  String get wakeAgentLabel => _t('wakeAgentLabel');
+  String get agentOnline => _t('agentOnline');
+  String get note => _t('note');
   String get cancel => _t('cancel');
   String get refresh => _t('refresh');
   String get confirm => _t('confirm');
@@ -72,6 +77,7 @@ class WakeStrings {
   String get noDevices => _t('noDevices');
   String get noTargets => _t('noTargets');
   String get add => _t('add');
+  String get actionsLabel => _t('actionsLabel');
   String get edit => _t('edit');
   String get remove => _t('remove');
   String get save => _t('save');

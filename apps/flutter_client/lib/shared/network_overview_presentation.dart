@@ -93,12 +93,28 @@ StatusTone networkDisplayStateTone(NetworkDisplayState state) =>
     );
   }
   final primary = overview.scopes.first;
+  if (primary.state == NetworkDisplayState.running) {
+    final health = primary.snapshot?.health;
+    final controlHealthy =
+        health == null ||
+        (health.controlConnected &&
+            health.controlApiReachable &&
+            health.deviceLeaseHealthy &&
+            !health.reauthRequired);
+    if (controlHealthy) {
+      return (
+        StatusTone.good,
+        strings.shellStatusHealthy,
+        strings.shellPeersOnline(overview.onlineCount),
+      );
+    }
+    return (
+      StatusTone.warn,
+      strings.shellStatusAttention,
+      strings.needsAttention,
+    );
+  }
   return switch (primary.state) {
-    NetworkDisplayState.running => (
-      StatusTone.good,
-      strings.shellStatusHealthy,
-      strings.shellPeersOnline(overview.onlineCount),
-    ),
     NetworkDisplayState.stale => (
       StatusTone.warn,
       strings.stale,

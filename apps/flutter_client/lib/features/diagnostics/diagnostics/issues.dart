@@ -71,6 +71,7 @@ class _IssueRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = _tonePanelColors(context, _severityTone(issue.severity));
     final action = _issueAction(
+      context,
       issue,
       strings,
       onOpenDevices: onOpenDevices,
@@ -140,6 +141,7 @@ class _IssueRow extends StatelessWidget {
 
 /// The first recovery and secondary rows use the same real navigation actions.
 Widget? _issueAction(
+  BuildContext context,
   DiagnosticIssue issue,
   AppStrings strings, {
   VoidCallback? onOpenDevices,
@@ -173,10 +175,20 @@ Widget? _issueAction(
       );
     case DiagnosticIssueKind.controlDisconnected:
       if (onOpenSettings != null) {
-        return OutlinedButton.icon(
+        return TextButton.icon(
+          key: const Key('diagnostics-check-settings'),
           onPressed: onOpenSettings,
-          icon: const Icon(Icons.settings_outlined, size: 16),
-          label: Text(strings.connectionSettings),
+          style: TextButton.styleFrom(
+            minimumSize: const Size(64, 33),
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            backgroundColor: P2WlanColors.of(context).surfaceMuted,
+            foregroundColor: P2WlanColors.of(context).warningText,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(9),
+            ),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          label: Text(firstCopy(strings, 'checkSettings')),
         );
       }
       return _technicalAction(strings, onOpenTechnicalDetails);

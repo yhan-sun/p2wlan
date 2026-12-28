@@ -61,7 +61,12 @@ void _registerDiagnosticsTests() {
         );
         expect(disclosure.hitTestable(), findsOneWidget);
         expect(
-          tester.widget<InkWell>(disclosure).focusNode?.hasPrimaryFocus,
+          tester
+              .widget<InkWell>(
+                find.descendant(of: disclosure, matching: find.byType(InkWell)),
+              )
+              .focusNode
+              ?.hasPrimaryFocus,
           isTrue,
         );
         expect(tester.getTopLeft(disclosure).dy, lessThan(72));
@@ -79,7 +84,12 @@ void _registerDiagnosticsTests() {
           Tristate.isFalse,
         );
         expect(
-          tester.widget<InkWell>(disclosure).focusNode?.hasPrimaryFocus,
+          tester
+              .widget<InkWell>(
+                find.descendant(of: disclosure, matching: find.byType(InkWell)),
+              )
+              .focusNode
+              ?.hasPrimaryFocus,
           isTrue,
         );
         expect(tester.takeException(), isNull);
@@ -114,15 +124,19 @@ void _registerDiagnosticsTests() {
         ),
       ),
     );
-    expect(find.text('Default local connection is healthy'), findsOneWidget);
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('en'), 'healthyTitle')),
+      findsOneWidget,
+    );
     expect(find.textContaining('needs path review'), findsNothing);
-    final title = find.text('P2WLAN service');
-    final value = find.text('Running normally');
+    final strings = AppStrings.fromCode('en');
+    final title = find.text(firstCopy(strings, 'localNetworkService'));
+    final value = find.text(strings.daemonRunning);
     await tester.ensureVisible(title);
     await tester.pumpAndSettle();
     expect(
       tester.getTopLeft(value).dx,
-      closeTo(tester.getTopLeft(title).dx, 1),
+      closeTo(tester.getTopLeft(title).dx + 14, 1),
     );
     expect(
       tester.getTopLeft(value).dy,
@@ -157,26 +171,52 @@ void _registerDiagnosticsTests() {
     // Troubleshooting is the user-facing page name, not "Diagnostics".
     expect(find.text('Troubleshooting'), findsOneWidget);
     // System status is the first visual.
-    expect(find.text('System status'), findsOneWidget);
-    expect(find.text('Default local connection is healthy'), findsOneWidget);
     expect(
-      find.text(
-        'Local service looks healthy. Try reaching a peer via its virtual IP.',
-      ),
+      find.text(firstCopy(AppStrings.fromCode('en'), 'connectionChecks')),
       findsOneWidget,
     );
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('en'), 'healthyTitle')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('diagnostics-status-detail')), findsOneWidget);
     expect(find.text('Check again'), findsOneWidget);
 
     // Basic checks are present and user-value only.
-    expect(find.text('Health checks'), findsOneWidget);
-    expect(find.text('P2WLAN service'), findsOneWidget);
-    expect(find.text('Running normally'), findsOneWidget);
-    expect(find.text('Control service'), findsOneWidget);
-    expect(find.text('connected'), findsOneWidget);
-    expect(find.text('Device connections'), findsOneWidget);
-    expect(find.text('2 online, no path anomalies'), findsOneWidget);
-    expect(find.text('2 / 2 links confirmed'), findsOneWidget);
-    expect(find.textContaining('33.5 ms'), findsOneWidget);
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('en'), 'connectionChecks')),
+      findsOneWidget,
+    );
+    final en = AppStrings.fromCode('en');
+    expect(
+      find.byKey(const Key('diagnostics-check-local-service')),
+      findsOneWidget,
+    );
+    expect(find.text(firstCopy(en, 'localNetworkService')), findsOneWidget);
+    expect(find.text(en.daemonRunning), findsOneWidget);
+    expect(
+      find.byKey(const Key('diagnostics-check-control-server')),
+      findsOneWidget,
+    );
+    expect(find.text(firstCopy(en, 'controlServer')), findsOneWidget);
+    expect(find.text(en.statusNormal), findsOneWidget);
+    expect(
+      find.byKey(const Key('diagnostics-check-virtual-adapter')),
+      findsOneWidget,
+    );
+    expect(find.text(en.virtualAdapter), findsOneWidget);
+    expect(find.text(firstCopy(en, 'ready')), findsOneWidget);
+    expect(
+      find.byKey(const Key('diagnostics-check-device-paths')),
+      findsOneWidget,
+    );
+    expect(find.text(en.peerPaths), findsOneWidget);
+    expect(
+      find.text(
+        '${firstCopy(en, 'directPaths', 1)}  ${firstCopy(en, 'relayPaths', 1)}',
+      ),
+      findsOneWidget,
+    );
 
     // Healthy page must NOT re-render a redundant "no issues" panel.
     expect(find.text('No action needed'), findsNothing);
@@ -196,12 +236,10 @@ void _registerDiagnosticsTests() {
     // None of the technical surface leaks into the default view.
     for (final technical in [
       'UDP sockets',
-      'Virtual Adapter',
       'Virtual IP',
       'Check routes',
       'Repair routes',
       'Restart network service',
-      'Copy diagnostics summary',
     ]) {
       expect(find.text(technical), findsNothing);
     }
@@ -242,7 +280,10 @@ void _registerDiagnosticsTests() {
       ),
     );
 
-    expect(find.text('Default local connection is healthy'), findsOneWidget);
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('en'), 'healthyTitle')),
+      findsOneWidget,
+    );
     expect(find.text('No action needed'), findsNothing);
     expect(find.textContaining('Relay'), findsNothing);
 
@@ -288,7 +329,7 @@ void _registerDiagnosticsTests() {
 
     // Network & routes is the first advanced item (former Tunnels home).
     expect(find.text('Network & routes'), findsOneWidget);
-    expect(find.text('Virtual Adapter'), findsOneWidget);
+    expect(find.text('Virtual Adapter'), findsWidgets);
     expect(find.text('Runtime details'), findsOneWidget);
     expect(find.text('Health endpoint'), findsOneWidget);
     expect(find.text('Status endpoint'), findsOneWidget);
@@ -370,11 +411,12 @@ void _registerDiagnosticsTests() {
       ),
     );
 
-    expect(find.text('Diagnostics unavailable'), findsOneWidget);
     expect(
-      find.text(
-        'Unable to read the default local connection. Check that it is started, or try again.',
-      ),
+      find.text(firstCopy(AppStrings.fromCode('en'), 'controlDownTitle')),
+      findsOneWidget,
+    );
+    expect(
+      find.text(firstCopy(AppStrings.fromCode('en'), 'controlDownDetail')),
       findsOneWidget,
     );
     expect(find.text('Cannot reach the P2WLAN service'), findsNothing);
@@ -483,10 +525,7 @@ void _registerDiagnosticsTests() {
     );
 
     // Stale data plus a real bad issue: attention wins, never the stale hero.
-    expect(
-      find.text('Default local connection needs attention'),
-      findsOneWidget,
-    );
+    expect(find.byKey(const Key('diagnostics-status-title')), findsOneWidget);
     expect(find.text('Diagnostics data is stale'), findsNothing);
     expect(find.text('Re-authentication required'), findsWidgets);
     expect(tester.takeException(), isNull);

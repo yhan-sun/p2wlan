@@ -207,52 +207,56 @@ class _P2WlanBrandMarkPainter extends CustomPainter {
   final Color foreground;
   final List<Color>? gradient;
 
-  static const double _grid = 24;
-  static const double _radiusX = 8.5;
-  static const double _radiusY = 6.05;
-  static const double _strokeWidth = 3.8;
-  static const int _segments = 320;
+  // Original P2WLAN silhouette, normalised from the 290×190 artwork box
+  // (viewBox 111 161 290 190). The mark is box-free and transparent; square
+  // callers get the 29:19 visual centered vertically so wordmark and icon keep
+  // one optical baseline.
+  static const double _viewWidth = 322;
+  static const double _viewHeight = 211;
+  static const double _stroke = 50;
+  static const double _offsetX = 16;
+  static const double _offsetY = 10.5;
 
   Path _markPath() {
-    final path = Path();
-    for (var i = 0; i <= _segments; i++) {
-      final t = (i / _segments) * 2 * math.pi;
-      final x = _grid / 2 + _radiusX * math.sin(t);
-      final y = _grid / 2 + _radiusY * math.sin(t) * math.cos(t);
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+    Offset p(double x, double y) =>
+        Offset(x - 111 + _offsetX, y - 161 + _offsetY);
+    final start = p(256, 256);
+    final path = Path()..moveTo(start.dx, start.dy);
+    for (final c in const [
+      [(282.0, 166.0), (372.0, 188.0), (372.0, 256.0)],
+      [(372.0, 324.0), (282.0, 346.0), (256.0, 256.0)],
+      [(230.0, 166.0), (140.0, 188.0), (140.0, 256.0)],
+      [(140.0, 324.0), (230.0, 346.0), (256.0, 256.0)],
+    ]) {
+      final c1 = p(c[0].$1, c[0].$2);
+      final c2 = p(c[1].$1, c[1].$2);
+      final end = p(c[2].$1, c[2].$2);
+      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
     }
-    path.close();
     return path;
   }
 
   @override
   void paint(Canvas canvas, Size canvasSize) {
     if (canvasSize.isEmpty) return;
-    final scale = math.min(canvasSize.width, canvasSize.height) / _grid;
+    final scale = canvasSize.width / _viewWidth;
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = _strokeWidth
+      ..strokeWidth = _stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round
       ..isAntiAlias = true;
     if (gradient != null) {
       paint.shader = ui.Gradient.linear(
-        Offset.zero,
-        const Offset(_grid, 0),
+        const Offset(_offsetX, 0),
+        const Offset(_viewWidth - _offsetX, 0),
         gradient!,
       );
     } else {
       paint.color = foreground;
     }
     canvas.save();
-    canvas.translate(
-      (canvasSize.width - _grid * scale) / 2,
-      (canvasSize.height - _grid * scale) / 2,
-    );
+    canvas.translate(0, (canvasSize.height - _viewHeight * scale) / 2);
     canvas.scale(scale);
     canvas.drawPath(_markPath(), paint);
     canvas.restore();
@@ -274,9 +278,9 @@ class _P2WlanDoubleRingPainter extends CustomPainter {
     required this.colors,
   });
 
-  static const _designWidth = 450.0;
-  static const _designHeight = 205.0;
-  static const _center = Offset(220, 102);
+  static const _designWidth = 220.0;
+  static const _designHeight = 100.0;
+  static const _center = Offset(110, 50);
 
   final P2WlanDoubleRingState state;
   final double progress;
@@ -295,17 +299,11 @@ class _P2WlanDoubleRingPainter extends CustomPainter {
   })
   get _palette {
     final dark = brightness == Brightness.dark;
-    final brand = dark
-        ? const [
-            AppTokens.colorBrandStart,
-            AppTokens.colorBrandMid,
-            AppTokens.colorBrandEnd,
-          ]
-        : const [
-            AppTokens.colorBrandDeepStart,
-            AppTokens.colorBrandDeepMid,
-            AppTokens.colorBrandDeepEnd,
-          ];
+    const brand = [
+      AppTokens.colorBrandStart,
+      AppTokens.colorBrandMid,
+      AppTokens.colorBrandEnd,
+    ];
     return switch (state) {
       P2WlanDoubleRingState.idle => (
         stops: brand,
@@ -359,15 +357,16 @@ class _P2WlanDoubleRingPainter extends CustomPainter {
     };
   }
 
-  Path _strandPath(double i) {
-    final a = 25 + i * 1.4;
-    final b = 205 - a;
+  Path _strandPath(int i) {
+    final t = i / 34.0;
+    final a = t * 31 + 4;
+    final b = 47 - t * 20;
     return Path()
-      ..moveTo(220, 102)
-      ..cubicTo(140 - i * 2, a, 63, a - 53, 48, 102)
-      ..cubicTo(132, b + 48, 220, 102, 220, 102)
-      ..cubicTo(376, a - 55, 392, 102, 392, 102)
-      ..cubicTo(297 + i * 2, b + 42, 220, 102, 220, 102);
+      ..moveTo(10, 50)
+      ..cubicTo(12, 50 - b, 52, 5 + a, 110, 50)
+      ..cubicTo(168, 95 - a, 208, 50 + b, 210, 50)
+      ..cubicTo(208, 50 - b, 168, 5 + a, 110, 50)
+      ..cubicTo(52, 95 - a, 12, 50 + b, 10, 50);
   }
 
   @override
@@ -386,27 +385,27 @@ class _P2WlanDoubleRingPainter extends CustomPainter {
     canvas.scale(scale);
 
     final palette = _palette;
-    for (var i = 0; i < 30; i++) {
-      final strandOpacity = (0.85 - i * 0.021) * palette.ribbonOpacity;
+    final strandOpacity = (0.38 * palette.ribbonOpacity).clamp(0.0, 1.0);
+    for (var i = 0; i < 35; i++) {
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.3
+        ..strokeWidth = 1.1
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..shader = ui.Gradient.linear(
-          const Offset(48, 102),
-          const Offset(392, 102),
+          const Offset(10, 50),
+          const Offset(210, 50),
           [
             for (final stop in palette.stops)
               stop.withValues(alpha: stop.a * strandOpacity),
           ],
-          const [0.0, 0.5, 1.0],
+          const [0.0, 0.48, 1.0],
         );
-      canvas.drawPath(_strandPath(i.toDouble()), paint);
+      canvas.drawPath(_strandPath(i), paint);
     }
 
-    if (showNodes) {
-      for (final center in const [Offset(48, 102), Offset(392, 102)]) {
+    if (showNodes && state != P2WlanDoubleRingState.connected) {
+      for (final center in const [Offset(10, 50), Offset(210, 50)]) {
         if (palette.nodeHalo) {
           canvas.drawCircle(
             center,
@@ -462,8 +461,8 @@ class _P2WlanDoubleRingPainter extends CustomPainter {
   }
 
   Offset _ringPoint(double t) => Offset(
-    _center.dx + 172 * math.sin(t),
-    _center.dy + 120 * math.sin(t) * math.cos(t),
+    _center.dx + 100 * math.sin(t),
+    _center.dy + 42 * math.sin(t) * math.cos(t),
   );
 
   @override
