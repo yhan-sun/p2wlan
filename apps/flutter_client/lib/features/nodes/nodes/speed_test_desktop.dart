@@ -169,6 +169,24 @@ String _receiveLossHint(AppStrings strings, SpeedTestReceiveLoss? loss) =>
     ? strings.speedTestLossUnavailable
     : strings.speedTestLossCoverage(loss.missingPackets, loss.expectedPackets);
 
+int _desktopSummaryColumns(int count, double effectiveWidth) {
+  if (count <= 1) return 1;
+  const minCell = 150.0;
+  for (var columns = math.min(count, 4); columns >= 2; columns--) {
+    final fits = effectiveWidth >= columns * minCell;
+    final remainder = count % columns;
+    if (fits && remainder != 1) return columns;
+  }
+  return 1;
+}
+
+typedef _DesktopSummaryEntry = ({
+  Key key,
+  String label,
+  String value,
+  String? hint,
+});
+
 class _DesktopSpeedSummary extends StatelessWidget {
   const _DesktopSpeedSummary({
     required this.telemetry,
@@ -191,45 +209,81 @@ class _DesktopSpeedSummary extends StatelessWidget {
     final elapsedMs =
         result?.wallElapsedMs ?? result?.durationMs ?? telemetry.elapsedMs;
     final colors = P2WlanColors.of(context);
+    final theme = Theme.of(context);
     final hasRates = result != null || telemetry.measuredIntervals > 0;
-    final metrics = <(String, String)>[
-      (strings.speedTestLocalRtt, formatLatency(rttMs)),
+    final connectionMetrics = <_DesktopSummaryEntry>[
+      (
+        key: const Key('node-speedtest-metric-rtt'),
+        label: strings.speedTestLocalRtt,
+        value: formatLatency(rttMs),
+        hint: null,
+      ),
       if (result != null)
         (
-          strings.speedTestReceiveLoss,
-          _receiveLossReading(result!.receiveLoss),
+          key: const Key('node-speedtest-metric-loss'),
+          label: strings.speedTestReceiveLoss,
+          value: _receiveLossReading(result!.receiveLoss),
+          hint: _receiveLossHint(strings, result!.receiveLoss),
         ),
       if (jitterMs != null)
-        (strings.speedTestPathJitter, formatLatency(jitterMs)),
+        (
+          key: const Key('node-speedtest-metric-jitter'),
+          label: strings.speedTestPathJitter,
+          value: formatLatency(jitterMs),
+          hint: null,
+        ),
+      if (result?.downloadConnectMs case final ms?)
+        (
+          key: const Key('node-speedtest-metric-tcp-download'),
+          label: strings.speedTestTcpDownload,
+          value: formatLatency(ms),
+          hint: null,
+        ),
+      if (result?.uploadConnectMs case final ms?)
+        (
+          key: const Key('node-speedtest-metric-tcp-upload'),
+          label: strings.speedTestTcpUpload,
+          value: formatLatency(ms),
+          hint: null,
+        ),
+    ];
+    final transferMetrics = <_DesktopSummaryEntry>[
       (
-        strings.speedTestTransferred,
-        hasRates
-            ? '${formatBytes(downloadBytes)} / ${formatBytes(uploadBytes)}'
-            : '—',
+        key: const Key('node-speedtest-metric-upload-bytes'),
+        label: strings.speedTestUpload,
+        value: hasRates ? formatBytes(uploadBytes) : '—',
+        hint: null,
       ),
       (
-        result?.wallElapsedMs == null
+        key: const Key('node-speedtest-metric-download-bytes'),
+        label: strings.speedTestDownload,
+        value: hasRates ? formatBytes(downloadBytes) : '—',
+        hint: null,
+      ),
+      (
+        key: const Key('node-speedtest-metric-elapsed'),
+        label: result?.wallElapsedMs == null
             ? strings.speedTestElapsed
             : strings.speedTestActualElapsed,
-        elapsedMs > 0 || result != null
+        value: elapsedMs > 0 || result != null
             ? '${(elapsedMs / 1000).toStringAsFixed(result?.wallElapsedMs == null ? 1 : 2)} s'
             : '—',
+        hint: null,
       ),
-      if (result?.downloadConnectMs case final ms?)
-        (strings.speedTestTcpDownload, formatLatency(ms)),
-      if (result?.uploadConnectMs case final ms?)
-        (strings.speedTestTcpUpload, formatLatency(ms)),
     ];
-    final theme = Theme.of(context);
-    return Column(
-      key: const Key('node-speedtest-summary'),
+    Widget metricGroup({
+      required Key key,
+      required String title,
+      required List<_DesktopSummaryEntry> metrics,
+    }) => Column(
+      key: key,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: AppTokens.space6,
+      spacing: AppTokens.space4,
       children: [
         Semantics(
           header: true,
           child: Text(
-            strings.speedTestConnectionMeasurements,
+            title,
             style: theme.textTheme.labelMedium?.copyWith(
               color: colors.textSecondary,
               fontWeight: FontWeight.w600,
@@ -240,15 +294,10 @@ class _DesktopSpeedSummary extends StatelessWidget {
           builder: (context, constraints) {
             final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
             final effectiveWidth = constraints.maxWidth / scale;
-            final columns =
-                effectiveWidth >= 620 && metrics.length >= 7 ||
-                    effectiveWidth >= 570 && metrics.length == 4
-                ? 4
-                : effectiveWidth >= 430
-                ? 3
-                : effectiveWidth >= 250
-                ? 2
-                : 1;
+            final columns = _desktopSummaryColumns(
+              metrics.length,
+              effectiveWidth,
+            );
             final width = constraints.maxWidth / columns;
             return Wrap(
               runSpacing: AppTokens.space4,
@@ -270,11 +319,10 @@ class _DesktopSpeedSummary extends StatelessWidget {
                           end: AppTokens.space8,
                         ),
                         child: _DesktopSummaryMetric(
-                          label: metric.$1,
-                          value: metric.$2,
-                          hint: metric.$1 == strings.speedTestReceiveLoss
-                              ? _receiveLossHint(strings, result?.receiveLoss)
-                              : null,
+                          key: metric.key,
+                          label: metric.label,
+                          value: metric.value,
+                          hint: metric.hint,
                         ),
                       ),
                     ),
@@ -282,6 +330,23 @@ class _DesktopSpeedSummary extends StatelessWidget {
               ],
             );
           },
+        ),
+      ],
+    );
+    return Column(
+      key: const Key('node-speedtest-summary'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: AppTokens.space6,
+      children: [
+        metricGroup(
+          key: const Key('node-speedtest-group-connection'),
+          title: strings.speedTestConnectionMeasurements,
+          metrics: connectionMetrics,
+        ),
+        metricGroup(
+          key: const Key('node-speedtest-group-transfer'),
+          title: strings.speedTestTransferred,
+          metrics: transferMetrics,
         ),
       ],
     );
@@ -348,7 +413,7 @@ class _SpeedSampleDetails extends StatelessWidget {
             ],
           )
         else if (complete)
-          Text(strings.speedTestNoLiveSamples, style: style),
+          Text(_speedTestNoLiveSamplesText(strings), style: style),
         if (!compact) Text(strings.speedTestSamplingHint, style: style),
       ],
     );
@@ -510,6 +575,7 @@ class _SpeedExtraMeasurements extends StatelessWidget {
 
 class _DesktopSummaryMetric extends StatelessWidget {
   const _DesktopSummaryMetric({
+    super.key,
     required this.label,
     required this.value,
     this.hint,
@@ -533,7 +599,7 @@ class _DesktopSummaryMetric extends StatelessWidget {
             fontWeight: FontWeight.w500,
           ),
         ),
-        const SizedBox(height: 3),
+        const SizedBox(height: 2),
         Text(
           value,
           style: TextStyle(
@@ -569,9 +635,7 @@ class _DesktopSpeedNotice extends StatelessWidget {
         Expanded(
           child: Text(
             message,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: color, fontSize: 12, height: 1.25),
+            style: TextStyle(color: color, fontSize: 12, height: 1.3),
           ),
         ),
       ],

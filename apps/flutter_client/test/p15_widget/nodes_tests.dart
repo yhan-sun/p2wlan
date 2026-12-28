@@ -608,13 +608,34 @@ void _registerNodesTests() {
     expect(find.byKey(const Key('node-speedtest-no-samples')), findsOneWidget);
     expect(find.text('Average download'), findsOneWidget);
     expect(find.text('Average upload'), findsOneWidget);
-    expect(find.text('147.1 MB / 67.6 MB'), findsOneWidget);
+    expect(
+      find.byKey(const Key('node-speedtest-group-connection')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const Key('node-speedtest-group-transfer')),
+      findsOneWidget,
+    );
+    expect(find.text('Transferred'), findsOneWidget);
+    expect(find.text('Upload'), findsOneWidget);
+    expect(find.text('Download'), findsOneWidget);
+    expect(find.text('67.6 MB'), findsOneWidget);
+    expect(find.text('147.1 MB'), findsOneWidget);
+    expect(find.text('147.1 MB / 67.6 MB'), findsNothing);
     expect(find.text('TCP setup · download'), findsOneWidget);
     expect(find.text('13 ms'), findsOneWidget);
     expect(find.text('TCP setup · upload'), findsOneWidget);
     expect(find.text('19 ms'), findsOneWidget);
     expect(find.text('Total wall time'), findsOneWidget);
     expect(find.text('10.32 s'), findsOneWidget);
+    final tcpDownload = tester.getRect(
+      find.byKey(const Key('node-speedtest-metric-tcp-download')),
+    );
+    final tcpUpload = tester.getRect(
+      find.byKey(const Key('node-speedtest-metric-tcp-upload')),
+    );
+    expect(tcpDownload.center.dy, closeTo(tcpUpload.center.dy, 1));
+    expect(tcpDownload.left, lessThan(tcpUpload.left));
     expect(find.text('Receive loss'), findsOneWidget);
     expect(find.text('1.25%'), findsOneWidget);
     expect(
@@ -625,10 +646,13 @@ void _registerNodesTests() {
     );
     expect(
       find.text(
-        'No live samples were captured. The final averages are still available.',
+        'This test is complete. Its live sample trace is not kept here; the final averages are shown above.',
       ),
       findsOneWidget,
     );
+    expect(find.byKey(const Key('node-speedtest-close')), findsOneWidget);
+    expect(find.byKey(const Key('node-speedtest-cancel')), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Close'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Keep the desktop modal inside the supported window sizes from the UI
@@ -1173,6 +1197,15 @@ void _registerNodesTests() {
     expect(tester.getSize(chart).height, 132);
     expect(find.text('123.4 Mbps'), findsOneWidget);
     expect(find.text('56.7 Mbps'), findsOneWidget);
+    final mobileScroll = find.descendant(
+      of: find.byKey(const Key('node-speedtest-dialog')),
+      matching: find.byType(SingleChildScrollView),
+    );
+    await tester.ensureVisible(find.text('Upload 67.6 MB · Download 147.1 MB'));
+    await tester.pump();
+    expect(find.text('Upload 67.6 MB · Download 147.1 MB'), findsOneWidget);
+    expect(find.text('147.1 MB / 67.6 MB'), findsNothing);
+    expect(mobileScroll, findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // Android back first closes the modal, then the detail route; the shell

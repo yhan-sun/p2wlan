@@ -3,10 +3,12 @@ part of '../nodes_page.dart';
 class _MobileSpeedTestDialogFrame extends StatelessWidget {
   const _MobileSpeedTestDialogFrame({
     required this.strings,
+    required this.onClose,
     required this.child,
   });
 
   final AppStrings strings;
+  final VoidCallback onClose;
   final Widget child;
 
   @override
@@ -57,7 +59,7 @@ class _MobileSpeedTestDialogFrame extends StatelessWidget {
                     dimension: 48,
                     child: IconButton(
                       tooltip: strings.close,
-                      onPressed: () => Navigator.of(context).pop(),
+                      onPressed: onClose,
                       icon: const Icon(Icons.close_rounded, size: 20),
                     ),
                   ),
@@ -626,7 +628,7 @@ class _SpeedTestResult extends StatelessWidget {
                     child: _MobileSpeedTestMetric(
                       label: strings.speedTestTransferred,
                       value:
-                          '${formatBytes(result.downloadBytes)} / ${formatBytes(result.uploadBytes)}',
+                          '${strings.speedTestUpload} ${formatBytes(result.uploadBytes)} · ${strings.speedTestDownload} ${formatBytes(result.downloadBytes)}',
                       detail:
                           '${strings.speedTestElapsed}: ${formatDuration(Duration(milliseconds: result.durationMs))}',
                     ),
@@ -661,11 +663,11 @@ class _SpeedTestResult extends StatelessWidget {
             MetricTile(
               label: strings.speedTestTransferred,
               value:
-                  '${formatBytes(result.downloadBytes)} / ${formatBytes(result.uploadBytes)}',
+                  '${strings.speedTestUpload} ${formatBytes(result.uploadBytes)} · ${strings.speedTestDownload} ${formatBytes(result.downloadBytes)}',
               detail:
                   '${strings.speedTestElapsed}: ${formatDuration(Duration(milliseconds: result.durationMs))}',
-              minWidth: 200,
-              maxWidth: 260,
+              minWidth: 240,
+              maxWidth: 340,
             ),
           ],
         );
