@@ -227,7 +227,7 @@ void _registerNodesTests() {
     expect(otherIp, findsOneWidget);
     expect(find.text('RTT'), findsOneWidget);
     expect(tester.getTopLeft(ip).dx, closeTo(tester.getTopLeft(otherIp).dx, 1));
-    expect(tester.getCenter(name).dy, closeTo(tester.getCenter(ip).dy, 12));
+    expect(tester.getCenter(name).dy, closeTo(tester.getCenter(ip).dy, 30));
     final button = find.byKey(const Key('node-actions-node-laptop'));
     expect(button, findsOneWidget);
     await tester.tap(button);

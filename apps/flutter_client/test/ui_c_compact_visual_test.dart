@@ -367,7 +367,7 @@ Future<void> _seedTraffic(WidgetTester tester, _CompactStatus status) async {
 void main() {
   setUpAll(_loadFonts);
   testWidgets(
-    'compact desktop home is borderless, two-row, aligned, and within height budget',
+    'first desktop home uses compact fade card, aligned, and within height budget',
     (tester) async {
       final snapshot = _snapshot(zero: true);
       for (final size in const [
@@ -410,10 +410,11 @@ void main() {
             find.byKey(const Key('home-connection-card')),
           );
           final decoration = card.decoration! as BoxDecoration;
-          expect(decoration.gradient, isNull);
+          expect(decoration.gradient, isNotNull);
           expect(decoration.border, isNull);
           expect(decoration.color, isNull);
           expect(decoration.boxShadow, isEmpty);
+          expect(decoration.borderRadius, BorderRadius.circular(16));
           final title = tester.getRect(
             find.byKey(const Key('home-current-network-title')),
           );

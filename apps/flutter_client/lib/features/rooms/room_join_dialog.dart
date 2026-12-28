@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_api.dart';
+import 'room_field_decoration.dart';
 import 'room_strings.dart';
 
 class RoomJoinRequest {
@@ -168,16 +169,48 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
   @override
   Widget build(BuildContext context) {
     final stacked = MediaQuery.textScalerOf(context).scale(14) > 18;
+    final colors = P2WlanColors.of(context);
+    final primary = Theme.of(context).colorScheme.primary;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return PopScope<FriendRoom>(
       canPop: !_submitting,
       child: AlertDialog(
-        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-        actionsPadding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-        title: Text(_s("加入房间"), style: Theme.of(context).textTheme.titleLarge),
+        backgroundColor: colors.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 20,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        titlePadding: const EdgeInsets.fromLTRB(24, 18, 12, 2),
+        contentPadding: const EdgeInsets.fromLTRB(24, 8, 24, 2),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 16, 24, 20),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _s("加入房间"),
+                style: TextStyle(
+                  fontSize: 19,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: _s("关闭"),
+              onPressed: _submitting ? null : () => Navigator.pop(context),
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: colors.textMuted,
+              ),
+            ),
+          ],
+        ),
         content: SizedBox(
-          width: 460,
+          width: 390,
           child: SingleChildScrollView(
             child: Form(
               key: _formKey,
@@ -194,17 +227,21 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                   ] else ...[
                     Text(
                       _s("输入房间号与密码，或粘贴好友发来的邀请链接。"),
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: P2WlanColors.of(context).textSecondary,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.55,
+                        color: colors.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                   ],
                   Text(
                     _s("加入房间会将此账号加入成员名单；加入后请在本机点击“连接本机”建立连接。"),
                     key: const Key('room-join-scope-note'),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: P2WlanColors.of(context).textSecondary,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.5,
+                      color: colors.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 16),
@@ -222,6 +259,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                     textInputAction: _isInvitation
                         ? TextInputAction.go
                         : TextInputAction.next,
+                    style: TextStyle(fontSize: 14, color: colors.textPrimary),
                     onFieldSubmitted: (_) {
                       if (_isInvitation) {
                         _submit();
@@ -229,22 +267,21 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                         _passwordFocus.requestFocus();
                       }
                     },
-                    decoration: InputDecoration(
-                      labelText: stacked ? null : _s("房间号或邀请链接"),
-                      errorMaxLines: 8,
-                      hintText: _s("8 位房间号，或 p2wlan://join…"),
-                      counterText: '',
+                    decoration: softRoomFieldDecoration(
+                      context,
+                      label: stacked ? null : _s("房间号或邀请链接"),
+                      helper: _s("8 位房间号，或 p2wlan://join…"),
                     ),
                     validator: _validateRoom,
                     onChanged: (_) => setState(() => _error = null),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
                   if (_isInvitation)
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: P2WlanColors.of(context).surfaceMuted,
-                        borderRadius: BorderRadius.circular(8),
+                        color: colors.surfaceMuted,
+                        borderRadius: BorderRadius.circular(9),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -252,13 +289,16 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                           Icon(
                             Icons.link_rounded,
                             size: 18,
-                            color: P2WlanColors.of(context).textSecondary,
+                            color: colors.textSecondary,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               _s("使用邀请加入，无需密码。确认后加入当前服务器上的房间。"),
-                              style: Theme.of(context).textTheme.bodySmall,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: colors.textSecondary,
+                              ),
                             ),
                           ),
                         ],
@@ -281,12 +321,11 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                       autocorrect: false,
                       enableSuggestions: false,
                       maxLength: 72,
-                      decoration: InputDecoration(
-                        labelText: stacked ? null : _s("房间密码"),
-                        helperText: _s("请向房主索取房间密码"),
-                        helperMaxLines: 6,
-                        errorMaxLines: 8,
-                        counterText: '',
+                      style: TextStyle(fontSize: 14, color: colors.textPrimary),
+                      decoration: softRoomFieldDecoration(
+                        context,
+                        label: stacked ? null : _s("房间密码"),
+                        helper: _s("请向房主索取房间密码"),
                         suffixIcon: IconButton(
                           tooltip: _obscurePassword
                               ? _s("显示房间密码")
@@ -300,6 +339,7 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                             _obscurePassword
                                 ? Icons.visibility_outlined
                                 : Icons.visibility_off_outlined,
+                            size: 18,
                           ),
                         ),
                       ),
@@ -311,33 +351,32 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
                     ),
                   ],
                   if (_error != null) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 12),
                     Semantics(
                       key: _errorKey,
                       liveRegion: true,
                       child: Container(
-                        padding: const EdgeInsets.all(12),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
-                          color: P2WlanColors.of(context).dangerSurface,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: P2WlanColors.of(context).dangerBorder,
-                          ),
+                          color: colors.dangerSurface,
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: colors.dangerBorder),
                         ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Icon(
                               Icons.error_outline_rounded,
-                              size: 20,
-                              color: P2WlanColors.of(context).dangerText,
+                              size: 18,
+                              color: colors.dangerText,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 _error!,
                                 style: TextStyle(
-                                  color: P2WlanColors.of(context).dangerText,
+                                  fontSize: 13,
+                                  color: colors.dangerText,
                                 ),
                               ),
                             ),
@@ -354,10 +393,23 @@ class _RoomJoinDialogState extends State<RoomJoinDialog> {
         actions: [
           TextButton(
             onPressed: _submitting ? null : () => Navigator.pop(context),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 35),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              foregroundColor: colors.textSecondary,
+            ),
             child: Text(_s("取消")),
           ),
           FilledButton(
             onPressed: _submitting ? null : _submit,
+            style: FilledButton.styleFrom(
+              minimumSize: const Size(0, 35),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              backgroundColor: dark ? const Color(0xFF2FAF96) : primary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [

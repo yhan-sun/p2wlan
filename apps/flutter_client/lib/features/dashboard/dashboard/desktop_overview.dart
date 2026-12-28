@@ -86,6 +86,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
   DateTime? _activityFloorSampleAt;
   bool _activityVisible = false;
   bool _activityEverShown = false;
+  bool _trafficDetailsOpen = false;
   Object? _lastLanguageCode;
   DiagnosticsSnapshot? _cachedLocalSnapshot;
   String _cachedLocalSignature = '';
@@ -540,8 +541,13 @@ class _DesktopHomeState extends State<_DesktopHome> {
     DateTime? floorSampleAt,
   ) {
     final snapshot = scope.snapshot;
+    final counters = snapshot == null
+        ? null
+        : TrafficCounters.fromSnapshot(snapshot);
     return (
       scopeLocal: _scopeLocalSignature(scope),
+      uploadBytes: counters?.uploadBytes,
+      downloadBytes: counters?.downloadBytes,
       uptimeMs: snapshot?.uptimeMs,
       hasFreshPeerSnapshot: snapshot?.hasFreshPeerSnapshot,
       snapshotStale: store.snapshotStale,
@@ -578,26 +584,6 @@ class _DesktopHomeState extends State<_DesktopHome> {
     return [for (final identity in order) byIdentity[identity]!];
   }
 
-  String _trafficSummarySignature({
-    required List<NetworkScopeSnapshot> trafficScopes,
-    required String? selectedId,
-    required StatusStore store,
-  }) {
-    final counters = _scopeCounters(trafficScopes);
-    final historical = trafficScopes.any((scope) => !scope.isRunning);
-    final networkId = _trafficNetworkId(trafficScopes, selectedId, store);
-    return jsonEncode([
-      counters.uploadBytes,
-      counters.downloadBytes,
-      historical,
-      networkId,
-      [
-        for (final scope in trafficScopes)
-          [scope.id, scope.state.toString(), scope.snapshot?.networkId],
-      ],
-    ]);
-  }
-
   List<Widget> _previewRows(
     List<NetworkPeerSnapshot> previewPeers,
     bool scopeLabels,
@@ -621,8 +607,11 @@ class _DesktopHomeState extends State<_DesktopHome> {
         key: ValueKey(item.identity),
         item: item,
         rowKey: Key('home-device-row-${item.identity}'),
-        showCopy: true,
+        catalog: true,
+        flat: true,
         useSharedPathIndicator: true,
+        firstInCatalog: rows.isEmpty,
+        lastInCatalog: item == previewPeers.last,
         scopeLabel: scopeLabel,
         onOpen: () {
           final latest = _latestPreviewByKey[key];
@@ -663,6 +652,16 @@ class _DesktopHomeState extends State<_DesktopHome> {
             ? null
             : widget.scopeId;
         final scopes = overview.selected(selectedId);
+        if (_trafficDetailsOpen) {
+          return _TrafficDetailsView(
+            statusStore: store,
+            selectedId: selectedId,
+            showHeader: page.showHeader,
+            scrollController: widget.scrollController,
+            onScopeChanged: widget.onScopeChanged,
+            onBack: () => setState(() => _trafficDetailsOpen = false),
+          );
+        }
         final running = scopes.where((scope) => scope.isRunning).toList();
         final peers = [
           for (final scope in scopes)
@@ -699,16 +698,19 @@ class _DesktopHomeState extends State<_DesktopHome> {
         final previewPeers = preview.take(5).toList(growable: false);
         final scopeLabels = focus == null;
         final hasCurrentData = running.isNotEmpty;
-        final summaryTitle = hasCurrentData
-            ? strings.homeOnlineAndConfirmed(
-                counts.online,
-                counts.direct + counts.relay,
-              )
-            : hasLastKnownDevices
-            ? strings.homeLastKnownConnection
-            : strings.onlineDevices;
+        final summaryTitle = strings.onlineDevices;
         final summaryDetail = hasCurrentData && counts.probing > 0
             ? strings.homePathPendingSummary(counts.probing)
+            : hasCurrentData
+            ? peers.isEmpty
+                  ? null
+                  : firstCopy(
+                      strings,
+                      'pathsConfirmed',
+                      counts.direct + counts.relay,
+                    )
+            : hasLastKnownDevices
+            ? strings.homeLastKnownConnection
             : null;
         final devicePreviewSignature = _devicePreviewSignature(
           overview: overview,
@@ -826,7 +828,7 @@ class _DesktopHomeState extends State<_DesktopHome> {
             onOpenTroubleshooting: page.onOpenTroubleshooting,
             onOpenRoom: page.onOpenRoom,
             onOpenDevices: page.onOpenDevices,
-            liveMetrics: running.isNotEmpty ? liveMetrics : null,
+            liveMetrics: liveMetrics,
           ),
         );
         final activityScope = trafficScopes.length == 1
@@ -867,10 +869,13 @@ class _DesktopHomeState extends State<_DesktopHome> {
                 activitySignature,
                 () => RepaintBoundary(
                   child: _NetworkActivity(
+                    key: ValueKey('first-home-activity-${activityScope.id}'),
                     scope: activityScope,
                     store: store,
                     rate: rate,
                     ignoreSampleAtOrBefore: activityFloorSampleAt,
+                    homeDesign: true,
+                    chartHeight: 114,
                   ),
                 ),
               )
@@ -878,24 +883,6 @@ class _DesktopHomeState extends State<_DesktopHome> {
         final hasTrafficSnapshot = trafficScopes.any(
           (scope) => scope.snapshot != null,
         );
-        final trafficSummarySignature = hasTrafficSnapshot
-            ? _trafficSummarySignature(
-                trafficScopes: trafficScopes,
-                selectedId: selectedId,
-                store: store,
-              )
-            : '';
-        final trafficSummary = hasTrafficSnapshot
-            ? _cachedSection(
-                'trafficSummary',
-                trafficSummarySignature,
-                () => _DesktopTrafficSummary(
-                  statusStore: store,
-                  scopes: trafficScopes,
-                  selectedId: selectedId,
-                ),
-              )
-            : null;
         // Compare section widget identities instead of concatenating large
         // signature strings into the page key.
         final pageSignature = (
@@ -912,7 +899,8 @@ class _DesktopHomeState extends State<_DesktopHome> {
           diagnostics,
           liveMetrics,
           activity,
-          trafficSummary,
+          hasTrafficSnapshot,
+          running.isNotEmpty,
           page.onOpenDevices != null,
           page.onOpenTroubleshooting != null,
           store.daemonBusy,
@@ -926,77 +914,83 @@ class _DesktopHomeState extends State<_DesktopHome> {
         return _cachedSection(
           'page',
           pageSignature,
-          () => PageScaffold(
+          () => FirstPageScaffold(
             scrollController: widget.scrollController,
             title: strings.shellHomeTitle,
-            subtitle: strings.shellHomeSubtitle,
+            subtitle: '',
             showHeader: page.showHeader,
             maxWidth: AppTokens.desktopPageMaxWidth,
             children: [
-              if (restingOffline)
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 560),
-                    child: connection,
-                  ),
-                )
-              else
+              if (restingOffline) ...[
                 connection,
-              if (showDevicePreview) ...[
-                const SizedBox(height: AppTokens.space12),
-                devicePreview,
-                const SizedBox(height: AppTokens.space12),
-                diagnostics,
-              ] else if (!restingOffline) ...[
-                // Reachable daemon without a current snapshot is not stopped:
-                // expose the unavailable readings, never zero or last-known data.
-                const SizedBox(height: AppTokens.space16),
-                liveMetrics,
-              ],
-              if (activity != null || trafficSummary != null) ...[
-                const SizedBox(height: AppTokens.space12),
-                _TrafficDeck(activity: activity, summary: trafficSummary),
-              ] else
+                const SizedBox(height: 27),
+                _FirstStoppedDevices(
+                  strings: strings,
+                  colors: P2WlanColors.of(context),
+                  onOpenSettings: page.onOpenSettings,
+                  onOpenDevices: page.onOpenDevices,
+                ),
                 _TrafficHistoryEntry(
                   statusStore: store,
                   selectedId: selectedId,
-                  topSpacing: AppTokens.space12,
+                  topSpacing: AppTokens.space10,
                 ),
-              SizedBox(
-                height: restingOffline ? AppTokens.space8 : AppTokens.space16,
-              ),
-              if (!showDevicePreview)
-                Wrap(
-                  spacing: AppTokens.space12,
-                  runSpacing: AppTokens.space8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (restingOffline)
-                      Text(
-                        strings.homeConnectToSeeOnlineDevices,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: P2WlanColors.of(context).textSecondary,
+              ] else ...[
+                connection,
+                if (showDevicePreview) ...[
+                  const SizedBox(height: 24),
+                  devicePreview,
+                  diagnostics,
+                ] else ...[
+                  const SizedBox(height: AppTokens.space16),
+                  diagnostics,
+                ],
+                if (activity != null ||
+                    hasTrafficSnapshot ||
+                    running.isNotEmpty) ...[
+                  const SizedBox(height: 9),
+                  _FirstHomeTrafficSection(
+                    statusStore: store,
+                    scopes: trafficScopes,
+                    selectedId: selectedId,
+                    activity: activity,
+                    showDetails: true,
+                    onOpenDetails: () =>
+                        setState(() => _trafficDetailsOpen = true),
+                  ),
+                ] else ...[
+                  _TrafficHistoryEntry(
+                    statusStore: store,
+                    selectedId: selectedId,
+                    topSpacing: AppTokens.space12,
+                  ),
+                ],
+                SizedBox(
+                  height: restingOffline ? AppTokens.space8 : AppTokens.space16,
+                ),
+                if (!showDevicePreview && running.isEmpty)
+                  Wrap(
+                    spacing: AppTokens.space12,
+                    runSpacing: AppTokens.space8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (page.onOpenDevices != null)
+                        TextButton.icon(
+                          key: const Key('home-view-all-devices'),
+                          onPressed: page.onOpenDevices,
+                          label: Text(strings.openDevices),
+                          icon: const DesktopIcon('nav-devices', size: 16),
                         ),
-                      ),
-                    if (page.onOpenDevices != null)
-                      TextButton.icon(
-                        key: const Key('home-view-all-devices'),
-                        onPressed: page.onOpenDevices,
-                        label: Text(strings.openDevices),
-                        icon: const DesktopIcon('nav-devices', size: 16),
-                      ),
-                    // The desktop shell already keeps diagnostics in the
-                    // toolbar or status footer, including compact windows.
-                    if (page.showHeader && page.onOpenTroubleshooting != null)
-                      TextButton.icon(
-                        key: const Key('home-offline-troubleshooting'),
-                        onPressed: page.onOpenTroubleshooting,
-                        icon: const DesktopIcon('nav-diagnostics', size: 16),
-                        label: Text(strings.openTroubleshooting),
-                      ),
-                  ],
-                ),
+                      if (page.showHeader && page.onOpenTroubleshooting != null)
+                        TextButton.icon(
+                          key: const Key('home-offline-troubleshooting'),
+                          onPressed: page.onOpenTroubleshooting,
+                          icon: const DesktopIcon('nav-diagnostics', size: 16),
+                          label: Text(strings.openTroubleshooting),
+                        ),
+                    ],
+                  ),
+              ],
             ],
           ),
         );
@@ -1141,6 +1135,7 @@ class _DesktopConnection extends StatelessWidget {
             compact: true,
             stale: showLastIp,
             inline: true,
+            showLabel: false,
           )
         : null;
     final manualCommand = page.settingsStore.settings.authToken.trim().isEmpty
@@ -1188,19 +1183,19 @@ class _DesktopConnection extends StatelessWidget {
               spacing: AppTokens.space8,
               runSpacing: AppTokens.space2,
               children: [
-                _ConnectionMark(
-                  tone: tone,
-                  color: statusColor,
-                  transitioning: transitioning,
-                ),
                 Text(
                   networkTitle,
                   key: const Key('home-current-network-title'),
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
                     height: 1.25,
                   ),
+                ),
+                _ConnectionMark(
+                  tone: tone,
+                  color: statusColor,
+                  transitioning: transitioning,
                 ),
                 Text(
                   title,
@@ -1208,7 +1203,7 @@ class _DesktopConnection extends StatelessWidget {
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: statusColor,
                     fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     height: 1.3,
                   ),
                 ),
@@ -1220,7 +1215,6 @@ class _DesktopConnection extends StatelessWidget {
               spacing: AppTokens.space10,
               runSpacing: AppTokens.space2,
               children: [
-                ?ip,
                 if (ip != null && online && deviceName.isNotEmpty)
                   Text(
                     deviceName,
@@ -1233,6 +1227,7 @@ class _DesktopConnection extends StatelessWidget {
                       height: 1.3,
                     ),
                   ),
+                ?ip,
                 if ((!online || ip == null) && detail.trim().isNotEmpty)
                   detailText,
               ],
@@ -1247,6 +1242,84 @@ class _DesktopConnection extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: actions,
     );
+    if (offlineCard && !transitioning && state == NetworkDisplayState.stopped) {
+      final configuredRoom = isRoomNetwork(
+        page.settingsStore.settings.networkId,
+      );
+      final Widget? primaryAction;
+      if (showStoppedActions && !configuredRoom) {
+        primaryAction = _PersonalNetworkStart(store: store, prominent: true);
+      } else if (showPersonal && !configuredRoom) {
+        primaryAction = _PersonalNetworkStart(
+          store: store,
+          prominent: true,
+          reportFailure: !primaryOnly,
+        );
+      } else if (actions.isNotEmpty) {
+        primaryAction = commands;
+      } else {
+        primaryAction = null;
+      }
+      return ConstrainedBox(
+        key: const Key('home-offline-connection-card'),
+        constraints: const BoxConstraints(minHeight: 86),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                DesktopIcon(
+                  'power',
+                  size: 25,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(width: 15),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        networkTitle,
+                        key: const Key('home-current-network-title'),
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              height: 1.25,
+                            ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        firstCopy(strings, 'localNetworkStopped'),
+                        key: const Key('home-connection-heading'),
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colors.textSecondary,
+                          fontSize: 13,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (primaryAction != null) ...[
+                  const SizedBox(width: AppTokens.space12),
+                  primaryAction,
+                ],
+              ],
+            ),
+            if (issue != null) ...[
+              const SizedBox(height: AppTokens.space8),
+              issue,
+            ],
+            if (primaryOnly && manualCommand != null) ...[
+              const SizedBox(height: AppTokens.space8),
+              _ManualCommandCard(command: manualCommand),
+            ],
+          ],
+        ),
+      );
+    }
     final singleTrailingAction =
         actions.length == 1 && !canStartPrimary && !showPersonal;
     return _ConnectionHeroSurface(
@@ -1301,7 +1374,7 @@ class _DesktopConnection extends StatelessWidget {
     return switch (scope.state) {
       NetworkDisplayState.running => (
         StatusTone.good,
-        strings.homeLocalNetworkConnected,
+        firstCopy(strings, 'connected'),
         strings.homeJoinedSubtitle,
       ),
       NetworkDisplayState.attention => (
@@ -1458,8 +1531,8 @@ class _ConnectionMark extends StatelessWidget {
     return ExcludeSemantics(
       child: Container(
         key: const Key('home-connection-solid-dot'),
-        width: 8,
-        height: 8,
+        width: 7,
+        height: 7,
         decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
       ),
     );
@@ -1481,44 +1554,64 @@ class _DesktopGhostDanger extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
-    return TextButton.icon(
-      onPressed: onPressed,
-      style: ButtonStyle(
-        animationDuration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : AppTokens.durationFast,
-        minimumSize: const WidgetStatePropertyAll(
-          Size(64, AppTokens.minTouchTarget),
-        ),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        foregroundColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.disabled)) return colors.textMuted;
-          if (states.contains(WidgetState.hovered)) return colors.dangerText;
-          return colors.textSecondary;
-        }),
-        overlayColor: WidgetStateProperty.resolveWith((states) {
-          if (states.contains(WidgetState.hovered)) return colors.dangerSurface;
-          if (states.contains(WidgetState.focused)) {
-            return colors.selectedSurface;
-          }
-          if (states.contains(WidgetState.pressed)) return colors.surfaceMuted;
-          return Colors.transparent;
-        }),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onPressed,
+        child: SizedBox(
+          height: AppTokens.minTouchTarget,
+          child: Center(
+            child: TextButton.icon(
+              onPressed: onPressed,
+              style: ButtonStyle(
+                animationDuration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : AppTokens.durationFast,
+                minimumSize: const WidgetStatePropertyAll(Size(64, 33)),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                padding: const WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: 13),
+                ),
+                backgroundColor: WidgetStatePropertyAll(colors.surfaceMuted),
+                foregroundColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.disabled)) {
+                    return colors.textMuted;
+                  }
+                  if (states.contains(WidgetState.hovered)) {
+                    return colors.dangerText;
+                  }
+                  return colors.textSecondary;
+                }),
+                overlayColor: WidgetStateProperty.resolveWith((states) {
+                  if (states.contains(WidgetState.hovered)) {
+                    return colors.surfaceMuted;
+                  }
+                  if (states.contains(WidgetState.pressed)) {
+                    return colors.surfaceMuted;
+                  }
+                  return Colors.transparent;
+                }),
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                ),
+              ),
+              icon: Builder(
+                builder: (context) {
+                  final color = IconTheme.of(context).color;
+                  return pending
+                      ? _ButtonSpinner(color: color ?? colors.textMuted)
+                      : DesktopIcon('power', size: 16, color: color);
+                },
+              ),
+              label: Text(label),
+            ),
           ),
         ),
       ),
-      icon: Builder(
-        builder: (context) {
-          final color = IconTheme.of(context).color;
-          return pending
-              ? _ButtonSpinner(color: color ?? colors.textMuted)
-              : DesktopIcon('power', size: AppTokens.iconSm, color: color);
-        },
-      ),
-      label: Text(label),
     );
   }
 }

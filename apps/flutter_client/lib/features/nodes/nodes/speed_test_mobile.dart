@@ -24,9 +24,7 @@ class _MobileSpeedTestDialogFrame extends StatelessWidget {
       backgroundColor: theme.colorScheme.surface,
       surfaceTintColor: Colors.transparent,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 640),
         child: Column(
@@ -34,19 +32,7 @@ class _MobileSpeedTestDialogFrame extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-              child: SizedBox(
-                height: 34,
-                child: DualRingRibbon(
-                  height: 34,
-                  compact: true,
-                  active: true,
-                  startOnMount: true,
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 4),
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 18, 12, 4),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

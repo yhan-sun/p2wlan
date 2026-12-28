@@ -59,30 +59,6 @@ class _DashboardSectionSurface extends StatelessWidget {
   );
 }
 
-/// The live chart and its real counters share the neutral canvas with the
-/// other Home sections. The wrapper only keeps the established key/ordering
-/// contract for the chart and summary widgets.
-class _TrafficDeck extends StatelessWidget {
-  const _TrafficDeck({this.activity, this.summary});
-
-  final Widget? activity;
-  final Widget? summary;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      key: const Key('home-traffic-card'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ?activity,
-        if (activity != null && summary != null)
-          const SizedBox(height: AppTokens.space8),
-        ?summary,
-      ],
-    );
-  }
-}
-
 /// Manual daemon recovery command behind progressive disclosure: only a quiet
 /// "manual start needed" header by default; the terminal block appears on
 /// demand, never on a healthy page.

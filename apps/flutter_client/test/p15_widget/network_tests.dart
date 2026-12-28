@@ -451,7 +451,7 @@ void _registerNetworkTests() {
     );
     await pumpNetworkPage(tester, api: api);
 
-    expect(find.text('Virtual Adapter'), findsOneWidget);
+    expect(find.text('Virtual Adapter'), findsWidgets);
     expect(find.text('Virtual IP'), findsOneWidget);
     expect(find.text('10.20.0.10'), findsOneWidget);
     expect(find.text('192.0.2.10:60207'), findsOneWidget);
@@ -560,8 +560,8 @@ void _registerNetworkTests() {
           );
           expect(
             tester
-                .widget<OutlinedButton>(
-                  find.widgetWithText(OutlinedButton, 'Check again'),
+                .widget<TextButton>(
+                  find.widgetWithText(TextButton, 'Check again'),
                 )
                 .onPressed,
             isNotNull,

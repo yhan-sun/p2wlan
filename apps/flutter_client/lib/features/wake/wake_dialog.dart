@@ -2,15 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_icon.dart';
-import '../nodes/nodes/dual_ring_art.dart';
+import '../nodes/nodes/device_modal.dart';
 import '../../core/api/wake_api.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/state/settings_store.dart';
+import 'wake_option_row.dart';
 import 'wake_strings.dart';
 
 Future<void> showWakeDialog(
@@ -149,49 +149,56 @@ class _WakeDialogState extends State<WakeDialog> {
     return showDialog<WakeAgent>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_s.chooseAgent),
-        scrollable: true,
-        content: SizedBox(
-          width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(_s.sameLan),
-              const SizedBox(height: AppTokens.space12),
-              for (final agent in agents)
-                ListTile(
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppTokens.space8,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-                  ),
-                  leading: const DesktopIcon('monitor', size: AppTokens.iconMd),
-                  title: Text(agent.name.isEmpty ? agent.id : agent.name),
-                  subtitle:
-                      agent.name.isNotEmpty && (nameCounts[agent.name] ?? 0) > 1
-                      ? Text(agent.id)
-                      : null,
-                  selected: agent.id == preferredId,
-                  trailing: agent.id == preferredId
-                      ? DesktopIcon(
-                          'status-check',
-                          color: P2WlanColors.of(dialogContext).successText,
-                        )
-                      : null,
-                  onTap: () => Navigator.pop(dialogContext, agent),
-                ),
-            ],
-          ),
-        ),
+      builder: (dialogContext) => DeviceModalFrame(
+        title: _s.chooseAgent,
+        closeTooltip: _s.close,
+        onClose: () => Navigator.pop(dialogContext),
+        width: 434,
+        contentMaxWidth: 374,
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(_s.cancel),
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              style: deviceSoftButtonStyle(context),
+              child: Text(_s.cancel),
+            ),
           ),
         ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Builder(
+              builder: (context) => Text(
+                _s.sameLan,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.55,
+                  color: P2WlanColors.of(context).textMuted,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            for (final agent in agents)
+              WakeOptionRow(
+                rowKey: Key('wake-agent-${agent.id}'),
+                leadingIcon: 'monitor',
+                title: agent.name.isEmpty ? agent.id : agent.name,
+                subtitle:
+                    agent.name.isNotEmpty && (nameCounts[agent.name] ?? 0) > 1
+                    ? agent.id
+                    : null,
+                selected: agent.id == preferredId,
+                trailing: agent.id == preferredId
+                    ? DesktopIcon(
+                        'status-check',
+                        color: P2WlanColors.of(dialogContext).successText,
+                      )
+                    : null,
+                onTap: () => Navigator.pop(dialogContext, agent),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -393,139 +400,204 @@ class _WakeDialogState extends State<WakeDialog> {
       ),
       _ => ('status-info', colors.textSecondary),
     };
-    return AlertDialog(
-      title: Row(
-        spacing: AppTokens.space8,
-        children: [
-          SizedBox(
-            width: 64,
-            height: 30,
-            child: DualRingRibbon(
-              height: 30,
-              compact: true,
-              active:
-                  canSend || _status?.availability == WakeAvailability.online,
-              startOnMount: true,
-              playKey: statusText,
+    final agent = _chosenAgent;
+    final agents = _status?.agents ?? const <WakeAgent>[];
+    final targetName = widget.target.name.trim().isEmpty
+        ? widget.target.id
+        : widget.target.name;
+    final agentName = agent != null
+        ? (agent.name.isEmpty ? agent.id : agent.name)
+        : '—';
+    final textTheme = theme.textTheme;
+    final descStyle = TextStyle(
+      fontSize: 13,
+      height: 1.55,
+      color: colors.textMuted,
+    );
+    return DeviceModalFrame(
+      title: _s.title,
+      closeTooltip: _s.close,
+      onClose: () => Navigator.of(context).pop(),
+      width: 434,
+      contentMaxWidth: 374,
+      actions: [
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            style: deviceSoftButtonStyle(context),
+            child: Text(_pickingAgent ? _s.close : _s.cancel),
+          ),
+        ),
+        if (canSend)
+          Builder(
+            builder: (context) => FilledButton(
+              onPressed: _pickingAgent ? null : _trigger,
+              style: devicePrimaryButtonStyle(context),
+              child: Text(_s.confirm),
+            ),
+          )
+        else if (_live)
+          Builder(
+            builder: (context) => OutlinedButton(
+              onPressed: _busy || _deadline != null ? null : _load,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.textPrimary,
+                backgroundColor: colors.surfaceMuted,
+                side: BorderSide.none,
+                minimumSize: const Size(0, 36),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                textStyle: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+              child: Text(_s.refresh),
             ),
           ),
-          Expanded(child: Text(_s.title)),
-        ],
-      ),
-      scrollable: true,
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_live && widget.target.name.isNotEmpty)
-              Text(
-                widget.target.name,
-                style: Theme.of(context).textTheme.titleSmall,
+      ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(_s.description, style: descStyle),
+          const SizedBox(height: 16),
+          DeviceFieldLabel(_s.targetDevice),
+          DeviceReadOnlyField(
+            value: Text(
+              targetName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                height: 1.3,
+                color: colors.textPrimary,
               ),
-            const SizedBox(height: AppTokens.space12),
-            Semantics(
-              liveRegion: true,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: AlignmentDirectional.topStart,
-                    end: AlignmentDirectional.bottomEnd,
-                    colors: [
-                      Color.alphaBlend(
-                        statusColor.withValues(alpha: 0.08),
-                        colors.surfaceMuted,
+            ),
+          ),
+          if (canSend) ...[
+            const SizedBox(height: 16),
+            DeviceFieldLabel(_s.wakeAgentLabel),
+            DeviceReadOnlyField(
+              value: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      agentName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        color: colors.textPrimary,
                       ),
-                      colors.surfaceMuted,
-                    ],
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                  border: Border.all(
-                    color: Color.alphaBlend(
-                      statusColor.withValues(alpha: 0.20),
-                      colors.border,
+                  if (agent != null) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      '·',
+                      style: TextStyle(fontSize: 13, color: colors.textMuted),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      _s.agentOnline,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        color: colors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              trailing: agents.length > 1
+                  ? DesktopIcon(
+                      'chevron-down',
+                      size: 16,
+                      color: colors.textMuted,
+                    )
+                  : null,
+            ),
+          ],
+          const SizedBox(height: 14),
+          Text(_s.note, style: descStyle),
+          if (canSend) ...[
+            const SizedBox(height: 6),
+            Text(_s.sameLan, style: descStyle),
+          ],
+          const SizedBox(height: 14),
+          Semantics(
+            liveRegion: true,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: DesktopIcon(statusIcon, color: statusColor, size: 18),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    statusText,
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontSize: 13,
+                      height: 1.45,
+                      color: colors.textPrimary,
                     ),
                   ),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(AppTokens.space12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      DesktopIcon(
-                        statusIcon,
-                        color: statusColor,
-                        size: AppTokens.iconMd,
-                      ),
-                      const SizedBox(width: AppTokens.space8),
-                      Expanded(
-                        child: AppEntrance(
-                          identity: statusText,
-                          child: Text(
-                            statusText,
-                            style: theme.textTheme.bodyMedium,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              ],
+            ),
+          ),
+          if (showPowerHint)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                _s.powerUnknownHint,
+                style: descStyle.copyWith(fontSize: 12),
               ),
             ),
-            if (showPowerHint)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  _s.powerUnknownHint,
-                  style: theme.textTheme.bodySmall,
-                ),
+          if (_jobAgent case final assigned?)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _s.assignedAgent(assigned),
+                style: descStyle.copyWith(fontSize: 12),
               ),
-            if (_jobAgent case final agent?)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(_s.assignedAgent(agent)),
+            ),
+          if (_live && _trackingExisting)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                _s.existingJob,
+                style: descStyle.copyWith(fontSize: 12),
               ),
-            if (_live && _trackingExisting)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(_s.existingJob),
+            ),
+          if (canSend && agents.length > 1 && _chosenAgent != null) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: _pickingAgent ? null : () => _trigger(choose: true),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: theme.colorScheme.primary,
+                ),
+                child: Text(_s.chooseAndWake),
               ),
-            if (canSend) ...[
-              const SizedBox(height: 12),
-              Text(_s.sameLan),
-              if (_chosenAgent case final agent?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(agent.name.isEmpty ? agent.id : agent.name),
-                ),
-              if ((_status?.agents.length ?? 0) > 1 && _chosenAgent != null)
-                TextButton(
-                  onPressed: _pickingAgent
-                      ? null
-                      : () => _trigger(choose: true),
-                  child: Text(_s.chooseAndWake),
-                ),
-            ],
+            ),
           ],
-        ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(_s.close),
-        ),
-        if (canSend)
-          FilledButton(
-            onPressed: _pickingAgent ? null : _trigger,
-            child: Text(_s.confirm),
-          )
-        else if (_live)
-          OutlinedButton(
-            onPressed: _busy || _deadline != null ? null : _load,
-            child: Text(_s.refresh),
-          ),
-      ],
     );
   }
 }

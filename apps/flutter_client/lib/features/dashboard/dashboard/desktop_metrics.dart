@@ -326,273 +326,83 @@ class _DesktopTrafficSplit extends StatelessWidget {
   }
 }
 
-class _DesktopTrafficSummary extends StatelessWidget {
-  const _DesktopTrafficSummary({
+class _FirstHomeTrafficSection extends StatelessWidget {
+  const _FirstHomeTrafficSection({
     required this.statusStore,
     required this.scopes,
     required this.selectedId,
+    required this.activity,
+    required this.showDetails,
+    required this.onOpenDetails,
   });
 
   final StatusStore statusStore;
   final List<NetworkScopeSnapshot> scopes;
   final String? selectedId;
+  final Widget? activity;
+  final bool showDetails;
+  final VoidCallback? onOpenDetails;
 
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
-    final history = TrafficHistoryScope.maybeOf(context);
-    final saved = history?.store.summary(
-      settings: history.settings,
-      networkId: _trafficNetworkId(scopes, selectedId, statusStore),
-    );
-    final historical = scopes.any((scope) => !scope.isRunning);
-    final counters = _scopeCounters(scopes);
     final theme = Theme.of(context);
-    final titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      key: const Key('home-traffic-card'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          historical ? strings.trafficLastRecorded : strings.trafficUsage,
-          style: theme.textTheme.titleSmall?.copyWith(
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        if (!historical)
-          Text(
-            strings.trafficCurrentSessionTotal,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontSize: 11,
-              color: colors.textMuted,
-            ),
-          ),
-      ],
-    );
-    Widget totalWidget(
-      String id,
-      String label,
-      int? value, {
-      Color? color,
-      double? labelWidth,
-    }) => _DesktopTrafficTotal(
-      id: id,
-      label: label,
-      value: value,
-      color: color,
-      labelWidth: labelWidth,
-    );
-    Widget buildDetails({required bool singleLine}) => TextButton.icon(
-      key: const Key('home-traffic-details'),
-      style: TextButton.styleFrom(
-        visualDensity: VisualDensity.compact,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
-      ),
-      label: Text(
-        strings.trafficDetails,
-        maxLines: singleLine ? 1 : null,
-        overflow: singleLine ? TextOverflow.ellipsis : null,
-      ),
-      icon: DesktopIcon(
-        'chevron-right',
-        size: AppTokens.iconSm,
-        color: theme.colorScheme.primary,
-      ),
-      iconAlignment: IconAlignment.end,
-      onPressed: () => showDialog<void>(
-        context: context,
-        animationStyle: AppMotion.dialogStyleOf(context),
-        builder: (_) => AppStringsScope(
-          strings: strings,
-          child: _TrafficDetailsDialog(
-            statusStore: statusStore,
-            selectedId: selectedId,
-          ),
-        ),
-      ),
-    );
-    return Container(
-      key: const Key('home-traffic-panel'),
-      padding: const EdgeInsets.only(top: AppTokens.space2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-              final wide = constraints.maxWidth >= 700 * scale;
-              if (wide) {
-                // Stable flex columns: positions stay identical across
-                // languages and themes because they do not depend on the
-                // intrinsic width of the translated labels.
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(flex: 3, child: titleBlock),
-                    Expanded(
-                      flex: 2,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: totalWidget(
-                          'upload',
-                          strings.trafficUpload,
-                          counters.uploadBytes,
-                          color: colors.successDot,
-                          labelWidth: 56,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 2,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: totalWidget(
-                          'download',
-                          strings.trafficDownload,
-                          counters.downloadBytes,
-                          color: colors.probing,
-                          labelWidth: 56,
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 2,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: totalWidget(
-                          'total',
-                          strings.trafficTotal,
-                          counters.totalBytes,
-                          labelWidth: 56,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppTokens.space8),
-                    // Fixed trailing slot keeps metric columns identical
-                    // across languages and both themes.
-                    SizedBox(
-                      width: 144,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: buildDetails(singleLine: true),
-                      ),
-                    ),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        KeyedSubtree(
+          key: const Key('home-traffic-panel'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppTokens.space12,
+                runSpacing: AppTokens.space4,
                 children: [
                   Wrap(
-                    alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AppTokens.space12,
-                    runSpacing: AppTokens.space4,
-                    children: [titleBlock, buildDetails(singleLine: false)],
-                  ),
-                  const SizedBox(height: AppTokens.space8),
-                  Wrap(
-                    alignment: WrapAlignment.start,
-                    spacing: AppTokens.space16,
-                    runSpacing: AppTokens.space4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 13,
+                    runSpacing: 2,
                     children: [
-                      totalWidget(
-                        'upload',
-                        strings.trafficUpload,
-                        counters.uploadBytes,
-                        color: colors.successDot,
+                      Text(
+                        strings.homeLiveTraffic,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
                       ),
-                      totalWidget(
-                        'download',
-                        strings.trafficDownload,
-                        counters.downloadBytes,
-                        color: colors.probing,
-                      ),
-                      totalWidget(
-                        'total',
-                        strings.trafficTotal,
-                        counters.totalBytes,
+                      Text(
+                        strings.homeTrafficLastMinute,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 13,
+                          color: colors.textSecondary,
+                        ),
                       ),
                     ],
                   ),
+                  if (showDetails)
+                    TextButton.icon(
+                      key: const Key('home-traffic-details'),
+                      onPressed: onOpenDetails,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        foregroundColor: theme.colorScheme.primary,
+                      ),
+                      iconAlignment: IconAlignment.end,
+                      icon: const DesktopIcon('chevron-right', size: 15),
+                      label: Text(strings.trafficDetails),
+                    ),
                 ],
-              );
-            },
-          ),
-          if (history != null)
-            Padding(
-              padding: const EdgeInsets.only(top: AppTokens.space4),
-              child: Text(
-                '${strings.trafficSavedTotal}  ${formatOptionalBytes(saved?.counters.totalBytes)}',
-                key: const Key('home-traffic-history-total'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: history.store.error == null
-                      ? colors.textSecondary
-                      : colors.warningText,
-                  fontFeatures: AppTokens.tabularFontFeatures,
-                ),
               ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DesktopTrafficTotal extends StatelessWidget {
-  const _DesktopTrafficTotal({
-    required this.id,
-    required this.label,
-    required this.value,
-    this.color,
-    this.labelWidth,
-  });
-
-  final String id;
-  final String label;
-  final int? value;
-  final Color? color;
-  final double? labelWidth;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    return Wrap(
-      spacing: AppTokens.space6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (color case final dot?)
-          DecoratedBox(
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-            child: const SizedBox.square(dimension: 6),
-          ),
-        if (labelWidth != null)
-          SizedBox(
-            width: labelWidth,
-            child: Text(
-              label,
-              maxLines: 1,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textMuted,
-              ),
-            ),
-          )
-        else
-          Text(
-            label,
-            style: theme.textTheme.bodySmall?.copyWith(color: colors.textMuted),
-          ),
-        LiveReading(
-          identity: formatOptionalBytes(value),
-          child: Text(
-            formatOptionalBytes(value),
-            key: ValueKey('home-traffic-current-$id'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
+              const SizedBox(height: 11),
+              ?activity,
+            ],
           ),
         ),
       ],

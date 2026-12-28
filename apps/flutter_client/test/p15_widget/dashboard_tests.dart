@@ -171,7 +171,7 @@ void _registerDashboardTests() {
     );
     expect(header, findsNothing);
     expect(address, findsOneWidget);
-    expect(copy, findsWidgets);
+    expect(copy, findsNothing);
     tester.view.physicalSize = const Size(840, 720);
     await tester.pumpAndSettle();
     expect(header, findsOneWidget);
@@ -1256,7 +1256,7 @@ void _registerDashboardTests() {
       );
       expect(
         tester.widget<Text>(heading).data,
-        strings.homeLocalNetworkConnected,
+        firstCopy(strings, 'connected'),
       );
       expect(onlinePeer, findsOneWidget);
       final panel = find.byKey(const Key('home-devices-panel'));
@@ -1301,7 +1301,7 @@ void _registerDashboardTests() {
       expect(stores.statusStore.statusSnapshotTimedOut, isFalse);
       expect(
         tester.widget<Text>(heading).data,
-        strings.homeLocalNetworkConnected,
+        firstCopy(strings, 'connected'),
       );
       expect(onlinePeer, findsOneWidget);
 
@@ -1324,7 +1324,7 @@ void _registerDashboardTests() {
       await tester.pumpAndSettle();
       expect(
         tester.widget<Text>(heading).data,
-        strings.homeLocalNetworkConnected,
+        firstCopy(strings, 'connected'),
       );
       expect(onlinePeer, findsOneWidget);
     },

@@ -92,7 +92,10 @@ void main() {
       expect(tester.getSize(entry).height, AppTokens.desktopControlHeight);
       final surface = tester.widget<Material>(entry);
       final shape = surface.shape! as RoundedRectangleBorder;
-      expect(shape.borderRadius, BorderRadius.circular(AppTokens.radiusMd));
+      expect(
+        shape.borderRadius,
+        BorderRadius.circular(AppTokens.designHoverRadius),
+      );
       expect(surface.clipBehavior, Clip.antiAlias);
     }
 

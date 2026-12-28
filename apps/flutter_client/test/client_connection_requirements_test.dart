@@ -109,7 +109,7 @@ void main() {
       expect(settings.lastError, isNull);
       expect(find.text('Server address (required)'), findsOneWidget);
       expect(
-        find.textContaining('Enter a server address and sign in'),
+        find.textContaining('Enter a server address and sign in to use P2WLAN'),
         findsOneWidget,
       );
       expect(find.text('Continue in manual / offline mode'), findsNothing);

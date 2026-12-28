@@ -54,6 +54,7 @@ DiagnosticsSnapshot _snapshot(
   bool stale = false,
   bool capturedMismatch = false,
   bool online = true,
+  bool controlConnected = true,
   Map<String, dynamic>? stats,
 }) => DiagnosticsSnapshot.fromJson({
   'network_id': networkId,
@@ -68,7 +69,8 @@ DiagnosticsSnapshot _snapshot(
   'stats': ?stats,
   'health': {
     'status': 'healthy',
-    'control_connected': true,
+    'control_connected': controlConnected,
+    'control_api_reachable': controlConnected,
     'device_lease_healthy': true,
   },
   'peers': [
@@ -1532,7 +1534,7 @@ void main() {
               .dy,
         ),
       );
-      expect(find.text('Diagnostics unavailable'), findsOneWidget);
+      expect(find.text('Cannot reach control server'), findsOneWidget);
       expect(find.text('Default local connection is healthy'), findsNothing);
       expect(find.text('Check again'), findsOneWidget);
       final action = find.byKey(ValueKey('diagnostics-room-$_roomTwo'));
@@ -1558,6 +1560,24 @@ void main() {
     expect(find.text('Check again'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'shell status treats a control-plane disconnect as attention, not healthy',
+    (tester) async {
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.replacePrimary(
+        _snapshot('default', 0, controlConnected: false),
+      );
+      final overview = NetworkOverview.read(harness.store);
+      final status = networkOverviewStatus(AppStrings.fromCode('en'), overview);
+      final en = AppStrings.fromCode('en');
+      expect(status.$2, en.shellStatusAttention);
+      expect(status.$2, isNot(en.shellStatusHealthy));
+      expect(overview.scopes.first.snapshot!.health.controlConnected, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'disconnected device catalog explains its scope and opens rooms',

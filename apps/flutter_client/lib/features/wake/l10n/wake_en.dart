@@ -24,6 +24,8 @@ const Map<String, String> wakeStringsEn = {
   'noTargets': 'No manual wake targets yet.',
   'add': 'Add wake target',
   'edit': 'Edit wake target',
+
+  'actionsLabel': 'More actions',
   'remove': 'Remove wake target',
   'save': 'Save',
   'name': 'Name',
@@ -57,4 +59,10 @@ const Map<String, String> wakeStringsEn = {
   'errUnreachable':
       'Could not reach Control. Check your connection and refresh.',
   'errFallback': 'Remote wake failed. Refresh and try again.',
+  'description': 'Choose an online device to send the wake packet for it.',
+  'targetDevice': 'Target device',
+  'wakeAgentLabel': 'Wake proxy',
+  'agentOnline': 'Online',
+  'note':
+      'After the packet is sent, the target still needs time to come online.',
 };

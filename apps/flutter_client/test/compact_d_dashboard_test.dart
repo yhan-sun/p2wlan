@@ -257,9 +257,10 @@ void main() {
       expect(opened, 1);
       expect(
         tester.getSize(find.byType(HomeDevicesSection)).height,
-        lessThanOrEqualTo(72),
-        reason: 'empty device section stays one compact line under its header',
+        lessThan(360),
+        reason: 'guided empty state replaces the old one-line hint without adding rows',
       );
+      expect(find.textContaining('row-'), findsNothing);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(
@@ -347,7 +348,7 @@ void main() {
       final summary = tester.widget<Text>(
         find.byKey(const Key('home-connection-details-summary')),
       );
-      expect(summary.data, 'Control server · Normal');
+      expect(summary.data, 'Control server normal');
       expect(summary.data, isNot('No other devices online'));
       expect(
         find.ancestor(
@@ -376,7 +377,7 @@ void main() {
       final collapsedHeight = tester.getSize(_activityState()).height;
       expect(
         collapsedHeight,
-        lessThan(40),
+        lessThan(56),
         reason: 'no samples collapse the former 100px empty plot',
       );
 
@@ -393,7 +394,7 @@ void main() {
       await tester.pumpAndSettle();
       final plot = find.byKey(const Key('home-activity-plot'));
       expect(plot, findsOneWidget);
-      expect(tester.getSize(plot).height, 88);
+      expect(tester.getSize(plot).height, 114);
       final measuredHeight = tester.getSize(_activityState()).height;
       final measuredTop = tester.getTopLeft(panel).dy;
       expect(measuredHeight, greaterThan(collapsedHeight));

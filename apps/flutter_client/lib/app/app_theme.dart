@@ -49,6 +49,9 @@ abstract final class AppTheme {
         : AppTokens.colorBg;
     final primary = colors.focus;
     final onPrimary = dark ? canvas : colors.surfaceElevated;
+    final action = dark
+        ? AppTokens.designActionDark
+        : AppTokens.designActionLight;
     final scheme = ColorScheme(
       brightness: brightness,
       surface: colors.surface,
@@ -72,7 +75,9 @@ abstract final class AppTheme {
       surfaceContainerLow: canvas,
       surfaceContainerLowest: canvas,
     );
-    final radius = BorderRadius.circular(AppTokens.radiusControl);
+    final radius = BorderRadius.circular(
+      desktop ? AppTokens.designButtonRadius : AppTokens.radiusControl,
+    );
     final shape = RoundedRectangleBorder(borderRadius: radius);
     final controlHeight = desktop
         ? AppTokens.desktopControlHeight
@@ -144,8 +149,8 @@ abstract final class AppTheme {
         visualDensity: desktop ? VisualDensity.standard : null,
         textStyle: WidgetStatePropertyAll(controlText),
         shape: WidgetStatePropertyAll(shape),
-        animationDuration: AppTokens.durationFast,
-        splashFactory: desktop ? NoSplash.splashFactory : null,
+        animationDuration: AppTokens.durationHover,
+        splashFactory: NoSplash.splashFactory,
       );
     }
 
@@ -167,7 +172,7 @@ abstract final class AppTheme {
       textTheme: desktop ? _desktopTypography : null,
       extensions: [colors],
       hoverColor: colors.hoverSurface,
-      splashFactory: desktop ? NoSplash.splashFactory : null,
+      splashFactory: NoSplash.splashFactory,
       highlightColor: primary.withValues(alpha: .08),
       focusColor: primary.withValues(alpha: .15),
       appBarTheme: AppBarTheme(
@@ -187,9 +192,10 @@ abstract final class AppTheme {
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
+        // First design: inputs are soft, borderless fields; only keyboard focus
+        // draws the 1.5 px teal ring. Error guidance remains red text below.
         filled: true,
-        fillColor: colors.surface,
-        hoverColor: colors.hoverSurface,
+        fillColor: colors.surfaceMuted,
         isDense: desktop,
         prefixIconConstraints: BoxConstraints(
           minHeight: controlHeight,
@@ -200,11 +206,15 @@ abstract final class AppTheme {
           minWidth: controlHeight,
         ),
         contentPadding: EdgeInsets.symmetric(
-          horizontal: AppTokens.space12,
-          vertical: desktop ? AppTokens.space8 : AppTokens.space12,
+          horizontal: desktop ? 13 : AppTokens.space12,
+          vertical: desktop ? 10 : AppTokens.space12,
         ),
         labelStyle: TextStyle(
           color: colors.textSecondary,
+          fontSize: desktop ? 13 : 14,
+        ),
+        floatingLabelStyle: TextStyle(
+          color: primary,
           fontSize: desktop ? 13 : 14,
         ),
         hintStyle: TextStyle(
@@ -213,22 +223,23 @@ abstract final class AppTheme {
         ),
         helperStyle: TextStyle(color: colors.textMuted, fontSize: 12),
         errorStyle: TextStyle(color: colors.dangerText, fontSize: 12),
-        border: inputBorder(colors.border),
-        enabledBorder: inputBorder(colors.border),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
         focusedBorder: inputBorder(primary, width: 1.5),
-        errorBorder: inputBorder(colors.dangerText),
-        focusedErrorBorder: inputBorder(colors.dangerText, width: 1.5),
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: inputBorder(primary, width: 1.5),
+        disabledBorder: InputBorder.none,
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: button(
-          foreground: onPrimary,
-          background: primary,
+          foreground: Colors.white,
+          background: action,
           disabledBackground: colors.border,
           focus: onPrimary,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: button(foreground: colors.textPrimary, outlined: true),
+        style: button(foreground: colors.textSecondary),
       ),
       textButtonTheme: TextButtonThemeData(style: button(foreground: primary)),
       iconButtonTheme: IconButtonThemeData(
@@ -281,7 +292,7 @@ abstract final class AppTheme {
             EdgeInsets.all(AppTokens.space4),
           ),
           shape: WidgetStatePropertyAll(shape),
-          side: WidgetStatePropertyAll(BorderSide(color: colors.border)),
+          side: const WidgetStatePropertyAll(BorderSide.none),
         ),
       ),
       menuButtonTheme: MenuButtonThemeData(
@@ -310,6 +321,9 @@ abstract final class AppTheme {
       ),
       dialogTheme: DialogThemeData(
         elevation: AppTokens.elevationDialog,
+        barrierColor: brightness == Brightness.dark
+            ? AppTokens.designDialogBarrierDark
+            : AppTokens.designDialogBarrierLight,
         titleTextStyle: controlText.copyWith(
           fontWeight: FontWeight.w600,
           fontSize: desktop ? 17 : 20,
@@ -325,7 +339,6 @@ abstract final class AppTheme {
         shadowColor: AppTokens.shadowDialog.first.color,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
-          side: BorderSide(color: colors.border),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -335,7 +348,6 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
-          side: BorderSide(color: colors.border),
         ),
       ),
       switchTheme: SwitchThemeData(
@@ -439,16 +451,16 @@ abstract final class AppTheme {
     headlineSmall: TextStyle(
       fontFeatures: AppTokens.tabularFontFeatures,
       fontSize: AppTokens.desktopTitleSize,
-      height: 1.25,
+      height: 1.2,
       fontWeight: FontWeight.w600,
-      letterSpacing: -.35,
+      letterSpacing: -.65,
     ),
     titleLarge: TextStyle(
       fontFeatures: AppTokens.tabularFontFeatures,
       fontSize: 20,
       height: 1.3,
       fontWeight: FontWeight.w600,
-      letterSpacing: -.2,
+      letterSpacing: -.4,
     ),
     titleMedium: TextStyle(
       fontFeatures: AppTokens.tabularFontFeatures,

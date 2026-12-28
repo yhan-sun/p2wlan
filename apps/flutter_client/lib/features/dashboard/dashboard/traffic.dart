@@ -414,3 +414,274 @@ class _NetworkTrafficDetail extends StatelessWidget {
     );
   }
 }
+
+class _TrafficDetailsView extends StatelessWidget {
+  const _TrafficDetailsView({
+    required this.statusStore,
+    required this.selectedId,
+    required this.showHeader,
+    required this.scrollController,
+    required this.onScopeChanged,
+    required this.onBack,
+  });
+
+  final StatusStore statusStore;
+  final String? selectedId;
+  final bool showHeader;
+  final ScrollController scrollController;
+  final ValueChanged<String?> onScopeChanged;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        statusStore,
+        statusStore.settingsStore,
+        statusStore.parallelRooms,
+      ]),
+      builder: (context, _) {
+        final strings = AppStringsScope.of(context);
+        final overview = NetworkOverview.read(statusStore);
+        final id = overview.selected(selectedId).isEmpty ? null : selectedId;
+        final scopes = _trafficScopes(overview, id);
+        final counters = _scopeCounters(scopes);
+        final rate = scopes.length == 1
+            ? _scopeRate(scopes.single, statusStore)
+            : null;
+        final activityScope = scopes.length == 1 ? scopes.single : null;
+        final showActivity =
+            activityScope != null &&
+            activityScope.isPrimary &&
+            (activityScope.isRunning ||
+                (activityScope.state == NetworkDisplayState.stale &&
+                    activityScope.snapshot != null));
+        final history = TrafficHistoryScope.maybeOf(context);
+        final saved = history?.store.summary(
+          settings: history.settings,
+          networkId: _trafficNetworkId(scopes, id, statusStore),
+        );
+        final selector = overview.hasRooms
+            ? NetworkScopePicker(
+                overview: overview,
+                selectedId: id,
+                onChanged: onScopeChanged,
+                inline: true,
+              )
+            : Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: Container(
+                  key: const Key('traffic-network-selector'),
+                  height: 33,
+                  width: 142,
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  decoration: BoxDecoration(
+                    color: P2WlanColors.of(context).surfaceMuted,
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          strings.homeMainNetwork,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: P2WlanColors.of(context).textSecondary,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+        return FirstPageScaffold(
+          scrollController: scrollController,
+          title: strings.trafficDetails,
+          subtitle: '',
+          showHeader: showHeader,
+          maxWidth: AppTokens.desktopPageMaxWidth,
+          actions: [selector],
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: const Key('traffic-details-back'),
+                onPressed: onBack,
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(44, 24),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
+                child: Text(firstCopy(strings, 'backHome')),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _FirstTrafficStats(
+              title: firstCopy(strings, 'currentSession'),
+              keyPrefix: 'traffic-current',
+              counters: counters,
+            ),
+            const SizedBox(height: 28),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  firstCopy(strings, 'realtimeRate'),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontSize: 17, fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  strings.homeTrafficLastMinute,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: P2WlanColors.of(context).textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (showActivity)
+              _NetworkActivity(
+                key: ValueKey('first-details-activity-${activityScope.id}'),
+                scope: activityScope,
+                store: statusStore,
+                rate: rate,
+                detailsDesign: true,
+                chartHeight: 176,
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: AppTokens.space10,
+                ),
+                child: Text(
+                  firstCopy(strings, 'awaitingSamples'),
+                  key: const Key('traffic-details-pending'),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: P2WlanColors.of(context).textSecondary,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 28),
+            _FirstTrafficStats(
+              title: strings.trafficSavedTotal,
+              keyPrefix: 'traffic-history',
+              counters: saved?.counters,
+            ),
+            if (history?.store.error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Text(
+                  history!.store.error == 'traffic_history_capacity'
+                      ? strings.trafficHistoryFull
+                      : history.store.loaded
+                      ? strings.trafficHistoryWriteFailed
+                      : strings.trafficHistoryReadFailed,
+                  style: TextStyle(
+                    color: P2WlanColors.of(context).warningText,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FirstTrafficStats extends StatelessWidget {
+  const _FirstTrafficStats({
+    required this.title,
+    required this.keyPrefix,
+    required this.counters,
+  });
+
+  final String title;
+  final String keyPrefix;
+  final TrafficCounters? counters;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppStringsScope.of(context);
+    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
+    final items = [
+      ('upload', strings.trafficUploaded, counters?.uploadBytes),
+      ('download', strings.trafficDownloaded, counters?.downloadBytes),
+      ('total', firstCopy(strings, 'total'), counters?.totalBytes),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          title,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            height: 1.3,
+          ),
+        ),
+        const SizedBox(height: AppTokens.space12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 360;
+            final children = [
+              for (final item in items)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.$2,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Text(
+                      formatOptionalBytes(item.$3),
+                      key: ValueKey('$keyPrefix-${item.$1}'),
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w500,
+                        height: 1.2,
+                        letterSpacing: -0.7,
+                        fontFeatures: AppTokens.tabularFontFeatures,
+                      ),
+                    ),
+                  ],
+                ),
+            ];
+            if (!wide) {
+              return Wrap(
+                spacing: 16,
+                runSpacing: 12,
+                children: [
+                  for (final c in children) SizedBox(width: 120, child: c),
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < children.length; i++)
+                  Expanded(child: children[i]),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}

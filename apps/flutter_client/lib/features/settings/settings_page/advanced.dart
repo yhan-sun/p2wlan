@@ -12,6 +12,8 @@ class _AdvancedNetworkSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final saving = state._saving;
     final daemonBusy = state.widget.statusStore.daemonBusy;
+    final desktop = _usesDesktopSettings(context);
+    final gap = SizedBox(height: desktop ? 8 : 16);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -24,7 +26,7 @@ class _AdvancedNetworkSection extends StatelessWidget {
               helper: strings.interfaceNameHelper,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
             _SettingsField(
               controller: state._mtuController,
               focusNode: state._focusFor(state._mtuController),
@@ -35,20 +37,23 @@ class _AdvancedNetworkSection extends StatelessWidget {
               keyboardType: TextInputType.number,
               textInputAction: TextInputAction.next,
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                key: const ValueKey('settings-mtu-default'),
-                onPressed: saving
-                    ? null
-                    : () {
-                        state._mtuController.text = defaultMtu.toString();
-                        state._clearFieldError(state._mtuController);
-                      },
-                child: Text(strings.settingsUseDefaultMtu(defaultMtu)),
+            Padding(
+              padding: EdgeInsets.only(left: desktop ? 10 : 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  key: const ValueKey('settings-mtu-default'),
+                  onPressed: saving
+                      ? null
+                      : () {
+                          state._mtuController.text = defaultMtu.toString();
+                          state._clearFieldError(state._mtuController);
+                        },
+                  child: Text(strings.settingsUseDefaultMtu(defaultMtu)),
+                ),
               ),
             ),
-            const SizedBox(height: 16),
+            gap,
             _SettingsField(
               controller: state._overlayCidrController,
               focusNode: state._focusFor(state._overlayCidrController),
@@ -62,9 +67,15 @@ class _AdvancedNetworkSection extends StatelessWidget {
               helper: strings.overlayCidrHelper,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
           ],
         ),
+        if (state._capabilities.canConfigureTransportOverrides)
+          _DesktopTransportSection(
+            state: state,
+            strings: strings,
+            enabled: !saving && !daemonBusy,
+          ),
         _SettingsGroup(
           title: strings.udpSubsection,
           children: [
@@ -81,7 +92,7 @@ class _AdvancedNetworkSection extends StatelessWidget {
               helper: strings.udpBindHelper,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
             _SettingsField(
               controller: state._udpAdvertiseController,
               focusNode: state._focusFor(state._udpAdvertiseController),
@@ -95,10 +106,11 @@ class _AdvancedNetworkSection extends StatelessWidget {
               helper: strings.udpAdvertiseHelper,
               textInputAction: TextInputAction.next,
             ),
-            const SizedBox(height: 16),
+            gap,
             _PreferenceRow(
               label: strings.socketPool,
-              subtitle: strings.socketPoolHelper,
+              labelTooltip: desktop ? strings.socketPoolHelper : null,
+              subtitle: desktop ? null : strings.socketPoolHelper,
               trailing: AppSelect<String>(
                 width: 248,
                 key: const ValueKey('settings-socket-pool-select'),
@@ -116,15 +128,9 @@ class _AdvancedNetworkSection extends StatelessWidget {
                           state._updateState(() => state._socketPool = value),
               ),
             ),
-            const SizedBox(height: 16),
+            gap,
           ],
         ),
-        if (state._capabilities.canConfigureTransportOverrides)
-          _DesktopTransportSection(
-            state: state,
-            strings: strings,
-            enabled: !saving && !daemonBusy,
-          ),
         _SettingsGroup(
           title: strings.relaySubsection,
           children: [
@@ -161,19 +167,26 @@ class _DesktopTransportSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final current = state._desktopTransportOverrides;
+    final desktop = _usesDesktopSettings(context);
     final largeText = MediaQuery.textScalerOf(context).scale(13) > 18;
+    final gap = SizedBox(height: desktop ? 6 : 12);
     return _SettingsGroup(
       title: strings.transportOverridesTitle,
+      titleTooltip: desktop ? strings.transportOverridesDescription : null,
       children: [
-        Text(
-          strings.transportOverridesDescription,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-        const SizedBox(height: 12),
+        if (!desktop) ...[
+          Text(
+            strings.transportOverridesDescription,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         _PreferenceRow(
           label: strings.transportFec,
-          subtitle: strings.transportFecHelper,
+          labelTooltip: desktop ? strings.transportFecHelper : null,
+          subtitle: desktop ? null : strings.transportFecHelper,
           trailing: AppSelect<FecOverride>(
             key: const ValueKey('settings-transport-fec'),
             width: 248,
@@ -204,10 +217,11 @@ class _DesktopTransportSection extends StatelessWidget {
                 : null,
           ),
         ),
-        const SizedBox(height: 12),
+        gap,
         _PreferenceRow(
           label: strings.transportCompression,
-          subtitle: strings.transportCompressionHelper,
+          labelTooltip: desktop ? strings.transportCompressionHelper : null,
+          subtitle: desktop ? null : strings.transportCompressionHelper,
           trailing: AppSelect<CompressionOverride>(
             key: const ValueKey('settings-transport-compression'),
             width: 248,
@@ -236,10 +250,11 @@ class _DesktopTransportSection extends StatelessWidget {
                 : null,
           ),
         ),
-        const SizedBox(height: 12),
+        gap,
         _PreferenceRow(
           label: strings.transportQos,
-          subtitle: strings.transportQosHelper,
+          labelTooltip: desktop ? strings.transportQosHelper : null,
+          subtitle: desktop ? null : strings.transportQosHelper,
           trailing: AppSelect<QosOverride>(
             key: const ValueKey('settings-transport-qos'),
             width: 248,

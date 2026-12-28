@@ -6,6 +6,7 @@ import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../layout/ui29_b_visual.dart';
 import 'p2wlan_brand.dart';
+import 'app_hover.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 
@@ -53,6 +54,11 @@ class SidebarItem extends StatefulWidget {
 
   static const tooltipDelay = AppTokens.durationTooltipWait;
 
+  /// Hover overlay shared by the sidebar and tests: a quiet tint of the
+  /// semantic hover surface; rest uses the same RGB at alpha 0.
+  static Color hoverTint(P2WlanColors colors, {required bool dark}) =>
+      colors.hoverSurface.withValues(alpha: dark ? .12 : .55);
+
   final IconData icon;
   final String label;
   final bool selected;
@@ -66,18 +72,13 @@ class SidebarItem extends StatefulWidget {
 }
 
 class _SidebarItemState extends State<SidebarItem> {
-  late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
   final _tooltipKey = GlobalKey<TooltipState>();
   var _focused = false;
-  var _pressed = false;
   var _pointerInside = false;
   var _focusHintShown = false;
 
-  void _onHoverChanged() => setState(() {});
-
-  void _onHover(bool inside) {
+  void _onHoverChanged(bool inside) {
     _pointerInside = inside;
-    _hover.update(inside);
   }
 
   void _onFocusChanged(bool focused) {
@@ -102,106 +103,75 @@ class _SidebarItemState extends State<SidebarItem> {
   }
 
   @override
-  void dispose() {
-    _hover.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
     final accent = Ui29BVisual.accent(context);
     final dark = theme.brightness == Brightness.dark;
-    // Selected rows get one quiet flat tint and an accented icon only.
-    // Unselected rows are transparent; hover/press/focus are added states.
+    // First design: selected rows use an 11% teal wash and teal label/icon;
+    // rest rows are transparent. Keep the hover overlay's RGB constant at rest
+    // (alpha 0) so the color tween never interpolates through black.
     final foreground = widget.selected ? accent : colors.textSecondary;
-    final textColor = widget.selected
-        ? colors.textPrimary
-        : colors.textSecondary;
-    final radius = BorderRadius.circular(AppTokens.radiusSm);
-    // Rest uses the exact sidebar surface (visually transparent, flat) so the
-    // animated hover/selection transition never interpolates through black.
-    final background = widget.selected
-        ? accent.withValues(alpha: dark ? .14 : .09)
-        : _hover.value
-        ? colors.hoverSurface
-        : colors.surfaceMuted;
-    final fill = _pressed
-        ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
-        : background;
-    final row = AnimatedContainer(
-      duration: AppMotion.durationOf(context),
-      curve: AppMotion.curve,
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: radius,
-        border: _focused
-            ? Border.all(color: theme.colorScheme.primary, width: 2)
-            : null,
+    final textColor = widget.selected ? accent : colors.textSecondary;
+    final radius = BorderRadius.circular(AppTokens.designHoverRadius);
+    final hoverTint = SidebarItem.hoverTint(colors, dark: dark);
+    final selectedBackground = accent.withValues(alpha: .11);
+    final row = AppHoverSurface(
+      onTap: widget.onTap,
+      onFocusChange: _onFocusChanged,
+      onHoverChanged: _onHoverChanged,
+      borderRadius: radius,
+      restColor: hoverTint.withValues(alpha: 0),
+      hoverColor: hoverTint,
+      selected: widget.selected,
+      selectedColor: selectedBackground,
+      selectedHoverColor: Color.alphaBlend(
+        hoverTint.withValues(alpha: dark ? .24 : .38),
+        selectedBackground,
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          mouseCursor: SystemMouseCursors.click,
-          borderRadius: radius,
-          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-          splashFactory: NoSplash.splashFactory,
-          onFocusChange: _onFocusChanged,
-          onHover: _onHover,
-          onHighlightChanged: (value) => setState(() => _pressed = value),
-          onTap: widget.onTap,
-          child: ExcludeSemantics(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: AppTokens.isDesktopPlatform(theme.platform)
-                    ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
-                    : AppTokens.minTouchTarget,
-              ),
-              child: widget.iconOnly
-                  ? Center(child: _icon(foreground, AppTokens.iconMd))
-                  : Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        AppTokens.space10,
-                        AppTokens.space4,
-                        AppTokens.space10,
-                        AppTokens.space4,
-                      ),
-                      child: Row(
-                        children: [
-                          _icon(foreground, AppTokens.iconSm),
-                          const SizedBox(width: AppTokens.space10),
-                          Expanded(
-                            child: AnimatedDefaultTextStyle(
-                              duration: AppMotion.feedbackDurationOf(context),
-                              curve: AppMotion.curve,
-                              style:
-                                  (theme.textTheme.labelLarge ??
-                                          const TextStyle())
-                                      .copyWith(
-                                        color: textColor,
-                                        fontSize: widget.desktopIcon == null
-                                            ? null
-                                            : 13,
-                                        fontWeight: widget.selected
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                      ),
-                              child: Text(
-                                widget.label,
-                                maxLines: largeText ? null : 1,
-                                overflow: largeText
-                                    ? TextOverflow.clip
-                                    : TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-            ),
+      focusRingWidth: 1.5,
+      child: ExcludeSemantics(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: AppTokens.isDesktopPlatform(theme.platform)
+                ? AppTokens.desktopSidebarNavHeight
+                : AppTokens.minTouchTarget,
           ),
+          child: widget.iconOnly
+              ? Center(child: _icon(foreground, AppTokens.iconMd))
+              : Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(13, 0, 10, 0),
+                  child: Row(
+                    children: [
+                      _icon(foreground, 19),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: AnimatedDefaultTextStyle(
+                          duration: AppMotion.feedbackDurationOf(context),
+                          curve: AppMotion.curve,
+                          style:
+                              (theme.textTheme.labelLarge ?? const TextStyle())
+                                  .copyWith(
+                                    color: textColor,
+                                    fontSize: 14,
+                                    height: 1.2,
+                                    fontWeight: widget.selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                          child: Text(
+                            widget.label,
+                            maxLines: largeText ? null : 1,
+                            overflow: largeText
+                                ? TextOverflow.clip
+                                : TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
         ),
       ),
     );
@@ -229,7 +199,7 @@ class _SidebarItemState extends State<SidebarItem> {
 
 /// The P2WLAN loop from the app icon, rendered in a single color at small sizes.
 class SidebarBrandMark extends StatelessWidget {
-  const SidebarBrandMark({super.key, this.size = 28});
+  const SidebarBrandMark({super.key, this.size = 29});
 
   final double size;
 

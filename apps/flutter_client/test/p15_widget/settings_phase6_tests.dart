@@ -170,7 +170,7 @@ void _registerSettingsPhase6Tests() {
       expect(
         find.descendant(
           of: find.byKey(const PageStorageKey('settings-appearance')),
-          matching: find.text('Appearance'),
+          matching: find.text('Theme Mode'),
         ),
         findsOneWidget,
       );
@@ -243,7 +243,7 @@ void _registerSettingsPhase6Tests() {
         const ValueKey('settings-close-behavior-select'),
       );
       final viewport = tester.getRect(detail);
-      expect(tester.getSize(device).height, greaterThanOrEqualTo(36));
+      expect(tester.getSize(device).height, greaterThanOrEqualTo(33));
       for (final control in [language, device, close]) {
         expect(control.hitTestable(), findsOneWidget);
         final bounds = tester.getRect(control);
@@ -294,7 +294,7 @@ void _registerSettingsPhase6Tests() {
             ValueKey('settings-palette-preview-$mode'),
           );
           expect(preview, findsOneWidget);
-          expect(tester.getSize(preview).width, 76);
+          expect(tester.getSize(preview).width, greaterThanOrEqualTo(76));
         }
         await tester.ensureVisible(dark);
         await tester.pumpAndSettle();

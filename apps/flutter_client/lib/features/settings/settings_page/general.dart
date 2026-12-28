@@ -17,7 +17,6 @@ class _GeneralSection extends StatelessWidget {
     final settings = state.widget.settingsStore.settings;
     final saving = state._saving;
     final desktop = _usesDesktopSettings(context);
-    final showGroupTitle = !appearance || !hasCategoryTitle;
     final savedMessage = switch (state._immediateSaved) {
       'language' when !appearance => strings.languageSaved,
       'theme' when appearance => strings.themeSaved,
@@ -32,8 +31,6 @@ class _GeneralSection extends StatelessWidget {
         ];
         final scaler = MediaQuery.textScalerOf(context);
         final vertical = constraints.maxWidth < 360 || scaler.scale(14) > 18;
-        // Recreate the render object when changing between bounded and
-        // shrink-wrapped layouts. SegmentedButton keeps its initial expansion.
         return KeyedSubtree(
           key: ValueKey(vertical),
           child: SegmentedButton<String>(
@@ -53,85 +50,96 @@ class _GeneralSection extends StatelessWidget {
         );
       },
     );
+    final failedPreference = state._failedPreference;
+    final themeError =
+        failedPreference != null &&
+        (!desktop || (failedPreference.$1 == 'theme') == appearance);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SettingsGroup(
-          title: appearance
-              ? strings.appearanceLabel
-              : strings.settingsPreferencesGroup,
-          showTitle: showGroupTitle,
-          headingStatus: desktop && showGroupTitle ? savedMessage : null,
-          children: [
-            if (!appearance)
-              _PreferenceRow(
-                label: strings.language,
-                subtitle: strings.languageHelper,
-                showDivider: false,
-                trailing: AppSelect<String>(
-                  width: _settingsControlWidth,
-                  key: const ValueKey('settings-language-select'),
-                  menuTitle: strings.language,
-                  value: AppLanguage.fromCode(settings.languageCode).code,
-                  options: [
-                    for (final language in AppLanguage.values)
-                      AppSelectOption(
-                        value: language.code,
-                        label: strings.languageLabel(language.code),
+        if (appearance) ...[
+          if (desktop)
+            _DesktopThemeOptions(
+              strings: strings,
+              selected: AppThemeMode.fromCode(settings.themeMode),
+              onChanged: saving ? null : state._saveThemeMode,
+            )
+          else
+            _SettingsGroup(
+              title: strings.themeMode,
+              subtitle: strings.themeModeHelper,
+              children: [themeControl],
+            ),
+          if (!desktop && state._immediateSaved == 'theme')
+            _PreferenceSaved(message: strings.themeSaved),
+          if (desktop && savedMessage != null)
+            _PreferenceSaved(message: savedMessage),
+          if (themeError) ...[
+            const SizedBox(height: 12),
+            _SettingsErrorNotice(message: strings.failedToSaveLocalSettings),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: const Key('settings-retry-preference'),
+                onPressed: saving
+                    ? null
+                    : () => state._saveImmediate(
+                        state._failedPreference!.$1,
+                        state._failedPreference!.$2,
                       ),
-                  ],
-                  onChanged: saving ? null : state._saveLanguage,
-                ),
+                child: Text(strings.retrySaving),
               ),
-            if (!desktop && state._immediateSaved == 'language')
-              _PreferenceSaved(message: strings.languageSaved),
-            if (appearance)
-              _DesktopThemeOptions(
-                strings: strings,
-                selected: AppThemeMode.fromCode(settings.themeMode),
-                onChanged: saving ? null : state._saveThemeMode,
-              )
-            else if (!desktop) ...[
-              const SizedBox(height: AppTokens.space16),
-              Text(
-                strings.themeMode,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-              const SizedBox(height: AppTokens.space4),
-              Text(
-                strings.themeModeHelper,
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: AppTokens.space12),
-              themeControl,
-            ],
-            if (!desktop && state._immediateSaved == 'theme')
-              _PreferenceSaved(message: strings.themeSaved),
-            if (desktop && !showGroupTitle && savedMessage != null)
-              _PreferenceSaved(message: savedMessage),
-            if (state._failedPreference case final failed?
-                when !desktop || (failed.$1 == 'theme') == appearance) ...[
-              const SizedBox(height: 12),
-              _SettingsErrorNotice(message: strings.failedToSaveLocalSettings),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  key: const Key('settings-retry-preference'),
-                  onPressed: saving
-                      ? null
-                      : () => state._saveImmediate(failed.$1, failed.$2),
-                  child: Text(strings.retrySaving),
-                ),
-              ),
-            ],
+            ),
           ],
-        ),
-        if (!appearance)
+        ] else ...[
           _SettingsGroup(
-            title: strings.settingsDeviceGroup,
+            title: strings.settingsDeviceSectionLabel,
+            headingStatus: desktop ? savedMessage : null,
             children: [
+              if (!desktop) ...[
+                _PreferenceRow(
+                  label: strings.language,
+                  subtitle: strings.languageHelper,
+                  showDivider: false,
+                  trailing: AppSelect<String>(
+                    width: _settingsControlWidth,
+                    key: const ValueKey('settings-language-select'),
+                    menuTitle: strings.language,
+                    value: AppLanguage.fromCode(settings.languageCode).code,
+                    options: [
+                      for (final language in AppLanguage.values)
+                        AppSelectOption(
+                          value: language.code,
+                          label: strings.languageLabel(language.code),
+                        ),
+                    ],
+                    onChanged: saving ? null : state._saveLanguage,
+                  ),
+                ),
+                if (state._immediateSaved == 'language')
+                  _PreferenceSaved(message: strings.languageSaved),
+                if (state._failedPreference case final failed?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SettingsErrorNotice(
+                          message: strings.failedToSaveLocalSettings,
+                        ),
+                        TextButton(
+                          key: const Key('settings-retry-preference'),
+                          onPressed: saving
+                              ? null
+                              : () =>
+                                    state._saveImmediate(failed.$1, failed.$2),
+                          child: Text(strings.retrySaving),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 10),
+              ],
               _SettingsField(
                 controller: state._deviceNameController,
                 focusNode: state._focusFor(state._deviceNameController),
@@ -149,20 +157,89 @@ class _GeneralSection extends StatelessWidget {
                     ? null
                     : (_) => state._saveCategory(SettingsCategory.general),
               ),
-              if (!desktop &&
-                  state._capabilities.canAutoStartPersonalNetwork) ...[
-                const SizedBox(height: 16),
-                _ApplicationSection(state: state, strings: strings),
+              if (desktop) ...[
+                _PreferenceRow(
+                  label: strings.language,
+                  subtitle: null,
+                  showDivider: false,
+                  trailing: AppSelect<String>(
+                    width: _settingsControlWidth,
+                    key: const ValueKey('settings-language-select'),
+                    menuTitle: strings.language,
+                    value: AppLanguage.fromCode(settings.languageCode).code,
+                    options: [
+                      for (final language in AppLanguage.values)
+                        AppSelectOption(
+                          value: language.code,
+                          label: strings.languageLabel(language.code),
+                        ),
+                    ],
+                    onChanged: saving ? null : state._saveLanguage,
+                  ),
+                ),
+                if (state._failedPreference case final failed?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SettingsErrorNotice(
+                          message: strings.failedToSaveLocalSettings,
+                        ),
+                        TextButton(
+                          key: const Key('settings-retry-preference'),
+                          onPressed: saving
+                              ? null
+                              : () =>
+                                    state._saveImmediate(failed.$1, failed.$2),
+                          child: Text(strings.retrySaving),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              if (!desktop) ...[
+                const SizedBox(height: 12),
+                _SettingsGroup(
+                  title: strings.themeMode,
+                  subtitle: strings.themeModeHelper,
+                  children: [themeControl],
+                ),
+                if (state._immediateSaved == 'theme')
+                  _PreferenceSaved(message: strings.themeSaved),
+                if (state._capabilities.canAutoStartPersonalNetwork) ...[
+                  const SizedBox(height: 8),
+                  _ApplicationSection(state: state, strings: strings),
+                ],
               ],
             ],
           ),
-        if (desktop &&
-            !appearance &&
-            state._capabilities.canAutoStartPersonalNetwork)
-          _SettingsGroup(
-            title: strings.settingsStartupWindowTitle,
-            children: [_ApplicationSection(state: state, strings: strings)],
-          ),
+          if (desktop &&
+              (state._capabilities.canAutoStartPersonalNetwork ||
+                  state._capabilities.canUseSystemTray ||
+                  state._startupRegistration.isSupported))
+            _SettingsGroup(
+              title: strings.settingsStartupWindowTitle,
+              children: [
+                _ApplicationSection(
+                  state: state,
+                  strings: strings,
+                  includeWake: false,
+                ),
+              ],
+            ),
+          if (desktop && state._capabilities.canConfigureWakeTarget)
+            _SettingsGroup(
+              title: strings.settingsRemoteWakeSectionLabel,
+              children: [
+                _ApplicationSection(
+                  state: state,
+                  strings: strings,
+                  includeStartup: false,
+                ),
+              ],
+            ),
+        ],
       ],
     );
   }

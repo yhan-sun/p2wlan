@@ -86,7 +86,7 @@ class _SettingsCategoryCard extends StatelessWidget {
         focusNode: focusNode,
         onTap: onTap,
         outlineOnHover: false,
-        radius: AppTokens.radiusLg,
+        radius: 8,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 68),
           child: Padding(
@@ -147,49 +147,17 @@ class _SettingsOverviewFooter extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    final mac = theme.platform == TargetPlatform.macOS;
-    final style = theme.textTheme.bodySmall?.copyWith(color: colors.textMuted);
-
-    Widget keycap(String text) => DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(5),
-        border: Border.all(color: DesktopCard.borderOf(context)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-        child: Text(text, style: style),
-      ),
-    );
-
-    return Padding(
+    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    // Keep the shortcut contract available to assistive tech and tests, without
+    // a duplicate footer block below the open About page.
+    return Semantics(
       key: const Key('desktop-settings-shortcuts'),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        runSpacing: AppTokens.space8,
-        spacing: AppTokens.space16,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Wrap(
-            spacing: AppTokens.space8,
-            runSpacing: AppTokens.space6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const DesktopIcon('keyboard', size: 17),
-              keycap(mac ? '⌘ 1–4' : 'Ctrl+1–4'),
-              Text(strings.settingsSwitchPages, style: style),
-              keycap(mac ? '⌘ R' : 'Ctrl+R'),
-              Text(strings.refresh, style: style),
-            ],
-          ),
-          Text(
-            '$p2wlanAppName  $version',
-            style: style?.copyWith(fontFeatures: AppTokens.tabularFontFeatures),
-          ),
-        ],
-      ),
+      container: true,
+      label:
+          '${mac ? '⌘ 1–4' : 'Ctrl+1–4'} ${strings.settingsSwitchPages} · '
+          '${mac ? '⌘ R' : 'Ctrl+R'} ${strings.refresh} · '
+          '${strings.appName} $version',
+      child: const SizedBox.shrink(),
     );
   }
 }
@@ -200,16 +168,17 @@ class _SettingsCategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = Ui29BVisual.accent(context);
-    return Container(
+    final colors = P2WlanColors.of(context);
+    return SizedBox(
       width: 34,
       height: 34,
-      decoration: BoxDecoration(
-        color: accent.withValues(alpha: .10),
-        borderRadius: BorderRadius.circular(10),
+      child: Center(
+        child: DesktopIcon(
+          category.iconAsset,
+          size: 20,
+          color: colors.textSecondary,
+        ),
       ),
-      alignment: Alignment.center,
-      child: Icon(category.icon, size: 18, color: accent),
     );
   }
 }
@@ -238,7 +207,7 @@ class _SettingsCategoryRail extends StatelessWidget {
       key: const Key('settings-category-rail'),
       width: width,
       child: ListView(
-        padding: const EdgeInsetsDirectional.only(end: AppTokens.space12),
+        padding: EdgeInsets.zero,
         children: [
           for (final category in categories)
             _CategoryRailItem(
@@ -268,12 +237,11 @@ class _CategoryRailItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final accent = Ui29BVisual.accent(context);
-    final foreground = selected ? accent : colors.textSecondary;
+    final desktop = _usesDesktopSettings(context);
+    final foreground = selected ? colors.successText : colors.textSecondary;
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppTokens.space4),
+      padding: const EdgeInsets.only(bottom: 5),
       child: Semantics(
         container: true,
         selected: selected,
@@ -283,58 +251,47 @@ class _CategoryRailItem extends StatelessWidget {
           interactionKey: ValueKey('settings-rail-${category.name}'),
           onTap: onTap,
           selected: selected,
-          radius: AppTokens.radiusSm,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppTokens.space8,
-              vertical: AppTokens.space8,
-            ),
-            child: Row(
-              children: [
-                AnimatedContainer(
-                  duration: AppMotion.durationOf(context),
-                  width: selected ? 3 : 0,
-                  height: 18,
-                  decoration: BoxDecoration(
-                    gradient: selected
-                        ? LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: Ui29BVisual.brandStops(context),
-                          )
-                        : null,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
-                ),
-                if (selected) const SizedBox(width: 5),
-                Icon(category.icon, size: 17, color: foreground),
-                const SizedBox(width: AppTokens.space8),
-                Expanded(
-                  child: Text(
-                    category.label(
-                      AppStringsScope.of(context),
-                      desktop: _usesDesktopSettings(context),
-                    ),
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: foreground,
-                    ),
-                  ),
-                ),
-                if (dirty) ...[
-                  const SizedBox(width: AppTokens.space6),
-                  Tooltip(
-                    message: AppStringsScope.of(context).unsavedChanges,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: colors.warningText,
-                        shape: BoxShape.circle,
+          radius: 8,
+          child: SizedBox(
+            height: desktop ? 39 : 44,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              child: Row(
+                children: [
+                  DesktopIcon(category.iconAsset, size: 17, color: foreground),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      category.label(
+                        AppStringsScope.of(context),
+                        desktop: desktop,
                       ),
-                      child: const SizedBox.square(dimension: 6),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: foreground,
+                      ),
                     ),
                   ),
+                  if (dirty) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: AppStringsScope.of(context).unsavedChanges,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.warningText,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const SizedBox.square(dimension: 6),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -438,7 +395,7 @@ class _CategoryDetailView extends StatelessWidget {
       children: [
         // Keep Back reachable while long descriptions and forms scroll,
         // including short windows with accessibility text scaling.
-        if ((showHeader || desktop) && subtitle != null && subtitle.isNotEmpty)
+        if (showHeader && subtitle != null && subtitle.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: AppTokens.space12),
             child: Text(
@@ -661,15 +618,7 @@ class _SettingsShell extends StatelessWidget {
             hasDraft: state._categoryHasDraft,
             onSelect: onSelect,
           ),
-          VerticalDivider(
-            width: 1,
-            color: Theme.of(context).colorScheme.outlineVariant,
-          ),
-          SizedBox(
-            width: state._lastLayoutWidth < 740
-                ? AppTokens.space12
-                : AppTokens.space24,
-          ),
+          SizedBox(width: state._lastLayoutWidth < 740 ? 16 : 40),
           Expanded(
             child: AppEntrance(
               identity: current,

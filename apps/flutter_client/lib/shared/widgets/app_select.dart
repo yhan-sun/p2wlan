@@ -6,7 +6,9 @@ import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../layout/app_breakpoints.dart';
+import 'app_hover.dart';
 import 'app_motion.dart';
+import 'desktop_icon.dart';
 
 /// A typed option rendered by [AppSelect].
 @immutable
@@ -95,16 +97,18 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
             tapTargetSize: desktop ? MaterialTapTargetSize.shrinkWrap : null,
             visualDensity: desktop ? VisualDensity.standard : null,
             padding: const WidgetStatePropertyAll(
-              EdgeInsets.symmetric(horizontal: AppTokens.space12),
+              EdgeInsets.symmetric(horizontal: 13),
             ),
             backgroundColor: WidgetStateProperty.resolveWith((states) {
               if (states.contains(WidgetState.disabled)) {
                 return colors.surfaceMuted;
               }
-              if (_menuOpen || states.contains(WidgetState.hovered)) {
+              if (_menuOpen ||
+                  states.contains(WidgetState.hovered) ||
+                  states.contains(WidgetState.pressed)) {
                 return colors.hoverSurface;
               }
-              return colors.surfaceElevated;
+              return colors.surfaceMuted;
             }),
             foregroundColor: WidgetStateProperty.resolveWith((states) {
               return states.contains(WidgetState.disabled)
@@ -114,21 +118,23 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
             side: WidgetStateProperty.resolveWith((states) {
               final focused =
                   _menuOpen ||
-                  states.contains(WidgetState.focused) ||
-                  states.contains(WidgetState.pressed);
-              return BorderSide(
-                color: focused ? theme.colorScheme.primary : colors.border,
-                width: focused ? 1.5 : 1,
-              );
+                  (states.contains(WidgetState.focused) &&
+                      !states.contains(WidgetState.disabled));
+              return focused
+                  ? BorderSide(color: theme.colorScheme.primary, width: 1.5)
+                  : BorderSide.none;
             }),
             shape: WidgetStatePropertyAll(
               RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(
-                  desktop ? AppTokens.radiusSm : AppTokens.radiusMd,
+                  desktop ? AppTokens.designButtonRadius : AppTokens.radiusMd,
                 ),
               ),
             ),
             elevation: const WidgetStatePropertyAll(0),
+            animationDuration: AppTokens.durationHover,
+            splashFactory: NoSplash.splashFactory,
+            overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           ),
           child: Row(
             children: [
@@ -160,9 +166,9 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
                 turns: _menuOpen ? 0.5 : 0,
                 duration: AppMotion.feedbackDurationOf(context),
                 curve: AppMotion.curve,
-                child: Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  size: 19,
+                child: DesktopIcon(
+                  'chevron-down',
+                  size: 14,
                   color: enabled ? colors.textSecondary : colors.textMuted,
                 ),
               ),
@@ -297,24 +303,22 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
-        side: BorderSide(color: colors.border),
       ),
       items: [
         for (final option in widget.options)
-          _AppSelectPopoverItem<T>(
+          AppPopupMenuItem<T>(
             minHeight: desktop
                 ? AppTokens.desktopControlHeight
                 : AppTokens.minTouchTarget,
-            optionKey: ValueKey<Object>(('app-select-option', option.value)),
+            itemKey: ValueKey<Object>(('app-select-option', option.value)),
+            surfaceKey: ValueKey<Object>((
+              'app-select-option-surface',
+              option.value,
+            )),
             value: option.value,
             selected: option.value == widget.value,
             selectedColor: colors.selectedSurface,
-            borderColor: option.value == widget.value
-                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.22)
-                : Colors.transparent,
             hoverColor: colors.hoverSurface,
-            splashColor: Theme.of(context).colorScheme.primary
-                .withValues(alpha: 0.08),
             child: Row(
               children: [
                 if (option.icon != null) ...[
@@ -337,8 +341,8 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
                   ),
                 ),
                 if (option.value == widget.value)
-                  Icon(
-                    Icons.check_rounded,
+                  DesktopIcon(
+                    'status-check',
                     size: 18,
                     color: Theme.of(context).colorScheme.primary,
                   )
@@ -348,86 +352,6 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// A popup entry with one clipped shape for its fill, border, hover, focus,
-/// and splash states. Flutter's stock [PopupMenuItem] paints its selected
-/// highlight around the whole rectangular entry when `initialValue` is used,
-/// which visibly cuts through a rounded product menu.
-class _AppSelectPopoverItem<T> extends PopupMenuEntry<T> {
-  const _AppSelectPopoverItem({
-    required this.minHeight,
-    required this.optionKey,
-    required this.value,
-    required this.selected,
-    required this.selectedColor,
-    required this.borderColor,
-    required this.hoverColor,
-    required this.splashColor,
-    required this.child,
-  });
-
-  final Key optionKey;
-  final double minHeight;
-  final T value;
-  final bool selected;
-  final Color selectedColor;
-  final Color borderColor;
-  final Color hoverColor;
-  final Color splashColor;
-  final Widget child;
-
-  @override
-  double get height => minHeight + AppTokens.space4;
-
-  @override
-  bool represents(T? value) => value == this.value;
-
-  @override
-  State<_AppSelectPopoverItem<T>> createState() =>
-      _AppSelectPopoverItemState<T>();
-}
-
-class _AppSelectPopoverItemState<T> extends State<_AppSelectPopoverItem<T>> {
-  @override
-  Widget build(BuildContext context) {
-    final radius = BorderRadius.circular(AppTokens.radiusMd);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppTokens.space2),
-      child: Semantics(
-        button: true,
-        selected: widget.selected,
-        child: Material(
-          key: ValueKey<Object>(('app-select-option-surface', widget.value)),
-          color: widget.selected ? widget.selectedColor : Colors.transparent,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(color: widget.borderColor),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            key: widget.optionKey,
-            onTap: () => Navigator.pop<T>(context, widget.value),
-            mouseCursor: SystemMouseCursors.click,
-            borderRadius: radius,
-            hoverColor: widget.hoverColor,
-            focusColor: Theme.of(context).colorScheme.primary
-                .withValues(alpha: .16),
-            splashColor: widget.splashColor,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: widget.minHeight),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppTokens.space12,
-                ),
-                child: widget.child,
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -457,7 +381,6 @@ class _AppSelectSheet<T> extends StatelessWidget {
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(AppTokens.radiusOverlay + 6),
         ),
-        border: Border(top: BorderSide(color: colors.border)),
         boxShadow: AppTokens.shadowOverlay,
       ),
       child: Column(
@@ -533,107 +456,94 @@ class _AppSelectSheet<T> extends StatelessWidget {
                 return Semantics(
                   selected: selected,
                   button: true,
-                  child: Material(
-                    color: selected
-                        ? colors.selectedSurface
-                        : Colors.transparent,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-                      side: BorderSide(
-                        color: selected
-                            ? theme.colorScheme.primary.withValues(alpha: 0.28)
-                            : colors.border,
-                      ),
+                  child: AppHoverSurface(
+                    key: ValueKey<Object>(('app-select-option', option.value)),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      Navigator.of(context).pop(option.value);
+                    },
+                    borderRadius: BorderRadius.circular(
+                      AppTokens.designHoverRadius,
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      key: ValueKey<Object>((
-                        'app-select-option',
-                        option.value,
-                      )),
-                      onTap: () {
-                        HapticFeedback.selectionClick();
-                        Navigator.of(context).pop(option.value);
-                      },
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minHeight: AppTokens.minTouchTarget,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppTokens.space14,
-                            vertical: AppTokens.space8,
-                          ),
-                          child: Row(
-                            children: [
-                              if (option.icon != null) ...[
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? theme.colorScheme.primary.withValues(
-                                            alpha: 0.10,
-                                          )
-                                        : colors.surfaceMuted,
-                                    borderRadius: BorderRadius.circular(
-                                      AppTokens.radiusSm,
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    option.icon,
-                                    size: 18,
-                                    color: selected
-                                        ? theme.colorScheme.primary
-                                        : colors.textSecondary,
-                                  ),
-                                ),
-                                const SizedBox(width: AppTokens.space12),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  option.label,
-                                  style: TextStyle(
-                                    color: selected
-                                        ? theme.colorScheme.primary
-                                        : colors.textPrimary,
-                                    fontSize: 15,
-                                    fontWeight: selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: AppTokens.space12),
-                              AnimatedContainer(
-                                duration: AppMotion.feedbackDurationOf(context),
-                                curve: AppMotion.curve,
-                                width: 24,
-                                height: 24,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: selected
-                                      ? theme.colorScheme.primary
-                                      : Colors.transparent,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: selected
-                                        ? theme.colorScheme.primary
-                                        : colors.borderStrong,
-                                  ),
-                                ),
-                                child: selected
-                                    ? Icon(
-                                        Icons.check_rounded,
-                                        size: 16,
-                                        color: theme.colorScheme.onPrimary,
+                    restColor: Colors.transparent,
+                    hoverColor: colors.hoverSurface,
+                    selected: selected,
+                    selectedColor: colors.selectedSurface,
+                    selectedHoverColor: Color.alphaBlend(
+                      colors.hoverSurface.withValues(
+                        alpha: theme.brightness == Brightness.dark ? .25 : .5,
+                      ),
+                      colors.selectedSurface,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppTokens.space14,
+                      vertical: AppTokens.space8,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: AppTokens.minTouchTarget,
+                      ),
+                      child: Row(
+                        children: [
+                          if (option.icon != null) ...[
+                            Container(
+                              width: 34,
+                              height: 34,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? theme.colorScheme.primary.withValues(
+                                        alpha: 0.10,
                                       )
-                                    : null,
+                                    : colors.surfaceMuted,
+                                borderRadius: BorderRadius.circular(
+                                  AppTokens.designHoverRadius,
+                                ),
                               ),
-                            ],
+                              child: Icon(
+                                option.icon,
+                                size: 18,
+                                color: selected
+                                    ? theme.colorScheme.primary
+                                    : colors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(width: AppTokens.space12),
+                          ],
+                          Expanded(
+                            child: Text(
+                              option.label,
+                              style: TextStyle(
+                                color: selected
+                                    ? theme.colorScheme.primary
+                                    : colors.textPrimary,
+                                fontSize: 15,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: AppTokens.space12),
+                          Container(
+                            width: 24,
+                            height: 24,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? theme.colorScheme.primary
+                                  : Colors.transparent,
+                              shape: BoxShape.circle,
+                            ),
+                            child: selected
+                                ? Icon(
+                                    Icons.check_rounded,
+                                    size: 16,
+                                    color: theme.colorScheme.onPrimary,
+                                  )
+                                : null,
+                          ),
+                        ],
                       ),
                     ),
                   ),

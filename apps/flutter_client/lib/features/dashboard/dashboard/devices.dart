@@ -117,6 +117,7 @@ class HomeDevicesSection extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
+    final empty = peers.isEmpty;
     final emptyMessage = hasCurrentData
         ? strings.noDevicesOnline
         : hasLastKnownDevices
@@ -133,32 +134,35 @@ class HomeDevicesSection extends StatelessWidget {
           spacing: AppTokens.space12,
           runSpacing: AppTokens.space2,
           children: [
-            Semantics(
-              header: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 13,
+              runSpacing: 2,
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
                     summaryTitle,
                     key: const Key('home-device-summary-title'),
-                    style: theme.textTheme.titleSmall?.copyWith(
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontSize: 17,
                       fontWeight: FontWeight.w600,
+                      height: 1.3,
                     ),
                   ),
-                  if (summaryDetail != null) ...[
-                    const SizedBox(height: AppTokens.space2),
-                    Text(
-                      summaryDetail!,
-                      key: const Key('home-device-summary-detail'),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: colors.warningText,
-                      ),
+                ),
+                if (summaryDetail != null)
+                  Text(
+                    summaryDetail!,
+                    key: const Key('home-device-summary-detail'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
                     ),
-                  ],
-                ],
-              ),
+                  ),
+              ],
             ),
-            if (scopePicker != null || onOpenDevices != null)
+            if (!empty && (scopePicker != null || onOpenDevices != null))
               Wrap(
                 alignment: WrapAlignment.end,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -171,35 +175,44 @@ class HomeDevicesSection extends StatelessWidget {
                       onPressed: onOpenDevices,
                       style: TextButton.styleFrom(
                         visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        foregroundColor: theme.colorScheme.primary,
                       ),
                       label: Text(strings.openDevices),
-                      icon: const Icon(
-                        Icons.arrow_forward_rounded,
-                        size: AppTokens.iconSm,
-                      ),
+                      icon: const DesktopIcon('chevron-right', size: 15),
                       iconAlignment: IconAlignment.end,
                     ),
                 ],
               ),
           ],
         ),
-        if (peers.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: AppTokens.space6),
-            child: Text(
-              emptyMessage,
-              key: const Key('home-device-empty'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: colors.textSecondary,
-                fontSize: 12,
-                height: 1.3,
+        if (empty)
+          if (hasCurrentData)
+            _FirstEmptyDevicesBlock(
+              title: emptyMessage,
+              body: firstCopy(strings, 'emptyDevicesBody'),
+              ctaLabel: strings.openDevices,
+              ctaKey: const Key('home-view-all-devices'),
+              onCta: onOpenDevices,
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 50),
+              child: Text(
+                emptyMessage,
+                key: const Key('home-device-empty'),
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontSize: 13,
+                  color: colors.textSecondary,
+                  height: 1.45,
+                ),
               ),
-            ),
-          )
+            )
         else ...[
-          const SizedBox(height: AppTokens.space6),
-          const DesktopDeviceListHeader(showCopy: true),
+          const SizedBox(height: 13),
+          const DesktopDeviceListHeader(catalog: true, flat: true),
+          const SizedBox(height: 3),
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: rows,
@@ -466,6 +479,118 @@ class _HomeMetricText extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FirstEmptyDevicesBlock extends StatelessWidget {
+  const _FirstEmptyDevicesBlock({
+    required this.title,
+    required this.body,
+    required this.ctaLabel,
+    required this.ctaKey,
+    required this.onCta,
+    this.topPadding = 67,
+  });
+
+  final String title;
+  final String body;
+  final String ctaLabel;
+  final Key ctaKey;
+  final VoidCallback? onCta;
+  final double topPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(10, topPadding, 10, 50),
+      child: Column(
+        children: [
+          DesktopIcon('nav-devices', size: 35, color: colors.textPrimary),
+          const SizedBox(height: 10.5),
+          Text(
+            title,
+            key: const Key('home-device-empty'),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              height: 1.3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            body,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: 13,
+              color: colors.textSecondary,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 15.5),
+          if (onCta != null)
+            TextButton.icon(
+              key: ctaKey,
+              onPressed: onCta,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                foregroundColor: theme.colorScheme.primary,
+              ),
+              iconAlignment: IconAlignment.start,
+              icon: const DesktopIcon('chevron-right', size: 15),
+              label: Text(ctaLabel),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FirstStoppedDevices extends StatelessWidget {
+  const _FirstStoppedDevices({
+    required this.strings,
+    required this.colors,
+    required this.onOpenSettings,
+    required this.onOpenDevices,
+  });
+
+  final AppStrings strings;
+  final P2WlanColors colors;
+  final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenDevices;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      key: const Key('home-stopped-devices'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          header: true,
+          child: Text(
+            strings.onlineDevices,
+            key: const Key('home-device-section-title'),
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              height: 1.3,
+            ),
+          ),
+        ),
+        _FirstEmptyDevicesBlock(
+          title: firstCopy(strings, 'stoppedDevicesTitle'),
+          body: firstCopy(strings, 'stoppedDevicesBody'),
+          ctaLabel: strings.openSettings,
+          ctaKey: const Key('home-stopped-open-settings'),
+          onCta: onOpenSettings,
+          topPadding: 64,
+        ),
+      ],
     );
   }
 }

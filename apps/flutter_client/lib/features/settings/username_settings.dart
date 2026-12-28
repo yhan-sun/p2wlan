@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
+import '../../app/p2wlan_colors.dart';
 import '../../core/api/control_api.dart';
 
 enum _UsernameErrorKind { load, invalid, save }
@@ -204,6 +205,14 @@ class _UsernameSettingsState extends State<UsernameSettings> {
   @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
+    final colors = P2WlanColors.of(context);
+    final desktop = AppTokens.isDesktopPlatform(Theme.of(context).platform);
+    final inset =
+        desktop &&
+            MediaQuery.sizeOf(context).width >= 520 &&
+            MediaQuery.textScalerOf(context).scale(14) < 18
+        ? 10.0
+        : 0.0;
     final errorText = switch (_error) {
       _UsernameErrorKind.load => strings.settingsUsernameLoadError,
       _UsernameErrorKind.invalid => strings.settingsUsernameInvalidError,
@@ -211,102 +220,138 @@ class _UsernameSettingsState extends State<UsernameSettings> {
       null => null,
     };
     return Padding(
-      padding: const EdgeInsets.only(bottom: AppTokens.space16),
-      child: Align(
-        alignment: Alignment.centerLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (_email.isNotEmpty) ...[
-                InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: strings.settingsAccountEmail,
-                    helperText: strings.settingsAccountEmailHelper,
-                    helperMaxLines: 2,
-                    prefixIcon: const Icon(Icons.alternate_email_outlined),
-                  ),
-                  child: Text(
-                    _email,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+      padding: EdgeInsets.only(bottom: 6, left: inset, right: inset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_email.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                _email,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: colors.textSecondary),
+              ),
+            ),
+          if (_loaded)
+            TextField(
+              key: const ValueKey('settings-username-field'),
+              controller: _name,
+              enabled: !_busy,
+              maxLength: 32,
+              autocorrect: false,
+              enableSuggestions: false,
+              style: TextStyle(
+                fontSize: desktop ? 15 : 13,
+                fontWeight: desktop ? FontWeight.w600 : FontWeight.normal,
+                color: colors.textPrimary,
+              ),
+              decoration: InputDecoration(
+                labelText: strings.settingsUsername,
+                hintText: strings.settingsUsernameHint,
+                helperText: desktop ? null : strings.settingsUsernameHelper,
+                helperMaxLines: 2,
+                helperStyle: TextStyle(
+                  fontSize: 12,
+                  color: colors.textSecondary,
+                ),
+                counterText: '',
+                errorMaxLines: 3,
+                isDense: true,
+                filled: !desktop,
+                fillColor: desktop ? null : colors.surfaceMuted,
+                contentPadding: desktop
+                    ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+                    : const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(9),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: desktop
+                    ? OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: Theme.of(context).colorScheme.primary,
+                          width: 1.5,
+                        ),
+                      )
+                    : null,
+                error: errorText == null
+                    ? null
+                    : Semantics(liveRegion: true, child: Text(errorText)),
+              ),
+              onChanged: (_) => setState(() {
+                _saved = null;
+                _error = null;
+              }),
+              onSubmitted: _busy ? null : (_) => _save(),
+            )
+          else
+            Text(
+              strings.settingsUsername,
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+          if (_busy) ...[
+            const SizedBox(height: 6),
+            const LinearProgressIndicator(),
+          ],
+          if (errorText != null && !_loaded)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  errorText,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
                   ),
                 ),
-                const SizedBox(height: AppTokens.space16),
-              ],
-              if (_loaded)
-                TextField(
-                  key: const ValueKey('settings-username-field'),
-                  controller: _name,
-                  enabled: !_busy,
-                  maxLength: 32,
-                  decoration: InputDecoration(
-                    labelText: strings.settingsUsername,
-                    hintText: strings.settingsUsernameHint,
-                    helperText: strings.settingsUsernameHelper,
-                    helperMaxLines: 3,
-                    errorMaxLines: 3,
-                    error: errorText == null
-                        ? null
-                        : Semantics(liveRegion: true, child: Text(errorText)),
-                  ),
-                  onChanged: (_) => setState(() {
-                    _saved = null;
-                    _error = null;
-                  }),
-                  onSubmitted: _busy ? null : (_) => _save(),
-                )
-              else
-                Text(
-                  strings.settingsUsername,
-                  style: Theme.of(context).textTheme.titleSmall,
+              ),
+            ),
+          if (_saved != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _saved!,
+                  style: TextStyle(fontSize: 12, color: colors.successText),
                 ),
-              if (_busy) ...[
-                const SizedBox(height: AppTokens.space6),
-                const LinearProgressIndicator(),
-              ],
-              if (errorText != null && !_loaded)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppTokens.space8),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      errorText,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  ),
-                ),
-              if (_saved != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppTokens.space6),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _saved!,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: AppTokens.space8),
-              TextButton(
+              ),
+            ),
+          const SizedBox(height: 4),
+          if (!desktop ||
+              _busy ||
+              _error != null ||
+              _saved != null ||
+              _controller.isDirty)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
                 key: const ValueKey('settings-username-action'),
                 onPressed: _busy
                     ? null
                     : _loaded
                     ? _save
                     : _load,
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.symmetric(horizontal: desktop ? 0 : 8),
+                ),
                 child: Text(
                   _loaded
                       ? strings.settingsSaveUsername
                       : strings.settingsReloadUsername,
                 ),
               ),
-            ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
   }

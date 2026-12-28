@@ -681,7 +681,7 @@ void main() {
         snapshot: _snapshot(),
         configureApi: (api) => api.ownerOnline = true,
       );
-      expect(find.text('已加入'), findsOneWidget);
+      expect(find.textContaining('已加入'), findsOneWidget);
       expect(find.text('部分链路已建立'), findsOneWidget);
       expect(find.text('18 ms'), findsOneWidget);
       await tester.tap(find.byTooltip('复制房间号'));
@@ -693,7 +693,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('部分链路已建立'), findsOneWidget);
       expect(find.text('18 ms'), findsNothing);
-      expect(find.text('1 / 2'), findsNothing);
+      expect(find.textContaining('台设备在线'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -1285,17 +1285,14 @@ void main() {
     );
     final first = find.byKey(const ValueKey('room-card-$_roomId'));
     final second = find.byKey(const ValueKey('room-card-$secondId'));
-    expect(find.text('已加入的房间 · 2'), findsOneWidget);
+    expect(find.text('本机已连接 1 个房间'), findsOneWidget);
+    expect(find.text('已加入 1 个房间'), findsOneWidget);
     expect(
-      find.descendant(of: second, matching: find.text('在线成员 / 总数')),
+      find.descendant(of: second, matching: find.textContaining('2 位成员')),
       findsOneWidget,
     );
     expect(
       find.descendant(of: second, matching: find.text('本机未连接')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: second, matching: find.text('1 / 2')),
       findsOneWidget,
     );
     expect(tester.getSize(first).width, closeTo(1040, 1));
@@ -1315,8 +1312,8 @@ void main() {
     );
     expect(tester.widget(disconnect), isA<OutlinedButton>());
     expect(tester.widget(connect), isA<FilledButton>());
-    expect(tester.getSize(disconnect).width, closeTo(114, 1));
-    expect(tester.getSize(connect).width, closeTo(114, 1));
+    expect(tester.getSize(disconnect).width, closeTo(88, 1));
+    expect(tester.getSize(connect).width, closeTo(88, 1));
     expect(tester.getTopLeft(disconnect).dx, tester.getTopLeft(connect).dx);
     expect(
       find.descendant(of: second, matching: find.text('房主离线')),
@@ -2407,7 +2404,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(retry, findsNothing);
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.text('已加入的房间 · 1'), findsOneWidget);
+    expect(find.text('已加入 1 个房间'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -4045,7 +4042,7 @@ void main() {
           fontFamily: 'Noto Sans SC',
         ),
       );
-      await tester.tap(find.text('房间设置'));
+      await tester.tap(find.byKey(const ValueKey('room-tab-manage')));
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('成员管理 ·'));
       await tester.pumpAndSettle();

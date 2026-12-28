@@ -492,7 +492,7 @@ void main() {
         expect(diagnostics, findsOneWidget);
         final label = find.descendant(
           of: diagnostics,
-          matching: find.text('Open troubleshooting'),
+          matching: find.text(AppStrings.fromCode('en').troubleshooting),
         );
         expect(label, findsOneWidget);
 

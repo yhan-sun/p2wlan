@@ -18,6 +18,8 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/sidebar_item.dart';
 
 class _NavigationStatusStore extends StatusStore {
   _NavigationStatusStore(SettingsStore settings)
@@ -182,94 +184,133 @@ void main() {
       );
       final devices = find.byKey(const ValueKey('sidebar-devices'));
       final rooms = find.byKey(const ValueKey('sidebar-interconnect'));
-      Color visibleFill(Finder row) {
-        final animated = find
-            .descendant(of: row, matching: find.byType(AnimatedContainer))
+      Color rawFill(Finder row) {
+        final surface = find
+            .descendant(of: row, matching: find.byType(AppHoverSurface))
             .first;
-        final decorated = find
-            .descendant(of: animated, matching: find.byType(DecoratedBox))
-            .first;
-        final fill =
-            (tester.widget<DecoratedBox>(decorated).decoration as BoxDecoration)
-                .color!;
-        return Color.alphaBlend(fill, colors.surfaceMuted);
+        final container = tester.widget<Container>(
+          find.descendant(of: surface, matching: find.byType(Container)).first,
+        );
+        return (container.decoration! as BoxDecoration).color!;
       }
 
+      Color visibleFill(Finder row) {
+        return Color.alphaBlend(rawFill(row), colors.surfaceMuted);
+      }
+
+      final hoverTint = SidebarItem.hoverTint(colors, dark: dark);
       final rest = colors.surfaceMuted.computeLuminance();
       final hover = colors.hoverSurface.computeLuminance();
       final low = rest < hover ? rest : hover;
       final high = rest > hover ? rest : hover;
-      void expectPalette(Finder row) => expect(
-        visibleFill(row).computeLuminance(),
-        inInclusiveRange(low - .00001, high + .00001),
-        reason: 'Hover must not flash darker or brighter than either surface',
+      void expectPalette(Finder row) {
+        final fill = rawFill(row);
+        expect(fill.a, inInclusiveRange(0, hoverTint.a + .00001));
+        expect(
+          visibleFill(row).computeLuminance(),
+          inInclusiveRange(low - .00001, high + .00001),
+          reason: 'Hover must not flash darker or brighter than either surface',
+        );
+      }
+
+      void expectRest(Finder row) =>
+          expect(visibleFill(row), colors.surfaceMuted);
+      void expectHover(Finder row) => expect(
+        visibleFill(row),
+        Color.alphaBlend(hoverTint, colors.surfaceMuted),
       );
+      void expectBetween(Finder row) {
+        expectPalette(row);
+        final alpha = rawFill(row).a;
+        expect(alpha, greaterThan(0), reason: 'fade must be visible mid-way');
+        expect(
+          alpha,
+          lessThan(hoverTint.a),
+          reason: 'fade must not snap straight to full hover',
+        );
+      }
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(250, 65));
-      // A fast pass produces real enter/exit events, but no visible frame
-      // should light up when the pointer spends only 32 ms on each item.
+      // Enter: 130 ms continuous fade with a real intermediate frame.
+      expectRest(devices);
+      await mouse.moveTo(tester.getCenter(devices));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 24));
+      expectBetween(devices);
+      await tester.pump(const Duration(milliseconds: 40));
+      expectBetween(devices);
+      await tester.pumpAndSettle();
+      expectHover(devices);
+
+      // Leave: reverse continuously from the current value, no dead time.
+      await mouse.moveTo(const Offset(250, 65));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 24));
+      expectBetween(devices);
+      await tester.pumpAndSettle();
+      expectRest(devices);
+
+      // Fast pass across rows: every intermediate frame stays inside the
+      // palette and bounded by the hover tint alpha (no flash/stuck state).
       for (final row in [devices, rooms, devices, rooms]) {
         await mouse.moveTo(tester.getCenter(row));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 16));
-        expect(visibleFill(devices), colors.surfaceMuted);
-        expect(visibleFill(rooms), colors.surfaceMuted);
+        expectPalette(devices);
+        expectPalette(rooms);
         await tester.pump(const Duration(milliseconds: 16));
-        expect(visibleFill(row), colors.surfaceMuted);
+        expectPalette(row);
       }
       await mouse.moveTo(const Offset(250, 65));
-      await tester.pump(const Duration(milliseconds: 80));
-      await mouse.moveTo(tester.getCenter(devices));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 16));
-      expectPalette(devices);
-      await tester.pump(const Duration(milliseconds: 32));
-      expect(visibleFill(devices), colors.surfaceMuted);
-      await tester.pump(const Duration(milliseconds: 14));
-      await tester.pump(const Duration(milliseconds: 16));
-      expectPalette(devices);
-      expect(visibleFill(devices), isNot(colors.surfaceMuted));
       await tester.pumpAndSettle();
-      expect(visibleFill(devices), colors.hoverSurface);
-
-      final edgeLeft = tester.getTopLeft(devices).dx;
-      final edgeY = tester.getCenter(devices).dy;
-      for (var pass = 0; pass < 3; pass++) {
-        await mouse.moveTo(Offset(edgeLeft - 1, edgeY));
-        await tester.pump(const Duration(milliseconds: 22));
-        expect(visibleFill(devices), colors.hoverSurface);
-        await mouse.moveTo(Offset(edgeLeft + 3, edgeY));
-        await tester.pump(const Duration(milliseconds: 12));
-        expect(visibleFill(devices), colors.hoverSurface);
-      }
+      expectRest(devices);
+      expectRest(rooms);
 
       // Sweep directly into the next item, then reverse before either
-      // transition finishes. A stationary pointer must then stay hovered.
+      // transition finishes. Both rows reverse from their current values.
+      await mouse.moveTo(tester.getCenter(devices));
+      await tester.pumpAndSettle();
+      expectHover(devices);
       await mouse.moveTo(tester.getCenter(rooms));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 24));
+      expectBetween(rooms);
       expectPalette(devices);
-      expectPalette(rooms);
-      final edge = tester.getCenter(devices);
-      await mouse.moveTo(Offset(tester.getTopLeft(devices).dx + 3, edge.dy));
+      await mouse.moveTo(
+        Offset(tester.getTopLeft(devices).dx + 3, tester.getCenter(devices).dy),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 16));
       expectPalette(devices);
       expectPalette(rooms);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 700));
-      expect(visibleFill(devices), colors.hoverSurface);
-      expect(visibleFill(rooms), colors.surfaceMuted);
+      expectHover(devices);
+      expectRest(rooms);
       expect(find.byTooltip('Devices'), findsNothing);
       expect(find.text('Devices'), findsOneWidget);
 
-      await mouse.removePointer();
-      await tester.pump(const Duration(milliseconds: 48));
-      await tester.pumpAndSettle();
-      expect(visibleFill(devices), colors.surfaceMuted);
+      // Edge sweeps do not leave the row stuck or extend the fill.
+      final edgeLeft = tester.getTopLeft(devices).dx;
+      final edgeY = tester.getCenter(devices).dy;
+      for (var pass = 0; pass < 3; pass++) {
+        await mouse.moveTo(Offset(edgeLeft - 1, edgeY));
+        await tester.pumpAndSettle();
+        expectRest(devices);
+        await mouse.moveTo(Offset(edgeLeft + 3, edgeY));
+        await tester.pumpAndSettle();
+        expectHover(devices);
+      }
 
-      // A click activates immediately, before the 60 ms hover threshold.
+      await mouse.removePointer();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 24));
+      expectBetween(devices);
+      await tester.pumpAndSettle();
+      expectRest(devices);
+
+      // A click activates immediately, before the hover fade completes.
       await tester.tap(rooms, kind: PointerDeviceKind.mouse);
       expect(activations, [P2WlanSection.interconnect]);
       await tester.pumpWidget(const SizedBox.shrink());

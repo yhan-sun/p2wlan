@@ -8,7 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
-import 'package:p2wlan_flutter_client/app/app_tokens.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/core/api/control_api.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
@@ -240,10 +240,14 @@ void main() {
   setUpAll(_loadFonts);
 
   test('B palette contrast meets WCAG AA for normal text', () {
+    final light = P2WlanColors.light;
+    final dark = P2WlanColors.dark;
     final pairs = <(String, Color, Color)>[
-      ('white / hero top', Colors.white, Ui29BVisual.heroTop),
-      ('white / hero mid', Colors.white, const Color(0xFF102B52)),
-      ('white / hero end', Colors.white, const Color(0xFF27245C)),
+      // The first-design hero/wave is decorative artwork, not a text surface.
+      // Text and action contrast is verified on the real semantic pairs.
+      ('light primary / canvas', light.textPrimary, light.surface),
+      ('light secondary / soft', light.textSecondary, light.surfaceMuted),
+      ('light muted / canvas', light.textMuted, light.surface),
       (
         'white / light action start',
         Colors.white,
@@ -260,15 +264,17 @@ void main() {
         Ui29BVisual.darkActionForeground,
         Ui29BVisual.darkActionEnd,
       ),
+      ('dark primary / dark canvas', dark.textPrimary, dark.surface),
+      ('dark muted / dark canvas', dark.textMuted, dark.surface),
       (
         'light accent / light surface',
         Ui29BVisual.lightAccent,
-        AppTokens.colorSurface,
+        AppTheme.lightTheme.extension<P2WlanColors>()!.surface,
       ),
       (
         'dark accent / dark surface',
         Ui29BVisual.darkAccent,
-        AppTokens.colorDarkSurface,
+        AppTheme.darkTheme.extension<P2WlanColors>()!.surface,
       ),
     ];
     for (final (name, fg, bg) in pairs) {
@@ -600,9 +606,9 @@ void main() {
           matching: find.byType(P2WlanDoubleRing),
         ),
       );
-      expect(ring.width, closeTo(150, .01));
-      expect(ring.height, closeTo(150 * 205 / 450, .01));
-      expect(ring.showNodes, isTrue);
+      expect(ring.width, closeTo(190, .01));
+      expect(ring.height, closeTo(190 * 100 / 220, .01));
+      expect(ring.showNodes, isFalse);
 
       debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       tester.view.physicalSize = const Size(1280, 800);
@@ -634,7 +640,7 @@ void main() {
       expect(panel.right - wideRing.right, greaterThanOrEqualTo(20));
       expect(wideRing.top, greaterThanOrEqualTo(panel.top + 20));
       expect(panel.bottom - wideRing.bottom, greaterThanOrEqualTo(20));
-      expect(wideRing.width / wideRing.height, closeTo(450 / 205, .01));
+      expect(wideRing.width / wideRing.height, closeTo(220 / 100, .01));
 
       // Right panel: controls pinned top-right, form optical center, roomy fields.
       final formPanel = tester.getRect(
@@ -650,8 +656,13 @@ void main() {
       final themeRect = tester.getRect(
         find.byKey(const ValueKey('login-theme-toggle')),
       );
-      expect(themeRect.top, lessThan(scroll.top));
-      expect(formPanel.right - themeRect.right, lessThan(40));
+      final selectRect = tester.getRect(
+        find.byKey(const ValueKey('login-language-select')),
+      );
+      expect(themeRect.top, lessThan(titleRect.top));
+      expect(selectRect.top, lessThan(titleRect.top));
+      expect(formPanel.right - selectRect.right, inInclusiveRange(24, 36));
+      expect(themeRect.right, lessThan(selectRect.left));
       final visibleCenter = (titleRect.top + modeRect.bottom) / 2;
       expect(
         (visibleCenter - scroll.center.dy).abs(),
@@ -664,8 +675,8 @@ void main() {
       final passwordRect = tester.getRect(
         find.byKey(const ValueKey('login-password')),
       );
-      expect(identifierRect.height, greaterThanOrEqualTo(48));
-      expect(passwordRect.height, greaterThanOrEqualTo(48));
+      expect(identifierRect.height, greaterThanOrEqualTo(42));
+      expect(passwordRect.height, greaterThanOrEqualTo(42));
       expect(
         passwordRect.top - identifierRect.bottom,
         greaterThanOrEqualTo(16),
@@ -807,7 +818,7 @@ void main() {
         );
         await tester.pump(const Duration(milliseconds: 400));
         expect(tester.takeException(), isNull, reason: 'onboarding $code');
-        expect(find.text(strings.onboardingTitle), findsOneWidget);
+        expect(find.byKey(const Key('onboarding-step-title')), findsOneWidget);
 
         await tester.pumpWidget(
           _host(

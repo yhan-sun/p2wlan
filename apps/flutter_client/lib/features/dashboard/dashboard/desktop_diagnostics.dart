@@ -1,6 +1,6 @@
 part of '../dashboard_page.dart';
 
-class _DesktopHomeDiagnostics extends StatelessWidget {
+class _DesktopHomeDiagnostics extends StatefulWidget {
   const _DesktopHomeDiagnostics({
     super.key,
     required this.controller,
@@ -25,25 +25,108 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
   final VoidCallback? onOpenDevices;
 
   @override
+  State<_DesktopHomeDiagnostics> createState() =>
+      _DesktopHomeDiagnosticsState();
+}
+
+class _DesktopHomeDiagnosticsState extends State<_DesktopHomeDiagnostics>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _hover = AnimationController(
+    vsync: this,
+    duration: firstHoverDuration,
+  );
+  late final WidgetStatesController _states = WidgetStatesController()
+    ..addListener(_onStates);
+  final _tileKey = GlobalKey();
+  double _headerHeight = 39;
+  bool _hovering = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    _hover.duration = reduced ? Duration.zero : firstHoverDuration;
+    if (reduced) _hover.value = _hovering ? 1 : 0;
+  }
+
+  @override
+  void dispose() {
+    _states
+      ..removeListener(_onStates)
+      ..dispose();
+    _hover.dispose();
+    super.dispose();
+  }
+
+  void _onStates() {
+    final hovered = _states.value.contains(WidgetState.hovered);
+    if (hovered == _hovering) return;
+    _hovering = hovered;
+    _animateHover();
+  }
+
+  void _animateHover() {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    _hover.duration = reduced ? Duration.zero : firstHoverDuration;
+    if (reduced) {
+      _hover.value = _hovering ? 1 : 0;
+    } else if (_hovering) {
+      _hover.forward();
+    } else {
+      _hover.reverse();
+    }
+  }
+
+  void _measureHeader() {
+    if (!mounted) return;
+    Element? found;
+    void visit(Element element) {
+      if (found != null) return;
+      if (element.widget is ListTile) {
+        found = element;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    final root = _tileKey.currentContext;
+    if (root is Element) root.visitChildren(visit);
+    final box = found?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final next = box.size.height;
+    if ((next - _headerHeight).abs() > 0.25) {
+      setState(() => _headerHeight = next);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final snapshot = representative?.isRunning == true
-        ? representative!.snapshot
+    final snapshot = widget.representative?.isRunning == true
+        ? widget.representative!.snapshot
         : null;
     final roomSummary =
-        scopes.length > 1 || scopes.any((scope) => !scope.isPrimary);
-    final current = scopes.where((scope) => scope.isRunning).length;
-    final confirmed = peers.where((item) => item.available).length;
+        widget.scopes.length > 1 ||
+        widget.scopes.any((scope) => !scope.isPrimary);
+    final current = widget.scopes.where((scope) => scope.isRunning).length;
+    final confirmed = widget.peers.where((item) => item.available).length;
     final summaryParts = <String>[
-      if (snapshot != null && !snapshot.health.controlConnected)
-        '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
-      if (roomSummary) strings.homeActiveNetworksCount(current),
-      if (peers.isNotEmpty)
-        strings.homeConfirmedLinksRatio(confirmed, peers.length)
-      else if (snapshot != null && !roomSummary && current > 0)
-        '${strings.componentControlServer} · ${_controlStatusLabel(strings, snapshot)}',
+      if (snapshot != null &&
+          !roomSummary &&
+          current > 0 &&
+          snapshot.health.controlConnected &&
+          !snapshot.health.reauthRequired)
+        firstCopy(strings, 'controlServerNormal')
+      else ...[
+        if (snapshot != null && !snapshot.health.controlConnected)
+          '${strings.componentControlServer} ${_controlStatusLabel(strings, snapshot)}',
+        if (roomSummary) strings.homeActiveNetworksCount(current),
+        if (widget.peers.isNotEmpty &&
+            snapshot?.health.controlConnected != true)
+          strings.homeConfirmedLinksRatio(confirmed, widget.peers.length),
+      ],
     ];
     final summary = current == 0
         ? strings.unavailable
@@ -51,115 +134,161 @@ class _DesktopHomeDiagnostics extends StatelessWidget {
         ? strings.unavailable
         : summaryParts.join(' · ');
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      borderRadius: BorderRadius.circular(firstHoverRadius),
     );
-    // Flat expandable row on the neutral canvas; hover/focus still spans the
-    // complete header and clips to the focused/hover round corners.
-    return ExpansionTile(
-      controller: controller,
-      key: Key(
-        roomSummary
-            ? 'home-room-connections-details'
-            : 'home-connection-details',
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureHeader());
+    final dark = theme.brightness == Brightness.dark;
+    final tint = colors.hoverSurface.withValues(alpha: dark ? .12 : .55);
+    final tile = KeyedSubtree(
+      key: _tileKey,
+      child: Theme(
+        data: theme.copyWith(
+          hoverColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+        ),
+        child: ExpansionTile(
+          controller: widget.controller,
+          statesController: _states,
+          key: Key(
+            roomSummary
+                ? 'home-room-connections-details'
+                : 'home-connection-details',
+          ),
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(
+            top: AppTokens.space4,
+            bottom: AppTokens.space8,
+          ),
+          minTileHeight: 39,
+          backgroundColor: Colors.transparent,
+          collapsedBackgroundColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          shape: shape,
+          collapsedShape: shape,
+          clipBehavior: Clip.antiAlias,
+          expansionAnimationStyle: AppMotion.expansionStyleOf(context),
+          onExpansionChanged: (_) {
+            WidgetsBinding.instance.addPostFrameCallback(
+              (_) => _measureHeader(),
+            );
+          },
+          leading: Icon(
+            Icons.monitor_heart_outlined,
+            color: colors.textSecondary,
+            size: 18,
+          ),
+          title: Wrap(
+            spacing: AppTokens.space8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                strings.homeConnectionDiagnostics,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                summary,
+                key: const Key('home-connection-details-summary'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.textSecondary,
+                  fontFeatures: AppTokens.tabularFontFeatures,
+                ),
+              ),
+            ],
+          ),
+          children: [
+            if (roomSummary)
+              for (final scope in widget.scopes)
+                if (!scope.isPrimary ||
+                    scope.state != NetworkDisplayState.stopped)
+                  _DesktopDiagnosticScope(
+                    scope: scope,
+                    onOpen: scope.roomId != null && widget.onOpenRoom != null
+                        ? () => widget.onOpenRoom!(scope.roomId!)
+                        : scope.isPrimary
+                        ? widget.onOpenDevices
+                        : null,
+                  ),
+            if (snapshot != null) ...[
+              _DesktopDiagnosticField(
+                label: strings.componentControlServer,
+                value: _controlStatusLabel(strings, snapshot),
+              ),
+              if (_overlayTone(snapshot) case final tone?)
+                _DesktopDiagnosticField(
+                  label: strings.componentOverlayRoute,
+                  value: _overlayLabel(strings, tone),
+                ),
+            ],
+            if (widget.peers.isNotEmpty)
+              ValueListenableBuilder(
+                valueListenable: widget.diagnosticPeer,
+                builder: (context, selectedId, _) => _DesktopPathDiagnostics(
+                  peers: widget.peers,
+                  scopes: widget.scopes,
+                  selectedId: selectedId,
+                  onSelected: (id) => widget.diagnosticPeer.value = id,
+                ),
+              )
+            else if (snapshot?.natProfile case final nat?)
+              _DesktopDiagnosticField(
+                label: strings.natType,
+                value: strings.natTraversalTypeCompactLabel(
+                  nat.displayTraversalType,
+                ),
+              ),
+            if (widget.onOpenTroubleshooting != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: widget.onOpenTroubleshooting,
+                  icon: const Icon(
+                    Icons.arrow_forward_rounded,
+                    size: AppTokens.iconSm,
+                  ),
+                  iconAlignment: IconAlignment.end,
+                  label: Text(strings.openTroubleshooting),
+                ),
+              ),
+            if (widget.liveMetrics case final metrics?) ...[
+              const SizedBox(height: AppTokens.space8),
+              metrics,
+            ],
+          ],
+        ),
       ),
-      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
-      childrenPadding: const EdgeInsets.fromLTRB(
-        AppTokens.space8,
-        AppTokens.space4,
-        AppTokens.space8,
-        AppTokens.space8,
-      ),
-      minTileHeight: 40,
-      backgroundColor: Colors.transparent,
-      collapsedBackgroundColor: Colors.transparent,
-      shape: shape,
-      collapsedShape: shape,
-      clipBehavior: Clip.antiAlias,
-      expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-      leading: Icon(
-        Icons.monitor_heart_outlined,
-        color: colors.textSecondary,
-        size: 18,
-      ),
-      title: Wrap(
-        spacing: AppTokens.space8,
-        runSpacing: 2,
-        crossAxisAlignment: WrapCrossAlignment.center,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 5, bottom: 17),
+      child: Stack(
+        clipBehavior: Clip.none,
         children: [
-          Text(
-            strings.homeConnectionDiagnostics,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w600,
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            height: _headerHeight,
+            child: IgnorePointer(
+              child: AnimatedBuilder(
+                animation: _hover,
+                builder: (context, _) {
+                  final t = _hover.value.clamp(0.0, 1.0);
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: tint.withValues(alpha: tint.a * t),
+                      borderRadius: BorderRadius.circular(firstHoverRadius),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
-          Text(
-            summary,
-            key: const Key('home-connection-details-summary'),
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: colors.textSecondary,
-              fontFeatures: AppTokens.tabularFontFeatures,
-            ),
-          ),
+          tile,
         ],
       ),
-      children: [
-        if (roomSummary)
-          for (final scope in scopes)
-            if (!scope.isPrimary || scope.state != NetworkDisplayState.stopped)
-              _DesktopDiagnosticScope(
-                scope: scope,
-                onOpen: scope.roomId != null && onOpenRoom != null
-                    ? () => onOpenRoom!(scope.roomId!)
-                    : scope.isPrimary
-                    ? onOpenDevices
-                    : null,
-              ),
-        if (snapshot != null) ...[
-          _DesktopDiagnosticField(
-            label: strings.componentControlServer,
-            value: _controlStatusLabel(strings, snapshot),
-          ),
-          if (_overlayTone(snapshot) case final tone?)
-            _DesktopDiagnosticField(
-              label: strings.componentOverlayRoute,
-              value: _overlayLabel(strings, tone),
-            ),
-        ],
-        if (peers.isNotEmpty)
-          ValueListenableBuilder(
-            valueListenable: diagnosticPeer,
-            builder: (context, selectedId, _) => _DesktopPathDiagnostics(
-              peers: peers,
-              scopes: scopes,
-              selectedId: selectedId,
-              onSelected: (id) => diagnosticPeer.value = id,
-            ),
-          )
-        else if (snapshot?.natProfile case final nat?)
-          _DesktopDiagnosticField(
-            label: strings.natType,
-            value: strings.natTraversalTypeCompactLabel(
-              nat.displayTraversalType,
-            ),
-          ),
-        if (onOpenTroubleshooting != null)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              onPressed: onOpenTroubleshooting,
-              icon: const Icon(
-                Icons.arrow_forward_rounded,
-                size: AppTokens.iconSm,
-              ),
-              iconAlignment: IconAlignment.end,
-              label: Text(strings.openTroubleshooting),
-            ),
-          ),
-        if (liveMetrics case final metrics?) ...[
-          const SizedBox(height: AppTokens.space8),
-          metrics,
-        ],
-      ],
     );
   }
 }
@@ -175,26 +304,35 @@ class _DesktopDiagnosticScope extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
     final ip = scope.isRunning ? scope.snapshot?.virtualIp : null;
-    return ListTile(
+    return FirstHoverRow(
       key: Key('home-network-scope-${scope.id}'),
-      dense: true,
-      minTileHeight: AppTokens.desktopControlHeight,
-      contentPadding: EdgeInsets.zero,
-      title: Text(networkScopeLabel(strings, scope)),
-      subtitle: Text(
-        [
-          networkDisplayStateLabel(strings, scope.state),
-          if (ip != null && ip.isNotEmpty) ip,
-        ].join(' · '),
-        style: TextStyle(
-          color: colors.textSecondary,
-          fontFeatures: AppTokens.tabularFontFeatures,
-        ),
-      ),
-      trailing: onOpen == null
-          ? null
-          : const Icon(Icons.chevron_right_rounded, size: AppTokens.iconMd),
       onTap: onOpen,
+      minHeight: AppTokens.desktopControlHeight,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(networkScopeLabel(strings, scope)),
+                Text(
+                  [
+                    networkDisplayStateLabel(strings, scope.state),
+                    if (ip != null && ip.isNotEmpty) ip,
+                  ].join(' · '),
+                  style: TextStyle(
+                    color: colors.textSecondary,
+                    fontFeatures: AppTokens.tabularFontFeatures,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (onOpen != null)
+            const Icon(Icons.chevron_right_rounded, size: AppTokens.iconMd),
+        ],
+      ),
     );
   }
 }

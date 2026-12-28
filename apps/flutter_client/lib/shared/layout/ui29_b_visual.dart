@@ -15,20 +15,20 @@ abstract final class Ui29BVisual {
   static const ribbonTeal = AppTokens.colorBrandStart;
   static const ribbonBlue = AppTokens.colorBrandMid;
   static const ribbonViolet = AppTokens.colorBrandEnd;
-  static const lightAccent = Color(0xFF007A6C);
-  static const darkAccent = Color(0xFF63EDD9);
-  static const lightActionStart = Color(0xFF007267);
-  static const lightActionEnd = Color(0xFF235E9A);
-  static const darkActionStart = Color(0xFF5BE7D2);
-  static const darkActionEnd = Color(0xFF8B9EFF);
-  static const darkActionForeground = Color(0xFF061C1A);
-  static const lightCanvasTop = Color(0xFFF1F6FC);
-  static const lightCanvasBottom = Color(0xFFF8F7FD);
-  static const darkCanvasTop = Color(0xFF0A111D);
-  static const darkCanvasBottom = Color(0xFF101426);
-  static const heroTop = Color(0xFF081E2C);
-  static const heroMid = Color(0xFF102B52);
-  static const heroEnd = Color(0xFF27245C);
+  static const lightAccent = AppTokens.designTealLight;
+  static const darkAccent = AppTokens.designTealDark;
+  static const lightActionStart = AppTokens.designActionLight;
+  static const lightActionEnd = AppTokens.designActionLight;
+  static const darkActionStart = AppTokens.designActionDark;
+  static const darkActionEnd = AppTokens.designActionDark;
+  static const darkActionForeground = Colors.white;
+  static const lightCanvasTop = AppTokens.designFadeLight;
+  static const lightCanvasBottom = AppTokens.designSideLight;
+  static const darkCanvasTop = AppTokens.designFadeDark;
+  static const darkCanvasBottom = AppTokens.designSideDark;
+  static const heroTop = AppTokens.colorBrandStart;
+  static const heroMid = AppTokens.colorBrandMid;
+  static const heroEnd = AppTokens.colorBrandEnd;
 
   static bool isDark(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark;
@@ -36,24 +36,22 @@ abstract final class Ui29BVisual {
   static Color accent(BuildContext context) =>
       isDark(context) ? darkAccent : lightAccent;
 
-  static List<Color> brandStops(BuildContext context) => isDark(context)
-      ? const [
-          AppTokens.colorBrandStart,
-          AppTokens.colorBrandMid,
-          AppTokens.colorBrandEnd,
-        ]
-      : const [
-          AppTokens.colorBrandDeepStart,
-          AppTokens.colorBrandDeepMid,
-          AppTokens.colorBrandDeepEnd,
-        ];
+  /// First-design primary action fill.
+  static Color actionColor(BuildContext context) =>
+      P2WlanColors.actionFor(context);
 
+  static List<Color> brandStops(BuildContext context) => const [
+    AppTokens.colorBrandStart,
+    AppTokens.colorBrandMid,
+    AppTokens.colorBrandEnd,
+  ];
+
+  /// Kept source-compatible for callers; primary actions in the first design
+  /// are solid action colour rather than a decorative gradient.
   static LinearGradient actionGradient(BuildContext context) => LinearGradient(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
     colors: isDark(context)
-        ? const [darkActionStart, darkActionEnd]
-        : const [lightActionStart, lightActionEnd],
+        ? const [darkActionStart, darkActionStart]
+        : const [lightActionStart, lightActionStart],
   );
 
   static const LinearGradient ribbonGradient = LinearGradient(
@@ -64,23 +62,40 @@ abstract final class Ui29BVisual {
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [heroTop, heroMid, heroEnd],
-    stops: [0, .58, 1],
+    stops: [0, .48, 1],
   );
 
   static Color panelBorder(BuildContext context) =>
-      isDark(context) ? const Color(0x26FFFFFF) : const Color(0x1412223B);
+      isDark(context) ? AppTokens.designLineDark : AppTokens.designLineLight;
 
   static Color panelSurface(BuildContext context) =>
       P2WlanColors.of(context).surface;
 
-  /// Compact macOS workspace: a flat neutral canvas with no ambient gradient.
+  /// Workspace canvas from the first design: pure white / dark #15181D.
   static Color workspaceSurface(BuildContext context) =>
-      isDark(context) ? AppTokens.colorDarkBg : AppTokens.colorDesktopCanvas;
+      isDark(context) ? AppTokens.designBgDark : AppTokens.designBgLight;
 
-  /// Quiet, flat sidebar surface separated from the workspace by one hairline.
-  static Color sidebarSurface(BuildContext context) => isDark(context)
-      ? AppTokens.colorDarkSurfaceSubtle
-      : AppTokens.colorSurfaceSubtle;
+  /// Base sidebar/splash side fill; [sidebarGradient] paints the subtle
+  /// 164-degree side -> fade falloff used by the shell and login splash.
+  static Color sidebarSurface(BuildContext context) =>
+      isDark(context) ? AppTokens.designSideDark : AppTokens.designSideLight;
+
+  static LinearGradient sidebarGradient(BuildContext context) {
+    final side = sidebarSurface(context);
+    final fade = isDark(context)
+        ? AppTokens.designFadeDark
+        : AppTokens.designFadeLight;
+    return LinearGradient(
+      begin: const Alignment(-0.22, -1),
+      end: const Alignment(0.22, 1),
+      colors: [
+        side,
+        side,
+        Color.lerp(side, fade, isDark(context) ? .65 : .72)!,
+      ],
+      stops: const [0, .42, 1],
+    );
+  }
 
   static Color hairline(BuildContext context) =>
       P2WlanColors.of(context).divider;
@@ -323,7 +338,7 @@ class Ui29BGradientAction extends StatelessWidget {
     opacity: enabled ? 1 : .62,
     child: DecoratedBox(
       decoration: BoxDecoration(
-        color: Ui29BVisual.accent(context),
+        color: Ui29BVisual.actionColor(context),
         borderRadius: BorderRadius.circular(radius),
       ),
       child: ClipRRect(

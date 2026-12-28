@@ -23,6 +23,8 @@ const Map<String, String> wakeStringsZhHans = {
   'noTargets': '还没有手填唤醒目标。',
   'add': '添加唤醒目标',
   'edit': '编辑唤醒目标',
+
+  'actionsLabel': '更多操作',
   'remove': '删除唤醒目标',
   'save': '保存',
   'name': '名称',
@@ -52,4 +54,9 @@ const Map<String, String> wakeStringsZhHans = {
   'errSendFailed': '代理未能发送唤醒包。请检查代理的局域网接口。',
   'errUnreachable': '无法访问控制服务器，请检查网络后刷新。',
   'errFallback': '远程开机操作失败，请刷新后重试。',
+  'description': '选择一台在线设备，代为发送唤醒报文。',
+  'targetDevice': '目标设备',
+  'wakeAgentLabel': '唤醒代理',
+  'agentOnline': '在线',
+  'note': '报文发出后，仍需等待目标设备上线。',
 };

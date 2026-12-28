@@ -282,7 +282,8 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Scope: default local connection'), findsOneWidget);
+    expect(find.byKey(const Key('diagnostics-system-status')), findsOneWidget);
+    expect(find.byKey(const Key('diagnostics-status-title')), findsOneWidget);
     expect(find.byKey(const Key('diagnostics-open-rooms')), findsNothing);
     final roomSummary = find.byKey(
       const Key('diagnostics-room-connections-toggle'),

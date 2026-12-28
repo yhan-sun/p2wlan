@@ -26,7 +26,7 @@ class _ConnectionDetails extends StatelessWidget {
         ? '${strings.componentControlServer} · ${strings.componentStatusNormal}'
         : issues.join(' · ');
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      borderRadius: BorderRadius.circular(AppTokens.designPanelRadius),
     );
     return ExpansionTile(
       key: const Key('home-connection-details'),

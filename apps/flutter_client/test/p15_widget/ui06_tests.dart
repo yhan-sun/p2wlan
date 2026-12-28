@@ -480,7 +480,7 @@ void _registerUi06Tests() {
         of: row,
         matching: find.text('Cache peer 0'),
       );
-      expect(tester.widget<Text>(nameText).maxLines, 1);
+      expect(tester.widget<Text>(nameText).maxLines, 2);
 
       await tester.pumpWidget(
         buildHost(dark: true, language: 'zh-Hans', textScale: 2),
@@ -490,7 +490,7 @@ void _registerUi06Tests() {
         find.byTooltip(AppStrings.fromCode('zh-Hans').deviceActions),
         findsWidgets,
       );
-      expect(tester.widget<Text>(nameText).maxLines, 2);
+      expect(tester.widget<Text>(nameText).maxLines, isNull);
       expect(tester.takeException(), isNull);
 
       // Remove the first device, then re-add the same identity with new data.

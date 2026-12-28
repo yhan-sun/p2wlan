@@ -195,7 +195,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Windows UAC'), findsNothing);
-    expect(tester.widget<OutlinedButton>(start).onPressed, isNotNull);
+    expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
     await tester.tap(start);
     await tester.pumpAndSettle();
     expect(harness.controller.starts, hasLength(2));
@@ -303,7 +303,7 @@ void main() {
         tester.widget(find.byKey(const Key('dashboard-start-button'))),
         isA<FilledButton>(),
       );
-      expect(find.text('Start personal network'), findsOneWidget);
+      expect(find.text('Start main network'), findsOneWidget);
       await tester.tap(find.byKey(const Key('dashboard-start-button')));
       await tester.pumpAndSettle();
       expect(harness.controller.starts, hasLength(1));

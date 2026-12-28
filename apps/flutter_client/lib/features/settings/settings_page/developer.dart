@@ -14,6 +14,11 @@ class _DeveloperSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final desktop = _usesDesktopSettings(context);
     final showAbout = !desktop || about;
+    final gap = SizedBox(height: desktop ? 8 : 12);
+    VoidCallback? openTroubleshooting =
+        ModalRoute.of(context) is _SettingsCategoryRoute
+        ? () => Navigator.pop(context, true)
+        : state.widget.onOpenTroubleshooting;
     final status = state.widget.statusStore;
     final daemon = status.daemonController;
     final clientBuild = daemon.clientBuildInfo;
@@ -69,23 +74,23 @@ class _DeveloperSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!about && state.widget.onOpenTroubleshooting != null)
+        if (!about &&
+            state.widget.onOpenTroubleshooting != null &&
+            (!desktop || !canControl))
           _SettingsGroup(
             title: strings.troubleshooting,
             children: [
               _PreferenceRow(
                 label: strings.diagnosticsOverview,
                 subtitle: strings.diagnosticsSubtitle,
-                onTap: ModalRoute.of(context) is _SettingsCategoryRoute
-                    ? () => Navigator.pop(context, true)
-                    : state.widget.onOpenTroubleshooting,
+                onTap: openTroubleshooting,
                 showDivider: false,
               ),
             ],
           ),
         if (showAbout)
           _SettingsGroup(
-            title: strings.settingsAboutGroup,
+            title: strings.settingsAboutP2wlanLabel,
             children: [
               _PreferenceRow(
                 label: strings.settingsAppVersion,
@@ -124,14 +129,33 @@ class _DeveloperSection extends StatelessWidget {
                 ),
               if (updateResult?.hasUpdate == true &&
                   state._capabilities.canOpenExternalUrls)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.icon(
-                    key: const Key('settings-view-update'),
-                    onPressed: () => state._openUpdateRelease(updateResult!),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: Text(strings.viewNewVersion),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('settings-view-update'),
+                      onPressed: () => state._openUpdateRelease(updateResult!),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                      label: Text(strings.viewNewVersion),
+                    ),
+                    TextButton(
+                      key: const Key('settings-view-update-notes'),
+                      onPressed: () => showUpdatePromptDialog(
+                        context,
+                        result: updateResult!,
+                        onOpen: () => state._openUpdateRelease(updateResult),
+                      ),
+                      child: Text(switch (strings.appLanguage) {
+                        AppLanguage.english => 'Version details',
+                        AppLanguage.simplifiedChinese => '版本说明',
+                        AppLanguage.traditionalChinese => '版本說明',
+                        AppLanguage.japanese => 'バージョン詳細',
+                        AppLanguage.korean => '버전 정보',
+                      }),
+                    ),
+                  ],
                 ),
               if (desktop &&
                   state._capabilities.canOpenExternalUrls &&
@@ -161,14 +185,78 @@ class _DeveloperSection extends StatelessWidget {
           ),
         if (!about && canControl)
           _SettingsGroup(
-            title: strings.diagnosticsEndpoint,
+            title: strings.settingsDiagnosticsServiceGroup,
             children: [
-              if (status.daemonReachable) ...[
-                Text(
-                  strings.settingsDiagnosticsStoppedHint,
-                  style: Theme.of(context).textTheme.bodySmall,
+              if (desktop && state.widget.onOpenTroubleshooting != null)
+                _PreferenceRow(
+                  label: strings.diagnosticsOverview,
+                  onTap: openTroubleshooting,
+                  showDivider: false,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          strings.settingsOpenTroubleshootingLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 12),
+              _PreferenceRow(
+                label: strings.localService,
+                value: status.daemonReachable
+                    ? strings.daemonRunning
+                    : strings.daemonStopped,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: status.daemonReachable
+                            ? P2WlanColors.of(context).successDot
+                            : P2WlanColors.of(context).neutralDot,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const SizedBox.square(dimension: 7),
+                    ),
+                    Text(
+                      status.daemonReachable
+                          ? strings.daemonRunning
+                          : strings.daemonStopped,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: status.daemonReachable
+                            ? P2WlanColors.of(context).successText
+                            : P2WlanColors.of(context).textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (status.daemonReachable && !desktop) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(
+                    strings.settingsDiagnosticsStoppedHint,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
               ],
               _SettingsField(
                 controller: state._diagnosticsUrlController,
@@ -182,7 +270,7 @@ class _DeveloperSection extends StatelessWidget {
                     ? null
                     : (_) => state._saveCategory(SettingsCategory.developer),
               ),
-              const SizedBox(height: 12),
+              gap,
               Wrap(
                 spacing: 12,
                 runSpacing: 8,
@@ -207,25 +295,41 @@ class _DeveloperSection extends StatelessWidget {
           ),
         if (!about && canControl)
           _SettingsGroup(
-            title: strings.settingsLogsGroup,
+            title: strings.settingsLogsBuildGroup,
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  key: const Key('settings-upload-current-session-logs'),
-                  onPressed: state._saving || state._uploadingLogs
-                      ? null
-                      : state._uploadCurrentSessionLogs,
-                  icon: state._uploadingLogs
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.upload_file_outlined, size: 16),
-                  label: Text(
-                    state._uploadingLogs
-                        ? strings.uploadingLogs
-                        : strings.uploadCurrentSessionLogs,
+              Padding(
+                padding: EdgeInsets.only(left: desktop ? 10 : 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const Key('settings-upload-current-session-logs'),
+                    onPressed: state._saving || state._uploadingLogs
+                        ? null
+                        : state._uploadCurrentSessionLogs,
+                    style: desktop
+                        ? OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 33),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            side: BorderSide.none,
+                            backgroundColor: P2WlanColors.of(context)
+                                .surfaceMuted
+                                .withValues(alpha: 0.7),
+                            foregroundColor: Theme.of(context)
+                                .colorScheme
+                                .primary,
+                          )
+                        : null,
+                    icon: state._uploadingLogs
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.upload_file_outlined, size: 16),
+                    label: Text(
+                      state._uploadingLogs
+                          ? strings.uploadingLogs
+                          : strings.uploadCurrentSessionLogs,
+                    ),
                   ),
                 ),
               ),
@@ -236,34 +340,54 @@ class _DeveloperSection extends StatelessWidget {
               _SettingsValue(
                 label: strings.clientLogFileLabel,
                 value: daemon.clientLogPath,
+                pathButton: desktop,
               ),
               _SettingsValue(
                 label: strings.daemonLogFileLabel,
                 value: daemon.daemonLogPath,
+                pathButton: desktop,
               ),
               _SettingsValue(
                 label: strings.localSettingsFileLabel,
                 value: state.widget.settingsStore.configPath ?? '—',
+                pathButton: desktop,
               ),
             ],
           ),
         if (desktop && about)
           _SettingsOverviewFooter(version: state._clientVersionLabel(strings)),
-        if (showAbout)
-          _SettingsSurface(
-            padding: EdgeInsets.zero,
+        if (showAbout || desktop)
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
             child: ExpansionTile(
               key: const PageStorageKey('settings-build-details'),
               expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-              title: Text(strings.settingsBuildDetails),
-              subtitle: Text(strings.settingsBuildDetailsHint),
-              tilePadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 8,
+              title: Text(
+                strings.settingsBuildDetails,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              subtitle: desktop
+                  ? null
+                  : Text(
+                      strings.settingsBuildDetailsHint,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: P2WlanColors.of(context).textSecondary,
+                      ),
+                    ),
+              tilePadding: const EdgeInsets.symmetric(
+                horizontal: 0,
+                vertical: 4,
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
+              backgroundColor: Colors.transparent,
+              collapsedBackgroundColor: Colors.transparent,
               shape: const Border(),
               collapsedShape: const Border(),
+              clipBehavior: Clip.antiAlias,
               children: [
                 if (state._capabilities.canReadNativeBuildInfo) ...[
                   Align(

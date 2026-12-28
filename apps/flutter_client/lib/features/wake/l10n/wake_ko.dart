@@ -24,6 +24,8 @@ const Map<String, String> wakeStringsKo = {
   'noTargets': '아직 수동 깨우기 대상이 없습니다.',
   'add': '깨우기 대상 추가',
   'edit': '깨우기 대상 편집',
+
+  'actionsLabel': '더 많은 작업',
   'remove': '깨우기 대상 제거',
   'save': '저장',
   'name': '이름',
@@ -55,4 +57,9 @@ const Map<String, String> wakeStringsKo = {
   'errSendFailed': '에이전트가 깨우기 패킷을 보내지 못했습니다. 에이전트의 LAN 인터페이스를 확인하세요.',
   'errUnreachable': '컨트롤 서버에 연결할 수 없습니다. 연결을 확인하고 새로 고치세요.',
   'errFallback': '원격 깨우기에 실패했습니다. 새로 고침 후 다시 시도하세요.',
+  'description': '온라인 기기를 선택해 대신 깨우기 패킷을 보내도록 하세요.',
+  'targetDevice': '대상 기기',
+  'wakeAgentLabel': '깨우기 프록시',
+  'agentOnline': '온라인',
+  'note': '패킷이 전송된 후에도 대상 기기가 온라인 상태가 될 때까지 기다려야 합니다.',
 };

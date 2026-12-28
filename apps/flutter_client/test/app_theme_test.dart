@@ -61,10 +61,12 @@ void main() {
       expect(_hueDistance(lightHue, darkHue), lessThan(20));
     });
 
-    test('light primary and surfaces match the desktop redesign', () {
-      expect(AppTokens.colorAccent, const Color(0xFF173E3C));
-      expect(AppTokens.colorBg, const Color(0xFFF7F7F4));
-      expect(AppTokens.colorSurface, const Color(0xFFFCFCF9));
+    test('light primary and surfaces match the first design draft', () {
+      expect(AppTokens.colorAccent, AppTokens.designTealLight);
+      expect(AppTokens.colorBg, AppTokens.designBgLight);
+      expect(AppTokens.colorSurface, AppTokens.designBgLight);
+      expect(AppTokens.designSideLight, const Color(0xFFF3F5F7));
+      expect(AppTokens.designFadeLight, const Color(0xFFEEF9F7));
     });
 
     test('light primary is a darker shade than dark primary (same hue)', () {

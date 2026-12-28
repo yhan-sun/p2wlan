@@ -37,7 +37,9 @@ import '../../shared/widgets/traffic_history_section.dart';
 import '../../shared/widgets/page_scaffold.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/device_type_icon.dart';
+import 'first_design_copy.dart';
 import '../rooms/room_strings.dart';
+import 'first_hover.dart';
 
 part 'dashboard/actions.dart';
 part 'dashboard/activity.dart';
@@ -67,6 +69,8 @@ class DashboardPage extends StatefulWidget {
     this.onOpenDevices,
     this.onOpenPeer,
     this.onOpenTroubleshooting,
+    this.onOpenSettings,
+    this.onOpenHome,
     this.onOpenRooms,
     this.onOpenRoom,
     this.onOpenRoomDevice,
@@ -91,6 +95,13 @@ class DashboardPage extends StatefulWidget {
 
   /// Opens Troubleshooting for a reported issue (supplied by the shell).
   final VoidCallback? onOpenTroubleshooting;
+
+  /// Opens Settings for the stopped-network recovery entry.
+  final VoidCallback? onOpenSettings;
+
+  /// Returns from a C-owned subpage (e.g. traffic details) when the shell
+  /// provides an explicit home action.
+  final VoidCallback? onOpenHome;
 
   final VoidCallback? onOpenRooms;
   final ValueChanged<String>? onOpenRoom;

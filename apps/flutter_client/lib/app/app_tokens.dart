@@ -4,87 +4,126 @@ import 'package:flutter/material.dart';
 /// Design tokens for P2WLAN Flutter Client UI/UX.
 /// Calm connectivity aesthetic: modern, reliable, precise, and platform-neutral.
 abstract final class AppTokens {
-  // Neutral desktop workspace. Touch surfaces retain the warmer base;
-  // the original deep green remains the light wordmark, not a page tint.
-  static const colorDesktopCanvas = Color(0xFFFAFAFA);
-  static const colorDesktopBorder = Color(0xFFE4E7E6);
-  static const colorDesktopHover = Color(0xFFEEF1F2);
-  static const colorBg = Color(0xFFF7F7F4);
-  static const colorSurface = Color(0xFFFCFCF9);
-  static const colorSurfaceSubtle = Color(0xFFF3F4F5);
-  static const colorBorder = Color(0xFFE4E7E6);
-  static const colorBorderSubtle = Color(0xFFEBEDEC);
-  static const colorTextPrimary = Color(0xFF181D1C);
-  static const colorTextSecondary = Color(0xFF505B57);
-  static const colorTextMuted = Color(0xFF626C68);
+  // First-design (P2WLAN Design Review 01) light palette. Keep the original
+  // public token names so existing pages and tests continue to compile; the
+  // literal values now come from design.css. Sidebar/splash-specific fills live
+  // in the design* constants below.
+  static const colorDesktopCanvas = Color(0xFFFFFFFF);
+  static const colorDesktopBorder = Color(0xFFE9EFF2);
+  static const colorDesktopHover = Color(0xFFEDF2F5);
+  static const colorBg = Color(0xFFFFFFFF);
+  static const colorSurface = Color(0xFFFFFFFF);
+  static const colorSurfaceSubtle = Color(0xFFF3F6F8);
+  static const colorBorder = Color(0xFFE9EFF2);
+  static const colorBorderSubtle = Color(0xFFEEF3F5);
+  static const colorTextPrimary = Color(0xFF18232D);
+  static const colorTextSecondary = Color(0xFF52616E);
+  static const colorTextMuted = Color(0xFF62717E);
   // 4.5:1 or better for 13 px label text on neutral and selected surfaces.
-  static const colorAction = Color(0xFF196C57);
-  static const colorAccent = Color(0xFF173E3C);
+  static const colorAction = Color(0xFF008272);
+  static const colorAccent = Color(0xFF007969);
 
-  // Dark theme: charcoal with a subtle green undertone.
-  static const colorDarkBg = Color(0xFF151817);
-  static const colorDarkSurface = Color(0xFF202523);
-  static const colorDarkSurfaceSubtle = Color(0xFF191D1C);
-  static const colorDarkBorder = Color(0xFF303734);
-  static const colorDarkBorderSubtle = Color(0xFF303633);
-  static const colorDarkTextPrimary = Color(0xFFEDF0EE);
-  static const colorDarkTextSecondary = Color(0xFFB7C0BC);
-  static const colorDarkTextMuted = Color(0xFF9AA7A1);
-  static const colorDarkAccent = Color(0xFF65C5A6);
+  // Dark theme: independent first-design palette (not an inverted light tint).
+  static const colorDarkBg = Color(0xFF15181D);
+  static const colorDarkSurface = Color(0xFF21272F);
+  static const colorDarkSurfaceSubtle = Color(0xFF101317);
+  static const colorDarkBorder = Color(0xFF2C343D);
+  static const colorDarkBorderSubtle = Color(0xFF242B33);
+  static const colorDarkTextPrimary = Color(0xFFF1F5F8);
+  static const colorDarkTextSecondary = Color(0xFFC1CBD4);
+  static const colorDarkTextMuted = Color(0xFFA5B1BE);
+  static const colorDarkAccent = Color(0xFF65DDC1);
+
+  // Shared design.css literals. Dark is selected by brightness, never derived
+  // by alpha-blending the light palette.
+  static const designBgLight = Color(0xFFFFFFFF);
+  static const designBgDark = Color(0xFF15181D);
+  static const designSideLight = Color(0xFFF3F5F7);
+  static const designSideDark = Color(0xFF101317);
+  static const designFadeLight = Color(0xFFEEF9F7);
+  static const designFadeDark = Color(0xFF172B2C);
+  static const designSoftLight = Color(0xFFF3F6F8);
+  static const designSoftDark = Color(0xFF21272F);
+  static const designLineLight = Color(0xFFE9EFF2);
+  static const designLineDark = Color(0xFF2C343D);
+  static const designMintLight = Color(0xFFDCF1EB);
+  static const designMintDark = Color(0xFF1D3E3B);
+  static const designTealLight = Color(0xFF007969);
+  static const designTealDark = Color(0xFF65DDC1);
+  static const designBlueLight = Color(0xFF376CD6);
+  static const designBlueDark = Color(0xFF83AAFE);
+  static const designSandLight = Color(0xFF9A5C12);
+  static const designSandDark = Color(0xFFEDB76D);
+  static const designActionLight = Color(0xFF008272);
+  static const designActionDark = Color(0xFF006E60);
+  static const designDialogBarrierLight = Color(0x380E1928);
+  static const designDialogBarrierDark = Color(0x7003070E);
+  static const designDangerLight = Color(0xFFBB3D39);
+  static const designDangerDark = Color(0xFFFF9085);
+  static const designDimLight = Color(0xFF62717E);
+  static const designDimDark = Color(0xFFA5B1BE);
+  static const designSubLight = Color(0xFF52616E);
+  static const designSubDark = Color(0xFFC1CBD4);
+  static const designModalDark = Color(0xFF232831);
+  static const designModalInputDark = Color(0xFF323844);
 
   // Product semantics. Relay and warning both use amber with distinct roles.
-  static const colorGoodBg = Color(0xFFE9F4EE);
-  static const colorGoodBorder = Color(0xFFC8DFD2);
-  static const colorGoodText = Color(0xFF21644E);
-  static const colorWarnBg = Color(0xFFFAF1E4);
-  static const colorWarnBorder = Color(0xFFE6D6BC);
-  static const colorWarnText = Color(0xFF81531E);
-  static const colorBadBg = Color(0xFFF9EDE9);
-  static const colorBadBorder = Color(0xFFEACCC4);
-  static const colorBadText = Color(0xFF9A3C31);
-  static const colorNeutralBg = Color(0xFFEBEEE8);
-  static const colorNeutralBorder = Color(0xFFD9DED6);
+  static const colorGoodBg = Color(0xFFDCF1EB);
+  static const colorGoodBorder = Color(0xFFC3E1DA);
+  static const colorGoodText = Color(0xFF007969);
+  static const colorWarnBg = Color(0xFFF9F1E5);
+  static const colorWarnBorder = Color(0xFFE8D6BC);
+  static const colorWarnText = Color(0xFF8F5510);
+  static const colorBadBg = Color(0xFFFAEBE9);
+  static const colorBadBorder = Color(0xFFEACBC8);
+  static const colorBadText = Color(0xFFBB3D39);
+  static const colorNeutralBg = Color(0xFFF0F3F5);
+  static const colorNeutralBorder = Color(0xFFDEE5E9);
   static const colorNeutralText = colorTextMuted;
-  static const colorProgress = Color(0xFF285E98);
+  static const colorProgress = Color(0xFF376CD6);
 
-  static const colorDarkGoodBg = Color(0xFF213731);
-  static const colorDarkGoodBorder = Color(0xFF395A4D);
-  static const colorDarkGoodText = Color(0xFF81D7B8);
-  static const colorDarkGoodDot = Color(0xFF58C8A0);
-  static const colorDarkWarnBg = Color(0xFF372D20);
-  static const colorDarkWarnBorder = Color(0xFF5E4D35);
-  static const colorDarkWarnText = Color(0xFFF0C180);
-  static const colorDarkWarnDot = Color(0xFFDBA959);
-  static const colorDarkBadBg = Color(0xFF392825);
-  static const colorDarkBadBorder = Color(0xFF63413B);
-  static const colorDarkBadText = Color(0xFFF0A399);
-  static const colorDarkBadDot = Color(0xFFE58276);
-  static const colorDarkNeutralBg = Color(0xFF2B322E);
-  static const colorDarkNeutralBorder = Color(0xFF465049);
+  static const colorDarkGoodBg = Color(0xFF1D3E3B);
+  static const colorDarkGoodBorder = Color(0xFF2B5751);
+  static const colorDarkGoodText = Color(0xFF65DDC1);
+  static const colorDarkGoodDot = Color(0xFF65DDC1);
+  static const colorDarkWarnBg = Color(0xFF30281D);
+  static const colorDarkWarnBorder = Color(0xFF54452F);
+  static const colorDarkWarnText = Color(0xFFE0A85A);
+  static const colorDarkWarnDot = Color(0xFFEDB76D);
+  static const colorDarkBadBg = Color(0xFF332224);
+  static const colorDarkBadBorder = Color(0xFF5D3936);
+  static const colorDarkBadText = Color(0xFFFF9085);
+  static const colorDarkBadDot = Color(0xFFFF9085);
+  static const colorDarkNeutralBg = Color(0xFF252C34);
+  static const colorDarkNeutralBorder = Color(0xFF3A444E);
   static const colorDarkNeutralText = colorDarkTextSecondary;
-  static const colorDarkNeutralDot = Color(0xFF89988F);
-  static const colorDarkProgress = Color(0xFF91BDFC);
+  static const colorDarkNeutralDot = Color(0xFF8B98A6);
+  static const colorDarkProgress = Color(0xFF83AAFE);
 
   static const colorConsoleBg = Color(0xFF141918);
   static const colorConsoleBorder = Color(0xFF2D3833);
   static const colorConsoleText = Color(0xFFE5ECE8);
 
-  // Brand double-ring ribbon and connection-state artwork. Dark surfaces use
-  // the luminous cyan -> blue -> violet stops; light surfaces use the darker
-  // high-contrast sibling so decorative strokes stay legible on light cards.
-  static const colorBrandStart = Color(0xFF47F9DA);
-  static const colorBrandMid = Color(0xFF7BCEFF);
-  static const colorBrandEnd = Color(0xFFAC92FF);
+  // Wave/double-ring connection artwork from the first design draft:
+  // teal -> blue -> violet, identical stops in both themes.
+  static const colorBrandStart = Color(0xFF00B695);
+  static const colorBrandMid = Color(0xFF258DCB);
+  static const colorBrandEnd = Color(0xFF8E75ED);
   static const colorBrandDeepStart = Color(0xFF006C61);
   static const colorBrandDeepMid = Color(0xFF2458A6);
   static const colorBrandDeepEnd = Color(0xFF5642B8);
   static const colorBrandNode = Color(0xFFFFFFFF);
   static const colorBrandGlow = Color(0x3363EDD9);
 
-  /// Shared icon family geometry: one 24-unit optical grid, one line weight,
-  /// rounded caps/joins, and an optional secondary-tone layer.
+  /// Shared icon family geometry: one 24-unit optical grid, 1.65–1.85 line
+  /// weight, rounded caps/joins, and an optional secondary-tone layer.
   static const iconStrokeWidth = 1.8;
+  static const iconStrokeMin = 1.65;
+  static const iconStrokeMax = 1.85;
   static const iconOpticalSizes = <double>[16, 20, 24, 32];
+
+  /// First-design review sizes (16/18/20/24); legacy 32 stays available.
+  static const iconDesignSizes = <double>[16, 18, 20, 24];
   static const iconLarge = 24.0;
   static const iconExtraLarge = 32.0;
   static const iconSecondaryColor = Color(0xFF5B5F68);
@@ -144,19 +183,43 @@ abstract final class AppTokens {
   static const space32 = 32.0;
   static const space40 = 40.0;
 
+  // First-design desktop geometry (design.css 1080×752 reference).
+  static const desktopSidebarWidth = 181.0;
+  static const desktopSidebarPadding = 13.0;
+  static const desktopSidebarNavHeight = 39.0;
+  static const desktopSidebarNavGap = 5.0;
+  static const desktopSidebarGroupGap = 15.0;
+  static const desktopSidebarFooterBottom = 23.0;
+  static const desktopShellTitleHeight = 82.0;
+  static const desktopContentGutter = 33.0;
+  static const designControlHeight = 33.0;
+  static const designButtonRadius = 9.0;
+  static const designNavRadius = 10.0;
+
+  /// Unified hover/focus fill radius for clickable rows (polish round).
+  static const designHoverRadius = 8.0;
+  static const designModalRadius = 20.0;
+  static const designPanelRadius = 13.0;
+  static const designLoginButtonHeight = 40.0;
+  static const designLoginInputHeight = 42.0;
+  static const designLoginFormWidth = 332.0;
+  static const designLoginBrandTop = 58.0;
+
   // Touch Targets
   static const minTouchTarget = 48.0;
-  static const desktopControlHeight = 32.0;
-  static const desktopNavHeight = 36.0;
-  static const desktopSidebarWidth = 180.0;
+  static const desktopControlHeight = designControlHeight;
+  static const desktopNavHeight = desktopSidebarNavHeight;
   static const desktopRailWidth = 56.0;
-  static const desktopTitleSize = 23.0;
+  static const desktopTitleSize = 24.0;
   static const mobileNavHeight = 68.0;
   static const desktopToolbarHeight = 48.0;
   static const desktopPagePadding = space24;
   static const desktopPageMaxWidth = 1040.0;
-  static double desktopPageGutter(double width) =>
-      width < 480 ? space16 : space24;
+  static double desktopPageGutter(double width) => width >= 900
+      ? desktopContentGutter
+      : width < 480
+      ? space16
+      : space24;
   static const iconSm = 16.0;
   static const iconMd = 20.0;
   static const borderWidth = 1.0;
@@ -183,6 +246,12 @@ abstract final class AppTokens {
   static const durationChartWindow = Duration(milliseconds: 260);
   static const durationChartSampleReveal = Duration(milliseconds: 134);
   static const durationConnectedPulse = Duration(milliseconds: 650);
+
+  /// Continuous row hover fade; pointer entry/exit both reverse from the
+  /// current value without a dead-time timer.
+  static const durationHover = Duration(milliseconds: 130);
+  // Legacy delayed-intent timings kept for modules that still use
+  // SidebarHoverIntent directly until their own polish pass migrates.
   static const durationHoverEnter = Duration(milliseconds: 60);
   static const durationHoverExit = Duration(milliseconds: 36);
   static const durationTooltipWait = Duration(milliseconds: 500);

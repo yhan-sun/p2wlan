@@ -490,37 +490,23 @@ void main() {
     await tester.pump();
     await tester.pump();
     final navMenu = _shellMenuFinder();
-    final devicesMenu = find.byKey(const Key('nodes-device-actions'));
-    expect(navMenu, findsOneWidget);
-    expect(devicesMenu, findsOneWidget);
+    // A truly empty device catalog intentionally has no toolbar/actions menu;
+    // wake actions for populated catalogs are covered by the dedicated UI25
+    // device tests.
+    expect(find.byKey(const Key('nodes-device-actions')), findsNothing);
     expect(
-      find.descendant(of: find.byType(AppBar), matching: devicesMenu),
-      findsNothing,
+      find.descendant(
+        of: find.byType(NodesPage),
+        matching: find.text('This device is not connected'),
+      ),
+      findsOneWidget,
     );
+    expect(navMenu, findsOneWidget);
     expect(
       find.descendant(of: find.byType(NodesPage), matching: navMenu),
       findsNothing,
     );
-    expect(
-      find.descendant(
-        of: devicesMenu,
-        matching: find.byTooltip('Device actions'),
-      ),
-      findsOneWidget,
-    );
-
-    await tester.tap(devicesMenu);
-    await tester.pumpAndSettle();
-    final wakeItem = find.byKey(const ValueKey('devices-remote-wake'));
-    expect(wakeItem, findsOneWidget);
-    expect(
-      find.descendant(of: wakeItem, matching: find.text('Remote wake…')),
-      findsOneWidget,
-    );
     expect(find.text('Troubleshooting'), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await tester.pumpAndSettle();
-    expect(wakeItem, findsNothing);
 
     await tester.tap(navMenu);
     await tester.pumpAndSettle();
@@ -562,6 +548,33 @@ void main() {
       findsNWidgets(4),
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('desktop shell owns one wake action in the title bar', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    tester.view.physicalSize = const Size(700, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await _pumpTestApp(tester);
+    await tester.tap(find.byKey(const ValueKey(P2WlanSection.devices)));
+    await tester.pumpAndSettle();
+    final wake = find.byKey(const ValueKey('devices-remote-wake'));
+    expect(wake, findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('desktop-page-heading')),
+        matching: wake,
+      ),
+      findsOneWidget,
+      reason: 'devices title bar owns the single wake action on desktop',
+    );
+    expect(find.byKey(const Key('shell-desktop-wake')), findsOneWidget);
+    expect(find.byKey(const Key('nodes-device-actions')), findsNothing);
+    expect(tester.takeException(), isNull);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('compact desktop keeps a rail instead of the phone bottom bar', (

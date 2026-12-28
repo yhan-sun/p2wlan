@@ -2,13 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../app/app_tokens.dart';
+import '../../app/p2wlan_colors.dart';
 import '../../core/api/wake_api.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/state/settings_store.dart';
 import '../../shared/widgets/app_motion.dart';
-import '../nodes/nodes/dual_ring_art.dart';
+import '../../shared/widgets/desktop_icon.dart';
+import '../nodes/nodes/device_modal.dart';
 import 'wake_dialog.dart';
+import 'wake_option_row.dart';
 import 'wake_strings.dart';
 
 Future<void> showWakeCatalog(
@@ -140,22 +144,35 @@ class _WakeCatalogState extends State<_WakeCatalog> {
   }
 
   Future<void> _remove(WakeTarget target) async {
+    final colors = P2WlanColors.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
-      builder: (dialogContext) => AlertDialog(
-        title: Text(_s.remove),
-        content: Text(_s.removeNamed(target.name)),
+      builder: (dialogContext) => DeviceModalFrame(
+        title: _s.remove,
+        closeTooltip: _s.close,
+        onClose: () => Navigator.pop(dialogContext, false),
         actions: [
-          TextButton(
+          deviceSoftAction(
+            label: _s.cancel,
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(_s.cancel),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(_s.remove),
+          Builder(
+            builder: (context) => FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              style: devicePrimaryButtonStyle(context),
+              child: Text(_s.remove),
+            ),
           ),
         ],
+        child: Text(
+          _s.removeNamed(target.name),
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: colors.textSecondary,
+          ),
+        ),
       ),
     );
     if (_live && confirmed == true) {
@@ -192,102 +209,200 @@ class _WakeCatalogState extends State<_WakeCatalog> {
     );
   }
 
+  Widget _sectionHeader(
+    BuildContext context,
+    String label,
+    Key key, {
+    double top = 0,
+  }) => Padding(
+    key: key,
+    padding: EdgeInsets.fromLTRB(10, top, 10, 6),
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+        letterSpacing: .2,
+        color: P2WlanColors.of(context).textMuted,
+      ),
+    ),
+  );
+
+  Widget _emptyNote(BuildContext context, String label, Key key) => Padding(
+    key: key,
+    padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 13,
+        height: 1.45,
+        color: P2WlanColors.of(context).textMuted,
+      ),
+    ),
+  );
+
+  Widget _manualRow(WakeTarget target, P2WlanColors colors) => WakeOptionRow(
+    rowKey: Key('wake-catalog-target-${target.id}'),
+    leadingIcon: 'power',
+    title: target.name,
+    enabled: !_busy,
+    onTap: () => _open(target),
+    trailing: SizedBox(
+      width: 32,
+      height: 32,
+      child: PopupMenuButton<String>(
+        padding: EdgeInsets.zero,
+        tooltip: _s.actionsLabel,
+        popUpAnimationStyle: AppMotion.menuStyleOf(context),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        color: colors.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 2,
+        enabled: !_busy,
+        icon: DesktopIcon('more', size: 18, color: colors.textSecondary),
+        itemBuilder: (_) => [
+          PopupMenuItem(value: 'edit', child: Text(_s.edit)),
+          PopupMenuItem(value: 'remove', child: Text(_s.remove)),
+        ],
+        onSelected: (value) {
+          if (value == 'edit') {
+            unawaited(_edit(target));
+          } else {
+            unawaited(_remove(target));
+          }
+        },
+      ),
+    ),
+  );
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Row(
-      spacing: 8,
-      children: [
-        SizedBox(
-          width: 64,
-          height: 30,
-          child: DualRingRibbon(
-            height: 30,
-            compact: true,
-            active: _live && _error == null,
-            startOnMount: true,
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final sections = <Widget>[];
+    if (_error case final error?) {
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              _s.error(error),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: colors.dangerText,
+              ),
+            ),
           ),
         ),
-        Expanded(
-          child: Text(widget.includeDevices ? _s.title : _s.manualTargets),
+      );
+    }
+    if (_busy) {
+      sections.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: const LinearProgressIndicator(minHeight: 3),
+          ),
         ),
+      );
+    }
+    if (_valid && (!_busy || _devices.isNotEmpty || _manual.isNotEmpty)) {
+      final showDevices =
+          widget.includeDevices && (_error == null || _devices.isNotEmpty);
+      final showManual =
+          widget.includeDevices && (_error == null || _manual.isNotEmpty);
+      if (showDevices) {
+        sections.add(
+          _sectionHeader(
+            context,
+            _s.devices,
+            const Key('wake-catalog-devices-title'),
+          ),
+        );
+        if (_devices.isEmpty) {
+          sections.add(
+            _emptyNote(
+              context,
+              _s.noDevices,
+              const Key('wake-catalog-empty-devices'),
+            ),
+          );
+        } else {
+          for (final target in _devices) {
+            sections.add(
+              WakeOptionRow(
+                rowKey: Key('wake-catalog-target-${target.id}'),
+                leadingIcon: 'monitor',
+                title: target.name,
+                enabled: !_busy,
+                onTap: () => _open(target),
+                trailing: DesktopIcon(
+                  'chevron-right',
+                  size: 16,
+                  color: colors.textMuted,
+                ),
+              ),
+            );
+          }
+        }
+      }
+      if (widget.includeDevices && showManual) {
+        sections.add(
+          _sectionHeader(
+            context,
+            _s.manualTargets,
+            const Key('wake-catalog-manual-title'),
+            top: showDevices ? 14 : 0,
+          ),
+        );
+      }
+      if (_error == null && _manual.isEmpty) {
+        sections.add(
+          _emptyNote(
+            context,
+            _s.noTargets,
+            const Key('wake-catalog-empty-manual'),
+          ),
+        );
+      }
+      for (final target in _manual) {
+        sections.add(_manualRow(target, colors));
+      }
+    }
+    final canAdd =
+        _live &&
+        !_busy &&
+        !const {
+          'https_required',
+          'unsupported',
+          'wake_forbidden',
+          'auth_expired',
+          'context_changed',
+        }.contains(_error);
+    return DeviceModalFrame(
+      title: widget.includeDevices ? _s.title : _s.manualTargets,
+      closeTooltip: _s.close,
+      onClose: () => Navigator.pop(context),
+      actions: [
+        deviceSoftAction(
+          label: _s.close,
+          onPressed: () => Navigator.pop(context),
+        ),
+        if (_live && !_busy && _error != null)
+          deviceSoftAction(label: _s.refresh, onPressed: _load),
+        if (canAdd)
+          devicePrimaryAction(label: _s.add, onPressed: () => _edit()),
       ],
-    ),
-    scrollable: true,
-    content: SizedBox(
-      width: 420,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_error case final error?)
-            Semantics(liveRegion: true, child: Text(_s.error(error))),
-          if (_busy) const LinearProgressIndicator(),
-          if (_valid &&
-              (!_busy || _devices.isNotEmpty || _manual.isNotEmpty)) ...[
-            if (widget.includeDevices &&
-                (_error == null || _devices.isNotEmpty)) ...[
-              Text(_s.devices, style: Theme.of(context).textTheme.titleSmall),
-              if (_devices.isEmpty) Text(_s.noDevices),
-              for (final target in _devices)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.computer_rounded),
-                  title: Text(target.name),
-                  onTap: _busy ? null : () => _open(target),
-                ),
-              const Divider(),
-            ],
-            if (widget.includeDevices && (_error == null || _manual.isNotEmpty))
-              Text(
-                _s.manualTargets,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            if (_error == null && _manual.isEmpty) Text(_s.noTargets),
-            for (final target in _manual)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.power_settings_new_rounded),
-                title: Text(target.name),
-                onTap: _busy ? null : () => _open(target),
-                trailing: PopupMenuButton<String>(
-                  popUpAnimationStyle: AppMotion.menuStyleOf(context),
-                  enabled: !_busy,
-                  itemBuilder: (_) => [
-                    PopupMenuItem(value: 'edit', child: Text(_s.edit)),
-                    PopupMenuItem(value: 'remove', child: Text(_s.remove)),
-                  ],
-                  onSelected: (value) {
-                    if (value == 'edit') {
-                      unawaited(_edit(target));
-                    } else {
-                      unawaited(_remove(target));
-                    }
-                  },
-                ),
-              ),
-          ],
-        ],
+        children: sections,
       ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: Text(_s.close),
-      ),
-      if (_live && !_busy && _error != null)
-        TextButton(onPressed: _load, child: Text(_s.refresh)),
-      if (_live &&
-          !_busy &&
-          !const {
-            'https_required',
-            'unsupported',
-            'wake_forbidden',
-            'auth_expired',
-            'context_changed',
-          }.contains(_error))
-        FilledButton(onPressed: _edit, child: Text(_s.add)),
-    ],
-  );
+    );
+  }
 }
 
 class _TargetEditor extends StatefulWidget {
@@ -320,63 +435,75 @@ class _TargetEditorState extends State<_TargetEditor> {
   @override
   Widget build(BuildContext context) {
     final s = widget.strings;
-    return AlertDialog(
-      title: Text(widget.target == null ? s.add : s.edit),
-      scrollable: true,
-      content: SizedBox(
-        width: 360,
-        child: Form(
-          key: _form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                initialValue: widget.target?.name,
-                decoration: InputDecoration(labelText: s.name),
-                maxLength: 64,
-                validator: (value) {
-                  final name = value?.trim() ?? '';
-                  return name.isEmpty ||
-                          name.runes.length > 64 ||
-                          RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(name)
-                      ? s.invalidName
-                      : null;
-                },
-                onSaved: (value) => _name = value?.trim() ?? '',
-              ),
-              TextFormField(
-                decoration: InputDecoration(
-                  labelText: s.mac,
-                  helperText: widget.target == null ? null : s.keepMac,
+    final colors = P2WlanColors.of(context);
+    return DeviceModalFrame(
+      title: widget.target == null ? s.add : s.edit,
+      closeTooltip: s.close,
+      onClose: () => Navigator.pop(context),
+      actions: [
+        deviceSoftAction(
+          label: s.cancel,
+          onPressed: () => Navigator.pop(context),
+        ),
+        devicePrimaryAction(label: s.save, onPressed: _save),
+      ],
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DeviceFieldLabel(s.name),
+            TextFormField(
+              initialValue: widget.target?.name,
+              decoration: deviceInputDecoration(context)
+                  .copyWith(counterText: ''),
+              maxLength: 64,
+              validator: (value) {
+                final name = value?.trim() ?? '';
+                return name.isEmpty ||
+                        name.runes.length > 64 ||
+                        RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(name)
+                    ? s.invalidName
+                    : null;
+              },
+              onSaved: (value) => _name = value?.trim() ?? '',
+            ),
+            const SizedBox(height: AppTokens.space12),
+            DeviceFieldLabel(s.mac),
+            TextFormField(
+              decoration: deviceInputDecoration(
+                context,
+                helperText: widget.target == null ? null : s.keepMac,
+              ).copyWith(counterText: ''),
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 17,
+              validator: (value) {
+                final raw = value?.trim() ?? '';
+                if (raw.isEmpty && widget.target != null) return null;
+                return _normalizeMac(raw) == null ? s.invalidMac : null;
+              },
+              onSaved: (value) => _mac = _normalizeMac(value?.trim() ?? ''),
+            ),
+            if (widget.target != null) ...[
+              const SizedBox(height: AppTokens.space4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                autocorrect: false,
-                enableSuggestions: false,
-                maxLength: 17,
-                validator: (value) {
-                  final raw = value?.trim() ?? '';
-                  if (raw.isEmpty && widget.target != null) return null;
-                  return _normalizeMac(raw) == null ? s.invalidMac : null;
-                },
-                onSaved: (value) => _mac = _normalizeMac(value?.trim() ?? ''),
-              ),
-              if (widget.target != null)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(s.enableTarget),
-                  value: _enabled,
-                  onChanged: (value) => setState(() => _enabled = value),
+                title: Text(
+                  s.enableTarget,
+                  style: TextStyle(fontSize: 13, color: colors.textPrimary),
                 ),
+                value: _enabled,
+                onChanged: (value) => setState(() => _enabled = value),
+              ),
             ],
-          ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(s.cancel),
-        ),
-        FilledButton(onPressed: _save, child: Text(s.save)),
-      ],
     );
   }
 }

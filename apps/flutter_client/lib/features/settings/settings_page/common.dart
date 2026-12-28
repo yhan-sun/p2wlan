@@ -15,17 +15,14 @@ class _PreferenceRow extends StatelessWidget {
     this.showDivider = true,
     this.inlineControl = false,
     this.controlHasLabel = false,
+    this.labelTooltip,
   });
 
   final String label;
+  final String? labelTooltip;
   final String? subtitle;
   final String? value;
-
-  /// Whole-row tap (chevron rows / category rows).
   final VoidCallback? onTap;
-
-  /// Optional explicit control (switch, dropdown, …); when present it wins
-  /// over [value].
   final Widget? trailing;
   final bool showDivider;
   final bool inlineControl;
@@ -33,15 +30,25 @@ class _PreferenceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
     final desktop = _usesDesktopSettings(context);
-    final titleStyle = theme.textTheme.bodyMedium?.copyWith(
+    final compactWidth =
+        MediaQuery.sizeOf(context).width < 520 ||
+        MediaQuery.textScalerOf(context).scale(14) >= 18;
+    final rowInset = desktop && !compactWidth ? 10.0 : (desktop ? 0.0 : 4.0);
+    final titleStyle = TextStyle(
+      fontSize: 14,
+      height: 1.35,
       fontWeight: FontWeight.w500,
+      color: colors.textPrimary,
     );
-    final descriptionStyle = theme.textTheme.bodySmall?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
+    final descriptionStyle = TextStyle(
+      fontSize: 13,
+      height: 1.4,
+      color: colors.textSecondary,
     );
     final hasTrailing = trailing != null;
+    final labelText = Text(label, style: titleStyle);
     final labelContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -50,11 +57,18 @@ class _PreferenceRow extends StatelessWidget {
           excluding: controlHasLabel,
           child: Semantics(
             container: true,
-            child: Text(label, style: titleStyle),
+            hint: labelTooltip,
+            child: labelTooltip == null
+                ? labelText
+                : Tooltip(
+                    message: labelTooltip!,
+                    waitDuration: const Duration(milliseconds: 400),
+                    child: labelText,
+                  ),
           ),
         ),
         if (subtitle != null && subtitle!.isNotEmpty) ...[
-          const SizedBox(height: AppTokens.space4),
+          const SizedBox(height: 2),
           Semantics(
             container: true,
             child: Text(subtitle!, style: descriptionStyle),
@@ -62,7 +76,6 @@ class _PreferenceRow extends StatelessWidget {
         ],
       ],
     );
-
     final Widget trailingContent;
     if (hasTrailing) {
       trailingContent = trailing!;
@@ -77,76 +90,74 @@ class _PreferenceRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.end,
               style: TextStyle(
-                fontSize: 14,
-                color: theme.colorScheme.onSurfaceVariant,
+                fontSize: 13,
+                color: colors.textSecondary,
+                fontFeatures: AppTokens.tabularFontFeatures,
               ),
             ),
           ),
           if (onTap != null) ...[
-            const SizedBox(width: AppTokens.space4),
+            const SizedBox(width: 4),
             Icon(
               Icons.chevron_right_rounded,
-              size: 20,
-              color: theme.colorScheme.outline,
+              size: 18,
+              color: colors.textMuted,
             ),
           ],
         ],
       );
     }
-
     final content = Semantics(
       button: onTap != null,
-      child: InkWell(
+      child: _SettingsTapSurface(
         onTap: onTap,
-        customBorder: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusMd),
-        ),
+        outlineOnHover: false,
+        radius: 8,
         child: Container(
-          constraints: BoxConstraints(minHeight: desktop ? 48 : 60),
+          constraints: BoxConstraints(minHeight: desktop ? 48 : 56),
           padding: EdgeInsets.symmetric(
-            vertical: desktop ? AppTokens.space6 : AppTokens.space12,
+            horizontal: rowInset,
+            vertical: desktop ? 4 : 8,
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
+              final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
               if (inlineControl) {
-                if (desktop) {
-                  return MergeSemantics(
-                    child: Row(
-                      children: [
-                        Expanded(child: labelContent),
-                        const SizedBox(width: AppTokens.space12),
-                        trailingContent,
-                      ],
-                    ),
-                  );
-                }
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     MergeSemantics(
                       child: Row(
                         children: [
-                          Expanded(child: Text(label, style: titleStyle)),
-                          const SizedBox(width: AppTokens.space12),
+                          Expanded(
+                            child: ExcludeSemantics(
+                              excluding: controlHasLabel,
+                              child: Semantics(
+                                container: true,
+                                child: Text(label, style: titleStyle),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
                           trailingContent,
                         ],
                       ),
                     ),
-                    if (subtitle != null && subtitle!.isNotEmpty)
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
                       Text(subtitle!, style: descriptionStyle),
+                    ],
                   ],
                 );
               }
-              final largeText = MediaQuery.textScalerOf(context).scale(14) > 18;
-              final stack = trailing != null
-                  ? constraints.maxWidth < (desktop ? 420 : 500) || largeText
-                  : value != null && (constraints.maxWidth < 300 || largeText);
+              final stack =
+                  trailing != null && (constraints.maxWidth < 360 || largeText);
               if (stack) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     labelContent,
-                    const SizedBox(height: AppTokens.space12),
+                    const SizedBox(height: 8),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
                       child: trailingContent,
@@ -157,7 +168,7 @@ class _PreferenceRow extends StatelessWidget {
               return Row(
                 children: [
                   Expanded(child: labelContent),
-                  const SizedBox(width: AppTokens.space12),
+                  const SizedBox(width: 12),
                   if (hasTrailing)
                     ConstrainedBox(
                       constraints: const BoxConstraints(
@@ -179,15 +190,91 @@ class _PreferenceRow extends StatelessWidget {
         ),
       ),
     );
-    return Column(
-      children: [
-        if (desktop)
-          Material(type: MaterialType.transparency, child: content)
-        else
-          content,
-        if (showDivider)
-          Divider(height: 1, color: theme.colorScheme.outlineVariant),
-      ],
+    // `showDivider` is retained for callers; the first design has no row
+    // dividers and communicates grouping with spacing and section headings.
+    return content;
+  }
+}
+
+/// Settings inputs read as inline values at rest; a soft rounded fill fades in
+/// only on hover/focus (130 ms, reversible), and focus adds the teal ring.
+class _SettingsFieldFrame extends StatefulWidget {
+  const _SettingsFieldFrame({required this.child});
+  final Widget child;
+  @override
+  State<_SettingsFieldFrame> createState() => _SettingsFieldFrameState();
+}
+
+class _SettingsFieldFrameState extends State<_SettingsFieldFrame>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _highlight = AnimationController(
+    vsync: this,
+    duration: _dHoverFadeDuration,
+  );
+  var _hovered = false;
+  var _focused = false;
+
+  void _animate() {
+    final target = _hovered || _focused ? 1.0 : 0.0;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _highlight.value = target;
+      return;
+    }
+    _highlight.animateTo(
+      target,
+      duration: _dHoverFadeDuration,
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _highlight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final radius = BorderRadius.circular(8);
+    final focusColor = Theme.of(context).colorScheme.primary;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (value) {
+        if (_focused == value) return;
+        setState(() => _focused = value);
+        _animate();
+      },
+      child: MouseRegion(
+        onEnter: (_) {
+          _hovered = true;
+          _animate();
+        },
+        onExit: (_) {
+          _hovered = false;
+          _animate();
+        },
+        child: AnimatedBuilder(
+          animation: _highlight,
+          builder: (context, child) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: Color.lerp(
+                Colors.transparent,
+                colors.surfaceMuted.withValues(alpha: 0.7),
+                _highlight.value,
+              ),
+              borderRadius: radius,
+              border: Border.all(
+                color: _focused ? focusColor : Colors.transparent,
+                width: 1.5,
+              ),
+            ),
+            child: child,
+          ),
+          child: widget.child,
+        ),
+      ),
     );
   }
 }
@@ -202,30 +289,7 @@ class _SettingsSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
 
   @override
-  Widget build(BuildContext context) {
-    final dark = Ui29BVisual.isDark(context);
-    final radius = BorderRadius.circular(20);
-    return Container(
-      decoration: BoxDecoration(
-        borderRadius: radius,
-        boxShadow: [
-          BoxShadow(
-            color: dark ? const Color(0x26000000) : const Color(0x0C16325C),
-            blurRadius: 18,
-          ),
-        ],
-      ),
-      child: Material(
-        color: P2WlanColors.of(context).surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(color: Ui29BVisual.panelBorder(context)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(padding: padding, child: child),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(padding: padding, child: child);
 }
 
 /// A fixed, in-content route back to the settings overview. The category
@@ -303,40 +367,53 @@ class _DetailHeader extends StatelessWidget {
   }
 }
 
-/// Groups related preferences under a heading and a shared boundary.
+/// Groups related preferences under a quiet heading on the open page.
 class _SettingsGroup extends StatelessWidget {
   const _SettingsGroup({
     required this.title,
     required this.children,
     this.subtitle,
     this.headingStatus,
-    this.showTitle = true,
+    this.headingAction,
+    this.titleTooltip,
   });
   final String title;
-  final bool showTitle;
+  final String? titleTooltip;
   final String? subtitle;
   final String? headingStatus;
+  final Widget? headingAction;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final desktop = _usesDesktopSettings(context);
-    final titleStyle = desktop
-        ? theme.textTheme.titleSmall
-        : theme.textTheme.titleMedium;
+    final compactWidth =
+        MediaQuery.sizeOf(context).width < 520 ||
+        MediaQuery.textScalerOf(context).scale(14) >= 18;
+    final colors = P2WlanColors.of(context);
+    final titleStyle = TextStyle(
+      fontSize: desktop ? 17 : 16,
+      height: 1.25,
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.35,
+      color: colors.textPrimary,
+    );
+    final titleText = Text(title, style: titleStyle);
+    final titleWidget = titleTooltip == null
+        ? titleText
+        : Tooltip(
+            message: titleTooltip!,
+            waitDuration: const Duration(milliseconds: 400),
+            child: titleText,
+          );
     final heading = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (headingStatus case final message?)
           Row(
             children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(title, style: titleStyle),
-                ),
-              ),
-              const SizedBox(width: AppTokens.space8),
+              Expanded(child: Semantics(header: true, child: titleWidget)),
+              const SizedBox(width: 8),
               Flexible(
                 child: Semantics(
                   container: true,
@@ -345,7 +422,7 @@ class _SettingsGroup extends StatelessWidget {
                     message,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: titleStyle?.copyWith(
+                    style: theme.textTheme.labelMedium?.copyWith(
                       color: theme.colorScheme.primary,
                     ),
                   ),
@@ -354,133 +431,140 @@ class _SettingsGroup extends StatelessWidget {
             ],
           )
         else
-          Semantics(header: true, child: Text(title, style: titleStyle)),
+          Row(
+            children: [
+              Expanded(child: Semantics(header: true, child: titleWidget)),
+              ?headingAction,
+            ],
+          ),
         if (subtitle != null) ...[
-          const SizedBox(height: AppTokens.space4),
+          const SizedBox(height: 4),
           Text(
             subtitle!,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: colors.textSecondary,
             ),
           ),
         ],
       ],
     );
-    if (desktop) {
-      final cardDesktop = MediaQuery.sizeOf(context).width >= 600;
-      if (!cardDesktop) {
-        // Narrow desktop windows (e.g. 390/200% checks) keep the original
-        // full-width content so controls are not squeezed by card insets.
-        return Padding(
-          padding: const EdgeInsets.only(bottom: AppTokens.space16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showTitle || subtitle != null || headingStatus != null)
-                heading,
-              if (showTitle || subtitle != null) ...[
-                const SizedBox(height: AppTokens.space6),
-                const Divider(height: 1),
-                const SizedBox(height: AppTokens.space4),
-              ],
-              ...children,
-            ],
-          ),
-        );
-      }
-      return Padding(
-        padding: const EdgeInsets.only(bottom: AppTokens.space14),
-        child: _SettingsSurface(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showTitle || subtitle != null || headingStatus != null)
-                heading,
-              if (showTitle || subtitle != null) ...[
-                const SizedBox(height: AppTokens.space8),
-                Divider(
-                  height: 1,
-                  color: Ui29BVisual.accent(context).withValues(alpha: .18),
-                ),
-                const SizedBox(height: AppTokens.space4),
-              ],
-              ...children,
-            ],
-          ),
-        ),
-      );
-    }
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: _SettingsSurface(
-        padding: EdgeInsets.all(
-          MediaQuery.sizeOf(context).width < 480 ? 16 : 20,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [heading, const SizedBox(height: 16), ...children],
-        ),
+      padding: EdgeInsets.only(top: desktop ? 16 : 14, bottom: desktop ? 2 : 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              desktop && !compactWidth ? 10 : 0,
+              0,
+              0,
+              desktop ? 4 : 6,
+            ),
+            child: heading,
+          ),
+          ...children,
+        ],
       ),
     );
   }
 }
 
-/// Technical values remain selectable and readable, with a direct copy action.
 class _SettingsValue extends StatelessWidget {
-  const _SettingsValue({required this.label, required this.value});
+  const _SettingsValue({
+    required this.label,
+    required this.value,
+    this.pathButton = false,
+  });
   final String label;
   final String value;
+  final bool pathButton;
+
+  Future<void> _copy(BuildContext context) async {
+    final strings = AppStringsScope.of(context);
+    final scope = AppNoticeScope.ownerOf(context);
+    await Clipboard.setData(ClipboardData(text: value));
+    if (context.mounted) {
+      showAppNotice(context, scope: scope, content: Text(strings.copied));
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 10),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: Theme.of(context).textTheme.bodySmall),
-              const SizedBox(height: 4),
-              SelectableText(
-                value,
-                key: PageStorageKey('settings-value-$label-$value'),
-                style: Theme.of(context).textTheme.bodyMedium,
+  Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    final strings = AppStringsScope.of(context);
+    if (pathButton) {
+      return _PreferenceRow(
+        label: label,
+        labelTooltip: value,
+        showDivider: false,
+        trailing: Tooltip(
+          message: value,
+          excludeFromSemantics: true,
+          child: OutlinedButton(
+            onPressed: () => _copy(context),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 33),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              backgroundColor: colors.surfaceMuted,
+              foregroundColor: colors.textPrimary,
+              side: BorderSide.none,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
               ),
-            ],
+            ),
+            child: Text(strings.settingsCopyPathLabel),
           ),
         ),
-        Tooltip(
-          message: AppStringsScope.of(context).copyLabeled(label),
-          excludeFromSemantics: true,
-          child: Semantics(
-            label: AppStringsScope.of(context).copyLabeled(label),
-            button: true,
-            child: IconButton(
-              onPressed: () async {
-                final strings = AppStringsScope.of(context);
-                final scope = AppNoticeScope.ownerOf(context);
-                await Clipboard.setData(ClipboardData(text: value));
-                if (context.mounted) {
-                  showAppNotice(
-                    context,
-                    scope: scope,
-                    content: Text(strings.copied),
-                  );
-                }
-              },
-              icon: const Icon(Icons.copy_outlined, size: 18),
+      );
+    }
+    return _PreferenceRow(
+      label: label,
+      showDivider: false,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: SelectableText(
+              value,
+              key: PageStorageKey('settings-value-$label-$value'),
+              maxLines: 1,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                fontSize: 13,
+                color: colors.textSecondary,
+                fontFeatures: AppTokens.tabularFontFeatures,
+              ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+          const SizedBox(width: 4),
+          Tooltip(
+            message: strings.copyLabeled(label),
+            excludeFromSemantics: true,
+            child: Semantics(
+              label: strings.copyLabeled(label),
+              button: true,
+              child: IconButton(
+                onPressed: () => _copy(context),
+                constraints: const BoxConstraints.tightFor(
+                  width: 32,
+                  height: 32,
+                ),
+                padding: EdgeInsets.zero,
+                icon: const Icon(Icons.copy_outlined, size: 16),
+                color: colors.textMuted,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-/// A regular TextField used inside settings details. Bounded width on desktop
-/// (never spans the whole page), full width on mobile.
+/// Settings text inputs follow the open-page hierarchy: a soft rounded
+/// control on the right, label and helper on the left for desktop.
 class _SettingsField extends StatelessWidget {
   const _SettingsField({
     required this.controller,
@@ -513,9 +597,8 @@ class _SettingsField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = P2WlanColors.of(context);
     final desktop = _usesDesktopSettings(context);
-    // The macOS Flutter bridge uses a native editable view that doesn't expose
-    // the Flutter field label. Keep the adjacent static text discoverable too.
     final keepVisibleLabelInSemantics = theme.platform == TargetPlatform.macOS;
     final field = TextField(
       key: ValueKey('settings-field-$label'),
@@ -531,6 +614,8 @@ class _SettingsField extends StatelessWidget {
       smartQuotesType: SmartQuotesType.disabled,
       onSubmitted: onSubmitted,
       onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+      style: TextStyle(fontSize: desktop ? 13 : 14, color: colors.textPrimary),
+      textAlign: desktop ? TextAlign.end : TextAlign.start,
       decoration: InputDecoration(
         labelText: desktop ? null : label,
         floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -538,53 +623,62 @@ class _SettingsField extends StatelessWidget {
           fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
+        filled: false,
+        fillColor: null,
+        isDense: desktop,
         constraints: desktop
-            ? const BoxConstraints(minHeight: AppTokens.desktopControlHeight)
+            ? const BoxConstraints(minHeight: 33)
+            : const BoxConstraints(minHeight: 48),
+        contentPadding: desktop
+            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
             : null,
-        visualDensity: desktop ? VisualDensity.standard : null,
+        border: desktop ? InputBorder.none : null,
+        enabledBorder: desktop ? InputBorder.none : null,
+        focusedBorder: desktop ? InputBorder.none : null,
         hintText: hintText,
-        helper: helper == null || (desktop && asPreference)
+        hintStyle: desktop
+            ? TextStyle(fontSize: 13, color: colors.textMuted)
+            : null,
+        helper: desktop
+            ? null
+            : helper == null
             ? null
             : Text(
                 helper!,
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: colors.textSecondary,
                 ),
               ),
         errorText: errorText,
         errorMaxLines: 3,
+        errorStyle: TextStyle(fontSize: 12, color: colors.dangerText),
       ),
     );
-    final labeledField = Semantics(container: true, label: label, child: field);
-    if (desktop && asPreference) {
-      return _PreferenceRow(
-        label: label,
-        subtitle: errorText == null ? helper : null,
-        controlHasLabel: !keepVisibleLabelInSemantics,
-        trailing: SizedBox(width: _settingsControlWidth, child: labeledField),
-        showDivider: false,
-      );
-    }
+    final inputField = desktop ? _SettingsFieldFrame(child: field) : field;
+    final labeledField = Semantics(
+      container: true,
+      label: label,
+      hint: helper,
+      child: inputField,
+    );
+    final trailingOrInline = desktop
+        ? _PreferenceRow(
+            label: label,
+            labelTooltip: asPreference ? null : helper,
+            subtitle: asPreference ? helper : null,
+            controlHasLabel: !keepVisibleLabelInSemantics,
+            trailing: SizedBox(
+              width: _settingsControlWidth,
+              child: labeledField,
+            ),
+            showDivider: false,
+          )
+        : field;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
-        child: desktop
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ExcludeSemantics(
-                    excluding: !keepVisibleLabelInSemantics,
-                    child: Semantics(
-                      container: true,
-                      child: Text(label, style: theme.textTheme.titleSmall),
-                    ),
-                  ),
-                  const SizedBox(height: AppTokens.space4),
-                  labeledField,
-                ],
-              )
-            : field,
+        child: trailingOrInline,
       ),
     );
   }

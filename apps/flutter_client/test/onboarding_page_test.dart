@@ -354,7 +354,7 @@ void main() {
       await tester.pump();
       final step = find.byKey(const Key('onboarding-current-step'));
       expect(step, findsOneWidget);
-      expect(tester.widget<Text>(step).data, contains('/ 4'));
+      expect(tester.widget<Text>(step).data, contains('/ 5'));
       expect(tester.widget<Text>(step).maxLines, isNull);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -497,7 +497,7 @@ void main() {
       await tester.pump();
 
       // Permission step visible (daemon offline, preflight not satisfied).
-      expect(find.text('授予并继续'), findsOneWidget);
+      expect(find.text('继续授权'), findsOneWidget);
       expect(find.text('授予本机权限'), findsOneWidget);
       // The preflight evidence is rendered, not a hardcoded boolean.
       expect(find.textContaining('需要授权'), findsWidgets);
@@ -530,7 +530,7 @@ void main() {
 
     // A health response without a healthy status snapshot and route proof is
     // not enough to skip the permission step.
-    expect(find.text('授予并继续'), findsOneWidget);
+    expect(find.text('继续授权'), findsOneWidget);
     expect(find.text('等待分配虚拟 IP'), findsNothing);
 
     status.dispose();
@@ -558,13 +558,13 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('授予并继续'), findsOneWidget);
-    await tester.tap(find.text('授予并继续'));
+    expect(find.text('继续授权'), findsOneWidget);
+    await tester.tap(find.text('继续授权'));
     // The daemon controller succeeds but the offline diagnostics API stays
     // unreachable, so permission cannot be marked granted from a fake launch:
     // the step must NOT advance purely from an optimistic boolean.
     await tester.pumpAndSettle();
-    expect(find.text('授予并继续'), findsOneWidget);
+    expect(find.text('继续授权'), findsOneWidget);
 
     status.dispose();
   });
@@ -704,9 +704,15 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
       await tester.pump();
-      if (find.text('把这台设备接入 P2WLAN').evaluate().isNotEmpty) break;
+      if (find
+          .byKey(const Key('onboarding-step-title'))
+          .evaluate()
+          .isNotEmpty) {
+        break;
+      }
     }
-    expect(find.text('把这台设备接入 P2WLAN'), findsOneWidget);
+    expect(find.byKey(const Key('onboarding-step-title')), findsOneWidget);
+    expect(find.text('授予本机权限'), findsOneWidget);
     expect(find.text('首页'), findsNothing);
   });
 
@@ -765,11 +771,12 @@ void main() {
       await tester.pump();
 
       expect(find.text('准备就绪'), findsOneWidget);
-      expect(find.text('完成'), findsOneWidget);
+      final finishButton = find.widgetWithText(FilledButton, '完成');
+      expect(finishButton, findsOneWidget);
 
       // Dispatch two taps before the first completion operation settles.
-      await tester.tap(find.text('完成'));
-      await tester.tap(find.text('完成'));
+      await tester.tap(finishButton);
+      await tester.tap(finishButton);
       await tester.pump();
 
       expect(settings.settings.onboardingCompleted, isTrue);
@@ -914,7 +921,10 @@ void main() {
       await saveUi06bScreenshot(tester, 'onboarding-stale-zh-light-680x500');
 
       expect(find.text(strings.onboardingReadyTitle), findsNothing);
-      expect(find.text(strings.onboardingFinish), findsNothing);
+      expect(
+        find.widgetWithText(FilledButton, strings.onboardingFinish),
+        findsNothing,
+      );
       expect(find.text(strings.onboardingVirtualIpTitle), findsOneWidget);
       expect(find.byKey(const ValueKey('onboarding-recheck')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());

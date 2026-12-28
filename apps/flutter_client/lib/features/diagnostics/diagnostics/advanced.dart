@@ -23,9 +23,7 @@ class _AdvancedDisclosure extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
-    final trailingLabel = open
-        ? strings.disclosureCollapse
-        : strings.disclosureExpand;
+    final colors = P2WlanColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -34,114 +32,35 @@ class _AdvancedDisclosure extends StatelessWidget {
           container: true,
           button: true,
           expanded: open,
-          child: Container(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surfaceContainerHighest,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [
-                  theme.colorScheme.surfaceContainerHighest,
-                  theme.colorScheme.surface,
-                ],
-              ),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: theme.colorScheme.outlineVariant),
-              boxShadow: theme.brightness == Brightness.dark
-                  ? const []
-                  : [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: .03),
-                        blurRadius: 12,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                key: const Key('diagnostics-advanced'),
-                focusNode: focusNode,
-                onTap: onToggle,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppTokens.space16,
-                    vertical: AppTokens.space14,
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.primary.withValues(
-                            alpha: .10,
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          Icons.tune_rounded,
-                          size: 18,
-                          color: theme.colorScheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: AppTokens.space12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              strings.advancedDiagnostics,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: theme.colorScheme.onSurface,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              strings.advancedDiagnosticsSubtitle,
-                              style: TextStyle(
-                                fontSize: 12,
-                                height: 1.35,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppTokens.space12),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            trailingLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: theme.colorScheme.primary,
-                            ),
-                          ),
-                          const SizedBox(width: AppTokens.space4),
-                          Icon(
-                            open ? Icons.expand_less : Icons.expand_more,
-                            size: 20,
-                            color: theme.colorScheme.primary,
-                          ),
-                        ],
-                      ),
-                    ],
+          child: FirstHoverRow(
+            key: const Key('diagnostics-advanced'),
+            focusNode: focusNode,
+            onTap: onToggle,
+            minHeight: 53,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    strings.advancedDiagnostics,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      height: 1.3,
+                    ),
                   ),
                 ),
-              ),
+                DesktopIcon(
+                  open ? 'chevron-down' : 'chevron-right',
+                  size: 15,
+                  color: colors.textSecondary,
+                ),
+              ],
             ),
           ),
         ),
         if (open)
           Padding(
-            padding: const EdgeInsets.fromLTRB(2, 10, 2, 2),
+            padding: const EdgeInsets.fromLTRB(2, 6, 2, 2),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: children,
@@ -313,10 +232,23 @@ class _SupportTools extends StatelessWidget {
         const SizedBox(height: AppTokens.space10),
         _AdvancedSubsection(
           rows: const [],
-          footer: OutlinedButton.icon(
-            onPressed: () => _copySummary(context, statusStore),
-            icon: const Icon(Icons.copy_all_outlined, size: 17),
-            label: Text(strings.copyDiagnosticsSummary),
+          footer: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              onPressed: () => _copySummary(context, statusStore),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(64, 33),
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                backgroundColor: P2WlanColors.of(context).surfaceMuted,
+                foregroundColor: P2WlanColors.of(context).textPrimary,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(Icons.copy_all_outlined, size: 16),
+              label: Text(strings.copyDiagnosticsSummary),
+            ),
           ),
         ),
       ],

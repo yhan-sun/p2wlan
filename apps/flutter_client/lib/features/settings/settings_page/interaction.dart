@@ -1,7 +1,10 @@
 part of '../settings_page.dart';
 
-/// One focus/hover owner for settings category cards and the desktop rail.
-/// The caller owns the single semantic button and its selected state.
+const _dHoverFadeDuration = Duration(milliseconds: 130);
+
+/// One focus/hover owner for settings category cards, rail items and rows.
+/// The hover fill fades continuously in both directions (130 ms), reverses
+/// from the current value, never changes layout, and uses no ink ripple.
 class _SettingsTapSurface extends StatefulWidget {
   const _SettingsTapSurface({
     required this.child,
@@ -10,11 +13,11 @@ class _SettingsTapSurface extends StatefulWidget {
     this.interactionKey,
     this.selected = false,
     this.outlineOnHover = true,
-    this.radius = 12,
+    this.radius = 8,
   });
 
   final Widget child;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final FocusNode? focusNode;
   final Key? interactionKey;
   final bool selected;
@@ -25,11 +28,28 @@ class _SettingsTapSurface extends StatefulWidget {
   State<_SettingsTapSurface> createState() => _SettingsTapSurfaceState();
 }
 
-class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
+class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _hover = AnimationController(
+    vsync: this,
+    duration: _dHoverFadeDuration,
+  );
   var _focused = false;
-  late final _hover = SidebarHoverIntent()..addListener(_hoverChanged);
+  var _pressed = false;
 
-  void _hoverChanged() => setState(() {});
+  void _setHover(bool inside) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _hover.value = inside ? 1 : 0;
+      return;
+    }
+    // animateTo starts from the current value, so crossing rows or re-entering
+    // mid-fade never snaps and immediately reverses.
+    _hover.animateTo(
+      inside ? 1 : 0,
+      duration: _dHoverFadeDuration,
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   void dispose() {
@@ -41,46 +61,57 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
     final radius = BorderRadius.circular(widget.radius);
-    final hoverFill = widget.outlineOnHover
+    final focusColor = Theme.of(context).colorScheme.primary;
+    final rest = widget.selected ? colors.selectedSurface : Colors.transparent;
+    final hover = widget.selected
+        ? colors.selectedSurface
+        : widget.outlineOnHover
         ? colors.hoverSurface
         : colors.hoverSurface.withValues(alpha: 0.65);
-    final accent = Ui29BVisual.accent(context);
-    final focusColor = Theme.of(context).colorScheme.primary;
-    final border = _focused
-        ? focusColor
-        : widget.selected
-        ? accent.withValues(alpha: .40)
-        : _hover.value && widget.outlineOnHover
-        ? accent.withValues(alpha: .22)
-        : Colors.transparent;
-    return Material(
-      animationDuration: AppMotion.feedbackDurationOf(context),
-      color: widget.selected
-          ? accent.withValues(alpha: .14)
-          : _hover.value
-          ? hoverFill
-          : hoverFill.withValues(alpha: 0),
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(color: border, width: 1.5),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return AnimatedBuilder(
+      animation: _hover,
       child: InkWell(
         key: widget.interactionKey,
         focusNode: widget.focusNode,
         excludeFromSemantics: true,
+        canRequestFocus: widget.onTap != null,
         onTap: widget.onTap,
-        onHover: _hover.update,
+        onHover: widget.onTap == null ? null : _setHover,
+        onHighlightChanged: widget.onTap == null
+            ? null
+            : (value) => setState(() => _pressed = value),
         onFocusChange: (value) => setState(() => _focused = value),
-        mouseCursor: SystemMouseCursors.click,
-        splashFactory: MediaQuery.disableAnimationsOf(context)
-            ? NoSplash.splashFactory
-            : InkRipple.splashFactory,
+        mouseCursor: widget.onTap == null
+            ? MouseCursor.defer
+            : SystemMouseCursors.click,
+        splashFactory: NoSplash.splashFactory,
         hoverColor: Colors.transparent,
         focusColor: Colors.transparent,
+        highlightColor: Colors.transparent,
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
         borderRadius: radius,
         child: widget.child,
       ),
+      builder: (context, child) {
+        final fill = Color.lerp(rest, hover, _hover.value)!;
+        final pressedFill = _pressed
+            ? Color.alphaBlend(focusColor.withValues(alpha: 0.08), fill)
+            : fill;
+        return Material(
+          animationDuration: Duration.zero,
+          type: MaterialType.canvas,
+          color: pressedFill,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: _focused ? focusColor : Colors.transparent,
+              width: 1.5,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: child,
+        );
+      },
     );
   }
 }

@@ -8,7 +8,7 @@ import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
 import '../layout/ui29_b_visual.dart';
-import 'app_motion.dart';
+import 'app_hover.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
 import 'status_badge.dart';
@@ -51,7 +51,7 @@ class AppNavRail extends StatelessWidget {
     return Container(
       key: const Key('app-nav-rail-surface'),
       width: iconOnly ? compactWidth : expandedWidth,
-      color: Ui29BVisual.sidebarSurface(context),
+      decoration: BoxDecoration(gradient: Ui29BVisual.sidebarGradient(context)),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -171,17 +171,6 @@ class _CompactRailStatus extends StatefulWidget {
 }
 
 class _CompactRailStatusState extends State<_CompactRailStatus> {
-  late final _hover = SidebarHoverIntent()..addListener(_onHoverChanged);
-  bool _focused = false;
-
-  void _onHoverChanged() => setState(() {});
-
-  @override
-  void dispose() {
-    _hover.dispose();
-    super.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final strings = widget.strings;
@@ -193,7 +182,7 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
       builder: (context, _) {
         final (tone, label, detail) = _status(strings, widget.statusStore);
         final colors = P2WlanColors.of(context);
-        final radius = BorderRadius.circular(AppTokens.radiusSm);
+        final radius = BorderRadius.circular(AppTokens.designHoverRadius);
         final dotColor = switch (tone) {
           StatusTone.good => colors.connected,
           StatusTone.warn => colors.warningDot,
@@ -202,6 +191,10 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
         };
         return Container(
           key: const Key('compact-sidebar-status'),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppTokens.space8,
+            vertical: AppTokens.space6,
+          ),
           child: Tooltip(
             message: [
               strings.openTroubleshooting,
@@ -216,50 +209,29 @@ class _CompactRailStatusState extends State<_CompactRailStatus> {
               button: true,
               child: SizedBox(
                 height: 48,
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: widget.onTap,
-                    onFocusChange: (focused) =>
-                        setState(() => _focused = focused),
-                    hoverColor: Colors.transparent,
-                    focusColor: Colors.transparent,
-                    mouseCursor: SystemMouseCursors.click,
-                    onHover: _hover.update,
-                    child: AnimatedContainer(
-                      key: const Key('compact-sidebar-status-target'),
-                      duration: AppMotion.feedbackDurationOf(context),
-                      curve: AppMotion.curve,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: AppTokens.space8,
-                        vertical: AppTokens.space6,
-                      ),
-                      decoration: BoxDecoration(
-                        borderRadius: radius,
-                        color: _hover.value
-                            ? colors.hoverSurface
-                            : colors.surfaceMuted,
-                        border: _focused
-                            ? Border.all(color: colors.focus, width: 2)
-                            : null,
-                      ),
-                      child: Center(
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            DesktopIcon(
-                              'nav-diagnostics',
-                              size: AppTokens.iconMd,
-                              color: colors.textSecondary,
-                            ),
-                            PositionedDirectional(
-                              end: -4,
-                              top: -2,
-                              child: _StatusDot(color: dotColor),
-                            ),
-                          ],
+                child: AppHoverSurface(
+                  key: const Key('compact-sidebar-status-target'),
+                  onTap: widget.onTap,
+                  borderRadius: radius,
+                  restColor: colors.surfaceMuted,
+                  hoverColor: colors.hoverSurface,
+                  focusRingColor: colors.focus,
+                  focusRingWidth: 2,
+                  child: Center(
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        DesktopIcon(
+                          'nav-diagnostics',
+                          size: AppTokens.iconMd,
+                          color: colors.textSecondary,
                         ),
-                      ),
+                        PositionedDirectional(
+                          end: -4,
+                          top: -2,
+                          child: _StatusDot(color: dotColor),
+                        ),
+                      ],
                     ),
                   ),
                 ),
