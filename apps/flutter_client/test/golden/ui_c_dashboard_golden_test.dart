@@ -22,10 +22,38 @@ import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 /// rendering host (macos/linux), so this suite's independent image and
 /// semantics assertions also run on Linux CI instead of being skipped there.
 const _goldenKey = ValueKey('golden-root');
+const Set<String> _linuxCaptureNames = <String>{
+  'dashboard_desktop_dark_en',
+  'dashboard_desktop_light_zh',
+  'dashboard_min_window_light_en_offline',
+  'devices_desktop_dark_en',
+  'devices_desktop_light_zh',
+  'devices_min_window_dark_en_long_names',
+  'diagnostics_min_window_dark_en_unreachable',
+  'login_android_dark_en',
+  'login_android_light_zh',
+  'login_desktop_narrow_light_zh',
+  'login_ios_dark_en',
+  'login_ios_light_zh',
+  'rooms_desktop_dark_en',
+  'rooms_desktop_light_zh',
+  'rooms_min_window_dark_en_empty',
+  'settings_desktop_dark_en',
+  'settings_desktop_light_zh',
+  'settings_min_window_light_zh',
+  'status_badges_200_zh',
+  'update_banner_min_window_zh_200',
+};
 const _roomToken = 'a.eyJ1c2VyX2lkIjoib3duZXIifQ.b';
 final _desktopCapabilities = PlatformCapabilities.fromPlatform('macos');
 
 void main() {
+  if (Platform.operatingSystem == 'linux') {
+    goldenFileComparator = _LinuxCaptureGoldenComparator(
+      goldenFileComparator,
+      _linuxCaptureNames,
+    );
+  }
   setUpAll(_loadTestFonts);
 
   _dashboardGoldenTest('dashboard desktop light zh', (tester) async {
@@ -334,4 +362,45 @@ class _FakeDaemonController extends DaemonController {
   @override
   Future<DaemonCommandResult> stop(String diagnosticsUrl) async =>
       const DaemonCommandResult(ok: true, message: 'fixture');
+}
+
+/// One-time Linux diagnostic wrapper (temporary; removed after review).
+/// It compares first through the original comparator, preserves the original
+/// failure exception, and only for the fixed synthetic fixture whitelist prints
+/// that comparator's actual Linux PNG as base64. It prints no paths, errors,
+/// environment, account data, or other test output.
+class _LinuxCaptureGoldenComparator extends GoldenFileComparator {
+  _LinuxCaptureGoldenComparator(this._inner, this._allowedNames);
+
+  final GoldenFileComparator _inner;
+  final Set<String> _allowedNames;
+
+  @override
+  Future<bool> compare(Uint8List imageBytes, Uri golden) async {
+    try {
+      return await _inner.compare(imageBytes, golden);
+    } catch (_) {
+      final fileName = golden.pathSegments.last;
+      final name = fileName.endsWith('.png')
+          ? fileName.substring(0, fileName.length - 4)
+          : fileName;
+      if (_allowedNames.contains(name)) {
+        final encoded = base64Encode(imageBytes);
+        // ignore: avoid_print
+        print('P2WLAN_LINUX_GOLDEN_BEGIN $name ${encoded.length}');
+        for (var i = 0; i < encoded.length; i += 1000) {
+          final end = i + 1000 < encoded.length ? i + 1000 : encoded.length;
+          // ignore: avoid_print
+          print(encoded.substring(i, end));
+        }
+        // ignore: avoid_print
+        print('P2WLAN_LINUX_GOLDEN_END $name');
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> update(Uri golden, Uint8List imageBytes) =>
+      _inner.update(golden, imageBytes);
 }
