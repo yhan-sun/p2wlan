@@ -214,7 +214,7 @@ void _registerNodesShellTests() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('mobile Home preview reuses the Devices detail flow', (
+  testWidgets('mobile Home preview opens detail above Home, not Devices', (
     tester,
   ) async {
     await pumpShell(
@@ -223,8 +223,10 @@ void _registerNodesShellTests() {
       capabilities: PlatformCapabilities.fromPlatform('android'),
     );
 
+    final oldHome = tester.state(find.byType(DashboardPage));
     await tester.tap(find.byKey(const Key('home-device-row-peer-direct-001')));
     await tester.pumpAndSettle();
+    expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
     expect(find.byKey(const Key('nodes-mobile-detail')), findsOneWidget);
     expect(
       find.byKey(const Key('node-detail-speedtest-peer-direct-001')),
@@ -234,7 +236,7 @@ void _registerNodesShellTests() {
     // bar is restored when the system back action pops this route.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.byType(DashboardPage), findsOneWidget);
+    expect(tester.state(find.byType(DashboardPage)), same(oldHome));
     expect(find.byType(NodesPage), findsNothing);
     expect(find.byType(NavigationBar), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -50,6 +50,7 @@ async fn registration_backoff_keeps_network_hint_and_revokes_previous_auth() {
     let (response_tx, mut response_rx) = oneshot::channel();
     commands
         .send(ControlCommand::UpdateEndpoint {
+            publication_fence: None,
             endpoint: "192.0.2.1:41000".into(),
             nat_type: "unknown".into(),
             response_tx,
@@ -172,4 +173,34 @@ async fn recovery_wait_shutdown_and_closed_owner_exit_without_retry() {
             assert!(response_rx.await.is_ok());
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn transient_recovery_wakes_immediately_on_confirmed_route_edge() {
+    let harness = RecoveryWaitHarness::new();
+    let changes = Arc::new(ControlNetworkChanges::default());
+    assert!(changes.observe_confirmed_route(vec!["route:a".to_string()]));
+    let (commands, mut command_rx) = mpsc::unbounded_channel();
+    commands
+        .send(ControlCommand::NetworkChanged(changes.clone()))
+        .unwrap();
+    let started = time::Instant::now();
+    assert!(
+        wait_control_recovery(
+            ControlRecoveryDelay::Transient(Duration::from_secs(300)),
+            &harness.http,
+            &mut command_rx,
+            &harness.event_tx,
+            &harness.auth_tx,
+            &harness.clock,
+            None,
+        )
+        .await
+    );
+    assert_eq!(
+        time::Instant::now(),
+        started,
+        "confirmed route edge must interrupt transient backoff immediately"
+    );
+    assert!(changes.take_pending(true).is_none());
 }

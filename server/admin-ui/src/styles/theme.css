@@ -1,37 +1,5 @@
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #191c1a;
-  --surface: #202521;
-  --surface-subtle: #272d28;
-  --border: #343d35;
-  --border-strong: #71806c;
-  --text: #e8ece4;
-  --text-2: #bac4b7;
-  --text-3: #9eaa9c;
-  --sidebar: #171b18;
-  --sidebar-2: #272d28;
-  --accent: #b0c6d9;
-  --accent-soft: #273541;
-  --action-primary: #e4e9df;
-  --action-primary-hover: #cdd8c7;
-  --action-primary-text: #1f2821;
-  --shadow: none;
-  color: var(--text);
-  background: var(--bg);
-  --nav-active: #303a32;
-  --success-text: #9bc7ab;
-  --success-soft: #223329;
-  --success-border: #395441;
-  --info-text: #a6bed6;
-  --info-soft: #22313e;
-  --info-border: #3d5265;
-  --warning-text: #dec18b;
-  --warning-soft: #362f23;
-  --warning-border: #665538;
-  --danger-text: #e3aca6;
-  --danger-soft: #382725;
-  --danger-border: #704a43;
-  --shadow-overlay: 0 16px 48px rgb(0 0 0 / 28%), 0 2px 8px rgb(0 0 0 / 12%);
 }
 
 :root[data-theme='dark'] body { background: var(--bg); color: var(--text); }
@@ -85,12 +53,6 @@
 :root[data-theme='dark'] .connection-transition-main strong,
 :root[data-theme='dark'] .data-mobile-card-primary { color: var(--text); }
 :root[data-theme='dark'] .identity-cell > div > strong { color: var(--text); }
-:root[data-theme='dark'] .account-color-label { color: color-mix(in srgb, var(--account-mark-color) 48%, white); }
-:root[data-theme='dark'] .account-mark {
-  color: color-mix(in srgb, var(--account-mark-color) 48%, white) !important;
-  background: color-mix(in srgb, var(--account-mark-color) 19%, var(--surface)) !important;
-  border-color: color-mix(in srgb, var(--account-mark-color) 42%, var(--surface)) !important;
-}
 
 :root[data-theme='dark'] .nav-group-label,
 :root[data-theme='dark'] .brand-lockup span,
@@ -194,7 +156,7 @@
 
 :root[data-theme='dark'] .topology-canvas,
 :root[data-theme='dark'] .topology-canvas.fullscreen,
-:root[data-theme='dark'] .connection-topology { --topology-node-surface: var(--surface); --topology-node-text: var(--text); --topology-neutral-border: var(--border-strong); --topology-edge-label-bg: var(--surface); --topology-edge-label-color: var(--text-2); --topology-grid: var(--border); --topology-flow-surface: var(--bg); --topology-node-shadow: 0 8px 24px rgba(0, 0, 0, .28); background: var(--bg); }
+:root[data-theme='dark'] .connection-topology { background: var(--bg); }
 :root[data-theme='dark'] .topology-canvas .react-flow,
 :root[data-theme='dark'] .connection-topology .react-flow { background: var(--bg); }
 :root[data-theme='dark'] .topology-canvas .react-flow,

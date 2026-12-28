@@ -187,6 +187,32 @@ fn relay_assisted_punch_delay(punch_at_ms: Option<u64>) -> Duration {
     Duration::ZERO
 }
 
+/// The UDP send report records the first physical send on the transport's
+/// monotonic millisecond clock, while `punch_at_ms` is a host Unix wall-clock
+/// deadline. Convert the actual send into the wall-clock domain using the
+/// dispatch pair captured at the same boundary before comparing the two.
+pub(crate) fn punch_first_send_deviation_ms(
+    dispatch_at_ms: u64,
+    dispatch_monotonic_ms: u64,
+    actual_first_send_at_ms: Option<u64>,
+    punch_at_ms: Option<u64>,
+) -> Option<i128> {
+    let actual = actual_first_send_at_ms?;
+    let scheduled = punch_at_ms?;
+    let actual_at_wall_ms =
+        dispatch_at_ms.saturating_add(actual.saturating_sub(dispatch_monotonic_ms));
+    Some(i128::from(actual_at_wall_ms) - i128::from(scheduled))
+}
+
+pub(crate) fn actual_first_send_wall_ms(
+    dispatch_at_ms: u64,
+    dispatch_monotonic_ms: u64,
+    actual_first_send_at_ms: Option<u64>,
+) -> Option<u64> {
+    actual_first_send_at_ms
+        .map(|actual| dispatch_at_ms.saturating_add(actual.saturating_sub(dispatch_monotonic_ms)))
+}
+
 async fn log_inbound_packets_without_tun(
     mut inbound_rx: crate::dataplane_resources::PlaintextRxReceiver,
     capture: Option<Arc<crate::dataplane_resources::ResourceCapture>>,

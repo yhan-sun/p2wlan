@@ -38,12 +38,48 @@ class DockerInstallerTests(unittest.TestCase):
         self.nginx_dir.mkdir()
         self.acme_webroot = self.path / 'acme-webroot'
         self.log = self.path / 'docker-calls.jsonl'
+        self.ss_log = self.path / 'ss-calls.log'
+        self.ss_listeners = self.path / 'ss-listeners.txt'
         self.script = self.path / 'install-server-docker.sh'
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         DOCKER_FIXTURE_LOG=str(self.log), DOCKER_FIXTURE_IMAGE=IMAGE,
                         DOCKER_FIXTURE_ID=IMAGE_ID, DOCKER_FIXTURE_COMMIT=COMMIT,
+                        SS_FIXTURE_LOG=str(self.ss_log), SS_FIXTURE_LISTENERS=str(self.ss_listeners),
                         P2WLAN_NGINX_SITE_DIR=str(self.nginx_dir),
-                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot))
+                        P2WLAN_ACME_WEBROOT=str(self.acme_webroot),
+                        PYTHONPATH=str(self.path))
+        self.executable(self.bin / 'ss', '#!' + sys.executable + '\n' + r'''
+import os, re, sys
+args = sys.argv[1:]
+with open(os.environ['SS_FIXTURE_LOG'], 'a') as log:
+    log.write(' '.join(args) + '\n')
+ports = set()
+for arg in args:
+    match = re.fullmatch(r'sport = :(\d+)', arg)
+    if match:
+        ports.add(int(match.group(1)))
+fixture = os.environ.get('SS_FIXTURE_LISTENERS')
+if not fixture or not os.path.isfile(fixture):
+    sys.exit(0)
+for raw in open(fixture):
+    raw = raw.strip()
+    if not raw:
+        continue
+    port_text, line = raw.split(None, 1)
+    if ports and int(port_text) not in ports:
+        continue
+    print(line)
+''')
+        # Never let privileged-port checks reach the host socket table or force a
+        # real bind attempt in tests: route 80/443 probes through the isolated ss.
+        (self.path / 'sitecustomize.py').write_text('''import errno, socket
+original_bind = socket.socket.bind
+def bind(sock, addr):
+    if isinstance(addr, tuple) and len(addr) > 1 and isinstance(addr[1], int) and 0 < addr[1] < 1024:
+        raise PermissionError(errno.EACCES, 'isolated privileged port check')
+    return original_bind(sock, addr)
+socket.socket.bind = bind
+''')
         self.executable(self.bin / 'docker', '#!' + sys.executable + '\n' + r'''
 import json, os, pathlib, sys, urllib.parse
 args = sys.argv[1:]
@@ -74,12 +110,15 @@ elif args[:1] == ['stop']:
     if os.environ.get('FAIL_FIXTURE_STOP'): sys.exit(1)
     pathlib.Path(os.environ['FIXTURE_WEB_CONTAINER']).unlink()
 elif args[:2] == ['image', 'inspect']:
-    print(json.dumps({'Id': os.environ['DOCKER_FIXTURE_ID'], 'RepoDigests': [os.environ['DOCKER_FIXTURE_IMAGE']],
+    reference = args[2]
+    mirror = os.environ.get('DOCKER_FIXTURE_MIRROR')
+    selected = reference if mirror == reference and not os.environ.get('BAD_MIRROR_DIGEST') else os.environ['DOCKER_FIXTURE_IMAGE']
+    print(json.dumps({'Id': os.environ['DOCKER_FIXTURE_ID'], 'RepoDigests': [selected],
           'Os': 'linux', 'Architecture': 'amd64',
           'Config': {'Labels': {'org.opencontainers.image.revision': os.environ.get('DOCKER_FIXTURE_LABEL_COMMIT', os.environ['DOCKER_FIXTURE_COMMIT']),
                                'org.opencontainers.image.version': os.environ.get('DOCKER_FIXTURE_VERSION', 'server-v9.9.9')}}}))
 elif args[:1] == ['pull']:
-    if os.environ.get('FAIL_DOCKER_PULL'): sys.exit(1)
+    if os.environ.get('FAIL_DOCKER_PULL') or (os.environ.get('FAIL_MIRROR_PULL') and args[1] == os.environ.get('DOCKER_FIXTURE_MIRROR')): sys.exit(1)
 elif args[:1] == ['run']:
     if '--version' in args and '--entrypoint' in args:
         component = pathlib.Path(args[args.index('--entrypoint') + 1]).name
@@ -233,6 +272,15 @@ else:
                 os.kill(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
 
+    def simulate_host_listener(self, port, line):
+        self.ss_listeners.write_text(f'{port} {line}\n')
+
+    def clear_host_listeners(self):
+        self.ss_listeners.unlink(missing_ok=True)
+
+    def host_ss_calls(self):
+        return self.ss_log.read_text().splitlines() if self.ss_log.exists() else []
+
     def assert_not_deployed(self):
         self.assertFalse(self.target.exists())
         for call in self.calls():
@@ -245,8 +293,11 @@ else:
         directory = self.path / name
         files = {
             'server/Dockerfile': (ROOT / 'server/Dockerfile').read_bytes(),
+            'server/.dockerignore': b'.git\n',
             'server/go.mod': b'module example.test/server\n',
             'server/go.sum': b'',
+            'server/admin-ui/package.json': b'{"name":"fixture"}\n',
+            'server/admin-ui/package-lock.json': b'{"lockfileVersion":3}\n',
             'server/main.go': b'package main\nfunc main() {}\n',
             'scripts/install-server-docker.sh': (ROOT / 'scripts/install-server-docker.sh').read_bytes(),
             'deploy/selfhost/compose.production.yml': (ROOT / 'deploy/selfhost/compose.production.yml').read_bytes(),
@@ -279,7 +330,9 @@ else:
     def manifest(self, *, commit=COMMIT, checksum=True):
         path = self.path / 'SERVER-IMAGE.json'
         path.write_text(json.dumps({'schema_version': 1, 'version': 'server-v9.9.9',
-                                    'source_sha': commit, 'image': IMAGE}))
+                                    'source_sha': commit, 'image': IMAGE,
+                                    'digest': IMAGE.split('@', 1)[1],
+                                    'platforms': ['linux/amd64', 'linux/arm64']}))
         digest = hashlib.sha256(path.read_bytes()).hexdigest() if checksum else '0' * 64
         (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{digest}  SERVER-IMAGE.json\n')
 
@@ -671,6 +724,27 @@ else:
         self.log.unlink(missing_ok=True)
         return container
 
+    def test_isolated_ss_fixture_handles_443_occupancy_and_keeps_port_conflict_protection(self):
+        self.existing_public_deployment()
+        before = (self.target / '.env').read_bytes()
+        self.log.unlink(missing_ok=True)
+        self.simulate_host_listener(443, 'LISTEN 0 4096 127.0.0.2:443 0.0.0.0:*')
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('主机 TCP 443 已被占用', result.stderr)
+        self.assertEqual(before, (self.target / '.env').read_bytes())
+        self.assertTrue(any('sport = :443' in call for call in self.host_ss_calls()))
+        calls = [call['args'] for call in self.calls()]
+        self.assertFalse(any(
+            args[:1] in (['stop'], ['pull'], ['run'])
+            or (args[:1] == ['compose'] and ('up' in args or 'build' in args) and '--help' not in args)
+            for args in calls
+        ))
+        self.clear_host_listeners()
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['args'][:1] == ['stop'] for call in self.calls()))
+
     def test_unattended_relay_port_conflict_fails_before_building_with_a_new_port_hint(self):
         self.existing_public_deployment()
         self.published_container({'18081/tcp': [{'HostPort': '18081', 'HostIp': '0.0.0.0'}]})
@@ -703,6 +777,28 @@ else:
         self.assertEqual(before_control.split('RELAY_CATALOG_JSON=')[0], control.split('RELAY_CATALOG_JSON=')[0])
         self.assertEqual(before_relay.split('RELAY_BIND=')[0], relay.split('RELAY_BIND=')[0])
         self.assertIn('proxy_pass http://control:18080;', (config / 'edge/nginx.conf').read_text())
+
+    def test_existing_relay_port_change_updates_optional_udp_bind(self):
+        self.existing_public_deployment()
+        relay_path = self.target / 'config' / 'relay.env'
+        original = relay_path.read_text()
+        relay_path.write_text(original + 'RELAY_UDP_BIND=:18081\n')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        relay = relay_path.read_text()
+        expected = original.replace('RELAY_BIND=:18081', 'RELAY_BIND=:38081') + 'RELAY_UDP_BIND=:38081\n'
+        self.assertEqual(relay, expected)
+
+    def test_existing_relay_port_change_keeps_empty_udp_bind_disabled(self):
+        self.existing_public_deployment()
+        relay_path = self.target / 'config' / 'relay.env'
+        original = relay_path.read_text()
+        relay_path.write_text(original + 'RELAY_UDP_BIND=\n')
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:38081', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        relay = relay_path.read_text()
+        expected = original.replace('RELAY_BIND=:18081', 'RELAY_BIND=:38081') + 'RELAY_UDP_BIND=\n'
+        self.assertEqual(relay, expected)
 
     def test_relay_port_change_recreates_services_and_reloads_rewritten_configuration(self):
         self.existing_public_deployment()
@@ -869,6 +965,43 @@ esac
         self.assertIn(f'P2WLAN_IMAGE={IMAGE}', settings)
         self.assertIn(f'P2WLAN_COMMIT={COMMIT}', settings)
 
+    def test_image_mirror_preserves_origin_digest_and_manifest_identity(self):
+        self.manifest()
+        repo = 'mirror.example.test/team/server'
+        mirror = repo + '@' + IMAGE.split('@')[1]
+        self.env['DOCKER_FIXTURE_MIRROR'] = mirror
+        result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo, image=None)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([call['args'] for call in self.calls() if call['args'][:1] == ['pull']], [['pull', mirror]])
+        self.assertIn(f'P2WLAN_IMAGE={mirror}', (self.target / '.env').read_text())
+
+    def test_failed_or_wrong_digest_mirror_falls_back_to_canonical(self):
+        repo = 'mirror.example.test/team/server'
+        mirror = repo + '@' + IMAGE.split('@')[1]
+        self.env['DOCKER_FIXTURE_MIRROR'] = mirror
+        for condition in ('FAIL_MIRROR_PULL', 'BAD_MIRROR_DIGEST'):
+            with self.subTest(condition=condition):
+                self.env[condition] = '1'
+                if self.log.exists():
+                    self.log.unlink()
+                result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([call['args'] for call in self.calls() if call['args'][:1] == ['pull']],
+                                 [['pull', mirror], ['pull', IMAGE]])
+                self.assertIn(f'P2WLAN_IMAGE={IMAGE}', (self.target / '.env').read_text())
+                del self.env[condition]
+
+    def test_offline_image_uses_preloaded_exact_digest_without_pull(self):
+        result = self.run_installer('--dev-localhost', '--no-start', '--offline-image')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(any(call['args'][:1] == ['pull'] for call in self.calls()))
+
+    def test_invalid_mirror_rejected_before_any_docker_call(self):
+        for repo in ('https://mirror.example.test/server', 'mirror.example.test/server:latest', 'mirror.example.test/server@sha256:abc'):
+            result = self.run_installer('--dev-localhost', '--no-start', '--image-mirror', repo)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.calls(), [])
+
     def test_adjacent_manifest_checksum_mismatch_fails_before_docker(self):
         self.manifest(checksum=False)
         result = self.run_installer('--dev-localhost', '--no-start', image=None)
@@ -882,6 +1015,76 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any(call['args'][:1] == ['run'] and '--output' in call['args'] for call in self.calls()))
         self.assertFalse((self.target / 'config/control.env').exists())
+
+    def test_adjacent_manifest_requires_digest_platforms_and_unique_keys_before_docker(self):
+        self.manifest()
+        path = self.path / 'SERVER-IMAGE.json'
+        original = json.loads(path.read_text())
+        cases = {
+            'missing_digest_platforms': {key: value for key, value in original.items() if key not in ('digest', 'platforms')},
+            'wrong_digest': {**original, 'digest': 'sha256:' + 'f' * 64},
+            'wrong_platforms': {**original, 'platforms': ['linux/arm64']},
+        }
+        for label, metadata in cases.items():
+            with self.subTest(label=label):
+                path.write_text(json.dumps(metadata))
+                checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--dev-localhost', '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls(), [])
+                self.assertFalse(self.target.exists())
+        raw = '{"schema_version": 1, "version": "server-v8.8.8", ' + path.read_text().lstrip()[1:]
+        path.write_text(raw)
+        checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+        (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+        result = self.run_installer('--dev-localhost', '--no-start', image=None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.calls(), [])
+
+    def test_source_manifest_requires_official_build_files(self):
+        for relative in ('server/.dockerignore', 'server/admin-ui/package.json', 'server/admin-ui/package-lock.json'):
+            with self.subTest(relative=relative):
+                source = self.source_bundle(name='missing-' + relative.rsplit('/', 1)[-1])
+                (source / relative).unlink()
+                metadata = json.loads((source / 'SERVER-SOURCE.json').read_text())
+                metadata['files'].pop(relative)
+                self.write_source_manifest(source, metadata)
+                result = self.run_installer('--source', str(source), '--dev-localhost', '--dry-run', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_not_deployed()
+
+    def test_existing_deployment_release_evidence_failure_stops_before_service_change(self):
+        first = self.run_installer('--dev-localhost', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        environment = (self.target / '.env').read_bytes()
+        runtime = (self.target / 'compose.yml').read_bytes()
+        config = self.target / 'config'
+        files_before = {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()}
+        calls_before = len(self.calls())
+        path = self.path / 'SERVER-IMAGE.json'
+        self.manifest()
+        original = json.loads(path.read_text())
+        cases = {
+            'checksum': None,
+            'digest': json.dumps({**original, 'digest': 'sha256:' + 'f' * 64}),
+            'platforms': json.dumps({**original, 'platforms': ['linux/arm64']}),
+        }
+        for label, raw in cases.items():
+            with self.subTest(label=label):
+                if raw is None:
+                    path.write_text(json.dumps(original))
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{"0" * 64}  SERVER-IMAGE.json\n')
+                else:
+                    path.write_text(raw)
+                    checksum = hashlib.sha256(path.read_bytes()).hexdigest()
+                    (self.path / 'SERVER-IMAGE.json.sha256').write_text(f'{checksum}  SERVER-IMAGE.json\n')
+                result = self.run_installer('--manifest', str(path), '--no-start', image=None)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.calls()[calls_before:], [])
+                self.assertEqual((self.target / '.env').read_bytes(), environment)
+                self.assertEqual((self.target / 'compose.yml').read_bytes(), runtime)
+                self.assertEqual(files_before, {str(path.relative_to(config)): path.read_bytes() for path in config.rglob('*') if path.is_file()})
 
     def test_fixed_version_downloads_only_its_checksum_bound_image_manifest(self):
         self.manifest()
@@ -1876,6 +2079,57 @@ print('200')
         self.assertIn('sudo mv ', output)
         self.assertIn(str(disabled), output)
 
+
+
+    def test_host_nginx_foreign_web_listener_blocks_before_pull_or_build(self):
+        fixture = self.path / 'foreign-port.json'
+        fixture.write_text(json.dumps({'name': 'other-web', 'ports': {'80/tcp': [
+            {'HostIp': '0.0.0.0', 'HostPort': '80'}]}}))
+        self.env['FIXTURE_WEB_CONTAINER'] = str(fixture)
+        result = self.run_installer('--relay-endpoint', 'tls://relay.example.test:18081',
+                                    '--tls-mode', 'selfsigned', '--edge-mode', 'nginx')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn('宿主机 nginx 无法使用 80/443', result.stderr)
+        self.assertIn('other-web', result.stderr)
+        self.assertIn('--edge-mode builtin --http-port 8080 --https-port 8443', result.stderr)
+        self.assert_not_deployed()
+        self.assertFalse(any(call['args'][0] == 'stop' for call in self.calls()))
+
+    def test_failed_host_nginx_install_can_switch_to_builtin_without_regenerating_tls(self):
+        self.existing_public_deployment()
+        first = self.run_installer('--edge-mode', 'nginx', '--no-start')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        # The old installer commits the nginx mode before writing the site. A
+        # failed nginx startup can leave the mode but no managed site.
+        self.nginx_site().unlink()
+        config = self.target / 'config'
+        before = {name: (config / name).read_bytes() for name in ('control.env','relay.env','tls.crt','tls.key')}
+        self.log.unlink(missing_ok=True)
+        result = self.run_installer('--edge-mode', 'builtin', '--http-port', '8080',
+                                    '--https-port', '8443', '--no-start')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=builtin', settings)
+        self.assertIn('P2WLAN_HTTPS_PORT=8443', settings)
+        self.assertEqual(before, {name: (config / name).read_bytes() for name in before})
+        self.assertEqual(list(self.nginx_dir.glob('p2wlan-*.conf')), [])
+
+
+    @unittest.skipUnless(os.name == 'posix', 'interactive terminal requires POSIX')
+    def test_host_nginx_wizard_switches_to_builtin_ports_without_stopping_other_web(self):
+        owner = self.existing_web_conflict()
+        code, output = self.run_interactive([
+            ('启动方式', '1'), ('确认部署', '5'), ('HTTPS入口', '2'), ('面板域名', ''),
+            ('确认部署', '1'), ('处理宿主机端口冲突', '1'),
+            ('网页 HTTP 端口', '38080'), ('网页 HTTPS 端口', '38443'),
+            ('确认改用内置 nginx', '1')])
+        self.assertEqual(code, 0, output)
+        settings = (self.target / '.env').read_text()
+        self.assertIn('P2WLAN_EDGE_MODE=builtin', settings)
+        self.assertIn('P2WLAN_HTTPS_PORT=38443', settings)
+        self.assertIn('管理后台地址：https://relay.example.test:38443/admin/', output)
+        self.assertTrue(owner.exists())
+        self.assertFalse(any(call['args'][0] == 'stop' for call in self.calls()))
 
 if __name__ == '__main__':
     unittest.main()

@@ -97,6 +97,7 @@ impl Daemon {
     }
 
     /// Store a freshly gathered/committed snapshot as the shared lease.
+    #[cfg(test)]
     async fn publish_candidate_snapshot(
         &self,
         candidates: Vec<String>,

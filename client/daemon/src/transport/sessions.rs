@@ -532,17 +532,29 @@ impl WireGuardTransport {
         peer_id: &str,
         session_instance: Option<u64>,
     ) -> CurrentSessionEvidenceGuardOutcome {
+        self.acquire_current_session_evidence_guard_observed(peer_id, session_instance)
+            .await
+            .0
+    }
+
+    // The detail label carries no authorization and never changes the outcome.
+    pub(in crate::transport) async fn acquire_current_session_evidence_guard_observed(
+        &self,
+        peer_id: &str,
+        session_instance: Option<u64>,
+    ) -> (CurrentSessionEvidenceGuardOutcome, Option<&'static str>) {
+        use CurrentSessionEvidenceGuardOutcome::{Contended, Current, Stale};
         let Some(session_instance) = session_instance else {
-            return CurrentSessionEvidenceGuardOutcome::Stale;
+            return (Stale, None);
         };
         let emit_lock = self.outbound_emit_lock(peer_id).await;
         let Ok(emit_guard) = emit_lock.try_lock_owned() else {
-            return CurrentSessionEvidenceGuardOutcome::Contended;
+            return (Contended, Some("peer_emit_guard"));
         };
         match self.try_session_instance_state(peer_id, session_instance) {
-            Some((_, true)) => CurrentSessionEvidenceGuardOutcome::Current(emit_guard),
-            Some((_, false)) => CurrentSessionEvidenceGuardOutcome::Stale,
-            None => CurrentSessionEvidenceGuardOutcome::Contended,
+            Some((_, true)) => (Current(emit_guard), None),
+            Some((_, false)) => (Stale, None),
+            None => (Contended, Some("sessions_map")),
         }
     }
 

@@ -445,9 +445,24 @@ def classify_attempt(
         evidence_reason = evidence["decision"].get("reason_code")
         if isinstance(evidence_reason, str):
             signature["evidence_reason"] = evidence_reason
-            if evidence_reason in HARD_REASON_CODES:
+            effective_reason = evidence_reason
+            # round_finalization publishes a failure-only schema-1 projection
+            # whose decision reason is prefixed with harness: (the aggregate
+            # failure report uses the same shape). Validate its suffix without
+            # treating the retained failure projection itself as unknown.
+            if (
+                evidence.get("schema_version") == 1
+                and evidence.get("result") == "fail"
+                and isinstance(evidence.get("executed"), bool)
+                and "nat_terminal" in evidence
+                and evidence.get("nat_terminal") is None
+                and evidence["decision"].get("result") == "fail"
+                and evidence_reason.startswith("harness:")
+            ):
+                effective_reason = evidence_reason.removeprefix("harness:")
+            if effective_reason in HARD_REASON_CODES:
                 return _failure("hard_evidence_reason", signature)
-            if evidence_reason not in KNOWN_REASON_CODES:
+            if effective_reason not in KNOWN_REASON_CODES:
                 return _failure("unknown_failure_reason", signature)
 
     readiness_records = readiness or []

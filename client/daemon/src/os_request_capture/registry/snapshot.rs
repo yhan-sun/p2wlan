@@ -202,7 +202,7 @@ impl CaptureSession {
                 retained_original_reads: state.read_history.len(),
                 original_input_registry_refusal: self.state.input_refusal_snapshot(),
                 original_authenticated_input_registry_refusal: self
-                    .state
+                    .authenticated_state
                     .authenticated_refusal_snapshot(),
                 original_system_write_registry_refusal: self
                     .system_write_state

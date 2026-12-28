@@ -16,6 +16,42 @@ async fn spawn_peer_reflexive_micro_window(
     punch_at_ms: Option<u64>,
     origin: &'static str,
 ) {
+    spawn_peer_reflexive_micro_window_fenced(
+        udp,
+        peers,
+        punch_deduplicator,
+        peer_id,
+        candidates,
+        punch_at_ms,
+        origin,
+        None,
+    )
+    .await;
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn spawn_peer_reflexive_micro_window_fenced(
+    udp: UdpTransport,
+    peers: Arc<PeerManager>,
+    punch_deduplicator: PunchAttemptDeduplicator,
+    peer_id: String,
+    candidates: Vec<SocketAddr>,
+    punch_at_ms: Option<u64>,
+    origin: &'static str,
+    publication_fence: Option<Arc<control::CandidatePublicationFence>>,
+) {
+    let udp = match publication_fence
+        .as_ref()
+        .and_then(|fence| fence.endpoint_publication_identity())
+    {
+        Some((owner, generation)) => udp.with_probe_publication_identity(owner, generation),
+        None => udp,
+    };
+    if let Some(fence) = publication_fence.as_ref() {
+        if !fence.is_current().await {
+            return;
+        }
+    }
     let Some(punch_at_ms) = punch_at_ms else {
         peers
             .record_direct_event(
@@ -57,7 +93,11 @@ async fn spawn_peer_reflexive_micro_window(
             .await;
         return;
     }
-    if peers.is_direct(&peer_id).await {
+    if peers.is_direct(&peer_id).await
+        || publication_fence
+            .as_ref()
+            .is_some_and(|fence| !fence.lifecycle_is_current())
+    {
         return;
     }
     let Some(peer_session_generation) = peers.peer_session_generation_sync(&peer_id) else {
@@ -79,6 +119,12 @@ async fn spawn_peer_reflexive_micro_window(
             .await;
         return;
     };
+    if publication_fence
+        .as_ref()
+        .is_some_and(|fence| !fence.lifecycle_is_current())
+    {
+        return;
+    }
     let generation = peers.current_network_generation().await;
     let Some(claim) = punch_deduplicator
         .claim_for_epoch_with_rendezvous_for_peer_session(
@@ -124,7 +170,11 @@ async fn spawn_peer_reflexive_micro_window(
     let delay = relay_assisted_punch_delay(Some(punch_at_ms));
     let session_id = session.session_id();
     tokio::spawn(async move {
-        if !peers.peer_session_is_current_sync(&peer_id, peer_session_generation) {
+        if !peers.peer_session_is_current_sync(&peer_id, peer_session_generation)
+            || publication_fence
+                .as_ref()
+                .is_some_and(|fence| !fence.lifecycle_is_current())
+        {
             return;
         }
         peers
@@ -168,18 +218,27 @@ async fn spawn_peer_reflexive_micro_window(
         if peers.is_direct(&peer_id).await
             || session.is_cancelled()
             || !peers.peer_session_is_current_sync(&peer_id, peer_session_generation)
+            || publication_fence
+                .as_ref()
+                .is_some_and(|fence| !fence.lifecycle_is_current())
         {
             return;
         }
 
         let dispatch_at_ms = session.mark_first_send_started();
+        let dispatch_monotonic_ms = crate::udp::monotonic_millis();
         let cancellation = session.cancellation_handle();
         let mut send_result = None;
         let outcome = run_owned_punch_session_with_deadline(
             &session,
             PEER_REFLEXIVE_MICRO_WINDOW_DEADLINE,
             async {
-                let owner_gate = || !cancellation.is_cancelled();
+                let owner_gate = || {
+                    !cancellation.is_cancelled()
+                        && publication_fence
+                            .as_ref()
+                            .is_none_or(|fence| fence.lifecycle_is_current())
+                };
                 send_result = Some(
                     udp.punch_candidates_primary_socket_until_not_direct_gated_report(
                         &peer_id,
@@ -227,9 +286,18 @@ async fn spawn_peer_reflexive_micro_window(
             }
             PunchSessionOutcome::Completed => match send_result {
                 Some(Ok(report)) => {
-                    let first_send_deviation_ms = report
-                        .first_send_at_ms
-                        .map(|actual| i128::from(actual) - i128::from(punch_at_ms));
+                    let actual_first_send_at_ms = report.first_send_at_ms;
+                    let actual_first_send_at_unix_ms = crate::actual_first_send_wall_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                    );
+                    let first_send_deviation_ms = crate::punch_first_send_deviation_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                        Some(punch_at_ms),
+                    );
                     let socket_index = report.per_socket_sent.first().map(|(index, _)| *index);
                     let per_socket_sent = report
                         .per_socket_sent
@@ -246,8 +314,7 @@ async fn spawn_peer_reflexive_micro_window(
                         Some(targets.len()),
                         Some(report.packets_sent),
                         format!(
-                            "origin={origin} session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} actual_first_send_at_ms={:?} first_send_deviation_ms={first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
-                            report.first_send_at_ms,
+                            "origin={origin} session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} dispatch_monotonic_ms={dispatch_monotonic_ms} actual_first_send_at_ms={actual_first_send_at_ms:?} actual_first_send_at_unix_ms={actual_first_send_at_unix_ms:?} first_send_deviation_ms={first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
                         ),
                     ).await;
                     peers.record_direct_event_for_generation_with_socket(

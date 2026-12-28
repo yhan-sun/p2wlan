@@ -45,6 +45,24 @@ def require(condition, reason):
         raise SmokeFailure(reason)
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate JSON key: ' + key)
+        result[key] = value
+    return result
+
+
+def parse_json_object(raw, reason):
+    try:
+        value = json.loads(raw, object_pairs_hook=unique_object)
+    except (UnicodeError, ValueError):
+        require(False, reason)
+    require(isinstance(value, dict), reason)
+    return value
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, request, response, code, message, headers, new_url):
         return None
@@ -74,7 +92,10 @@ def verify_source_archive(archive, version, source_sha):
     metadata_names = {'SERVER-SOURCE.json', 'SERVER-SOURCE.json.sha256'}
     fixed = {'scripts/install-server-docker.sh', 'deploy/selfhost/compose.production.yml',
              'deploy/selfhost/compose.build.yml'}
-    required = fixed | {'server/Dockerfile', 'server/go.mod', 'server/go.sum'}
+    required = fixed | {
+        'server/Dockerfile', 'server/.dockerignore', 'server/go.mod', 'server/go.sum',
+        'server/admin-ui/package.json', 'server/admin-ui/package-lock.json',
+    }
     with tarfile.open(archive, 'r:gz') as bundle:
         members, directories, expanded = {}, set(), 0
         for member in bundle:
@@ -95,10 +116,13 @@ def verify_source_archive(archive, version, source_sha):
             require(len(members) <= 4098 and expanded <= 256 * 1024 * 1024, 'public_source_expanded_size_limit')
         require(metadata_names.issubset(members), 'public_source_manifest_missing')
         raw = bundle.extractfile(members['SERVER-SOURCE.json']).read()
-        sidecar = bundle.extractfile(members['SERVER-SOURCE.json.sha256']).read().decode('ascii').strip()
+        try:
+            sidecar = bundle.extractfile(members['SERVER-SOURCE.json.sha256']).read().decode('ascii').strip()
+        except UnicodeError:
+            require(False, 'public_source_manifest_checksum')
         match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', sidecar)
         require(match and hashlib.sha256(raw).hexdigest() == match[1].lower(), 'public_source_manifest_checksum')
-        metadata = json.loads(raw)
+        metadata = parse_json_object(raw, 'public_source_manifest_identity')
         require(metadata.get('schema_version') == 1 and metadata.get('version') == version
                 and metadata.get('source_sha') == source_sha and metadata.get('context') == 'server',
                 'public_source_manifest_identity')
@@ -246,10 +270,13 @@ class PublishedServerSmoke:
     def prepare_image(self):
         base = f'https://github.com/{self.args.repo}/releases/download/{self.args.version}'
         raw = self.public_download(base + '/SERVER-IMAGE.json', 64 * 1024)
-        checksum = self.public_download(base + '/SERVER-IMAGE.json.sha256', 1024).decode('ascii')
+        try:
+            checksum = self.public_download(base + '/SERVER-IMAGE.json.sha256', 1024).decode('ascii')
+        except UnicodeError:
+            require(False, 'public_image_manifest_checksum')
         match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-IMAGE.json', checksum.strip())
         require(match and hashlib.sha256(raw).hexdigest() == match[1].lower(), 'public_image_manifest_checksum')
-        metadata = json.loads(raw)
+        metadata = parse_json_object(raw, 'public_image_manifest_identity')
         self.image = metadata.get('image', '')
         require(metadata.get('schema_version') == 1 and metadata.get('version') == self.args.version
                 and metadata.get('source_sha') == self.args.expected_source_sha, 'public_image_manifest_identity')
@@ -269,7 +296,10 @@ class PublishedServerSmoke:
     def prepare_source(self):
         base = f'https://github.com/{self.args.repo}/releases/download/{self.args.version}'
         name = 'p2wlan-server-source.tar.gz'
-        sidecar = self.public_download(base + '/' + name + '.sha256', 1024).decode('ascii').strip()
+        try:
+            sidecar = self.public_download(base + '/' + name + '.sha256', 1024).decode('ascii').strip()
+        except UnicodeError:
+            require(False, 'public_source_archive_checksum_format')
         match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]' + re.escape(name), sidecar)
         require(match, 'public_source_archive_checksum_format')
         with tempfile.TemporaryDirectory(prefix='p2wlan-public-source-', dir=os.environ['RUNNER_TEMP']) as directory:
@@ -294,7 +324,7 @@ class PublishedServerSmoke:
             require(settings.get('P2WLAN_INSTALL_MODE') == 'source' and settings.get('P2WLAN_SOURCE_DIR') == str(source)
                     and source.is_dir() and re.fullmatch(r'sha256:[a-f0-9]{64}', self.image),
                     'installed_source_build_configuration')
-            metadata = json.loads((source / 'SERVER-SOURCE.json').read_text())
+            metadata = parse_json_object((source / 'SERVER-SOURCE.json').read_bytes(), 'persisted_source_identity')
             require(metadata.get('version') == self.args.version
                     and metadata.get('source_sha') == self.args.expected_source_sha
                     and sha256(source / 'SERVER-SOURCE.json') == self.evidence.get('source_manifest_sha256'),

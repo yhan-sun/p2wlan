@@ -14,6 +14,7 @@ import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/api/control_api.dart';
+import '../../shared/control_error_copy.dart';
 import '../../core/api/diagnostics_api.dart';
 import '../../core/build_info.dart';
 import '../../core/capabilities/platform_capabilities.dart';
@@ -29,6 +30,7 @@ import '../../core/update/update_preparation.dart';
 import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
 import '../../shared/layout/app_breakpoints.dart';
+import '../../shared/layout/ui29_b_visual.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/desktop_card.dart';
@@ -60,6 +62,86 @@ typedef _SettingsStatusProjection = ({
   String daemonBuildSignature,
 });
 
+/// Draft validation failures are stored by kind, not localized text, so a
+/// language switch re-renders the same error in the current locale.
+enum _SettingsDraftError {
+  deviceNameRequired,
+  serverUrlInvalid,
+  serverCredentialNeeded,
+  networkIdRequired,
+  virtualIpInvalid,
+  mtuInvalid,
+  overlayCidrInvalid,
+  udpBindInvalid,
+  udpAdvertiseInvalid,
+}
+
+extension _SettingsDraftErrorMessage on _SettingsDraftError {
+  String message(AppStrings strings) => switch (this) {
+    _SettingsDraftError.deviceNameRequired =>
+      strings.settingsDeviceNameRequiredDraft,
+    _SettingsDraftError.serverUrlInvalid =>
+      strings.settingsServerUrlInvalidDraft,
+    _SettingsDraftError.serverCredentialNeeded =>
+      strings.settingsServerCredentialNeededDraft,
+    _SettingsDraftError.networkIdRequired =>
+      strings.settingsNetworkIdRequiredDraft,
+    _SettingsDraftError.virtualIpInvalid =>
+      strings.settingsVirtualIpInvalidDraft,
+    _SettingsDraftError.mtuInvalid => strings.settingsMtuInvalidDraft,
+    _SettingsDraftError.overlayCidrInvalid =>
+      strings.settingsOverlayCidrInvalidDraft,
+    _SettingsDraftError.udpBindInvalid => strings.settingsUdpBindInvalidDraft,
+    _SettingsDraftError.udpAdvertiseInvalid =>
+      strings.settingsUdpAdvertiseInvalidDraft,
+  };
+}
+
+/// Raw diagnostics URL failure; [AppStrings.diagnosticsUrlError] produces the
+/// safe copy for the active locale whenever the field is rendered.
+class _SettingsDiagnosticsError {
+  const _SettingsDiagnosticsError(this.raw);
+
+  final String raw;
+
+  String message(AppStrings strings) => strings.diagnosticsUrlError(raw);
+}
+
+/// Persistent category save failures keep their type and raw model message;
+/// only the active locale decides the visible copy.
+sealed class _SettingsFormError {
+  const _SettingsFormError();
+
+  String message(AppStrings strings);
+
+  factory _SettingsFormError.validation(String raw) =>
+      _SettingsValidationFormError(raw);
+}
+
+final class _SettingsValidationFormError extends _SettingsFormError {
+  const _SettingsValidationFormError(this.raw);
+
+  final String raw;
+
+  @override
+  String message(AppStrings strings) =>
+      strings.localizeSettingsValidationError(raw);
+}
+
+final class _SettingsCredentialRestoreFormError extends _SettingsFormError {
+  const _SettingsCredentialRestoreFormError();
+
+  @override
+  String message(AppStrings strings) => strings.credentialSaveRestoreFailed;
+}
+
+final class _SettingsSaveFormError extends _SettingsFormError {
+  const _SettingsSaveFormError();
+
+  @override
+  String message(AppStrings strings) => strings.settingsSaveFailed;
+}
+
 /// Lets the app shell unwind Settings' medium-width in-place root/detail
 /// navigation before handling a system back gesture as product-level
 /// navigation.
@@ -86,6 +168,7 @@ class SettingsPage extends StatefulWidget {
     required this.statusStore,
     this.capabilities,
     this.controlApi,
+    this.sessionLogBundleLoader,
     this.updateService,
     this.onLogout,
     this.onOpenTroubleshooting,
@@ -96,6 +179,7 @@ class SettingsPage extends StatefulWidget {
     this.showHeader = true,
     this.desktopOverviewHeader,
     this.desktopDetailAction,
+    this.desktopDetailDragSurface,
     this.desktopDetailTopInset = AppTokens.space16,
   });
 
@@ -109,6 +193,10 @@ class SettingsPage extends StatefulWidget {
   /// Optional auth client override used by tests and embedded shells. When
   /// omitted, the page owns a client for account profiles and support logs.
   final ControlApi? controlApi;
+
+  /// Test seam: replaces the on-disk log bundle read while preserving upload
+  /// confirmation, upload API redaction and error handling.
+  final Future<CurrentSessionLogBundle> Function()? sessionLogBundleLoader;
 
   /// Optional update service override used by tests. Production callers can
   /// omit it to use the fixed GitHub Releases client.
@@ -135,6 +223,10 @@ class SettingsPage extends StatefulWidget {
   /// already has its own title. Its refresh control travels into that row.
   final Widget? desktopOverviewHeader;
   final Widget? desktopDetailAction;
+
+  /// Windows caption drag surface kept mounted when compact detail replaces
+  /// the overview header, so the window remains draggable from the top edge.
+  final Widget? desktopDetailDragSurface;
   final double desktopDetailTopInset;
 
   @override
@@ -161,7 +253,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _relayServersController;
   late final UsernameSettingsController _usernameController;
 
-  final _fieldErrors = <TextEditingController, String>{};
+  final _fieldErrors = <TextEditingController, _SettingsDraftError>{};
   final _fieldFocus = <TextEditingController, FocusNode>{};
   FocusNode _focusFor(TextEditingController controller) =>
       _fieldFocus.putIfAbsent(controller, () => FocusNode());
@@ -172,18 +264,29 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  String? _diagnosticsError;
-  String? _formError;
+  String? _fieldErrorText(
+    TextEditingController controller,
+    AppStrings strings,
+  ) => _fieldErrors[controller]?.message(strings);
+
+  _SettingsDiagnosticsError? _diagnosticsError;
+  _SettingsFormError? _formError;
   SettingsCategory? _formErrorCategory;
   var _saving = false;
   SettingsCategory? _savingCategory;
+  var _saveRun = 0;
+  var _reloadingDrafts = false;
+  String? _observedAccountSession;
+  String? _activeSaveTargetAccountSession;
+  int? _activeSaveRun;
   var _restartPhase = LocalConnectionRestartPhase.idle;
-  (int, String)? _restartOwner;
+  (int, String, String)? _restartOwner;
   LocalConnectionRestartPhase get _currentRestartPhase =>
       _restartOwner ==
           (
             widget.statusStore.sessionRevision,
             widget.settingsStore.settings.diagnosticsUrl,
+            widget.settingsStore.settings.networkId,
           )
       ? _restartPhase
       : LocalConnectionRestartPhase.idle;
@@ -195,9 +298,10 @@ class _SettingsPageState extends State<SettingsPage> {
   var _checkingForUpdates = false;
   UpdateCheckResult? _updateCheckResult;
   String? _immediateSaved;
-  String? _immediateError;
   (String, Future<void> Function())? _failedPreference;
-  String? _logUploadError;
+
+  /// Stored as the original typed error so the notice re-localizes on rebuild.
+  Object? _logUploadError;
   var _nativeBuildInfoLoading = false;
   NativeBuildInfo? _nativeBuildInfo;
   String? _nativeBuildInfoError;
@@ -263,8 +367,11 @@ class _SettingsPageState extends State<SettingsPage> {
     _controlApi = widget.controlApi ?? ControlApi();
     _updateService = widget.updateService ?? UpdateService();
     _statusViewNotifier = ValueNotifier(_statusProjection(widget.statusStore));
+    widget.settingsStore.addListener(_onSettingsChanged);
     widget.statusStore.addListener(_onStatusChanged);
+    widget.statusStore.refreshActivity.addListener(_onStatusChanged);
     final settings = widget.settingsStore.settings;
+    _observedAccountSession = accountSessionKey(settings);
     _usernameController = UsernameSettingsController(
       username: settings.accountUsername,
     )..addListener(_notifyDirty);
@@ -325,14 +432,33 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.statusStore != widget.statusStore ||
-        oldWidget.settingsStore != widget.settingsStore) {
-      if (_restartPhase == LocalConnectionRestartPhase.stopping ||
-          _restartPhase == LocalConnectionRestartPhase.starting) {
-        _saving = false;
-      }
+    final settingsOwnerChanged =
+        oldWidget.settingsStore != widget.settingsStore;
+    if (oldWidget.statusStore != widget.statusStore || settingsOwnerChanged) {
+      // Any in-flight save belongs to the previous owner. Invalidate its
+      // completion receipt and release the replacement UI immediately.
+      _saveRun += 1;
+      _saving = false;
+      _savingCategory = null;
+      _activeSaveTargetAccountSession = null;
+      _activeSaveRun = null;
       _restartPhase = LocalConnectionRestartPhase.idle;
       _restartOwner = null;
+      if (settingsOwnerChanged) {
+        _observedAccountSession = accountSessionKey(
+          widget.settingsStore.settings,
+        );
+        clearAppNotices();
+        _clearAccountBoundFeedback();
+        _reloadDraftsFromSettings();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _notifyDirty();
+        });
+      }
+    }
+    if (settingsOwnerChanged) {
+      oldWidget.settingsStore.removeListener(_onSettingsChanged);
+      widget.settingsStore.addListener(_onSettingsChanged);
     }
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller?._detach(_handleBackRequest);
@@ -340,13 +466,63 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (oldWidget.statusStore != widget.statusStore) {
       oldWidget.statusStore.removeListener(_onStatusChanged);
+      oldWidget.statusStore.refreshActivity.removeListener(_onStatusChanged);
       widget.statusStore.addListener(_onStatusChanged);
+      widget.statusStore.refreshActivity.addListener(_onStatusChanged);
       _statusViewNotifier.value = _statusProjection(widget.statusStore);
+      if (!settingsOwnerChanged) _syncAccountSession();
     }
   }
 
+  void _onSettingsChanged() {
+    _syncAccountSession();
+  }
+
   void _onStatusChanged() {
+    _syncAccountSession();
     _statusViewNotifier.value = _statusProjection(widget.statusStore);
+  }
+
+  void _syncAccountSession() {
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    if (accountSession == _observedAccountSession) return;
+    _observedAccountSession = accountSession;
+    if (_saving &&
+        _activeSaveRun == _saveRun &&
+        _activeSaveTargetAccountSession == accountSession) {
+      // This page's own Account & Connection save transitioned the session.
+      // Its completion resets only that category and keeps other drafts, but
+      // feedback/notices from the previous account must still disappear.
+      clearAppNotices();
+      _clearAccountBoundFeedback();
+      return;
+    }
+    _saveRun += 1;
+    _saving = false;
+    _savingCategory = null;
+    _activeSaveTargetAccountSession = null;
+    _activeSaveRun = null;
+    _restartPhase = LocalConnectionRestartPhase.idle;
+    _restartOwner = null;
+    clearAppNotices();
+    _clearAccountBoundFeedback();
+    _reloadDraftsFromSettings();
+    if (mounted) {
+      _detailViewNotifier.value += 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _notifyDirty();
+      });
+    }
+  }
+
+  void _clearAccountBoundFeedback() {
+    _logUploadError = null;
+    _immediateSaved = null;
+    _failedPreference = null;
+    _diagnosticsError = null;
+    _formError = null;
+    _formErrorCategory = null;
+    _fieldErrors.clear();
   }
 
   _SettingsStatusProjection _statusProjection(StatusStore store) {
@@ -371,7 +547,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _onDraftChanged() {
-    if (!mounted) return;
+    if (!mounted || _reloadingDrafts) return;
     _notifyDirty();
     _updateState(() {});
   }
@@ -402,7 +578,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     widget.controller?._detach(_handleBackRequest);
+    widget.settingsStore.removeListener(_onSettingsChanged);
     widget.statusStore.removeListener(_onStatusChanged);
+    widget.statusStore.refreshActivity.removeListener(_onStatusChanged);
     if (_ownsControlApi) _controlApi.close();
     for (final controller in [
       _diagnosticsUrlController,
@@ -528,6 +706,7 @@ class _SettingsPageState extends State<SettingsPage> {
     SettingsCategory category,
     AppStrings strings, {
     required bool desktop,
+    UpdateCheckResult? offeredUpdate,
   }) {
     final settings = widget.settingsStore.settings;
     final theme = switch (AppThemeMode.fromCode(settings.themeMode)) {
@@ -540,7 +719,7 @@ class _SettingsPageState extends State<SettingsPage> {
         '${strings.languageLabel(settings.languageCode)} · '
             '${desktop ? strings.deviceName : theme}',
       SettingsCategory.appearance => theme,
-      SettingsCategory.about => _developerSummary(strings),
+      SettingsCategory.about => _developerSummary(strings, offeredUpdate),
       SettingsCategory.accountNetwork => _accountSummary(strings),
       SettingsCategory.advancedNetwork =>
         _capabilities.canConfigureTransportOverrides &&
@@ -556,7 +735,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 strings.diagnosticsOverview,
                 if (_capabilities.canOpenLocalLogs) strings.settingsLogsGroup,
               ].join(' · ')
-            : _developerSummary(strings),
+            : _developerSummary(strings, offeredUpdate),
     };
   }
 
@@ -606,9 +785,12 @@ class _SettingsPageState extends State<SettingsPage> {
         : version;
   }
 
-  String _developerSummary(AppStrings strings) {
+  String _developerSummary(
+    AppStrings strings,
+    UpdateCheckResult? offeredUpdate,
+  ) {
     final version = _clientVersionLabel(strings);
-    final result = _updateCheckResult;
+    final result = _updateCheckResult ?? offeredUpdate;
     final update = _checkingForUpdates
         ? strings.checkingForUpdates
         : result == null
@@ -644,7 +826,10 @@ class _SettingsPageState extends State<SettingsPage> {
         // Provide the page's own string scope so shared widgets (rows, save
         // bar, root, rail) resolve to the same locale as the page state, even
         // when the surrounding host scope differs.
-        return AppStringsScope(strings: strings, child: _buildBody(strings));
+        return AppNoticeScope(
+          owner: accountSessionKey(widget.settingsStore.settings),
+          child: AppStringsScope(strings: strings, child: _buildBody(strings)),
+        );
       },
     );
   }
@@ -686,62 +871,64 @@ class _SettingsPageState extends State<SettingsPage> {
         final layout = expanded
             ? _SettingsLayout.expanded
             : _SettingsLayout.rootDetail;
-        final body = Padding(
-          padding: EdgeInsets.fromLTRB(
-            horizontalInset,
-            desktop
-                ? showOverviewHeading
-                      ? AppTokens.space16
-                      : widget.desktopDetailTopInset
-                : isNarrow
-                ? AppTokens.space20
-                : AppTokens.space24,
-            horizontalInset,
-            desktop ? AppTokens.space12 : AppTokens.space20,
-          ),
-          child: Align(
-            alignment: const Alignment(0, -1),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: desktop
-                    ? AppTokens.desktopPageMaxWidth
-                    : settingsPageMaxWidth,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (widget.showHeader &&
-                      (desktop
-                          ? showOverviewHeading
-                          : selected == null && !expanded)) ...[
-                    PageHeading(
-                      title: strings.settings,
-                      subtitle: strings.settingsSubtitle,
-                      compact: isNarrow,
+        final body = Ui29BBackdrop(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              horizontalInset,
+              desktop
+                  ? showOverviewHeading
+                        ? AppTokens.space16
+                        : widget.desktopDetailTopInset
+                  : isNarrow
+                  ? AppTokens.space20
+                  : AppTokens.space24,
+              horizontalInset,
+              desktop ? AppTokens.space12 : AppTokens.space20,
+            ),
+            child: Align(
+              alignment: const Alignment(0, -1),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: desktop
+                      ? AppTokens.desktopPageMaxWidth
+                      : settingsPageMaxWidth,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (widget.showHeader &&
+                        (desktop
+                            ? showOverviewHeading
+                            : selected == null && !expanded)) ...[
+                      PageHeading(
+                        title: strings.settings,
+                        subtitle: strings.settingsSubtitle,
+                        compact: isNarrow,
+                      ),
+                      const SizedBox(height: AppTokens.space16),
+                    ],
+                    Expanded(
+                      child: _SettingsShell(
+                        layout: layout,
+                        categories: categories,
+                        selected: selected,
+                        onSelect: (category) {
+                          if (!desktop &&
+                              layout == _SettingsLayout.rootDetail &&
+                              !_capabilities.canUseSystemTray) {
+                            _openMobileCategory(category);
+                          } else {
+                            _selectInlineCategory(category);
+                          }
+                        },
+                        onBack: _handleBackRequest,
+                        strings: strings,
+                        credentialState: credentialState,
+                        state: this,
+                      ),
                     ),
-                    const SizedBox(height: AppTokens.space16),
                   ],
-                  Expanded(
-                    child: _SettingsShell(
-                      layout: layout,
-                      categories: categories,
-                      selected: selected,
-                      onSelect: (category) {
-                        if (!desktop &&
-                            layout == _SettingsLayout.rootDetail &&
-                            !_capabilities.canUseSystemTray) {
-                          _openMobileCategory(category);
-                        } else {
-                          _selectInlineCategory(category);
-                        }
-                      },
-                      onBack: _handleBackRequest,
-                      strings: strings,
-                      credentialState: credentialState,
-                      state: this,
-                    ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -751,7 +938,10 @@ class _SettingsPageState extends State<SettingsPage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (showOverviewHeading) overviewHeader,
+            if (showOverviewHeading)
+              overviewHeader
+            else if (widget.desktopDetailDragSurface != null)
+              widget.desktopDetailDragSurface!,
             Expanded(key: const ValueKey('settings-page-body'), child: body),
           ],
         );

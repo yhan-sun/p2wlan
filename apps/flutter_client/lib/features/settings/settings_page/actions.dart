@@ -105,17 +105,86 @@ extension _SettingsPageActions on _SettingsPageState {
     }
   }
 
+  void _reloadDraftsFromSettings() {
+    final settings = widget.settingsStore.settings;
+    _reloadingDrafts = true;
+    try {
+      _diagnosticsUrlController.text = settings.diagnosticsUrl;
+      _controlServerController.text = settings.controlServer;
+      _authTokenController.clear();
+      _networkIdController.text = settings.networkId;
+      _virtualIpController.text = settings.virtualIp;
+      _deviceNameController.text = settings.deviceName;
+      _overlayCidrController.text = settings.overlayCidr;
+      _tunInterfaceController.text = settings.effectiveTunInterface;
+      _mtuController.text = settings.mtu.toString();
+      _udpBindController.text = settings.udpBind;
+      _udpAdvertiseController.text = settings.udpAdvertise;
+      _relayServersController.text = settings.relayServers;
+      _socketPool = normalizeSocketPool(settings.socketPool);
+      _desktopTransportOverrides = settings.desktopTransportOverrides;
+      _closeBehavior = normalizeCloseBehavior(settings.closeBehavior);
+    } finally {
+      _reloadingDrafts = false;
+    }
+    _showTokenField = false;
+    _diagnosticsError = null;
+    _formError = null;
+    _formErrorCategory = null;
+    _logUploadError = null;
+    _fieldErrors.clear();
+  }
+
   /// Saves only the selected category's drafts on top of the currently
   /// persisted values. Other categories' drafts stay untouched in their
   /// controllers, so a General save can never be blocked by a pending
   /// Diagnostics URL edit or clobber another category's in-progress changes.
   Future<void> _saveCategory(SettingsCategory category) async {
     if (_saving) return;
-    final strings = AppStrings.fromCode(
-      widget.settingsStore.settings.languageCode,
-    );
-    if (!_validateCategory(category, strings)) return;
+    final settingsStore = widget.settingsStore;
+    final statusStore = widget.statusStore;
+    final current = settingsStore.settings;
+    final strings = AppStrings.fromCode(current.languageCode);
+    if (!_validateCategory(category)) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    final saveRun = ++_saveRun;
+    final sessionRevision = statusStore.sessionRevision;
+    final daemonWasRunning = statusStore.daemonReachable;
+    final processId = statusStore.snapshot?.processId;
+    final runtimeIncarnation = statusStore.snapshot?.runtimeIncarnation;
+    bool sameUiOwner() =>
+        mounted &&
+        identical(widget.settingsStore, settingsStore) &&
+        identical(widget.statusStore, statusStore) &&
+        saveRun == _saveRun;
+    bool sameErrorOwner() {
+      if (!sameUiOwner()) return false;
+      final live = settingsStore.settings;
+      if (normalizeControlServer(live.controlServer) !=
+              normalizeControlServer(current.controlServer) ||
+          normalizeDiagnosticsUrl(live.diagnosticsUrl) !=
+              normalizeDiagnosticsUrl(current.diagnosticsUrl) ||
+          (live.networkId.trim().isEmpty
+                  ? defaultNetworkId
+                  : live.networkId.trim()) !=
+              (current.networkId.trim().isEmpty
+                  ? defaultNetworkId
+                  : current.networkId.trim()) ||
+          live.authToken != current.authToken) {
+        return false;
+      }
+      if (processId != null || runtimeIncarnation != null) {
+        if ((
+              statusStore.snapshot?.processId,
+              statusStore.snapshot?.runtimeIncarnation,
+            ) !=
+            (processId, runtimeIncarnation)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
     _updateState(() {
       _saving = true;
       _savingCategory = category;
@@ -131,9 +200,6 @@ extension _SettingsPageActions on _SettingsPageState {
       }
     });
     try {
-      final current = widget.settingsStore.settings;
-      final daemonWasRunning = widget.statusStore.daemonReachable;
-
       var diagnosticsUrl = current.diagnosticsUrl;
       var controlServer = current.controlServer;
       var authToken = current.authToken;
@@ -189,10 +255,61 @@ extension _SettingsPageActions on _SettingsPageState {
           category == SettingsCategory.developer &&
           normalizeDiagnosticsUrl(diagnosticsUrl) !=
               normalizeDiagnosticsUrl(current.diagnosticsUrl)) {
-        throw FormatException(strings.stopDaemonBeforeDiagnosticsUrl);
+        throw const FormatException(
+          'Stop P2WLAN before changing the Diagnostics URL.',
+        );
       }
 
-      await widget.settingsStore.updateConnectionSettings(
+      final normalizedControl = normalizeControlServer(controlServer);
+      final normalizedDiagnostics = normalizeDiagnosticsUrl(diagnosticsUrl);
+      final normalizedNetworkId = networkId.trim().isEmpty
+          ? defaultNetworkId
+          : networkId.trim();
+      final intendedToken = authToken.trim().isNotEmpty
+          ? authToken.trim()
+          : current.authToken;
+      final ownerTransition =
+          normalizedControl != normalizeControlServer(current.controlServer) ||
+          normalizedDiagnostics !=
+              normalizeDiagnosticsUrl(current.diagnosticsUrl) ||
+          intendedToken != current.authToken;
+      _activeSaveTargetAccountSession = accountSessionKey(
+        current.copyWith(
+          controlServer: normalizedControl,
+          authToken: intendedToken,
+        ),
+      );
+      _activeSaveRun = saveRun;
+
+      bool sameDataOwner() {
+        if (!sameUiOwner()) return false;
+        final live = settingsStore.settings;
+        if (normalizeControlServer(live.controlServer) != normalizedControl ||
+            normalizeDiagnosticsUrl(live.diagnosticsUrl) !=
+                normalizedDiagnostics ||
+            (live.networkId.trim().isEmpty
+                    ? defaultNetworkId
+                    : live.networkId.trim()) !=
+                normalizedNetworkId ||
+            live.authToken != intendedToken) {
+          return false;
+        }
+        if (!ownerTransition) {
+          if (statusStore.sessionRevision != sessionRevision) return false;
+          if (processId != null || runtimeIncarnation != null) {
+            if ((
+                  statusStore.snapshot?.processId,
+                  statusStore.snapshot?.runtimeIncarnation,
+                ) !=
+                (processId, runtimeIncarnation)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      await settingsStore.updateConnectionSettings(
         diagnosticsUrl: diagnosticsUrl,
         controlServer: controlServer,
         authToken: authToken,
@@ -213,8 +330,10 @@ extension _SettingsPageActions on _SettingsPageState {
             : null,
         closeBehavior: closeBehavior,
       );
-      await widget.statusStore.refresh();
-      if (mounted) {
+      if (!sameDataOwner()) return;
+      await statusStore.refresh();
+      if (!sameDataOwner()) return;
+      if (sameUiOwner()) {
         _updateState(() {
           // Clear this category's errors on successful save.
           if (category == SettingsCategory.developer) {
@@ -225,43 +344,42 @@ extension _SettingsPageActions on _SettingsPageState {
             _formErrorCategory = null;
           }
         });
+        _resetCategory(category, afterSave: true);
+        _showSnackBar(
+          statusStore.primaryConfigurationPending
+              ? strings.settingsSavedRestartRequired
+              : strings.diagnosticsUrlSaved,
+        );
       }
-      if (mounted) _resetCategory(category, afterSave: true);
-      _showSnackBar(
-        widget.statusStore.primaryConfigurationPending
-            ? strings.settingsSavedRestartRequired
-            : strings.diagnosticsUrlSaved,
-      );
     } on FormatException catch (error) {
+      if (!sameErrorOwner()) return;
       final message = error.message;
       _updateState(() {
         if (message.startsWith('Diagnostics URL')) {
-          _diagnosticsError = strings.diagnosticsUrlError(message);
+          _diagnosticsError = _SettingsDiagnosticsError(message);
         } else {
-          _formError = strings.localizeSettingsValidationError(message);
+          _formError = _SettingsFormError.validation(message);
           _formErrorCategory = category;
         }
       });
-      _showSnackBar(
-        message.startsWith('Diagnostics URL')
-            ? strings.diagnosticsUrlNotSaved
-            : strings.failedToSaveLocalSettings,
-      );
     } on SettingsCredentialRestoreException {
-      final message = strings.credentialSaveRestoreFailed;
+      if (!sameErrorOwner()) return;
       _updateState(() {
-        _formError = message;
+        _formError = const _SettingsCredentialRestoreFormError();
         _formErrorCategory = category;
       });
-      _showSnackBar(message);
     } catch (error) {
+      if (!sameErrorOwner()) return;
       _updateState(() {
-        _formError = strings.settingsSaveFailed;
+        _formError = const _SettingsSaveFormError();
         _formErrorCategory = category;
       });
-      _showSnackBar(strings.failedToSaveLocalSettings);
     } finally {
-      if (mounted) {
+      if (mounted && saveRun == _saveRun) {
+        if (_activeSaveRun == saveRun) {
+          _activeSaveTargetAccountSession = null;
+          _activeSaveRun = null;
+        }
         _updateState(() {
           _saving = false;
           _savingCategory = null;
@@ -278,11 +396,17 @@ extension _SettingsPageActions on _SettingsPageState {
     final strings = AppStrings.fromCode(settingsStore.settings.languageCode);
     final sessionRevision = statusStore.sessionRevision;
     final diagnosticsUrl = settingsStore.settings.diagnosticsUrl;
+    final networkId = settingsStore.settings.networkId;
+    final restartRun = ++_saveRun;
+    _activeSaveTargetAccountSession = null;
+    _activeSaveRun = null;
     bool acceptsOwner() =>
         identical(widget.statusStore, statusStore) &&
         identical(widget.settingsStore, settingsStore) &&
+        restartRun == _saveRun &&
         sessionRevision == statusStore.sessionRevision &&
-        diagnosticsUrl == settingsStore.settings.diagnosticsUrl;
+        diagnosticsUrl == settingsStore.settings.diagnosticsUrl &&
+        networkId == settingsStore.settings.networkId;
     bool ownsUi() =>
         mounted &&
         identical(widget.statusStore, statusStore) &&
@@ -300,7 +424,7 @@ extension _SettingsPageActions on _SettingsPageState {
 
     _updateState(() {
       _saving = true;
-      _restartOwner = (sessionRevision, diagnosticsUrl);
+      _restartOwner = (sessionRevision, diagnosticsUrl, networkId);
       _restartPhase = phase;
     });
     try {
@@ -338,7 +462,9 @@ extension _SettingsPageActions on _SettingsPageState {
         );
       }
     } finally {
-      if (ownsUi()) _updateState(() => _saving = false);
+      if (ownsUi() && restartRun == _saveRun) {
+        _updateState(() => _saving = false);
+      }
     }
   }
 
@@ -377,13 +503,22 @@ extension _SettingsPageActions on _SettingsPageState {
   Future<void> _openUpdateRelease(UpdateCheckResult result) async {
     final update = result.update;
     if (update == null) return;
-    final opened = await _updateService.openRelease(update);
-    if (!opened && mounted) {
-      final strings = AppStrings.fromCode(
-        widget.settingsStore.settings.languageCode,
-      );
-      showAppNotice(context, content: Text(strings.updateOpenFailed));
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    final noticeScope = AppNoticeScope.ownerOf(context);
+    final openResult = await _updateService.openReleaseOnce(update);
+    if (openResult != UpdateReleaseOpenResult.failed) return;
+    if (!mounted ||
+        accountSessionKey(widget.settingsStore.settings) != accountSession) {
+      return;
     }
+    final strings = AppStrings.fromCode(
+      widget.settingsStore.settings.languageCode,
+    );
+    showAppNotice(
+      context,
+      scope: noticeScope,
+      content: Text(strings.updateOpenFailed),
+    );
   }
 
   Future<void> _uploadCurrentSessionLogs() async {
@@ -400,6 +535,7 @@ extension _SettingsPageActions on _SettingsPageState {
 
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
       builder: (context) => AlertDialog(
         title: Text(strings.uploadLogsTitle),
         content: Text(strings.uploadLogsBody),
@@ -421,10 +557,16 @@ extension _SettingsPageActions on _SettingsPageState {
       _uploadingLogs = true;
       _logUploadError = null;
     });
+    final uploadSessionRevision = widget.statusStore.sessionRevision;
+    bool uploadOwnerCurrent() =>
+        mounted &&
+        uploadSessionRevision == widget.statusStore.sessionRevision &&
+        widget.settingsStore.settings.authToken == settings.authToken &&
+        widget.settingsStore.settings.controlServer == settings.controlServer &&
+        widget.settingsStore.settings.networkId == settings.networkId;
     try {
       final parallel = widget.statusStore.parallelRooms;
       final activeRoomProfileIds = parallel.supportLogProfileCandidates;
-      final uploadSessionRevision = widget.statusStore.sessionRevision;
       final observedBuild =
           widget.statusStore.daemonController.lastDaemonBuildInfo;
       final dynamicSummaries = parallel.exportStatusSummaries(
@@ -443,20 +585,14 @@ extension _SettingsPageActions on _SettingsPageState {
                 'build_id': observedBuild.buildId,
               },
       );
-      if (!mounted ||
-          uploadSessionRevision != widget.statusStore.sessionRevision ||
-          widget.settingsStore.settings.authToken != settings.authToken) {
-        return;
-      }
-      final bundle = await CurrentSessionLogBundle.collectCurrentStartup(
-        activeRoomProfileIds: activeRoomProfileIds,
-        dynamicSummaries: dynamicSummaries,
-      );
-      if (!mounted ||
-          uploadSessionRevision != widget.statusStore.sessionRevision ||
-          widget.settingsStore.settings.authToken != settings.authToken) {
-        return;
-      }
+      if (!uploadOwnerCurrent()) return;
+      final bundle =
+          await (widget.sessionLogBundleLoader?.call() ??
+              CurrentSessionLogBundle.collectCurrentStartup(
+                activeRoomProfileIds: activeRoomProfileIds,
+                dynamicSummaries: dynamicSummaries,
+              ));
+      if (!uploadOwnerCurrent()) return;
       final result = await _controlApi.uploadSupportLogs(
         controlServer: settings.controlServer,
         authToken: authToken,
@@ -467,22 +603,18 @@ extension _SettingsPageActions on _SettingsPageState {
         mainStatusSummary: mainStatusSummary,
         omittedRoomProfileIds: bundle.omittedRoomProfileIds,
       );
-      if (mounted) {
+      if (uploadOwnerCurrent()) {
         _showSnackBar(
           strings.logsUploadedWithInstances(result.uploadId, result.instances),
         );
       }
     } catch (error) {
-      if (mounted) {
-        final rawError = error is ControlApiException
-            ? error.message
-            : error is FormatException
-            ? error.message
-            : error.toString();
-        _updateState(
-          () => _logUploadError = strings.localizeRuntimeError(rawError),
+      if (uploadOwnerCurrent()) {
+        final currentStrings = AppStrings.fromCode(
+          widget.settingsStore.settings.languageCode,
         );
-        _showSnackBar(strings.logsUploadFailed);
+        _updateState(() => _logUploadError = error);
+        _showSnackBar(currentStrings.logsUploadFailed);
       }
     } finally {
       if (mounted) _updateState(() => _uploadingLogs = false);
@@ -508,24 +640,28 @@ extension _SettingsPageActions on _SettingsPageState {
     Future<void> Function() save,
   ) async {
     if (_saving) return;
+    final saveRun = ++_saveRun;
+    final accountSession = accountSessionKey(widget.settingsStore.settings);
+    bool current() =>
+        mounted &&
+        saveRun == _saveRun &&
+        accountSessionKey(widget.settingsStore.settings) == accountSession;
     _updateState(() {
       _saving = true;
       _immediateSaved = null;
-      _immediateError = null;
       _failedPreference = null;
     });
     try {
       await save();
+      if (!current()) return;
       _updateState(() => _immediateSaved = preference);
     } catch (_) {
+      if (!current()) return;
       _updateState(() {
-        _immediateError = AppStrings.fromCode(
-          widget.settingsStore.settings.languageCode,
-        ).failedToSaveLocalSettings;
         _failedPreference = (preference, save);
       });
     } finally {
-      _updateState(() => _saving = false);
+      if (current()) _updateState(() => _saving = false);
     }
   }
 

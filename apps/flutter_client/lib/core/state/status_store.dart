@@ -35,6 +35,7 @@ class StatusStore extends ChangeNotifier {
     this.startupCatalogRefreshInterval = defaultStartupCatalogRefreshInterval,
     this.routeVerificationInterval = Duration.zero,
     this.metricsUpdateInterval = defaultMetricsUpdateInterval,
+    this.speedTestTimeout = const Duration(seconds: 45),
   }) : parallelRooms =
            parallelRooms ??
            ParallelRooms(
@@ -63,6 +64,44 @@ class StatusStore extends ChangeNotifier {
     );
     settingsStore.applySessionChange = _applyAccountChange;
     settingsStore.addListener(_handleSettingsChanged);
+  }
+
+  void _invalidateNetworkOverview() {
+    _overviewRevision += 1;
+  }
+
+  @override
+  void notifyListeners() {
+    _overviewRevision += 1;
+    super.notifyListeners();
+  }
+
+  /// Monotonic revision for the cached [NetworkOverview] projection.
+  int get overviewRevision => _overviewRevision;
+
+  /// Explicit/visible refresh activity (drives refresh buttons/tooltips).
+  ValueListenable<bool> get refreshActivity => _refreshActivityNotifier;
+
+  /// Silent/active refresh state (initial probe helpers).
+  ValueListenable<bool> get refreshingListenable => _refreshingNotifier;
+
+  /// Speed-test lifecycle/progress signals kept separate from snapshot data.
+  ValueListenable<int> get speedTestActivity => _speedTestActivity;
+
+  void _setRefreshing(bool value) {
+    if (_disposed) return;
+    if (_refreshingNotifier.value != value) _refreshingNotifier.value = value;
+  }
+
+  void _setRefreshActivityVisible(bool value) {
+    if (_disposed) return;
+    if (_refreshActivityNotifier.value != value) {
+      _refreshActivityNotifier.value = value;
+    }
+  }
+
+  void _notifySpeedTestChanged() {
+    if (!_disposed) _speedTestActivity.value += 1;
   }
 
   static const defaultActivePollingInterval = Duration(seconds: 1);
@@ -100,6 +139,11 @@ class StatusStore extends ChangeNotifier {
   final Duration routeVerificationInterval;
   final Duration metricsUpdateInterval;
 
+  /// Store-side upper bound for one speed test. The API has its own request
+  /// timeout; this guarantees [speedTestRunning] cannot stick true even if a
+  /// diagnostics API implementation or transport hangs past it.
+  final Duration speedTestTimeout;
+
   Timer? _timer;
   Timer? _staleTimer;
   Future<void>? _eventLoopFuture;
@@ -107,10 +151,13 @@ class StatusStore extends ChangeNotifier {
   DiagnosticsSnapshot? _snapshot;
   var _healthReachable = false;
   var _routeHealthy = false;
-  var _refreshing = false;
-  var _showRefreshActivity = false;
+  final _refreshingNotifier = ValueNotifier<bool>(false);
+  final _refreshActivityNotifier = ValueNotifier<bool>(false);
+  final _speedTestActivity = ValueNotifier<int>(0);
+  int _overviewRevision = 0;
   var _daemonBusy = false;
   var _daemonStarting = false;
+  ({int revision, String networkId})? _primaryLaunchIntent;
   var _autoRefreshEnabled = false;
   var _appInForeground = true;
   var _snapshotStale = false;
@@ -143,11 +190,22 @@ class StatusStore extends ChangeNotifier {
   String? _speedTestPeerVirtualIp;
   String? _speedTestPeerNodeId;
   DateTime? _speedTestStartedAt;
+  ({
+    int? processId,
+    int? runtimeIncarnation,
+    int networkGeneration,
+    String networkId,
+    String nodeId,
+    String peerNodeId,
+    String peerVirtualIp,
+  })?
+  _speedTestOwner;
   var _peerTrafficSamples = <String, _PeerTrafficSample>{};
   _PeerTrafficOwner? _peerTrafficOwner;
   int? _peerTrafficUptimeMs;
   var _peerTransferRatesBytesPerSecond = <String, int>{};
   var _peerDirectionalTransferRates = <String, PeerTransferRate>{};
+  var _peerTrafficRevision = 0;
   final _peerOrder = <String, int>{};
   var _nextPeerOrder = 0;
   final _peerOnlineState = <String, bool>{};
@@ -188,10 +246,20 @@ class StatusStore extends ChangeNotifier {
   bool get routeHealthy => _routeHealthy;
   bool get online => _healthReachable && _snapshot != null;
   bool get statusReachable => _snapshot != null;
-  bool get refreshing => _refreshing;
-  bool get refreshActivityVisible => _refreshing && _showRefreshActivity;
+  bool get refreshing => _refreshingNotifier.value;
+  bool get refreshActivityVisible => _refreshActivityNotifier.value;
   bool get daemonBusy => _daemonBusy;
   bool get daemonStarting => _daemonStarting;
+
+  /// Read-only presentation hint for the in-flight command, not a running
+  /// network or permission to route an action. Never carry it across owners.
+  String? get primaryStartingNetworkId {
+    final intent = _primaryLaunchIntent;
+    return _daemonStarting && intent?.revision == _refreshGeneration
+        ? intent?.networkId
+        : null;
+  }
+
   bool get autoRefreshEnabled => _autoRefreshEnabled;
   bool get appInForeground => _appInForeground;
   int get eventLoopGeneration => lifecycleCoordinator.eventLoopGeneration;
@@ -216,6 +284,10 @@ class StatusStore extends ChangeNotifier {
   DateTime? get speedTestStartedAt => _speedTestStartedAt;
   Map<String, int> get peerTransferRatesBytesPerSecond =>
       Map.unmodifiable(_peerTransferRatesBytesPerSecond);
+
+  /// Monotonic revision for traffic sampling/rate publication. Used by the
+  /// NetworkOverview cache so unrelated store notifications do not rebuild it.
+  int get peerTrafficRevision => _peerTrafficRevision;
 
   /// Actual counter sampling instant, not a refresh timestamp. It may refer
   /// to the first (baseline-only) sample or a stale snapshot. Consumers must
@@ -538,6 +610,9 @@ class StatusStore extends ChangeNotifier {
     }
     if (_disposed || !_autoRefreshEnabled) return;
     _lastAutomaticRefreshAt = DateTime.now();
+    // Keep critical connection state polling alive while a speed test runs.
+    // Speed-test progress is delivered through speedTestActivity, and
+    // unchanged snapshots still do not notify data listeners.
     await refresh(silent: true);
   }
 
@@ -579,14 +654,11 @@ class StatusStore extends ChangeNotifier {
     if (activeRefresh != null) {
       if (!silent) {
         _explicitRefreshGeneration = _refreshGeneration;
-        if (!_showRefreshActivity) {
-          _showRefreshActivity = true;
-          notifyListeners();
-        }
+        _setRefreshActivityVisible(true);
       }
       return activeRefresh;
     }
-    _showRefreshActivity = !silent;
+    _setRefreshActivityVisible(!silent);
     _explicitRefreshGeneration = silent ? null : _refreshGeneration;
     final completer = Completer<void>();
     _refreshFuture = completer.future;
@@ -595,8 +667,8 @@ class StatusStore extends ChangeNotifier {
   }
 
   Future<void> _runRefreshLoop(Completer<void> completer) async {
-    _refreshing = true;
-    if (!_disposed) notifyListeners();
+    _setRefreshing(true);
+    var dataChanged = false;
     try {
       do {
         _refreshPending = false;
@@ -604,31 +676,50 @@ class StatusStore extends ChangeNotifier {
         final url = settingsStore.settings.diagnosticsUrl;
         final allowDuringRestart =
             !_canControlLocalDaemon ||
-            (_showRefreshActivity && _explicitRefreshGeneration == generation);
+            (refreshActivityVisible &&
+                _explicitRefreshGeneration == generation);
+        final before = _refreshDataState();
         await _refreshOnce(
           url,
           generation,
-          throttleMetrics: !_showRefreshActivity,
+          throttleMetrics: !refreshActivityVisible,
           allowDuringRestart: allowDuringRestart,
         );
+        if (!before.sameAs(_refreshDataState())) dataChanged = true;
       } while (_refreshPending &&
           !_disposed &&
           !_sessionChanging &&
           (!_accountRequiresRestart ||
               !_canControlLocalDaemon ||
-              (_showRefreshActivity &&
+              (refreshActivityVisible &&
                   _explicitRefreshGeneration == _refreshGeneration)));
       completer.complete();
     } catch (error, stackTrace) {
       completer.completeError(error, stackTrace);
     } finally {
       if (identical(_refreshFuture, completer.future)) _refreshFuture = null;
-      _refreshing = false;
-      _showRefreshActivity = false;
+      _setRefreshing(false);
+      _setRefreshActivityVisible(false);
       _explicitRefreshGeneration = null;
-      if (!_disposed) notifyListeners();
+      if (dataChanged && !_disposed) notifyListeners();
     }
   }
+
+  _RefreshDataState _refreshDataState() => _RefreshDataState(
+    snapshot: _snapshot,
+    healthReachable: _healthReachable,
+    snapshotStale: _snapshotStale,
+    statusSnapshotTimedOut: _statusSnapshotTimedOut,
+    routeHealthy: _routeHealthy,
+    lastError: _lastError,
+    lastHealthError: _lastHealthError,
+    lastStatusError: _lastStatusError,
+    consecutiveHealthFailures: _consecutiveHealthFailures,
+    rates: Map<String, int>.of(_peerTransferRatesBytesPerSecond),
+    directionalRates: Map<String, PeerTransferRate>.of(
+      _peerDirectionalTransferRates,
+    ),
+  );
 
   bool _primaryRoomPolicyChecking = false;
   DateTime? _lastPrimaryRoomPolicyCheck;
@@ -725,6 +816,7 @@ class StatusStore extends ChangeNotifier {
       if (!health) {
         _statusSnapshotTimedOut = false;
         _consecutiveHealthFailures += 1;
+        _invalidateSpeedTestForConnectionChange();
         if (throttleMetrics &&
             _snapshot != null &&
             _consecutiveHealthFailures < _automaticHealthFailureThreshold) {
@@ -801,9 +893,12 @@ class StatusStore extends ChangeNotifier {
             // received. Only this owner's successful start can confirm that.
             _appliedPrimaryConfiguration = null;
             _eventLoopFuture = null;
-            if (_snapshot != null) cancelSpeedTest();
+            _invalidateSpeedTestForConnectionChange();
           }
         }
+        // Always advance the traffic sampler so idle rates expire even when
+        // the status content (minus uptime) is unchanged. The sampler itself
+        // is throttled in silent refresh mode.
         _updatePeerTrafficRates(snapshot, fetchedAt, throttle: throttleMetrics);
         _accountRequiresRestart = false;
         _clearRetiredSessionIdentity();
@@ -823,6 +918,7 @@ class StatusStore extends ChangeNotifier {
           _staleTimer?.cancel();
           _staleTimer = null;
         }
+        _reconcileSpeedTestWithSnapshot(snapshot);
         _ensureEventLoop();
       } catch (error) {
         if (generation != _refreshGeneration) {
@@ -842,6 +938,7 @@ class StatusStore extends ChangeNotifier {
               : 'GET /status failed: $error';
           _lastError = _lastStatusError;
         } else {
+          _invalidateSpeedTestForConnectionChange();
           _lastStatusError = null;
           _lastError = null;
         }
@@ -873,6 +970,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _clearSnapshot() {
+    _invalidateSpeedTestForConnectionChange();
     _snapshot = null;
     _snapshotStale = false;
     _clearPeerTrafficSampling();
@@ -882,6 +980,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _clearPeerTrafficSampling() {
+    _peerTrafficRevision += 1;
     _peerTrafficSamples = <String, _PeerTrafficSample>{};
     _peerTrafficOwner = null;
     _peerTrafficUptimeMs = null;
@@ -1003,6 +1102,7 @@ class StatusStore extends ChangeNotifier {
     _peerTrafficSamples = nextSamples;
     _peerTransferRatesBytesPerSecond = nextRates;
     _peerDirectionalTransferRates = nextDirectionalRates;
+    _peerTrafficRevision += 1;
     _peerTransferIntervalStartAt =
         nextRates.isNotEmpty &&
             lastSampleAt != null &&
@@ -1020,6 +1120,7 @@ class StatusStore extends ChangeNotifier {
       if (_disposed || _snapshot == null || _snapshotStale) return;
       _snapshotStale = true;
       _clearPeerTrafficSampling();
+      _invalidateSpeedTestForConnectionChange();
       notifyListeners();
     });
   }
@@ -1031,28 +1132,42 @@ class StatusStore extends ChangeNotifier {
     if (current == null) return true;
     final candidateProcess = candidate.processId;
     final currentProcess = current.processId;
-    if (candidateProcess != null &&
-        currentProcess != null &&
-        candidateProcess != currentProcess) {
-      return true;
-    }
     final candidateRuntime = candidate.runtimeIncarnation;
     final currentRuntime = current.runtimeIncarnation;
+
+    // runtime_incarnation is an explicit embedded-runtime generation when
+    // emitted (Android). Compare it before PID/uptime so a late old runtime
+    // cannot replace a newer host runtime, and a newer runtime can replace
+    // the same host PID with a reset revision/uptime.
     if (candidateRuntime != null && currentRuntime != null) {
       if (candidateRuntime > currentRuntime) return true;
       if (candidateRuntime < currentRuntime) return false;
-    } else if (currentRuntime != null && candidateRuntime == null) {
+    } else if (candidateRuntime == null && currentRuntime != null) {
+      return false;
+    } else if (candidateRuntime != null) {
+      return true;
+    }
+
+    // Desktop daemons omit runtime_incarnation (both null is normal); PID is
+    // the explicit process identity. A missing PID cannot erase a known one.
+    if (candidateProcess != null && currentProcess != null) {
+      if (candidateProcess != currentProcess) return true;
+    } else if (currentProcess != null && candidateProcess == null) {
       return false;
     }
-    final restarted =
+
+    // Same or unproven identity: ordering fields decide. Lower uptime is a
+    // late older response, never by itself proof of a restart (which would
+    // bypass revision/generation checks). Missing identity fields still use
+    // revision/network_generation/uptime ordering for legacy responses.
+    final olderUptime =
         candidate.uptimeMs > 0 &&
         current.uptimeMs > 0 &&
         candidate.uptimeMs < current.uptimeMs;
-    if (restarted) return true;
     if (candidate.revision < current.revision) return false;
-    if (candidate.revision == current.revision &&
-        candidate.networkGeneration < current.networkGeneration) {
-      return false;
+    if (candidate.revision == current.revision) {
+      if (candidate.networkGeneration < current.networkGeneration) return false;
+      if (olderUptime) return false;
     }
     return true;
   }
@@ -1267,28 +1382,65 @@ class StatusStore extends ChangeNotifier {
     if (_disposed || _speedTestRunning) return;
     final peerVirtualIp = peer.virtualIp.trim();
     if (peerVirtualIp.isEmpty) return;
+    final peerNodeId = peer.nodeId.trim();
     final runId = ++_speedTestRunId;
     final url = settingsStore.settings.diagnosticsUrl;
+    final startedWithSnapshot = _snapshot != null;
+    final owner = _speedTestOwnerForSnapshot(
+      _snapshot,
+      peerNodeId: peerNodeId,
+      peerVirtualIp: peerVirtualIp,
+    );
     _speedTestRunning = true;
     _speedTestPeerVirtualIp = peerVirtualIp;
-    _speedTestPeerNodeId = peer.nodeId.trim();
+    _speedTestPeerNodeId = peerNodeId;
     _speedTestStartedAt = DateTime.now();
+    _speedTestOwner = owner;
     _speedTestClock
       ..reset()
       ..start();
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
-    notifyListeners();
-    bool acceptsSession() =>
-        !_disposed &&
-        runId == _speedTestRunId &&
-        url == settingsStore.settings.diagnosticsUrl;
+    _notifySpeedTestChanged();
+    bool acceptsSession() {
+      if (_disposed ||
+          runId != _speedTestRunId ||
+          url != settingsStore.settings.diagnosticsUrl) {
+        return false;
+      }
+      final snapshot = _snapshot;
+      if (snapshot == null) return !startedWithSnapshot;
+      if (!_speedTestOwnerMatchesSnapshot(owner, snapshot)) return false;
+      final currentPeer = _speedTestPeerInSnapshot(owner, snapshot);
+      return snapshot.hasFreshPeerSnapshot &&
+          !_snapshotStale &&
+          !_statusSnapshotTimedOut &&
+          currentPeer != null &&
+          currentPeer.online &&
+          currentPeer.path != 'offline';
+    }
+
     try {
-      final result = await diagnosticsApi.runSpeedTest(
-        url,
-        peerVirtualIp: peerVirtualIp,
-        duration: const Duration(seconds: 10),
-      );
+      final result = await diagnosticsApi
+          .runSpeedTest(
+            url,
+            peerVirtualIp: peerVirtualIp,
+            duration: const Duration(seconds: 10),
+          )
+          .timeout(
+            speedTestTimeout,
+            onTimeout: () {
+              // A later run may already own the shared API cancel handle.
+              // Only the run that still holds _speedTestRunId may cancel.
+              if (!_disposed && _speedTestRunning && runId == _speedTestRunId) {
+                diagnosticsApi.cancelSpeedTest();
+              }
+              throw const DiagnosticsApiException(
+                'Speed test timed out',
+                reasonCode: 'speedtest_timeout',
+              );
+            },
+          );
       if (!acceptsSession()) return;
       if (result.peerVirtualIp.trim() != peerVirtualIp ||
           result.durationMs <= 0 ||
@@ -1307,17 +1459,153 @@ class StatusStore extends ChangeNotifier {
     } catch (error) {
       if (acceptsSession()) _lastSpeedTestError = error.toString();
     } finally {
-      if (acceptsSession()) {
+      // Only the run that still owns _speedTestRunId may clear the running
+      // state. Even if the URL/session changed without a cancel callback, the
+      // run terminates its own flag instead of leaving speedTestRunning true.
+      if (!_disposed && runId == _speedTestRunId) {
+        final sessionValid = acceptsSession();
         _speedTestClock.stop();
         _speedTestRunning = false;
         _speedTestStartedAt = null;
-        notifyListeners();
+        if (!sessionValid ||
+            (_lastSpeedTestResult == null && _lastSpeedTestError == null)) {
+          _speedTestOwner = null;
+          _speedTestPeerVirtualIp = null;
+          _speedTestPeerNodeId = null;
+          _lastSpeedTestResult = null;
+          _lastSpeedTestError = null;
+        }
+        _notifySpeedTestChanged();
       }
     }
   }
 
+  ({
+    int? processId,
+    int? runtimeIncarnation,
+    int networkGeneration,
+    String networkId,
+    String nodeId,
+    String peerNodeId,
+    String peerVirtualIp,
+  })
+  _speedTestOwnerForSnapshot(
+    DiagnosticsSnapshot? snapshot, {
+    required String peerNodeId,
+    required String peerVirtualIp,
+  }) {
+    return (
+      processId: snapshot?.processId,
+      runtimeIncarnation: snapshot?.runtimeIncarnation,
+      networkGeneration: snapshot?.networkGeneration ?? 0,
+      networkId: snapshot?.networkId ?? '',
+      nodeId: snapshot?.nodeId ?? '',
+      peerNodeId: peerNodeId,
+      peerVirtualIp: peerVirtualIp,
+    );
+  }
+
+  bool _speedTestOwnerMatchesSnapshot(
+    ({
+      int? processId,
+      int? runtimeIncarnation,
+      int networkGeneration,
+      String networkId,
+      String nodeId,
+      String peerNodeId,
+      String peerVirtualIp,
+    })
+    owner,
+    DiagnosticsSnapshot snapshot,
+  ) {
+    return owner.processId == snapshot.processId &&
+        owner.runtimeIncarnation == snapshot.runtimeIncarnation &&
+        owner.networkGeneration == snapshot.networkGeneration &&
+        owner.networkId == snapshot.networkId &&
+        owner.nodeId == snapshot.nodeId;
+  }
+
+  PeerSnapshot? _speedTestPeerInSnapshot(
+    ({
+      int? processId,
+      int? runtimeIncarnation,
+      int networkGeneration,
+      String networkId,
+      String nodeId,
+      String peerNodeId,
+      String peerVirtualIp,
+    })
+    owner,
+    DiagnosticsSnapshot snapshot,
+  ) {
+    for (final candidate in snapshot.peers) {
+      if (candidate.virtualIp.trim() == owner.peerVirtualIp &&
+          candidate.nodeId.trim() == owner.peerNodeId) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  bool _hasSpeedTestState() =>
+      _speedTestRunning ||
+      _speedTestOwner != null ||
+      _speedTestPeerVirtualIp != null ||
+      _speedTestPeerNodeId != null ||
+      _lastSpeedTestResult != null ||
+      _lastSpeedTestError != null;
+
+  void _clearCompletedSpeedTest() {
+    if (_speedTestRunning) {
+      cancelSpeedTest();
+      return;
+    }
+    if (!_hasSpeedTestState()) return;
+    _speedTestClock
+      ..stop()
+      ..reset();
+    _speedTestPeerVirtualIp = null;
+    _speedTestPeerNodeId = null;
+    _speedTestStartedAt = null;
+    _speedTestOwner = null;
+    _lastSpeedTestResult = null;
+    _lastSpeedTestError = null;
+    _notifySpeedTestChanged();
+  }
+
+  void _invalidateSpeedTestForConnectionChange() {
+    if (_speedTestRunning) {
+      cancelSpeedTest();
+    } else {
+      _clearCompletedSpeedTest();
+    }
+  }
+
+  void _reconcileSpeedTestWithSnapshot(DiagnosticsSnapshot snapshot) {
+    final owner = _speedTestOwner;
+    if (owner == null) {
+      if (_speedTestRunning) cancelSpeedTest();
+      return;
+    }
+    final peer = _speedTestPeerInSnapshot(owner, snapshot);
+    final ownerMatches = _speedTestOwnerMatchesSnapshot(owner, snapshot);
+    final peerOnline = peer != null && peer.online && peer.path != 'offline';
+    final valid =
+        ownerMatches &&
+        snapshot.hasFreshPeerSnapshot &&
+        !_snapshotStale &&
+        !_statusSnapshotTimedOut &&
+        peerOnline;
+    if (valid) return;
+    if (_speedTestRunning) {
+      cancelSpeedTest();
+    } else {
+      _clearCompletedSpeedTest();
+    }
+  }
+
   void cancelSpeedTest() {
-    final changed = _speedTestRunning || _speedTestPeerVirtualIp != null;
+    final changed = _hasSpeedTestState();
     _speedTestRunId += 1;
     diagnosticsApi.cancelSpeedTest();
     _speedTestClock
@@ -1327,9 +1615,10 @@ class StatusStore extends ChangeNotifier {
     _speedTestPeerVirtualIp = null;
     _speedTestPeerNodeId = null;
     _speedTestStartedAt = null;
+    _speedTestOwner = null;
     _lastSpeedTestResult = null;
     _lastSpeedTestError = null;
-    if (changed && !_disposed) notifyListeners();
+    if (changed) _notifySpeedTestChanged();
   }
 
   Future<PeerSnapshot?> fetchSpeedTestPeerSnapshot(PeerSnapshot peer) async {
@@ -1339,18 +1628,37 @@ class StatusStore extends ChangeNotifier {
     if (nodeId.isEmpty && virtualIp.isEmpty) return null;
     final generation = _refreshGeneration;
     final runId = _speedTestRunId;
-    final current = _snapshot;
+    final owner = _speedTestOwner;
+    if (owner == null ||
+        _snapshot == null ||
+        _snapshotStale ||
+        _statusSnapshotTimedOut) {
+      return null;
+    }
     try {
       final snapshot = await diagnosticsApi.fetchStatus(
         settingsStore.settings.diagnosticsUrl,
       );
+      final latest = _snapshot;
       if (_disposed ||
           generation != _refreshGeneration ||
           runId != _speedTestRunId ||
-          !_snapshotCanReplace(snapshot, current) ||
-          (current?.processId != null &&
-              snapshot.processId != current?.processId) ||
+          latest == null ||
+          _snapshotStale ||
+          _statusSnapshotTimedOut ||
+          !_speedTestOwnerMatchesSnapshot(owner, latest) ||
+          !_speedTestOwnerMatchesSnapshot(owner, snapshot) ||
+          !snapshot.hasFreshPeerSnapshot ||
+          !_snapshotCanReplace(snapshot, latest) ||
+          (latest.processId != null &&
+              snapshot.processId != latest.processId) ||
           snapshot.peerSnapshotStale) {
+        return null;
+      }
+      final currentPeer = _speedTestPeerInSnapshot(owner, snapshot);
+      if (currentPeer == null ||
+          !currentPeer.online ||
+          currentPeer.path == 'offline') {
         return null;
       }
       for (final candidate in snapshot.peers) {
@@ -1369,9 +1677,32 @@ class StatusStore extends ChangeNotifier {
 
   bool speedTestMatches(PeerSnapshot peer) {
     final peerVirtualIp = peer.virtualIp.trim();
-    return peerVirtualIp.isNotEmpty &&
-        peerVirtualIp == _speedTestPeerVirtualIp &&
-        peer.nodeId.trim() == _speedTestPeerNodeId;
+    if (peerVirtualIp.isEmpty ||
+        peerVirtualIp != _speedTestPeerVirtualIp ||
+        peer.nodeId.trim() != _speedTestPeerNodeId) {
+      return false;
+    }
+    final owner = _speedTestOwner;
+    if (owner == null) return false;
+    final snapshot = _snapshot;
+    if (snapshot == null) {
+      return owner.processId == null &&
+          owner.runtimeIncarnation == null &&
+          owner.networkGeneration == 0 &&
+          owner.networkId.isEmpty &&
+          owner.nodeId.isEmpty;
+    }
+    if (_disposed ||
+        _snapshotStale ||
+        _statusSnapshotTimedOut ||
+        !snapshot.hasFreshPeerSnapshot ||
+        !_speedTestOwnerMatchesSnapshot(owner, snapshot)) {
+      return false;
+    }
+    final currentPeer = _speedTestPeerInSnapshot(owner, snapshot);
+    return currentPeer != null &&
+        currentPeer.online &&
+        currentPeer.path != 'offline';
   }
 
   SpeedTestResult? speedTestResultFor(PeerSnapshot peer) =>
@@ -1393,6 +1724,9 @@ class StatusStore extends ChangeNotifier {
     }
     _daemonBusy = true;
     _daemonStarting = settlePeerCatalog;
+    _primaryLaunchIntent = settlePeerCatalog && launchedSettings != null
+        ? (revision: _refreshGeneration, networkId: launchedSettings.networkId)
+        : null;
     _lastDaemonMessage = null;
     _lastDaemonManualCommand = null;
     _lastDaemonFailureCode = null;
@@ -1449,6 +1783,7 @@ class StatusStore extends ChangeNotifier {
     } finally {
       _daemonBusy = false;
       _daemonStarting = false;
+      _primaryLaunchIntent = null;
       if (!_disposed) notifyListeners();
     }
   }
@@ -1469,6 +1804,7 @@ class StatusStore extends ChangeNotifier {
   }
 
   void _handleSettingsChanged() {
+    _invalidateNetworkOverview();
     final nextSettings = settingsStore.settings;
     final nextSession = accountSessionKey(nextSettings);
     final accountChanged = nextSession != _lastAccountSession;
@@ -1533,8 +1869,199 @@ class StatusStore extends ChangeNotifier {
     if (settingsStore.applySessionChange == _applyAccountChange) {
       settingsStore.applySessionChange = null;
     }
+    _refreshingNotifier.dispose();
+    _refreshActivityNotifier.dispose();
+    _speedTestActivity.dispose();
     diagnosticsApi.close();
     super.dispose();
+  }
+}
+
+bool _sameSnapshotData(DiagnosticsSnapshot? a, DiagnosticsSnapshot? b) {
+  if (identical(a, b)) return true;
+  if (a == null || b == null) return false;
+  if (a.processId != b.processId ||
+      a.runtimeIncarnation != b.runtimeIncarnation ||
+      a.version != b.version ||
+      a.nodeId != b.nodeId ||
+      a.virtualIp != b.virtualIp ||
+      a.networkId != b.networkId ||
+      a.revision != b.revision ||
+      a.capturedRevision != b.capturedRevision ||
+      a.peerSnapshotStale != b.peerSnapshotStale ||
+      a.networkGeneration != b.networkGeneration ||
+      a.readyPhase != b.readyPhase ||
+      a.relayConnected != b.relayConnected ||
+      a.relaySelection.lastError != b.relaySelection.lastError ||
+      a.relaySelection.selectedRegion != b.relaySelection.selectedRegion ||
+      a.relaySelection.selectedEndpoint != b.relaySelection.selectedEndpoint ||
+      a.relaySelection.latencyMs != b.relaySelection.latencyMs ||
+      a.stats.totalPeers != b.stats.totalPeers ||
+      a.stats.directConnections != b.stats.directConnections ||
+      a.stats.relayConnections != b.stats.relayConnections ||
+      a.stats.totalBytesSent != b.stats.totalBytesSent ||
+      a.stats.totalBytesReceived != b.stats.totalBytesReceived) {
+    return false;
+  }
+  final ah = a.health;
+  final bh = b.health;
+  if (ah.status != bh.status ||
+      ah.reason != bh.reason ||
+      ah.controlConnected != bh.controlConnected ||
+      ah.controlApiReachable != bh.controlApiReachable ||
+      ah.deviceLeaseHealthy != bh.deviceLeaseHealthy ||
+      ah.reauthRequired != bh.reauthRequired ||
+      ah.criticalTasks.length != bh.criticalTasks.length) {
+    return false;
+  }
+  if (a.peers.length != b.peers.length) return false;
+  for (var i = 0; i < a.peers.length; i++) {
+    final ap = a.peers[i];
+    final bp = b.peers[i];
+    if (ap.nodeId != bp.nodeId ||
+        ap.virtualIp != bp.virtualIp ||
+        ap.online != bp.online ||
+        ap.path != bp.path ||
+        ap.latencyMs != bp.latencyMs ||
+        ap.jitterMs != bp.jitterMs ||
+        ap.reportedBytesSent != bp.reportedBytesSent ||
+        ap.reportedBytesReceived != bp.reportedBytesReceived ||
+        ap.lastError != bp.lastError ||
+        ap.isDirectVerified != bp.isDirectVerified ||
+        ap.isRelayVerified != bp.isRelayVerified ||
+        !_sameVisiblePeerData(ap, bp)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Same-revision polls may change path/confirmation/error freshness or path
+/// observability without bumping the daemon revision. Only compare stable
+/// visible fields here: volatile ages/uptime must stay non-notifying so idle
+/// heartbeats do not rebuild the whole page.
+bool _sameVisiblePeerData(PeerSnapshot a, PeerSnapshot b) {
+  if (a.state != b.state ||
+      a.activePath != b.activePath ||
+      a.activePathType != b.activePathType ||
+      a.activePathTypeReported != b.activePathTypeReported ||
+      a.directType != b.directType ||
+      a.isRelay != b.isRelay ||
+      a.warning != b.warning ||
+      a.relayServer != b.relayServer ||
+      a.relayConfirmedEndpoint != b.relayConfirmedEndpoint ||
+      a.relayConfirmedGeneration != b.relayConfirmedGeneration ||
+      a.probeLatencyMs != b.probeLatencyMs ||
+      a.latestRttMs != b.latestRttMs) {
+    return false;
+  }
+  return _samePathObservability(a.pathObservability, b.pathObservability);
+}
+
+bool _samePathObservability(
+  PathObservabilitySnapshot a,
+  PathObservabilitySnapshot b,
+) {
+  if (identical(a, b)) return true;
+  if (a.schemaVersion != b.schemaVersion ||
+      a.lifecycle != b.lifecycle ||
+      a.currentPath != b.currentPath ||
+      a.previousPath != b.previousPath ||
+      a.transitionReason != b.transitionReason ||
+      a.lastPathChangeReason != b.lastPathChangeReason ||
+      a.pathStateRevision != b.pathStateRevision ||
+      a.directState != b.directState ||
+      a.relayState != b.relayState ||
+      a.recoveryState != b.recoveryState ||
+      a.selectedPathMtu != b.selectedPathMtu ||
+      a.selectedUdpDatagramSize != b.selectedUdpDatagramSize) {
+    return false;
+  }
+  final av = a.latestValidation;
+  final bv = b.latestValidation;
+  if (av.latestStage != bv.latestStage ||
+      av.validationRttMs != bv.validationRttMs ||
+      av.ackEndpointAuthenticated != bv.ackEndpointAuthenticated) {
+    return false;
+  }
+  final ah = a.latestHandshake;
+  final bh = b.latestHandshake;
+  if (ah.latestStage != bh.latestStage ||
+      ah.networkGeneration != bh.networkGeneration) {
+    return false;
+  }
+  final at = a.transitions;
+  final bt = b.transitions;
+  if (at.length != bt.length) return false;
+  for (var i = 0; i < at.length; i++) {
+    final x = at[i];
+    final y = bt[i];
+    if (x.revision != y.revision ||
+        x.eventKind != y.eventKind ||
+        x.decision != y.decision ||
+        x.reasonCode != y.reasonCode ||
+        x.previousPath != y.previousPath ||
+        x.currentPath != y.currentPath) {
+      return false;
+    }
+  }
+  return true;
+}
+
+class _RefreshDataState {
+  const _RefreshDataState({
+    required this.snapshot,
+    required this.healthReachable,
+    required this.snapshotStale,
+    required this.statusSnapshotTimedOut,
+    required this.routeHealthy,
+    required this.lastError,
+    required this.lastHealthError,
+    required this.lastStatusError,
+    required this.consecutiveHealthFailures,
+    required this.rates,
+    required this.directionalRates,
+  });
+
+  final DiagnosticsSnapshot? snapshot;
+  final bool healthReachable;
+  final bool snapshotStale;
+  final bool statusSnapshotTimedOut;
+  final bool routeHealthy;
+  final String? lastError;
+  final String? lastHealthError;
+  final String? lastStatusError;
+  final int consecutiveHealthFailures;
+  final Map<String, int> rates;
+  final Map<String, PeerTransferRate> directionalRates;
+
+  bool sameAs(_RefreshDataState other) {
+    if (!_sameSnapshotData(snapshot, other.snapshot) ||
+        healthReachable != other.healthReachable ||
+        snapshotStale != other.snapshotStale ||
+        statusSnapshotTimedOut != other.statusSnapshotTimedOut ||
+        routeHealthy != other.routeHealthy ||
+        lastError != other.lastError ||
+        lastHealthError != other.lastHealthError ||
+        lastStatusError != other.lastStatusError ||
+        consecutiveHealthFailures != other.consecutiveHealthFailures ||
+        rates.length != other.rates.length ||
+        directionalRates.length != other.directionalRates.length) {
+      return false;
+    }
+    for (final entry in rates.entries) {
+      if (other.rates[entry.key] != entry.value) return false;
+    }
+    for (final entry in directionalRates.entries) {
+      final otherRate = other.directionalRates[entry.key];
+      if (otherRate == null ||
+          otherRate.uploadBytesPerSecond != entry.value.uploadBytesPerSecond ||
+          otherRate.downloadBytesPerSecond !=
+              entry.value.downloadBytesPerSecond) {
+        return false;
+      }
+    }
+    return true;
   }
 }
 

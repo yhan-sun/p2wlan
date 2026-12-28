@@ -24,12 +24,16 @@ include!("tests/part17.rs");
 include!("tests/part18.rs");
 include!("tests/part19.rs");
 include!("tests/room_connectivity.rs");
+include!("tests/hard_punch_scatter_matrix.rs");
 
 #[path = "tests/history_contention.rs"]
 mod history_contention;
 
 #[path = "tests/direct_first.rs"]
 mod direct_first;
+
+#[path = "tests/nexta_first_packet.rs"]
+mod nexta_first_packet;
 
 #[path = "tests/capabilities.rs"]
 mod capabilities;

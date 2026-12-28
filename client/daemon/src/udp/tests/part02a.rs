@@ -378,3 +378,183 @@ async fn ordinary_ipv6_host_sweep_emits_one_real_probe_per_family_not_per_v4_soc
         matches!(receiver.try_recv_from(&mut buf),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
     );
 }
+
+#[tokio::test]
+async fn remote_scatter_pool_ipv6_emits_one_real_probe_not_per_v4_socket() {
+    let receiver = UdpSocket::bind("[::1]:0").await.unwrap();
+    let remote = receiver.local_addr().unwrap();
+    let local_identity = NodeIdentity::generate();
+    let peer_identity = NodeIdentity::generate();
+    let peers = Arc::new(PeerManager::new(config_for_identity(
+        &local_identity,
+        "local-dual",
+    )));
+    peers
+        .add_peer(&peer_with_public_key(
+            "remote-dual",
+            "10.20.0.2",
+            hex::encode(peer_identity.public_key()),
+            Some(remote),
+        ))
+        .await;
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap()
+        .with_socket_pool(3)
+        .await
+        .unwrap()
+        .with_local_node_id("local-dual");
+    transport.set_socket_pool_active(true);
+    let report = transport
+        .punch_candidates_remote_scatter_pool_until_not_direct_report(
+            "remote-dual",
+            vec![remote],
+            Duration::ZERO,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        report.packets_sent, 1,
+        "RemoteScatterPool must not fan one IPv6 target across the IPv4 socket pool: {report:?}"
+    );
+    let physical_sends = report
+        .per_socket_sent
+        .iter()
+        .find(|(index, _)| *index == IPV6_SOCKET_INDEX)
+        .expect("the IPv6 socket must carry the probe")
+        .1;
+    let mut buf = [0u8; 512];
+    let mut authenticated_packets = 0;
+    for _ in 0..physical_sends {
+        let (n, _) = timeout(Duration::from_secs(1), receiver.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        if peek_authenticated_punch_identity(&buf[..n]).is_some() {
+            authenticated_packets += 1;
+        } else {
+            assert!(decode_punch_packet(&buf[..n]).is_some());
+        }
+    }
+    assert_eq!(authenticated_packets, 1);
+    assert!(
+        matches!(receiver.try_recv_from(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "a single IPv6 socket must not emit duplicate probes for one target"
+    );
+}
+
+#[tokio::test]
+async fn relay_backoff_heartbeat_ipv6_uses_unique_native_socket_across_rotated_socket_indices() {
+    let receiver = UdpSocket::bind("[::1]:0").await.unwrap();
+    let remote = receiver.local_addr().unwrap();
+    let local_identity = NodeIdentity::generate();
+    let peer_identity = NodeIdentity::generate();
+    let peers = Arc::new(PeerManager::new(config_for_identity(
+        &local_identity,
+        "local-dual",
+    )));
+    let mut peer = peer_with_public_key(
+        "remote-dual",
+        "10.20.0.2",
+        hex::encode(peer_identity.public_key()),
+        Some(remote),
+    );
+    peer.app_version = "0.1.25".to_string();
+    peers.add_peer(&peer).await;
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap()
+        .with_socket_pool(3)
+        .await
+        .unwrap()
+        .with_local_node_id("local-dual")
+        .with_global_heartbeat_budget(Arc::new(GlobalRelayBackoffHeartbeatBudget::new()));
+
+    let mut buf = [0u8; 512];
+    let mut authenticated = 0;
+    // Each beat rotates the requested socket index (0, 1, 2). An IPv6 target
+    // must always resolve to the single native IPv6 socket and emit exactly
+    // one datagram, never one per IPv4 pool member.
+    for slot in 0..3u64 {
+        transport
+            .relay_backoff_heartbeat_budget
+            .set_service_slot_for_test(slot);
+        let report = transport
+            .punch_candidates_relay_backoff_heartbeat("remote-dual", vec![remote], 1)
+            .await
+            .unwrap();
+        assert_eq!(
+            report.packets_sent, 1,
+            "heartbeat IPv6 beat {slot} must emit one logical probe: {report:?}"
+        );
+        assert_eq!(
+            report.per_socket_sent,
+            vec![(IPV6_SOCKET_INDEX, 1)],
+            "IPv6 heartbeat must use the native IPv6 socket regardless of requested socket index"
+        );
+        let (n, _) = timeout(Duration::from_secs(1), receiver.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(peek_authenticated_punch_identity(&buf[..n]).is_some());
+        authenticated += 1;
+    }
+    assert_eq!(authenticated, 3);
+    assert!(matches!(
+        receiver.try_recv_from(&mut buf),
+        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+}
+
+#[tokio::test]
+async fn relay_backoff_heartbeat_policy_deduplicates_ipv6_candidate_order() {
+    let remote: SocketAddr = "[::1]:40001".parse().unwrap();
+    let local_identity = NodeIdentity::generate();
+    let peer_identity = NodeIdentity::generate();
+    let peers = Arc::new(PeerManager::new(config_for_identity(
+        &local_identity,
+        "local-dual",
+    )));
+    peers
+        .add_peer(&peer_with_public_key(
+            "remote-dual",
+            "10.20.0.2",
+            hex::encode(peer_identity.public_key()),
+            Some(remote),
+        ))
+        .await;
+    let transport = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap()
+        .with_socket_pool(3)
+        .await
+        .unwrap()
+        .with_local_node_id("local-dual");
+    let report = transport
+        .punch_candidates_relay_backoff_policy_for_test("remote-dual", vec![remote])
+        .await
+        .unwrap();
+    // The generic RelayBackoffHeartbeat branch never sends (closed in
+    // admission), but an IPv6 candidate must still appear once in the order,
+    // not once per IPv4 socket. Each rejected candidate increments
+    // budget_skipped.
+    assert_eq!(report.packets_sent, 0);
+    assert_eq!(
+        report.budget_skipped, 1,
+        "one IPv6 target must be enumerated once for all socket policies: {report:?}"
+    );
+}
+
+#[test]
+fn hard_hard_birthday_wave_count_is_bounded_to_two_waves() {
+    assert_eq!(hard_hard_birthday_wave_count(0), 0);
+    assert_eq!(hard_hard_birthday_wave_count(1), 1);
+    for socket_count in [2usize, 3, 4, 8, 32, usize::MAX] {
+        assert_eq!(
+            hard_hard_birthday_wave_count(socket_count),
+            2,
+            "bounded birthday scheduling must never plan concurrent future waves"
+        );
+    }
+}

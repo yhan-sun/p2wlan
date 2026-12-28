@@ -11,7 +11,9 @@ func migrate(db *sql.DB) error {
 		id          TEXT PRIMARY KEY,
 		email       TEXT UNIQUE NOT NULL,
 		password_hash TEXT NOT NULL,
-		created_at  INTEGER NOT NULL
+		created_at  INTEGER NOT NULL,
+		status      TEXT NOT NULL DEFAULT 'active',
+		auth_epoch  INTEGER NOT NULL DEFAULT 0
 	);
 
 	CREATE TABLE IF NOT EXISTS registration_applications (
@@ -28,6 +30,24 @@ func migrate(db *sql.DB) error {
 		result TEXT NOT NULL,
 		decided_at INTEGER NOT NULL
 	);
+	CREATE TABLE IF NOT EXISTS admin_audit_log (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		actor TEXT NOT NULL,
+		action TEXT NOT NULL,
+		target_id TEXT NOT NULL,
+		result TEXT NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_admin_audit_log_seq ON admin_audit_log(seq);
+	CREATE TABLE IF NOT EXISTS issued_relay_tickets (
+		jti TEXT PRIMARY KEY,
+		device_id TEXT NOT NULL,
+		credential_id TEXT NOT NULL,
+		user_id TEXT NOT NULL,
+		expires_at INTEGER NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX IF NOT EXISTS idx_issued_relay_tickets_user ON issued_relay_tickets(user_id, expires_at);
 
 	CREATE TABLE IF NOT EXISTS networks (
 		id          TEXT PRIMARY KEY,
@@ -193,6 +213,8 @@ func migrate(db *sql.DB) error {
 		{"relay_revocations", "sequence", "INTEGER NOT NULL DEFAULT 0"},
 		{"devices", "ed25519_public_key", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "username", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "status", "TEXT NOT NULL DEFAULT 'active'"},
+		{"users", "auth_epoch", "INTEGER NOT NULL DEFAULT 0"},
 		{"devices", "app_version", "TEXT NOT NULL DEFAULT ''"},
 		{"devices", "relay_rtt_ms", "INTEGER"},
 		{"devices", "registration_seq", "INTEGER NOT NULL DEFAULT 1"},
@@ -271,8 +293,24 @@ func migrate(db *sql.DB) error {
 	INSERT OR IGNORE INTO network_memberships (id, user_id, network_id, role)
 	VALUES ('mem-default-system', 'system', 'default', 'owner');
 	`
-	_, err := db.Exec(initData)
-	return err
+	if _, err := db.Exec(initData); err != nil {
+		return err
+	}
+	// Keep pre-existing registration decisions visible in the unified audit
+	// view after an upgrade. The NOT EXISTS guard makes repeated migrations
+	// idempotent once new decisions are dual-written to both tables.
+	if _, err := db.Exec(`
+		INSERT INTO admin_audit_log(actor,action,target_id,result,created_at)
+		SELECT d.actor,'registration.'||d.result,d.id,d.result,d.decided_at
+		FROM registration_decisions d
+		WHERE NOT EXISTS (
+			SELECT 1 FROM admin_audit_log a
+			WHERE a.actor=d.actor AND a.action='registration.'||d.result
+			  AND a.target_id=d.id AND a.result=d.result AND a.created_at=d.decided_at
+		)`); err != nil {
+		return fmt.Errorf("backfilling admin audit log: %w", err)
+	}
+	return nil
 }
 
 // columnExists reports whether a column is present in a table's live schema.

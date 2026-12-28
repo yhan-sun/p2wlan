@@ -74,6 +74,47 @@ impl PendingPeerOffer {
     }
 }
 
+/// Immutable candidate/source tuple plus the authoritative publication and
+/// snapshot identities captured under the same bounded writer transaction.
+/// It projects existing state and never owns a second connection truth.
+pub(crate) struct CandidateSignalSet {
+    pub(crate) candidates: Vec<String>,
+    pub(crate) sources: HashMap<String, String>,
+    pub(crate) snapshot_version: u64,
+    pub(crate) endpoint_fence: crate::control::EndpointPublicationFence,
+}
+
+impl CandidateSignalSet {
+    fn from_snapshot(
+        snapshot: CandidateSnapshotLease,
+        endpoint_fence: EndpointPublicationFence,
+    ) -> Self {
+        Self {
+            candidates: snapshot.candidates,
+            sources: snapshot.candidate_sources,
+            snapshot_version: snapshot.version,
+            endpoint_fence,
+        }
+    }
+
+    fn publication_fence(
+        &self,
+        daemon: &Daemon,
+        peer_id: &str,
+        peer_session: PeerSessionGeneration,
+    ) -> Arc<control::CandidatePublicationFence> {
+        control::CandidatePublicationFence::new(
+            daemon.peers.clone(),
+            Some(daemon.candidate_snapshot.clone()),
+            peer_id.to_string(),
+            self.endpoint_fence.generation(),
+            peer_session,
+            candidate_set_hash(&self.candidates, &self.sources),
+        )
+        .with_endpoint(self.endpoint_fence.clone(), Some(self.snapshot_version))
+    }
+}
+
 /// A peer-reflexive control-plane observation awaiting its bounded worker.
 ///
 /// Candidate mutation can wait behind a live STUN refresh, and the optional
@@ -83,6 +124,7 @@ struct PendingPeerReflexive {
     from_node_id: String,
     observed_endpoint: String,
     punch_at_ms: Option<u64>,
+    endpoint_fence: Option<crate::control::EndpointPublicationFence>,
     peer_session_generation: Option<PeerSessionGeneration>,
     delivery_receipt: Option<control::SignalDeliveryReceipt>,
 }

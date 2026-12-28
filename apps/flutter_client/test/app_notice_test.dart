@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
@@ -243,6 +245,105 @@ void main() {
         )
         .last;
     expect(tester.getRect(banner).height, lessThan(120));
+  });
+
+  testWidgets(
+    'notice scope clears old-owner prompt and keeps same-owner refresh',
+    (tester) async {
+      final owner = ValueNotifier<Object>('account-a');
+      addTearDown(owner.dispose);
+      await tester.pumpWidget(
+        ValueListenableBuilder<Object>(
+          valueListenable: owner,
+          builder: (_, value, _) => AppNoticeScope(
+            owner: value,
+            child: MaterialApp(
+              home: Builder(
+                builder: (context) => Scaffold(
+                  body: TextButton(
+                    onPressed: () => showAppNotice(
+                      context,
+                      content: const Text('A-only-sentinel'),
+                    ),
+                    child: const Text('Show'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Show'));
+      await tester.pump();
+      expect(find.text('A-only-sentinel'), findsOneWidget);
+      owner.value = 'account-a';
+      await tester.pump();
+      expect(find.text('A-only-sentinel'), findsOneWidget);
+      owner.value = 'account-b';
+      await tester.pump();
+      expect(find.text('A-only-sentinel'), findsNothing);
+    },
+  );
+
+  testWidgets('stale scoped completion cannot replace new owner prompt', (
+    tester,
+  ) async {
+    final owner = ValueNotifier<Object>('account-a');
+    final gate = Completer<void>();
+    addTearDown(owner.dispose);
+    await tester.pumpWidget(
+      ValueListenableBuilder<Object>(
+        valueListenable: owner,
+        builder: (_, value, _) => AppNoticeScope(
+          owner: value,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Row(
+                  children: [
+                    TextButton(
+                      onPressed: () async {
+                        final scope = AppNoticeScope.ownerOf(context);
+                        await gate.future;
+                        if (context.mounted) {
+                          showAppNotice(
+                            context,
+                            scope: scope,
+                            content: const Text('old-async-sentinel'),
+                          );
+                        }
+                      },
+                      child: const Text('Start'),
+                    ),
+                    TextButton(
+                      onPressed: () => showAppNotice(
+                        context,
+                        content: const Text('B-current'),
+                      ),
+                      child: const Text('New'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Start'));
+    await tester.pump();
+    owner.value = 'account-b';
+    await tester.pump();
+    await tester.tap(find.text('New'));
+    await tester.pump();
+    expect(find.text('B-current'), findsOneWidget);
+    gate.complete();
+    await tester.pump();
+    expect(find.text('B-current'), findsOneWidget);
+    expect(find.text('old-async-sentinel'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    clearAppNotices();
+    expect(tester.takeException(), isNull);
   });
 }
 

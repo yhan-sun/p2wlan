@@ -93,7 +93,7 @@ class _DeveloperSection extends StatelessWidget {
               ),
               _PreferenceRow(
                 label: strings.checkForUpdates,
-                subtitle: _updateStatus(state, strings),
+                subtitle: _updateStatus(state, strings, preparation?.offer),
                 trailing: OutlinedButton.icon(
                   key: const Key('settings-check-for-updates'),
                   onPressed: state._checkingForUpdates
@@ -175,7 +175,7 @@ class _DeveloperSection extends StatelessWidget {
                 label: strings.diagnosticsUrl,
                 hintText: defaultDiagnosticsUrl,
                 helper: strings.diagnosticsUrlHelper,
-                errorText: state._diagnosticsError,
+                errorText: state._diagnosticsError?.message(strings),
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.done,
                 onSubmitted: state._saving
@@ -229,8 +229,10 @@ class _DeveloperSection extends StatelessWidget {
                   ),
                 ),
               ),
-              if (state._logUploadError != null)
-                _SettingsErrorNotice(message: state._logUploadError!),
+              if (state._logUploadError case final error?)
+                _SettingsErrorNotice(
+                  message: localizeLogUploadError(strings, error),
+                ),
               _SettingsValue(
                 label: strings.clientLogFileLabel,
                 value: daemon.clientLogPath,
@@ -367,6 +369,7 @@ class _DeveloperSection extends StatelessWidget {
                   child: TextButton.icon(
                     key: const Key('settings-copy-build-details'),
                     onPressed: () async {
+                      final scope = AppNoticeScope.ownerOf(context);
                       await Clipboard.setData(
                         ClipboardData(
                           text: copyDetails
@@ -375,7 +378,11 @@ class _DeveloperSection extends StatelessWidget {
                         ),
                       );
                       if (context.mounted) {
-                        showAppNotice(context, content: Text(strings.copied));
+                        showAppNotice(
+                          context,
+                          scope: scope,
+                          content: Text(strings.copied),
+                        );
                       }
                     },
                     icon: const Icon(Icons.copy_outlined, size: 18),
@@ -399,9 +406,13 @@ class _DeveloperSection extends StatelessWidget {
     );
   }
 
-  String _updateStatus(_SettingsPageState state, AppStrings strings) {
+  String _updateStatus(
+    _SettingsPageState state,
+    AppStrings strings,
+    UpdateCheckResult? offered,
+  ) {
     if (state._checkingForUpdates) return strings.checkingForUpdates;
-    final result = state._updateCheckResult;
+    final result = state._updateCheckResult ?? offered;
     if (result == null) return strings.updateNotChecked;
     return switch (result.status) {
       UpdateCheckStatus.upToDate => strings.updateUpToDate,

@@ -1,0 +1,147 @@
+name: Distribution Mirror
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Exact published stable tag (server-vX.Y.Z or vX.Y.Z)"
+        required: true
+        type: string
+      publish:
+        description: "Synchronize configured R2 bucket and publish canonical index"
+        type: boolean
+        default: false
+      sign_index:
+        description: "Sign R2 index with independent configured distribution Ed25519 keys"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: distribution-mirror
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test and verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts/release -p 'test_*distribution*.py'
+          python3 scripts/release/prepare_distribution.py --repo "$GITHUB_REPOSITORY" --version "$VERSION" --output "$RUNNER_TEMP/distribution" --bootstrap-commit "$GITHUB_SHA"
+      - name: Stage inspected files
+        if: inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: distribution-stage
+          path: ${{ runner.temp }}/distribution
+          if-no-files-found: error
+          retention-days: 1
+  publish:
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' && github.event.repository.private == false &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish && needs.prepare.result == 'success') ||
+      (github.event_name == 'schedule' && vars.P2WLAN_DISTRIBUTION_REFRESH_ENABLED == 'true'))
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    environment: ${{ github.event_name == 'schedule' && 'distribution-index-refresh' || 'distribution-mirror' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: distribution-stage
+          path: distribution
+      - name: Check canonical index release exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view distribution-index-v1 --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == false'
+      - name: Check optional signing policy
+        env:
+          ENABLE_SIGNING: ${{ github.event_name == 'schedule' || inputs.sign_index }}
+          PUBLIC_KEY: ${{ vars.P2WLAN_DISTRIBUTION_PUBLIC_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENABLE_SIGNING" != true ]]; then
+            gh release view distribution-index-v1 --repo "$GITHUB_REPOSITORY" --json assets | jq -e '.assets | all(.name != "distribution-index.signed.json")'
+            if [[ -n "$PUBLIC_KEY" ]]; then
+              echo "Public key configured; enable sign_index to avoid publishing an unsigned replacement." >&2
+              exit 1
+            fi
+          fi
+      - name: Refresh catalog and verify previous trusted envelope
+        if: github.event_name == 'schedule' || inputs.sign_index
+        env:
+          GH_TOKEN: ${{ github.token }}
+          P2WLAN_DISTRIBUTION_PUBLIC_KEY: ${{ vars.P2WLAN_DISTRIBUTION_PUBLIC_KEY }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 scripts/release/refresh_distribution_index.py --repo "$GITHUB_REPOSITORY" --directory distribution
+          else
+            python3 scripts/release/refresh_distribution_index.py --repo "$GITHUB_REPOSITORY" --directory distribution --version "$VERSION"
+          fi
+      - name: Sign and verify staged index
+        if: github.event_name == 'schedule' || inputs.sign_index
+        env:
+          P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY: ${{ secrets.P2WLAN_DISTRIBUTION_SIGNING_PRIVATE_KEY }}
+          P2WLAN_DISTRIBUTION_PUBLIC_KEY: ${{ vars.P2WLAN_DISTRIBUTION_PUBLIC_KEY }}
+        run: python3 scripts/release/sign_distribution_index.py --index distribution/distribution-index.json --repo "$GITHUB_REPOSITORY"
+      - name: Copy verified assets to R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.P2WLAN_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.P2WLAN_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_BUCKET: ${{ vars.P2WLAN_R2_BUCKET }}
+          R2_ACCOUNT: ${{ vars.P2WLAN_R2_ACCOUNT_ID }}
+          ENABLE_SIGNING: ${{ github.event_name == 'schedule' || inputs.sign_index }}
+        run: |
+          set -euo pipefail
+          [[ "$R2_ACCOUNT" =~ ^[a-f0-9]{32}$ && "$R2_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]
+          test -n "$AWS_ACCESS_KEY_ID" && test -n "$AWS_SECRET_ACCESS_KEY"
+          if [[ "$GITHUB_EVENT_NAME" != schedule ]]; then
+            python3 scripts/release/mirror_distribution_assets.py --directory distribution
+          fi
+          if [[ "$ENABLE_SIGNING" == true ]]; then
+            python3 scripts/release/mirror_distribution_assets.py --directory distribution --verify-index-only
+            aws s3 cp distribution/distribution-index.json.sig "s3://$R2_BUCKET/distribution-index.json.sig" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors
+          fi
+          aws s3 cp distribution/distribution-index.json "s3://$R2_BUCKET/distribution-index.json" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors
+          if [[ "$ENABLE_SIGNING" == true ]]; then
+            aws s3 cp distribution/distribution-index.signed.json "s3://$R2_BUCKET/distribution-index.signed.json" --endpoint-url "https://$R2_ACCOUNT.r2.cloudflarestorage.com" --cache-control 'no-cache, no-store, must-revalidate' --only-show-errors
+          fi
+      - name: Publish canonical index from GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENABLE_SIGNING: ${{ github.event_name == 'schedule' || inputs.sign_index }}
+        run: |
+          set -euo pipefail
+          if [[ "$ENABLE_SIGNING" == true ]]; then
+            gh release upload distribution-index-v1 distribution/distribution-index.json.sig --repo "$GITHUB_REPOSITORY" --clobber
+          fi
+          gh release upload distribution-index-v1 distribution/distribution-index.json --repo "$GITHUB_REPOSITORY" --clobber
+          if [[ "$ENABLE_SIGNING" == true ]]; then
+            gh release upload distribution-index-v1 distribution/distribution-index.signed.json --repo "$GITHUB_REPOSITORY" --clobber
+          fi

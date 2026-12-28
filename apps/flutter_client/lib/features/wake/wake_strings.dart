@@ -51,6 +51,7 @@ class WakeStrings {
   }
 
   String get title => _t('title');
+  String get catalogAction => _t('catalogAction');
   String get close => _t('close');
   String get cancel => _t('cancel');
   String get refresh => _t('refresh');
@@ -81,6 +82,7 @@ class WakeStrings {
   String get invalidMac => _t('invalidMac');
   String get enableTarget => _t('enableTarget');
   String get disabled => _t('disabled');
+  String get powerUnknownHint => _t('powerUnknownHint');
   String removeNamed(String name) => _f('removeNamed', [name]);
 
   String availability(WakeAvailability value) => switch (value) {
@@ -99,11 +101,12 @@ class WakeStrings {
   };
 
   String error(String code) => switch (code) {
-    'auth_expired' => _t('errAuthExpired'),
+    'auth_expired' || 'wake_device_credential_required' => _t('errAuthExpired'),
     'https_required' => _t('errHttpsRequired'),
     'unsupported' => _t('errUnsupported'),
+    'wake_forbidden' => _t('errPermissionDenied'),
     'wake_not_found' || 'target_blocked' => _t('errNotFoundOrBlocked'),
-    'wake_agent_unavailable' ||
+    'wake_agent_unavailable' => _t('errAgentUnavailable'),
     'agent_offline' ||
     'no_agent' => availability(WakeAvailability.missingAgent),
     'wake_agent_ambiguous' => chooseAgent,
@@ -117,6 +120,7 @@ class WakeStrings {
     'no_lan_interface' ||
     'unsupported_platform' => _t('errSendFailed'),
     'unreachable' => _t('errUnreachable'),
+    'context_changed' => _t('errContextChanged'),
     _ => _t('errFallback'),
   };
 }

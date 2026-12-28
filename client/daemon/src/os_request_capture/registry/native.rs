@@ -12,6 +12,8 @@ type Check<T> = Result<T, Outcome>;
 pub(super) mod completion;
 pub(super) mod completion_gate;
 #[cfg(all(unix, test))]
+mod contended_retry_tests;
+#[cfg(all(unix, test))]
 mod epoch_guard_tests;
 mod frozen_sources;
 mod selection;
@@ -57,6 +59,13 @@ pub(crate) struct OriginalKernelOnce<'a> {
 }
 
 impl OriginalKernelOnce<'_> {
+    #[cfg(all(unix, test))]
+    pub(crate) fn consume_for_test(&mut self, monotonic_ns: u64) -> bool {
+        self.consume(
+            crate::peer::OriginalKernelAckCommitPermit::for_test(),
+            monotonic_ns,
+        )
+    }
     pub(crate) fn consume(
         &mut self,
         _permit: crate::peer::OriginalKernelAckCommitPermit,

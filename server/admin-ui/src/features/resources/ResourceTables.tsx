@@ -1,5 +1,6 @@
 import { type ColumnDef } from '@tanstack/react-table'
-import { useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { CopyValue } from '../../CopyValue'
 import { tr } from '../../i18n'
@@ -53,10 +54,16 @@ function DeviceCount({ online, total }: { online: number; total: number }) {
 }
 
 function TechnicalInfo({ id, name, label, copyLabel, facts = [] }: { id: string; name: string; label: string; copyLabel: string; facts?: { label: string; value: string }[] }) {
-  return <details className="resource-technical-info">
-    <summary aria-label={`${tr('详情')}: ${name}`} title={tr('技术信息')}>{tr('详情')}</summary>
-    <dl><div><dt>{tr(label)}</dt><dd><code>{id}</code><CopyValue compact value={id} label={copyLabel} /></dd></div>
-      {facts.map((fact) => <div key={fact.label}><dt>{tr(fact.label)}</dt><dd>{fact.value}</dd></div>)}
-    </dl>
-  </details>
+  const panelId = useId()
+  const [expanded, setExpanded] = useState(false)
+  return <>
+    <button type="button" className="resource-detail-toggle" aria-label={`${tr('详情')}: ${name}`} title={tr('技术信息')} aria-expanded={expanded} aria-controls={panelId} onClick={() => setExpanded(value => !value)}>
+      <ChevronDown size={14} aria-hidden /><span>{tr('详情')}</span>
+    </button>
+    <div id={panelId} className="resource-detail-panel" data-expanded={expanded} inert={!expanded} aria-hidden={!expanded}>
+      <div className="resource-detail-clip"><dl><div><dt>{tr(label)}</dt><dd><code>{id}</code><CopyValue compact value={id} label={copyLabel} /></dd></div>
+        {facts.map((fact) => <div key={fact.label}><dt>{tr(fact.label)}</dt><dd>{fact.value}</dd></div>)}
+      </dl></div>
+    </div>
+  </>
 }

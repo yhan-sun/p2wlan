@@ -1317,8 +1317,8 @@ impl WireGuardTransport {
                                 // both relay-business and first-usable writes
                                 // so a rekey cannot turn an old-session packet
                                 // into evidence for the new session.
-                                let session_guard_outcome = self
-                                    .acquire_current_session_evidence_guard_outcome(
+                                let (session_guard_outcome, contention_owner) = self
+                                    .acquire_current_session_evidence_guard_observed(
                                         &inbound.peer_id,
                                         inbound.session_instance,
                                     )
@@ -1464,7 +1464,7 @@ impl WireGuardTransport {
                                                 "session_replaced_or_removed"
                                             }),
                                             || format!(
-                                                "peer={} session_instance={:?} business_ingress={} evidence_retained={retained} queued_writer=false",
+                                                "peer={} session_instance={:?} business_ingress={} evidence_retained={retained} queued_writer=false contention_owner={}",
                                                 inbound.peer_id,
                                                 inbound.session_instance,
                                                 if session_guard_contended {
@@ -1472,6 +1472,7 @@ impl WireGuardTransport {
                                                 } else {
                                                     "stale"
                                                 },
+                                                contention_owner.unwrap_or("none"),
                                             ),
                                         );
                                     }

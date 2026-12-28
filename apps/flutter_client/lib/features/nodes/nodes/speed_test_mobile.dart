@@ -34,6 +34,18 @@ class _MobileSpeedTestDialogFrame extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: SizedBox(
+                height: 34,
+                child: DualRingRibbon(
+                  height: 34,
+                  compact: true,
+                  active: true,
+                  startOnMount: true,
+                ),
+              ),
+            ),
+            Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(20, 12, 12, 4),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,12 +97,14 @@ class _MobileSpeedTestLinkInfo extends StatelessWidget {
     required this.peer,
     required this.path,
     required this.pathColor,
+    required this.current,
     required this.strings,
   });
 
   final PeerSnapshot peer;
   final String path;
   final Color pathColor;
+  final bool current;
   final AppStrings strings;
 
   @override
@@ -112,7 +126,7 @@ class _MobileSpeedTestLinkInfo extends StatelessWidget {
           final address = _MobileSpeedTestLinkValue(
             icon: Icons.computer_outlined,
             label: strings.virtualIp,
-            value: dash(peer.virtualIp),
+            value: current ? dash(peer.virtualIp) : '—',
           );
           final route = _MobileSpeedTestLinkValue(
             icon: Icons.route_outlined,

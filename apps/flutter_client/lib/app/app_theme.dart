@@ -8,8 +8,38 @@ abstract final class AppTheme {
   static ThemeData get lightTheme => _theme(Brightness.light);
   static ThemeData get darkTheme => _theme(Brightness.dark);
 
-  static ThemeData _theme(Brightness brightness) {
+  /// Theme with locale-aware CJK fallbacks and the resolved OS font branch.
+  static ThemeData lightThemeFor(
+    String? languageCode, {
+    String? operatingSystem,
+  }) => _theme(
+    Brightness.light,
+    languageCode: languageCode,
+    operatingSystem: operatingSystem,
+  );
+
+  static ThemeData darkThemeFor(
+    String? languageCode, {
+    String? operatingSystem,
+  }) => _theme(
+    Brightness.dark,
+    languageCode: languageCode,
+    operatingSystem: operatingSystem,
+  );
+
+  static ThemeData _theme(
+    Brightness brightness, {
+    String? languageCode,
+    String? operatingSystem,
+  }) {
     final dark = brightness == Brightness.dark;
+    final primaryFont = AppTokens.primaryFontFamilyFor(
+      defaultTargetPlatform,
+      operatingSystem: operatingSystem,
+    );
+    final fontFallback = languageCode == null
+        ? AppTokens.fontFamilyFallback
+        : AppTokens.fontFamilyFallbackFor(languageCode);
     final desktop = AppTokens.isDesktopPlatform(defaultTargetPlatform);
     final colors = dark ? P2WlanColors.dark : P2WlanColors.light;
     final canvas = dark
@@ -42,14 +72,14 @@ abstract final class AppTheme {
       surfaceContainerLow: canvas,
       surfaceContainerLowest: canvas,
     );
-    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    final radius = BorderRadius.circular(AppTokens.radiusControl);
     final shape = RoundedRectangleBorder(borderRadius: radius);
     final controlHeight = desktop
         ? AppTokens.desktopControlHeight
         : AppTokens.minTouchTarget;
     final controlText = TextStyle(
-      fontFamily: AppTokens.primaryFontFamily,
-      fontFamilyFallback: AppTokens.fontFamilyFallback,
+      fontFamily: primaryFont,
+      fontFamilyFallback: fontFallback,
       fontFeatures: desktop ? AppTokens.tabularFontFeatures : null,
       fontSize: desktop ? 13 : 14,
       fontWeight: desktop ? FontWeight.w500 : FontWeight.w600,
@@ -130,8 +160,8 @@ abstract final class AppTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
-      fontFamily: AppTokens.primaryFontFamily,
-      fontFamilyFallback: AppTokens.fontFamilyFallback,
+      fontFamily: primaryFont,
+      fontFamilyFallback: fontFallback,
       scaffoldBackgroundColor: canvas,
       colorScheme: scheme,
       textTheme: desktop ? _desktopTypography : null,
@@ -152,8 +182,8 @@ abstract final class AppTheme {
           fontSize: 16,
           fontWeight: FontWeight.w600,
           letterSpacing: 0,
-          fontFamily: AppTokens.primaryFontFamily,
-          fontFamilyFallback: AppTokens.fontFamilyFallback,
+          fontFamily: primaryFont,
+          fontFamilyFallback: fontFallback,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -225,7 +255,7 @@ abstract final class AppTheme {
         padding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
       ),
       tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 500),
+        waitDuration: AppTokens.durationTooltipWait,
         padding: const EdgeInsets.symmetric(
           horizontal: AppTokens.space10,
           vertical: AppTokens.space6,
@@ -245,6 +275,7 @@ abstract final class AppTheme {
         style: MenuStyle(
           backgroundColor: WidgetStatePropertyAll(colors.surfaceElevated),
           surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+          shadowColor: WidgetStatePropertyAll(AppTokens.shadowMenu.first.color),
           elevation: const WidgetStatePropertyAll(AppTokens.elevationMenu),
           padding: const WidgetStatePropertyAll(
             EdgeInsets.all(AppTokens.space4),
@@ -291,17 +322,19 @@ abstract final class AppTheme {
         ),
         backgroundColor: colors.surfaceElevated,
         surfaceTintColor: Colors.transparent,
+        shadowColor: AppTokens.shadowDialog.first.color,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+          borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
           side: BorderSide(color: colors.border),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: colors.surfaceElevated,
         elevation: AppTokens.elevationMenu,
+        shadowColor: AppTokens.shadowMenu.first.color,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: radius,
+          borderRadius: BorderRadius.circular(AppTokens.radiusPanel),
           side: BorderSide(color: colors.border),
         ),
       ),
@@ -471,4 +504,70 @@ abstract final class AppTheme {
       letterSpacing: .1,
     ),
   );
+}
+
+/// Shared compact/destructive/icon button variants. Feature pages use these
+/// before adding local `styleFrom` overrides so density and focus rings stay
+/// consistent across desktop and mobile.
+abstract final class AppButtonStyles {
+  static ButtonStyle compactOutlined(
+    BuildContext context, {
+    double minWidth = 0,
+    BorderSide? side,
+  }) {
+    final colors = P2WlanColors.of(context);
+    return OutlinedButton.styleFrom(
+      foregroundColor: colors.textPrimary,
+      side: side ?? BorderSide(color: colors.border),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      ),
+      minimumSize: Size(minWidth, AppTokens.desktopControlHeight),
+      padding: const EdgeInsets.symmetric(horizontal: AppTokens.space12),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  static ButtonStyle compactFilled(
+    BuildContext context, {
+    double minWidth = 0,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(
+      horizontal: AppTokens.space8,
+      vertical: AppTokens.space4,
+    ),
+  }) => FilledButton.styleFrom(
+    padding: padding,
+    minimumSize: Size(minWidth, AppTokens.desktopControlHeight),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+    ),
+  );
+
+  static ButtonStyle dangerFilled(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    return FilledButton.styleFrom(
+      backgroundColor: colors.dangerText,
+      foregroundColor: colors.dangerSurface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      ),
+    );
+  }
+
+  static ButtonStyle compactIcon(BuildContext context) {
+    final colors = P2WlanColors.of(context);
+    return IconButton.styleFrom(
+      foregroundColor: colors.textSecondary,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
+      ),
+    ).copyWith(
+      side: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.focused)
+            ? BorderSide(color: colors.focus, width: 1.5)
+            : BorderSide.none,
+      ),
+    );
+  }
 }

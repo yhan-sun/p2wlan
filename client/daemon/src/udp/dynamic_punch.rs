@@ -709,6 +709,26 @@ impl UdpTransport {
         if cancellation.is_some_and(|c| c.is_cancelled()) {
             return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
         }
+        if self
+            .peers
+            .local_nat_fresh_mapping_is_explicitly_random()
+            .await
+        {
+            self.peers
+                .record_direct_event(
+                    peer_id,
+                    "fresh_mapping_rejected",
+                    None,
+                    None,
+                    None,
+                    "local NAT profile reports explicit random/high-entropy allocation; skipping invalid predictive fresh mapping while keeping hard-NAT birthday and peer-reflexive traversal"
+                        .to_string(),
+                )
+                .await;
+            return FreshMappingOutcome::Rejected(
+                FreshMappingRejection::UnpredictableLocalNatProfile,
+            );
+        }
         let allow_loopback = self.peers.fresh_mapping_harness_loopback_enabled().await;
         let stable_targets = stable_targets
             .iter()
@@ -1416,18 +1436,25 @@ impl UdpTransport {
                 ),
             )
             .await;
-        self.peers
-            .record_fresh_mapping_with_socket(
+        if !self
+            .commit_fresh_mapping_for_publication(
                 peer_id,
-                p2pnet_nat::mapping::PortModel::clone(&model),
-                predicted_ports.clone(),
-                local_endpoint,
-                socket_index,
-                public_ip,
-                punch_generation,
-                network_generation,
+                crate::peer::LocalFreshMapping {
+                    punch_generation,
+                    network_generation,
+                    socket_local_endpoint: local_endpoint,
+                    socket_index,
+                    model: p2pnet_nat::mapping::PortModel::clone(&model),
+                    predicted_ports: predicted_ports.clone(),
+                    public_ip,
+                    created_at: Instant::now(),
+                },
+                cancellation,
             )
-            .await;
+            .await
+        {
+            return FreshMappingOutcome::Rejected(FreshMappingRejection::Superseded);
+        }
 
         self.peers
             .record_direct_event(

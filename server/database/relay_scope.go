@@ -2,8 +2,10 @@ package database
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -13,6 +15,16 @@ import (
 func (db *DB) RelayForwardingScope(device *Device) (string, error) {
 	if device == nil || device.UserID == "" || device.NetworkID == "" {
 		return "", fmt.Errorf("missing relay identity")
+	}
+	var status string
+	if err := db.QueryRow(`SELECT status FROM users WHERE id = ?`, device.UserID).Scan(&status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrAccountInactive
+		}
+		return "", err
+	}
+	if status != UserStatusActive {
+		return "", ErrAccountInactive
 	}
 	room, err := db.IsRoom(device.NetworkID)
 	if err != nil {

@@ -47,3 +47,9 @@ mod startup_policy;
 
 #[path = "tests/peer_trust.rs"]
 mod peer_trust;
+
+#[path = "tests/net07_screen_sharing.rs"]
+mod net07_screen_sharing;
+
+#[path = "tests/net14_air_mini.rs"]
+mod net14_air_mini;

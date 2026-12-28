@@ -114,6 +114,34 @@ test('telemetry-only node changes preserve layout geometry', () => {
   assert.deepEqual(positions(before), positions(after))
 })
 
+test('node accessible names include kind, presence and network context', () => {
+  const online = { id: 'device:1', kind: 'device', label: 'Laptop', online: true, username: 'Alice', virtual_ip: '10.20.0.2', network_id: 'network:office', cidr: '10.20.0.0/16' }
+  const offline = { ...online, id: 'device:2', label: 'NAS', online: false }
+  const account = { id: 'account:a', kind: 'account', label: 'Alice Academy', account_id: 'a' }
+  const onlineLabel = graph.topologyNodeAriaLabel(online)
+  assert.match(onlineLabel, /^设备, Laptop/)
+  assert.match(onlineLabel, /在线/)
+  assert.match(onlineLabel, /Alice/)
+  assert.match(onlineLabel, /10\.20\.0\.2/)
+  assert.match(onlineLabel, /10\.20\.0\.0\/16/)
+  assert.match(graph.topologyNodeAriaLabel(offline), /离线/)
+  assert.doesNotMatch(graph.topologyNodeAriaLabel(offline), /在线/)
+  assert.match(graph.topologyNodeAriaLabel(account), /^账号, Alice Academy/)
+  const index = graph.indexTopologyNodes([online, offline])
+  assert.equal(index.get('device:2').label, 'NAS')
+  const fixture = topologyFixture()
+  const built = graph.buildGraph(fixture)
+  for (const node of built.nodes) {
+    const source = fixture.nodes.find((item) => item.id === node.id)
+    assert.equal(node.ariaLabel, graph.topologyNodeAriaLabel(source))
+    assert.equal(node.ariaRole, 'button')
+    assert.equal(node.focusable, true)
+  }
+  const device = built.nodes.find((node) => node.id === 'device:0')
+  assert.match(device.ariaLabel, /在线/)
+  assert.match(built.nodes.find((node) => node.id === 'device:11').ariaLabel, /离线/)
+})
+
 test('resource nodes open the same detail identity with Enter and Space', () => {
   const selected = []
   const makeEvent = (key, overrides = {}) => ({

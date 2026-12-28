@@ -200,11 +200,16 @@ class _SettingsCategoryIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Icon(
-      category.icon,
-      size: 21,
-      color: theme.colorScheme.onSurfaceVariant,
+    final accent = Ui29BVisual.accent(context);
+    return Container(
+      width: 34,
+      height: 34,
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: .10),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      alignment: Alignment.center,
+      child: Icon(category.icon, size: 18, color: accent),
     );
   }
 }
@@ -265,9 +270,8 @@ class _CategoryRailItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
-    final foreground = selected
-        ? theme.colorScheme.primary
-        : colors.textSecondary;
+    final accent = Ui29BVisual.accent(context);
+    final foreground = selected ? accent : colors.textSecondary;
     return Padding(
       padding: const EdgeInsets.only(bottom: AppTokens.space4),
       child: Semantics(
@@ -287,6 +291,22 @@ class _CategoryRailItem extends StatelessWidget {
             ),
             child: Row(
               children: [
+                AnimatedContainer(
+                  duration: AppMotion.durationOf(context),
+                  width: selected ? 3 : 0,
+                  height: 18,
+                  decoration: BoxDecoration(
+                    gradient: selected
+                        ? LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: Ui29BVisual.brandStops(context),
+                          )
+                        : null,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+                if (selected) const SizedBox(width: 5),
                 Icon(category.icon, size: 17, color: foreground),
                 const SizedBox(width: AppTokens.space8),
                 Expanded(
@@ -430,7 +450,10 @@ class _CategoryDetailView extends StatelessWidget {
           ),
         if (state._formErrorCategory == category &&
             state._formError != null) ...[
-          _SettingsErrorNotice(message: state._formError!),
+          _SettingsErrorNotice(
+            key: const Key('settings-save-error'),
+            message: state._formError!.message(strings),
+          ),
           const SizedBox(height: AppTokens.space12),
         ],
         if (state._currentRestartPhase != LocalConnectionRestartPhase.idle &&
@@ -668,8 +691,13 @@ class _SettingsShell extends StatelessWidget {
       child: current == null
           ? _SettingsRoot(
               categories: categories,
-              summaryFor: (category) =>
-                  state._categorySummary(category, strings, desktop: desktop),
+              summaryFor: (category) => state._categorySummary(
+                category,
+                strings,
+                desktop: desktop,
+                offeredUpdate: ClientUpdatePreparationScope.maybeOf(context)
+                    ?.offer,
+              ),
               hasDraft: state._categoryHasDraft,
               focusFor: state._overviewFocusFor,
               onSelect: onSelect,

@@ -1770,3 +1770,130 @@ async fn direct_budget_invalidation_falls_back_to_confirmed_relay_without_pendin
     );
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn direct_first_managed_budget_ready_within_window_sends_direct_without_drop() {
+    const UDP_OWNER: u64 = 741;
+    let mut config = Config::generate_default("https://ctrl.test", "net1").unwrap();
+    config.relay.path_policy = crate::config::PathPolicy::DirectFirst;
+    let peers = Arc::new(PeerManager::new(config));
+    let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let direct_endpoint = receiver.local_addr().unwrap();
+    peers
+        .add_peer(&business_budget_peer(
+            "peer-a",
+            "10.20.0.2",
+            direct_endpoint,
+        ))
+        .await;
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(UDP_OWNER);
+    let (identity, lease) = business_budget_commit_direct_with_worker(
+        &peers,
+        &udp,
+        "peer-a",
+        direct_endpoint,
+        741,
+        743,
+    )
+    .await;
+    assert!(!udp.direct_business_budget_ready_for_peer("peer-a"));
+    let runtime = udp.dplpmtud_runtime();
+
+    let (transport, outbound_rx, mut remote_session) = part03_outbound_transport("peer-a").await;
+    let (dataplane_tx, dataplane_rx) = mpsc::channel(8);
+    let forwarder = tokio::spawn({
+        let transport = transport.clone();
+        async move { transport.run_outbound(dataplane_rx).await }
+    });
+    let timeline = ConnectionTimeline::new("nexta-managed-budget", 0);
+    peers.set_timeline(timeline.clone());
+    let (_relay_available_tx, relay_available_rx) = watch::channel(false);
+    let (relay_probe_kick_tx, _relay_probe_kick_rx) = watch::channel(0u64);
+    let worker = tokio::spawn(run_network_outbound(
+        outbound_rx,
+        transport,
+        peers.clone(),
+        true,
+        Arc::new(RwLock::new(Some(udp.clone()))),
+        Arc::new(RwLock::new(None)),
+        relay_available_rx,
+        RelayStartupWait {
+            relay_expected: false,
+            timeout: Some(Duration::from_secs(5)),
+        },
+        relay_probe_kick_tx,
+        timeline.clone(),
+    ));
+
+    let packet = business_budget_ipv4_packet(256, 61);
+    dataplane_tx
+        .send(OutboundPacket {
+            room_authorization: None,
+            peer_id: "peer-a".to_string(),
+            dst_ip: "10.20.0.2".to_string(),
+            packet: packet.clone(),
+            trace: None,
+        })
+        .await
+        .unwrap();
+    timeout(Duration::from_secs(2), async {
+        loop {
+            if timeline
+                .snapshot()
+                .events
+                .iter()
+                .any(|event| event.event == "direct_business_budget_pending")
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first packet must reach the managed Direct budget-pending state");
+    let mut wire = vec![0u8; 2048];
+    assert!(
+        timeout(Duration::from_millis(50), receiver.recv_from(&mut wire))
+            .await
+            .is_err(),
+        "no Direct payload may be emitted while the managed business budget is pending"
+    );
+
+    business_budget_confirm_base(&runtime, &identity, &lease, tokio::time::Instant::now());
+    let (sent, _) = timeout(Duration::from_secs(2), receiver.recv_from(&mut wire))
+        .await
+        .expect("budget_ready inside the startup window must flush the same queue to Direct")
+        .unwrap();
+    assert_eq!(
+        remote_session.decrypt_from_bytes(&wire[..sent]).unwrap(),
+        packet
+    );
+    let stats = peers.outbound_loss_stats().await.drops;
+    assert!(!stats.contains_key(crate::network_outbound::REASON_OUTBOUND_DELIVERY_DEADLINE));
+    assert!(!stats.contains_key(crate::network_outbound::REASON_RELAY_STARTUP_WAIT_EXPIRED));
+    let events = timeline.snapshot().events;
+    assert!(!events.iter().any(|event| {
+        event.reason_code.as_deref()
+            == Some(crate::network_outbound::REASON_OUTBOUND_DELIVERY_DEADLINE)
+    }));
+    assert!(!events.iter().any(|event| {
+        event.reason_code.as_deref()
+            == Some(crate::network_outbound::REASON_RELAY_STARTUP_WAIT_EXPIRED)
+    }));
+    assert!(events
+        .iter()
+        .any(|event| event.event == "direct_business_mtu_ready"));
+
+    worker.abort();
+    forwarder.abort();
+    let _ = worker.await;
+    let _ = forwarder.await;
+    runtime.cancel_peer(
+        "peer-a",
+        "nexta_managed_budget_test_complete",
+        tokio::time::Instant::now(),
+    );
+}

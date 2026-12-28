@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -15,6 +16,8 @@ import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/features/onboarding/onboarding_page.dart';
+
+import 'ui06b_screenshot_helper.dart';
 
 class _OfflineDiagnosticsApi implements DiagnosticsApi {
   @override
@@ -215,6 +218,18 @@ class _DiscoverDiagnosticsApi extends _ReadyDiagnosticsApi {
   }
 }
 
+/// A live-shaped response whose peer snapshot is flagged stale. Onboarding must
+/// not treat its virtual IP or peer list as current evidence.
+class _StaleReadyDiagnosticsApi extends _ReadyDiagnosticsApi {
+  @override
+  Future<DiagnosticsSnapshot> fetchStatus(String diagnosticsUrl) async {
+    final source = await super.fetchStatus(diagnosticsUrl);
+    final raw = Map<String, dynamic>.from(source.raw);
+    raw['peer_snapshot_stale'] = true;
+    return DiagnosticsSnapshot.fromJson(raw);
+  }
+}
+
 /// A daemon controller whose start/stop always succeed (no real binary needed).
 class _FakeDaemonController extends DaemonController {
   _FakeDaemonController({this.startOk = true})
@@ -305,6 +320,8 @@ StatusStore _makeStatus(
 );
 
 void main() {
+  setUpAll(prepareUi06bScreenshotFonts);
+
   testWidgets(
     'onboarding shows the active step without four truncated columns at 200%',
     (tester) async {
@@ -439,6 +456,16 @@ void main() {
       expect(unavailable, findsOneWidget);
       expect(find.text('Authorization needed'), findsNothing);
       expect(find.textContaining('private platform failure'), findsNothing);
+      // Only the retry-preflight action is primary while the probe is unknown.
+      expect(find.text('Grant & continue'), findsNothing);
+      expect(
+        tester.widget(find.byKey(const Key('onboarding-retry-preflight'))),
+        isA<FilledButton>(),
+      );
+      expect(
+        find.byKey(const ValueKey('onboarding-connection-settings')),
+        findsNothing,
+      );
       await tester.tap(find.byKey(const Key('onboarding-retry-preflight')));
       await tester.pumpAndSettle();
       expect(checks, 2);
@@ -842,6 +869,117 @@ void main() {
       expect(tester.takeException(), isNull);
 
       status.dispose();
+    },
+  );
+
+  testWidgets(
+    'stale peer snapshot cannot complete onboarding or advance past virtual IP',
+    (tester) async {
+      tester.view.physicalSize = const Size(680, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final settings = await _makeSettings(tester, false);
+      final status = _makeStatus(settings, api: _StaleReadyDiagnosticsApi());
+      addTearDown(status.dispose);
+      addTearDown(settings.dispose);
+      await tester.runAsync(status.refresh);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          home: AppStringsScope(
+            strings: AppStrings.fromCode('zh-Hans'),
+            child: OnboardingPage(
+              settingsStore: settings,
+              statusStore: status,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              permissionCheck: () async => const PermissionPreflight(
+                platform: 'macos',
+                state: PermissionPreflightState.satisfied,
+                canCreateTun: true,
+                canModifyRoutes: true,
+                elevationSupported: true,
+                reasonCode: 'test_permission_satisfied',
+                message: '',
+                checks: [],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final strings = AppStrings.fromCode('zh-Hans');
+      await saveUi06bScreenshot(tester, 'onboarding-stale-zh-light-680x500');
+
+      expect(find.text(strings.onboardingReadyTitle), findsNothing);
+      expect(find.text(strings.onboardingFinish), findsNothing);
+      expect(find.text(strings.onboardingVirtualIpTitle), findsOneWidget);
+      expect(find.byKey(const ValueKey('onboarding-recheck')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'pending permission preflight shows progress and blocks premature grant',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final settings = await _makeSettings(tester, false);
+      final status = _makeStatus(settings);
+      addTearDown(status.dispose);
+      addTearDown(settings.dispose);
+      final permission = Completer<PermissionPreflight>();
+      final strings = AppStrings.fromCode('zh-Hans');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          home: AppStringsScope(
+            strings: strings,
+            child: OnboardingPage(
+              settingsStore: settings,
+              statusStore: status,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              permissionCheck: () => permission.future,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 300));
+      await saveUi06bScreenshot(
+        tester,
+        'onboarding-preflight-loading-zh-light-390x844',
+      );
+
+      final grantFinder = find.ancestor(
+        of: find.text(strings.onboardingGrantContinue),
+        matching: find.byType(FilledButton),
+      );
+      expect(grantFinder, findsOneWidget);
+      expect(tester.widget<FilledButton>(grantFinder).onPressed, isNull);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      permission.complete(
+        const PermissionPreflight(
+          platform: 'macos',
+          state: PermissionPreflightState.elevationRequired,
+          canCreateTun: false,
+          canModifyRoutes: false,
+          elevationSupported: true,
+          reasonCode: 'elevation_required',
+          message: '',
+          checks: [],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilledButton>(grantFinder).onPressed, isNotNull);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

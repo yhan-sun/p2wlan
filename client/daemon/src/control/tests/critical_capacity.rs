@@ -92,6 +92,7 @@ async fn critical_router_bounds_waiting_tasks_without_blocking_other_lanes_or_sh
         let (response_tx, response_rx) = oneshot::channel();
         controls.push(response_rx);
         CriticalControlCommand::UpdateEndpoint {
+            publication_fence: None,
             endpoint: "192.0.2.1:41000".into(),
             nat_type: "Hard".into(),
             response_tx,

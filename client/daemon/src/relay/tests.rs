@@ -768,3 +768,58 @@ mod common_original_origin;
 
 #[path = "tests/common_fixture_support.rs"]
 mod common_fixture_support;
+
+#[tokio::test]
+async fn relay_selector_all_denied_or_closed_candidates_fail_bounded_without_owner() {
+    let denied_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let denied_addr = denied_listener.local_addr().unwrap();
+    let denied_server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = denied_listener.accept().await {
+            let _ = p2pnet_relay::protocol::read_frame(&mut stream).await;
+            use tokio::io::AsyncWriteExt;
+            let _ = stream
+                .write_all(&p2pnet_relay::protocol::Frame::error(403, "denied").encode())
+                .await;
+        }
+    });
+    let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed_addr = closed_listener.local_addr().unwrap();
+    let closed_server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = closed_listener.accept().await {
+            let _ = p2pnet_relay::protocol::read_frame(&mut stream).await;
+            drop(stream);
+        }
+    });
+    let specs = vec![
+        RelayCandidateConfig::legacy(format!("denied@{denied_addr}")),
+        RelayCandidateConfig::legacy(format!("closed@{closed_addr}")),
+    ];
+    let started = Instant::now();
+    let outcome = select_relay(
+        &specs,
+        &[],
+        Duration::from_secs(1),
+        "node-a",
+        peer_manager(),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await;
+    assert!(
+        outcome.transport.is_none(),
+        "all failed candidates must leave no owner"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "all-failed selection must stay inside the bounded selection budget"
+    );
+    assert_eq!(outcome.diagnostics.candidates.len(), 2);
+    assert!(outcome.diagnostics.candidates.iter().all(|candidate| {
+        candidate.outcome.as_deref() != Some("success") && candidate.error.is_some()
+    }));
+    assert!(outcome.diagnostics.last_error.is_some());
+    denied_server.await.unwrap();
+    closed_server.await.unwrap();
+}

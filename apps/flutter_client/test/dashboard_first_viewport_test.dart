@@ -215,6 +215,133 @@ Widget _host(
 }
 
 void main() {
+  testWidgets('Home traffic history survives tablet width changes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('primary')))!;
+    addTearDown(fixture.dispose);
+    final store = fixture.status;
+    final raw = store.primary!.raw;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme.copyWith(platform: TargetPlatform.android),
+        home: AppStringsScope(
+          strings: AppStrings.fromCode('zh'),
+          child: Scaffold(
+            body: DashboardPage(
+              settingsStore: fixture.settings,
+              statusStore: store,
+              capabilities: PlatformCapabilities.fromPlatform('android'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final focus = find.byKey(const Key('home-activity-focus'));
+    final start = DateTime.utc(2026);
+    for (var index = 0; index < 2; index++) {
+      store
+        ..sampledAt = start.add(Duration(seconds: index + 1))
+        ..sampledFrom = start.add(Duration(seconds: index))
+        ..rates = {
+          for (final id in ['peer-9-1', 'peer-9-2'])
+            id: PeerTransferRate(
+              uploadBytesPerSecond: (index + 1) * 1024,
+              downloadBytesPerSecond: 2048,
+            ),
+        }
+        ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
+      await tester.pumpAndSettle();
+    }
+    final node = tester.widget<Focus>(focus).focusNode!;
+    node.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    final before = tester.getRect(find.byKey(const Key('home-traffic-panel')));
+    tester.view.physicalSize = const Size(800, 1300);
+    await tester.pumpAndSettle();
+    final after = tester.getRect(find.byKey(const Key('home-traffic-panel')));
+    expect(after.top, greaterThan(before.top));
+    expect(tester.widget<Focus>(focus).focusNode, same(node));
+    expect(node.hasFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('上传  2 KB/s'), findsOneWidget);
+    tester.view.physicalSize = const Size(1280, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Focus>(focus).focusNode, same(node));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Home row scope labels follow room scope visibility', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = (await tester.runAsync(() => _fixture('rooms')))!;
+    addTearDown(fixture.dispose);
+    final store = fixture.status;
+    store.primary = _snapshot(fixture.settings.settings.networkId, 9);
+    store.updatePrimary(store.primary);
+    await tester.pumpWidget(
+      _host(fixture, false, platform: TargetPlatform.macOS),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(tester.takeException(), isNull);
+    final strings = AppStrings.fromCode('zh');
+    final rows = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'home-device-row-',
+          ),
+    );
+    expect(rows, findsWidgets);
+    expect(
+      find.descendant(of: rows, matching: find.text('朋友联机')),
+      findsWidgets,
+    );
+    expect(
+      find.descendant(of: rows, matching: find.text(strings.homeMainNetwork)),
+      findsWidgets,
+    );
+
+    final rooms = store.parallelRooms;
+    await tester.runAsync(() => rooms.disconnect(_roomId(2)));
+    await tester.runAsync(() => rooms.disconnect(_roomId(1)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    final remainingRows = find.byWidgetPredicate(
+      (widget) =>
+          widget.key is ValueKey<String> &&
+          (widget.key! as ValueKey<String>).value.startsWith(
+            'home-device-row-',
+          ),
+    );
+    expect(remainingRows, findsWidgets);
+    expect(
+      find.descendant(of: remainingRows, matching: find.text('朋友联机')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: remainingRows,
+        matching: find.text(strings.homeMainNetwork),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('Desktop diagnostic surface responds in its horizontal gutter', (
     tester,
   ) async {
@@ -250,7 +377,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'Desktop diagnostic feedback reaches the rounded card edge in $brightness',
+      'Desktop diagnostic feedback reaches the compact header edge in $brightness',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1;
@@ -280,8 +407,10 @@ void main() {
         final card = tester.getRect(
           legacyPadding.evaluate().isEmpty ? details : legacyPadding,
         );
-        final nearEdge = Offset(card.left + 8, card.center.dy);
-        final centerGap = Offset(card.left + 49, card.center.dy);
+        // Compact single-line header: sample the blank top strip so text
+        // glyphs do not mask the continuous hover surface.
+        final nearEdge = Offset(card.left + 8, card.top + 4);
+        final centerGap = Offset(card.left + 49, card.top + 4);
         final outsideCorner = card.topLeft + const Offset(2, 2);
 
         Future<List<int>> pixels() async {
@@ -360,7 +489,7 @@ void main() {
       ..rates = const {'peer-9-1': reading, 'peer-9-2': reading}
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pump();
-    expect(nat, findsOneWidget);
+    expect(nat, findsNothing, reason: 'NAT belongs in diagnostics');
     final details = find.byKey(const Key('home-connection-details'));
     expect(
       tester.widget<ExpansionTile>(details).controller!.isExpanded,
@@ -456,7 +585,15 @@ void main() {
       ..rates = const {}
       ..updatePrimary(DiagnosticsSnapshot.fromJson(raw));
     await tester.pumpAndSettle();
-    expect(chart, findsNothing);
+    expect(
+      chart,
+      findsOneWidget,
+      reason: 'measured history stays at its coordinates',
+    );
+    expect(
+      find.byKey(const ValueKey('home-activity-state-noSample')),
+      findsOneWidget,
+    );
     expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
     expect(tester.getTopLeft(totals).dy, closeTo(beforeMissing, 8));
 
@@ -478,7 +615,12 @@ void main() {
       DiagnosticsSnapshot.fromJson({...raw, 'peer_snapshot_stale': true}),
     );
     await tester.pump();
-    expect(chart, findsNothing);
+    expect(chart, findsOneWidget, reason: 'stale keeps historical coordinates');
+    expect(
+      find.byKey(const ValueKey('home-activity-state-stale')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
     expect(nat, findsNothing);
     expect(find.textContaining('100%', findRichText: true), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -712,23 +854,26 @@ void main() {
     expect(relay, findsNothing);
     final halo = find.byKey(const Key('home-connection-halo'));
     final dot = find.byKey(const Key('home-connection-solid-dot'));
-    double haloScale() => tester.widget<Transform>(halo).transform.storage[0];
-    final bounds = tester.getSize(halo);
-    final start = haloScale();
+    Color dotColor() =>
+        (tester.widget<Container>(dot).decoration! as BoxDecoration).color!;
+    expect(halo, findsNothing);
+    expect(tester.getSize(dot), const Size.square(8));
+    final initialColor = dotColor();
     await tester.pump(const Duration(milliseconds: 450));
-    expect(haloScale(), greaterThan(start));
-    expect(tester.getSize(halo), bounds);
-    expect(tester.getSize(dot), const Size.square(11));
+    expect(dotColor(), initialColor);
+    expect(tester.getSize(dot), const Size.square(8));
 
     await tester.pump(const Duration(seconds: 2));
-    final restingScale = haloScale();
+    expect(dotColor(), initialColor);
     await tester.pump(const Duration(milliseconds: 450));
-    expect(haloScale(), restingScale);
+    expect(dotColor(), initialColor);
 
     await tester.pumpWidget(host(reduceMotion: true));
-    final staticHalo = haloScale();
+    expect(halo, findsNothing);
+    expect(tester.getSize(dot), const Size.square(8));
+    expect(dotColor(), initialColor);
     await tester.pump(const Duration(seconds: 3));
-    expect(haloScale(), staticHalo);
+    expect(dotColor(), initialColor);
 
     final stop = tester.widget<TextButton>(
       find.descendant(
@@ -761,7 +906,8 @@ void main() {
       find.descendant(of: relay, matching: find.text('—')),
       findsOneWidget,
     );
-    expect(dot, findsNothing);
+    expect(dot, findsOneWidget);
+    expect(tester.getSize(dot), const Size.square(8));
 
     fixture.status.healthOnly = false;
     fixture.status.updatePrimary(null);
@@ -770,7 +916,8 @@ void main() {
     expect(relay, findsNothing);
     expect(find.byKey(const Key('home-devices-panel')), findsNothing);
     expect(details, findsNothing);
-    expect(dot, findsNothing);
+    expect(dot, findsOneWidget);
+    expect(tester.getSize(dot), const Size.square(8));
     final recovery = find.byKey(const Key('home-offline-troubleshooting'));
     await tester.ensureVisible(recovery);
     await tester.tap(recovery);

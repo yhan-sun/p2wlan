@@ -7,6 +7,7 @@ import '../../app/p2wlan_colors.dart';
 import '../../core/state/status_store.dart';
 import '../../core/presentation/network_overview.dart';
 import '../network_overview_presentation.dart';
+import '../layout/ui29_b_visual.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
@@ -42,7 +43,7 @@ class DesktopSidebar extends StatelessWidget {
     return Container(
       key: const Key('desktop-sidebar-surface'),
       width: width,
-      color: P2WlanColors.of(context).surfaceMuted,
+      color: Ui29BVisual.sidebarSurface(context),
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -56,20 +57,11 @@ class DesktopSidebar extends StatelessWidget {
                 children: [
                   for (final (index, group)
                       in P2WlanSection.sidebarGroups.indexed) ...[
-                    if (index > 0)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(
-                          vertical: AppTokens.space8,
-                        ),
-                        child: Divider(
-                          indent: AppTokens.space12,
-                          endIndent: AppTokens.space12,
-                        ),
-                      ),
+                    if (index > 0) const SizedBox(height: AppTokens.space10),
                     for (final section in group)
                       Padding(
                         padding: const EdgeInsets.only(
-                          bottom: AppTokens.space4,
+                          bottom: AppTokens.space2,
                         ),
                         child: SidebarItem(
                           key: ValueKey('sidebar-${section.name}'),
@@ -109,14 +101,14 @@ class _SidebarBrandHeader extends StatelessWidget {
       key: const Key('desktop-sidebar-brand'),
       padding: const EdgeInsets.fromLTRB(
         AppTokens.space20,
-        AppTokens.space8,
-        AppTokens.space16,
+        AppTokens.space10,
+        AppTokens.space12,
         AppTokens.space16,
       ),
       child: Row(
         children: [
-          const SidebarBrandMark(),
-          const SizedBox(width: AppTokens.space10),
+          const SidebarBrandMark(size: 24),
+          const SizedBox(width: AppTokens.space8),
           Expanded(
             // The wordmark is an identifier, not a navigation label. Keep
             // its complete spelling at large text without stealing rail space.
@@ -127,11 +119,11 @@ class _SidebarBrandHeader extends StatelessWidget {
                 strings.appName,
                 maxLines: 1,
                 style: theme.textTheme.titleMedium?.copyWith(
-                  color: theme.brightness == Brightness.dark
-                      ? theme.colorScheme.primary
-                      : AppTokens.colorAccent,
-                  fontSize: 15,
+                  color: theme.colorScheme.onSurface,
+                  fontSize: 17,
+                  height: 1,
                   fontWeight: FontWeight.w700,
+                  letterSpacing: -.25,
                 ),
               ),
             ),
@@ -180,21 +172,21 @@ class _SidebarFooterState extends State<_SidebarFooter> {
         final overview = NetworkOverview.read(statusStore);
         final (tone, label, detail) = networkOverviewStatus(strings, overview);
         final colors = P2WlanColors.of(context);
-        final (dotColor, dotBackground) = switch (tone) {
-          StatusTone.good => (colors.connected, colors.successSurface),
-          StatusTone.warn => (colors.warningDot, colors.warningSurface),
-          StatusTone.bad => (colors.dangerDot, colors.dangerSurface),
-          StatusTone.neutral => (
+        final dotColor = switch (tone) {
+          StatusTone.good => colors.connected,
+          StatusTone.warn => colors.warningDot,
+          StatusTone.bad => colors.dangerDot,
+          StatusTone.neutral =>
             overview.isStarting ? colors.connecting : colors.disconnected,
-            colors.neutralSurface,
-          ),
         };
-        final radius = BorderRadius.circular(AppTokens.radiusMd);
-        final border = _focused
-            ? theme.colorScheme.primary
-            : Colors.transparent;
+        final radius = BorderRadius.circular(AppTokens.radiusSm);
         return Padding(
-          padding: const EdgeInsets.all(AppTokens.space12),
+          padding: const EdgeInsets.fromLTRB(
+            AppTokens.space12,
+            AppTokens.space8,
+            AppTokens.space12,
+            AppTokens.space12,
+          ),
           child: Semantics(
             label: '$label, $detail',
             hint: strings.openTroubleshooting,
@@ -205,7 +197,9 @@ class _SidebarFooterState extends State<_SidebarFooter> {
               curve: AppMotion.revealCurve,
               decoration: BoxDecoration(
                 color: _hover.value ? colors.hoverSurface : colors.surfaceMuted,
-                border: Border.all(color: border),
+                border: _focused
+                    ? Border.all(color: theme.colorScheme.primary, width: 2)
+                    : null,
                 borderRadius: radius,
               ),
               child: Tooltip(
@@ -227,35 +221,24 @@ class _SidebarFooterState extends State<_SidebarFooter> {
                     ),
                     child: ExcludeSemantics(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 60),
+                        constraints: const BoxConstraints(minHeight: 48),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 9,
+                            horizontal: 8,
+                            vertical: 8,
                           ),
                           child: Row(
                             children: [
                               SizedBox.square(
-                                dimension: 22,
+                                dimension: 8,
                                 child: DecoratedBox(
                                   decoration: BoxDecoration(
-                                    color: dotBackground,
+                                    color: dotColor,
                                     shape: BoxShape.circle,
-                                  ),
-                                  child: Center(
-                                    child: SizedBox.square(
-                                      dimension: 7,
-                                      child: DecoratedBox(
-                                        decoration: BoxDecoration(
-                                          color: dotColor,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                    ),
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: AppTokens.space8),
+                              const SizedBox(width: AppTokens.space10),
                               Expanded(
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,

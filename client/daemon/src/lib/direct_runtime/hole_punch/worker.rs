@@ -77,6 +77,13 @@ async fn spawn_hole_punch_task_with_lifecycle(
     invocation_shutdown_rx: Option<tokio::sync::watch::Receiver<bool>>,
     publication_fence: Option<Arc<crate::control::CandidatePublicationFence>>,
 ) {
+    let udp = match publication_fence
+        .as_ref()
+        .and_then(|fence| fence.endpoint_publication_identity())
+    {
+        Some((owner, generation)) => udp.with_probe_publication_identity(owner, generation),
+        None => udp,
+    };
     if punch_invocation_is_cancelled(invocation_shutdown_rx.as_ref()) {
         return;
     }
@@ -1418,6 +1425,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
             // send report, and prevents a fresh offer arriving in this tiny
             // interval from cancelling the synchronized first window.
             let first_send_dispatch_ms = session.mark_first_send_started();
+            let first_send_dispatch_monotonic_ms = crate::udp::monotonic_millis();
             let first_send_dispatch_deviation_ms = punch_at_ms.map(|scheduled| {
                 i128::from(first_send_dispatch_ms) - i128::from(scheduled)
             });
@@ -1532,10 +1540,18 @@ async fn spawn_hole_punch_task_with_lifecycle(
                 Ok(report) => {
                     let sent = report.packets_sent;
                     let actual_first_send_at_ms = report.first_send_at_ms;
+                    let actual_first_send_at_unix_ms = crate::actual_first_send_wall_ms(
+                        first_send_dispatch_ms,
+                        first_send_dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                    );
                     let actual_first_send_deviation_ms =
-                        actual_first_send_at_ms.zip(punch_at_ms).map(|(actual, scheduled)| {
-                            i128::from(actual) - i128::from(scheduled)
-                        });
+                        crate::punch_first_send_deviation_ms(
+                            first_send_dispatch_ms,
+                            first_send_dispatch_monotonic_ms,
+                            actual_first_send_at_ms,
+                            punch_at_ms,
+                        );
                     let per_socket_sent = report
                         .per_socket_sent
                         .iter()
@@ -1554,7 +1570,7 @@ async fn spawn_hole_punch_task_with_lifecycle(
                             Some(candidates.len()),
                             Some(sent),
                             format!(
-                                "session_id={} network_generation={} recovery_epoch={} punch_at_ms={punch_at_ms:?} actual_first_send_at_ms={actual_first_send_at_ms:?} first_send_deviation_ms={actual_first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
+                                "session_id={} network_generation={} recovery_epoch={} punch_at_ms={punch_at_ms:?} dispatch_at_ms={first_send_dispatch_ms} dispatch_monotonic_ms={first_send_dispatch_monotonic_ms} actual_first_send_at_ms={actual_first_send_at_ms:?} actual_first_send_at_unix_ms={actual_first_send_at_unix_ms:?} first_send_deviation_ms={actual_first_send_deviation_ms:?} per_socket_actual_datagrams={per_socket_sent}",
                                 session.session_id(),
                                 generation,
                                 epoch,

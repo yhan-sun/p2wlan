@@ -57,6 +57,10 @@ impl RelayRouteMonitor {
                 *samples = samples.saturating_add(1);
                 if *samples >= RELAY_ROUTE_STABILITY_SAMPLES {
                     self.pending = None;
+                    // The confirmed route becomes the new baseline so a
+                    // persistent monitor cannot report the same handover
+                    // again on every later sample.
+                    self.baseline = observed.clone();
                     Some(observed)
                 } else {
                     None
@@ -481,14 +485,10 @@ pub(super) async fn wait_for_android_network_change(
     receiver: Option<crate::AndroidNetworkChangeReceiver>,
 ) -> Option<crate::AndroidNetworkChangeHint> {
     let receiver = receiver?;
-    let mut receiver = receiver.lock().await;
-    loop {
-        match receiver.recv().await {
-            Ok(hint) => return Some(hint),
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-        }
-    }
+    // Coalesce all already-published edges to the newest one; the live
+    // connection/backoff only needs the current physical network, not every
+    // historical edge in publication order.
+    crate::android_network_change::recv_latest(&receiver).await
 }
 
 /// End signal of one relay inbound drain: `(connection generation, result)`.

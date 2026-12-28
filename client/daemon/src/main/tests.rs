@@ -845,3 +845,5 @@ fn optional_transport_overrides_preserve_native_profile_and_validate_values() {
     }
     assert!(Cli::try_parse_from(["p2wlan-daemon", "--init", "--qos", "false"]).is_err());
 }
+
+include!("desktop_transport_contract_tests.rs");

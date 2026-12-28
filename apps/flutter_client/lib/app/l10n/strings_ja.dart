@@ -491,6 +491,9 @@ const Map<String, String> appStringsJa = {
   'loginErrorAccountExistsBody': 'このメールアドレスは既に登録されています。サインインしてください。',
   'loginErrorRegistrationFailedBody': '登録に失敗しました。しばらくしてから再試行してください。',
   'loginErrorRateLimitedBody': '試行回数が多すぎます。しばらくしてから再試行してください。',
+  'loginErrorTlsTitle': '安全な接続に失敗しました',
+  'loginErrorTlsBody':
+      'コントロールサーバーとの信頼できる HTTPS 接続を確立できませんでした。サーバー証明書と端末の時刻を確認して再試行してください。',
   'loginErrorNetworkTitle': 'コントロールサーバーに到達できません',
   'loginErrorNetworkBody': 'ネットワークまたはセルフホストサーバーのアドレスを確認してください。',
   'loginErrorTimeoutBody': 'コントロールサーバーへの接続がタイムアウトしました。再試行してください。',
@@ -536,7 +539,8 @@ const Map<String, String> appStringsJa = {
   'administratorLaunchFailed': '管理者権限での起動に失敗しました。権限を確認して再試行してください。',
   'clientDaemonBuildMismatch':
       'クライアントとローカルサービスのバージョンが一致しません。同じパッケージを再インストールしてください。',
-  'windowsPidMarkerFailed': 'バックグラウンドサービスが起動したか確認できませんでした。起動ログを確認してください。',
+  'windowsPidMarkerFailed':
+      'Windows バックグラウンドサービスのプロセス ID を確認できませんでした。起動ログを確認してください。',
   'daemonExitedDuringStartup': 'サービスが起動完了前に終了しました。起動ログを確認してください。',
   'daemonStartupConfigInvalid':
       '起動設定が正しくありません。サーバー、仮想 IP、待受アドレス、MTU、リレー設定を確認してください。',
@@ -561,8 +565,8 @@ const Map<String, String> appStringsJa = {
   'subnetUnsupportedDetail': 'このデバイスではサブネットへのアクセスがサポートされていません。',
   'subnetDisabledDetail': 'このデバイスでは個人ネットワークのサブネットルートが無効です。',
   'subnetWaitingDetail': 'ルートの適用を待っています。ゲートウェイがオンラインで、このサブネットを共有しているか確認してください。',
-  'subnetClientDetail': 'ゲートウェイ：{0}。接続先の LAN 内の IP アドレスを使用できます。',
-  'subnetGatewayDetail': 'このデバイスがゲートウェイとして、同じアカウントのデバイスとサブネットを共有しています。',
+  'subnetClientDetail': 'ゲートウェイ：{0}。サブネットルートとリースは有効です。接続先の LAN IP を使用できます。エンドツーエンドの到達性は検証されておらず、ゲートウェイの LAN、ファイアウォール、対象サービスに依存します。',
+  'subnetGatewayDetail': 'このデバイスはゲートウェイです。ルートとリースは有効で、同じアカウントのデバイスに公開されています。エンドツーエンドの LAN 到達性は検証されておらず、このデバイスのファイアウォールとインターフェース設定に依存します。',
   'subnetConflictDetail': 'ネットワーク範囲が重複しています。別のサブネットを選択してください。',
   'subnetLocalConflictDetail':
       'ローカルネットワークと重複しています。ネットワークを切り替えるか、接続先のサブネットを変更してください。',
@@ -571,6 +575,26 @@ const Map<String, String> appStringsJa = {
       'ゲートウェイがオフラインです。ゲートウェイのネットワーク接続と P2WLAN の起動状態を確認してください。',
   'subnetStaleDetail': 'ルートが有効か確認できません。もう一度確認してください。',
   'subnetPermissionDetail': 'ルートを設定できません。ネットワークの管理権限を確認してください。',
+  'subnetUnavailable': 'ルート利用不可',
+  'subnetUnavailableOnlineDetail': 'ゲートウェイ：{0} はオンラインですが、このサブネットルートは利用できません。ゲートウェイでサブネットアクセスが有効か確認し、更新してください。',
+  'subnetUnavailableUnknownDetail': 'ゲートウェイまたはサブネットルートを確認できません。ゲートウェイがオフラインか、このサブネットを共有していない可能性があります。更新して再確認してください。',
+  'subnetGatewayUnavailableDetail': 'このデバイスはゲートウェイですが、Control が公開済みサブネットリースを確認できません。このデバイスのサインイン/ネットワークセッションを確認して更新してください。',
+  'subnetSessionWaitingDetail':
+      'このデバイスのネットワークセッションを待っています。このデバイスがサインインし、個人ネットワークに接続しているか確認してください。',
+  'subnetGatewayWaitingDetail':
+      'このサブネットの公開を待っています。このデバイスがサインインし、個人ネットワークに接続しているか確認してください。',
+  'subnetHttpsDetail': 'サブネットルーティングには HTTPS の Control 接続が必要です（平文 HTTP はループバックのみ許可）。Control サーバーの URL を確認してください。',
+  'subnetForbiddenDetail': 'サブネットルートには現在の個人ネットワークの有効なデバイスセッションが必要です。このデバイスまたはプラットフォームはサブネットルートを使用できません。',
+  'subnetSessionInvalidDetail':
+      'デバイスセッションが無効か変更されました。サインインして個人ネットワークに再接続してから再試行してください。',
+  'subnetLanInterfaceDetail': 'ゲートウェイの LAN インターフェースまたは転送が準備できていません。subnet.lan_interface とファイアウォール/転送設定を確認してください。',
+  'subnetInvalidGatewayDetail': 'サブネットゲートウェイのデバイス ID が無効です。このデバイスまたは仮想 IP ではなく別のデバイス ID を設定し、P2WLAN を再起動してください。',
+  'subnetInvalidPrefixDetail': 'サブネットプレフィックスが無効か、このデバイスの個人ネットワークと重複しています。個人オーバーレイ外の正規な RFC1918 IPv4 プレフィックスを使用し、P2WLAN を再起動してください。',
+  'subnetAccountConflictDetail': 'このサブネットは他の有効なサブネットルートと重複しているか、アカウントがサブネット数の上限に達しています。別のサブネットを選択するか、未使用のゲートウェイを無効にしてください。',
+  'subnetServerUnsupportedDetail':
+      'Control はサブネットルートのリースに対応していません。サーバーを更新するか、このデバイスのサブネットルーティングを無効にしてください。',
+  'subnetInvalidCatalogDetail':
+      'Control が無効なサブネットルートカタログを返しました。サーバーのバージョンと設定を確認して更新してください。',
   'routeInstalled': '適用済み',
   'routeConflict': '競合',
   'routeMissing': '未適用',
@@ -689,8 +713,7 @@ const Map<String, String> appStringsJa = {
   'advancedNetworkInactiveHint': 'このプラットフォームではローカルノードが有効でないため、これらの設定は適用されません。',
   'settingsSubtitleAccountNetwork': '認証情報、コントロールプレーン、ネットワーク識別子。',
   'loginErrorUnknownTitle': 'サインインに失敗しました。もう一度お試しください。',
-  'daemonStartupTimeout':
-      '起動タイムアウトまでにデーモンが準備完了になりませんでした。起動ログの段階と失敗コードを確認してください。',
+  'daemonStartupTimeout': '起動タイムアウトまでにデーモンが準備完了になりませんでした。Control サーバーが HTTPS を使う場合は、証明書が公的に信頼された CA で発行されているか確認してください（daemon の Control HTTPS/WSS はシステム CA や自己署名 CA を読み込みません）。起動ログの段階と失敗コードを確認してください。',
   'daemonRestartedReinstall': 'オーバーレイ経路を再適用するためにデーモンを再起動しました。',
   'removeDeviceOfflineHint':
       '一時的なオフラインであれば削除する必要はありません。オンラインに復帰するとオンラインデバイス一覧の末尾に表示されます。',
@@ -822,6 +845,7 @@ const Map<String, String> appStringsJa = {
   'diagnosticsUrlRequired': '診断 URL を入力してください',
   'diagnosticsUrlScheme': '診断 URL は http または https で始まる必要があります',
   'diagnosticsUrlHost': '診断 URL にはホスト名を含める必要があります',
+  'diagnosticsUrlLoopback': '診断 URL には localhost またはループバックアドレスを使用してください',
   'settingsNetworkIdRequiredModel': 'ネットワーク ID を入力してください',
   'settingsOverlayCidrRequiredModel': 'オーバーレイ CIDR は 10.20.0.0/16 の形式で入力してください',
   'settingsMtuRangeModel': 'MTU は 576 から 65535 の間で指定してください',
@@ -1272,4 +1296,15 @@ const Map<String, String> appStringsJa = {
   'runtimeHarmonyVpnStopTimeout': 'Harmony VPN の停止がタイムアウトしました。状態は不明です。',
   'runtimeHarmonyVpnStopIncomplete': 'Harmony VPN の停止が完了していません ({0})。',
   'runtimeHarmonyVpnNoStopReceipt': '停止リクエストを送信しましたが完了通知を受信できませんでした。',
+  // UI C: dashboard summary and traffic rate states.
+  'homeOnlineAndConfirmed': '{0} 台オンライン · {1} 台のパスを確認済み',
+  'homePathPendingSummary': '{0} 台のパスを確認待ち',
+  'homePathPendingSummary_one': '1 台のパスを確認待ち',
+  'homeTrafficCollecting': '速度をサンプリング中',
+  'homeTrafficNoData': '速度データがありません',
+  'homeTrafficTemporarilyUnavailable': '一時的に利用できません',
+  'homeTrafficStale': '状態が古いため速度表示を停止しています',
+  'homeTrafficMeasured': '実測速度を取得済み',
+  'pathPendingLabel': '確認待ち',
+  'pathUnknownLabel': '不明',
 };

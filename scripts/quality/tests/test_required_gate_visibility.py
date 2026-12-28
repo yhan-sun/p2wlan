@@ -12,8 +12,8 @@ SHA = 'a' * 40
 OTHER = 'b' * 40
 
 
-def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False):
-    return dict(id=run_id, name=workflow, head_sha=head, event=event,
+def metadata(run_id=1, workflow='CI', *, head=SHA, event='pull_request', complete=False, head_branch='feature'):
+    return dict(id=run_id, name=workflow, head_sha=head, event=event, head_branch=head_branch,
                 status='completed' if complete else 'in_progress',
                 conclusion='success' if complete else None,
                 run_attempt=1, created_at='2026-10-21T00:00:00Z')
@@ -75,8 +75,8 @@ class RunVisibilityTests(unittest.TestCase):
     def test_partial_list_recovery_keeps_other_gate_pending(self):
         ci, nat = metadata(), metadata(2, 'NAT Topology Gate')
         client = Client([[ci, nat], [metadata(complete=True)], [metadata(complete=True), nat]],
-                        {1: [[job()], [job(status='completed', conclusion='success')]],
-                         2: [[job('NAT Topology Required')], [job('NAT Topology Required')]]})
+                        {1: [[job(status='completed', conclusion='success')]],
+                         2: [[job('NAT Topology Required')]]})
         required = {'CI', 'NAT Topology Gate'}
         client.runs_for(SHA, required_workflows=required)
         findings = gates.evaluate(['CI Required', 'NAT Topology Required'],
@@ -150,7 +150,7 @@ class VisibilityDeadlineTests(unittest.TestCase):
             [ci_ok, nat_pending], gates.GateVisibilityError('known run vanished'), [ci_fail, nat_ok],
         ]
         with patch.object(gates, '_client', return_value=client), \
-             patch.object(gates.time, 'monotonic', side_effect=[0, 1, 2]) as clock, \
+             patch.object(gates.time, 'monotonic', side_effect=[0, 1, 2, 3, 4]) as clock, \
              patch.object(gates.time, 'sleep') as sleep, \
              patch('sys.stdout', new_callable=io.StringIO) as out, \
              patch('sys.stderr', new_callable=io.StringIO) as err:
@@ -158,7 +158,7 @@ class VisibilityDeadlineTests(unittest.TestCase):
                                  'NAT Topology Required', '--timeout-seconds', '10', '--poll-seconds', '1'])
         self.assertEqual(result, 1)
         self.assertEqual(client.runs_for.call_count, 3)
-        self.assertEqual((clock.call_count, sleep.call_count), (3, 2))
+        self.assertEqual((clock.call_count, sleep.call_count), (5, 2))
         self.assertNotIn('PASS required gates', out.getvalue())
         self.assertIn('CI Required: fail', err.getvalue())
 
@@ -169,16 +169,18 @@ class VisibilityDeadlineTests(unittest.TestCase):
             [pending], gates.GateVisibilityError('gap one'), gates.GateVisibilityError('gap two'),
         ]
         with patch.object(gates, '_client', return_value=client), \
-             patch.object(gates.time, 'monotonic', side_effect=[10, 10.1, 11, 13]) as clock, \
+             patch.object(gates.time, 'monotonic', side_effect=[10, 10.1, 11, 11.1, 12.0]) as clock, \
              patch.object(gates.time, 'sleep') as sleep, \
              patch('sys.stdout', new_callable=io.StringIO) as out, \
              patch('sys.stderr', new_callable=io.StringIO) as err:
             result = gates.main(['--sha', SHA, '--require', 'CI Required',
                                  '--timeout-seconds', '2', '--poll-seconds', '1'])
         self.assertEqual(result, 1)
-        self.assertEqual(client.runs_for.call_count, 3)
-        self.assertEqual((clock.call_count, sleep.call_count), (4, 2))
-        self.assertIn('api_error: gap two', err.getvalue())
+        self.assertEqual(client.runs_for.call_count, 2)
+        self.assertEqual((clock.call_count, sleep.call_count), (5, 2))
+        self.assertEqual([round(call.args[0], 5) for call in sleep.call_args_list], [1, 0.9])
+        self.assertIn('api_error: gap one', err.getvalue())
+        self.assertIn('deadline reached', err.getvalue())
         self.assertNotIn('PASS required gates', out.getvalue())
 
 

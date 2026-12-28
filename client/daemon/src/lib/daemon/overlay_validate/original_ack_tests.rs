@@ -613,6 +613,12 @@ async fn b28_actual_ack_before_observable_full_cannot_inherit_later_publication(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn b28_relay_actual_ack_before_observable_full_cannot_inherit_later_publication(
+) -> Result<(), String> {
+    exercise(PathKind::Relay, Scenario::PublicationOrder).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b28_runtime_vip_direct_fresh_marker_once_and_source_rejection() -> Result<(), String> {
     exercise_bootstrap_runtime_vip(
         PathKind::Direct,
@@ -798,6 +804,11 @@ async fn pr212_other_socket_echo_rejects_revoked_return_then_new_canonical_recov
 async fn pr212_equal_remote_request_on_other_socket_uses_verified_return_and_native_once(
 ) -> Result<(), String> {
     fixture::exercise_equal_remote_distinct_socket().await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn r3a_real_ack_selected_return_identity_fill_generation_and_echo() -> Result<(), String> {
+    fixture::exercise_selected_return_identity_generation().await
 }
 
 #[path = "original_ack_tests/room_cases.rs"]

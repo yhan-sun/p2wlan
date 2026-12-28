@@ -446,6 +446,8 @@ fn phase_name(code: u8) -> &'static str {
         5 => "encryption",
         6 => "physical_metadata",
         7 => "direct_first",
+        8 => "fast_path_read_view",
+        9 => "fast_path_send",
         _ => "unclassified",
     }
 }
@@ -501,6 +503,18 @@ pub(crate) struct EpochRefusalSnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_path_epoch_phase_codes_are_distinct() {
+        assert_eq!(
+            phase_name(OutboundEpochPhase::FastPathReadView as u8),
+            "fast_path_read_view"
+        );
+        assert_eq!(
+            phase_name(OutboundEpochPhase::FastPathSend as u8),
+            "fast_path_send"
+        );
+    }
 
     #[test]
     fn epoch_phase_strict_coverage_requires_actual_completed_holder_and_original_clocks() {

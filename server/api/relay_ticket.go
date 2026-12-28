@@ -7,12 +7,14 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yhan-sun/p2wlan/server/auth"
+	"github.com/yhan-sun/p2wlan/server/database"
 )
 
 // relayTicketRateLimiter is a simple per-device rate limiter for the
@@ -160,6 +162,13 @@ func (s *Server) CreateRelayTicket(w http.ResponseWriter, r *http.Request) {
 
 	scope, err := s.db.RelayForwardingScope(device)
 	if err != nil {
+		if errors.Is(err, database.ErrAccountInactive) {
+			writeJSON(w, http.StatusForbidden, map[string]interface{}{
+				"error":      "account is inactive",
+				"error_code": "account_inactive",
+			})
+			return
+		}
 		writeJSON(w, http.StatusForbidden, map[string]interface{}{
 			"error": "relay authorization unavailable",
 		})
@@ -168,7 +177,7 @@ func (s *Server) CreateRelayTicket(w http.ResponseWriter, r *http.Request) {
 
 	// ---- Sign ticket ----
 	now := time.Now()
-	tokenStr, expiresAt, err := s.relayTicketSigner.SignTicket(
+	tokenStr, expiresAt, jti, err := s.relayTicketSigner.SignTicketWithID(
 		device.ID,
 		deviceClaims.CredentialID,
 		scope,
@@ -180,6 +189,20 @@ func (s *Server) CreateRelayTicket(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
 			"error": "ticket signing failed",
+		})
+		return
+	}
+	if err := s.db.RecordIssuedRelayTicket(r.Context(), jti, device.ID, deviceClaims.CredentialID, device.UserID, expiresAt); err != nil {
+		if errors.Is(err, database.ErrInvalidDeviceCredential) {
+			writeJSON(w, http.StatusUnauthorized, map[string]interface{}{
+				"error":      "device credential is no longer valid",
+				"error_code": "invalid_device_credential",
+			})
+			return
+		}
+		writeJSON(w, http.StatusServiceUnavailable, map[string]interface{}{
+			"error":      "ticket revocation tracking unavailable",
+			"error_code": "relay_ticket_unavailable",
 		})
 		return
 	}

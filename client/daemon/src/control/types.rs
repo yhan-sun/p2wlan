@@ -878,6 +878,7 @@ enum CriticalControlCommand {
     UpdateEndpoint {
         endpoint: String,
         nat_type: String,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
         response_tx: oneshot::Sender<Result<()>>,
     },
     /// Stop the worker during daemon shutdown.
@@ -941,6 +942,140 @@ struct CandidateOfferCommand {
     response_tx: oneshot::Sender<PeerOfferSendOutcome>,
 }
 
+/// A snapshot of the existing UDP publication owner, network generation, and
+/// committed candidate snapshot version. Control queues carry it to their
+/// request/response boundaries; it owns no independently evolving state and
+/// cannot revoke an already-sent HTTP.
+#[derive(Clone, Debug)]
+pub(crate) struct EndpointPublicationFence {
+    publication_owner: std::sync::Weak<std::sync::atomic::AtomicU64>,
+    peers: std::sync::Weak<crate::peer::PeerManager>,
+    snapshot_store: Option<std::sync::Weak<RwLock<Option<crate::CandidateSnapshotLease>>>>,
+    owner: u64,
+    generation: u64,
+    snapshot_version: Option<u64>,
+}
+
+impl EndpointPublicationFence {
+    #[cfg(test)]
+    pub(crate) fn new(udp: &crate::UdpTransport, peers: &Arc<crate::peer::PeerManager>) -> Self {
+        Self::from_identity(
+            udp,
+            peers,
+            udp.inbound_publication_owner(),
+            peers.current_network_generation_sync(),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_identity(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        owner: u64,
+        generation: u64,
+    ) -> Self {
+        Self {
+            publication_owner: udp.inbound_publication_owner_weak(),
+            peers: Arc::downgrade(peers),
+            snapshot_store: None,
+            owner,
+            generation,
+            snapshot_version: None,
+        }
+    }
+
+    /// Bind the publication to the exact committed snapshot version as well as
+    /// the owner/generation. A same-hash newer snapshot is a distinct commit.
+    pub(crate) fn with_snapshot(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        snapshot_store: &Arc<RwLock<Option<crate::CandidateSnapshotLease>>>,
+        snapshot_version: Option<u64>,
+    ) -> Self {
+        Self::from_identity_with_snapshot(
+            udp,
+            peers,
+            udp.inbound_publication_owner(),
+            peers.current_network_generation_sync(),
+            snapshot_store,
+            snapshot_version,
+        )
+    }
+
+    pub(crate) fn from_identity_with_snapshot(
+        udp: &crate::UdpTransport,
+        peers: &Arc<crate::peer::PeerManager>,
+        owner: u64,
+        generation: u64,
+        snapshot_store: &Arc<RwLock<Option<crate::CandidateSnapshotLease>>>,
+        snapshot_version: Option<u64>,
+    ) -> Self {
+        Self {
+            publication_owner: udp.inbound_publication_owner_weak(),
+            peers: Arc::downgrade(peers),
+            snapshot_store: Some(Arc::downgrade(snapshot_store)),
+            owner,
+            generation,
+            snapshot_version,
+        }
+    }
+
+    pub(crate) fn owner(&self) -> u64 {
+        self.owner
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn publication_identity_is_current(&self) -> bool {
+        let (Some(owner), Some(peers)) = (self.publication_owner.upgrade(), self.peers.upgrade())
+        else {
+            return false;
+        };
+        self.owner != 0
+            && owner.load(std::sync::atomic::Ordering::Acquire) == self.owner
+            && peers.current_network_generation_sync() == self.generation
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        if !self.publication_identity_is_current() {
+            return false;
+        }
+        if let Some(snapshot_store) = self.snapshot_store.as_ref() {
+            let Some(snapshot_store) = snapshot_store.upgrade() else {
+                return false;
+            };
+            // Never await while a control command is checked under another
+            // synchronous lock: a busy candidate snapshot writer is treated
+            // conservatively as "not current" and the publication is rejected.
+            let Ok(snapshot) = snapshot_store.try_read() else {
+                return false;
+            };
+            if snapshot.as_ref().map(|lease| lease.version) != self.snapshot_version {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Check the publication identity and committed snapshot version when the
+    /// caller already holds the candidate snapshot writer guard. Re-acquiring
+    /// the same store with `try_read` inside that guard would always fail and
+    /// turn every snapshot-bound peer-reflexive observation into a Retry.
+    pub(crate) fn is_current_with_snapshot_version(&self, snapshot_version: Option<u64>) -> bool {
+        if !self.publication_identity_is_current() {
+            return false;
+        }
+        if let Some(snapshot_store) = self.snapshot_store.as_ref() {
+            if snapshot_store.upgrade().is_none() || self.snapshot_version != snapshot_version {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub(crate) struct CandidatePublicationFence {
     peers: Arc<crate::peer::PeerManager>,
     candidate_snapshot: Option<Arc<RwLock<Option<crate::CandidateSnapshotLease>>>>,
@@ -948,6 +1083,12 @@ pub(crate) struct CandidatePublicationFence {
     network_generation: u64,
     peer_session_generation: crate::peer::PeerSessionGeneration,
     candidate_hash: u64,
+    /// Exact committed snapshot version observed at publication admission.
+    /// Same-hash replacement is a distinct publication (C10).
+    candidate_version: Option<u64>,
+    /// Existing UDP publication owner and network generation at admission;
+    /// checked at queue/HTTP boundaries without a second network owner (C10).
+    endpoint: Option<EndpointPublicationFence>,
     /// Lifecycle replay may need to advertise while our previously selected
     /// Direct path still appears healthy; the actual punch remains separate.
     allow_healthy_direct: bool,
@@ -1005,6 +1146,16 @@ impl CandidatePublicationFence {
         candidate_hash: u64,
         allow_healthy_direct: bool,
     ) -> Arc<Self> {
+        // Construction is synchronous. Capture the exact committed snapshot
+        // version when the lease is immediately readable; a busy writer leaves
+        // this None (hash-only legacy behavior) and callers can bind an exact
+        // version through with_endpoint.
+        let candidate_version = candidate_snapshot.as_ref().and_then(|store| {
+            store
+                .try_read()
+                .ok()
+                .and_then(|guard| guard.as_ref().map(|lease| lease.version))
+        });
         Arc::new(Self {
             peers,
             candidate_snapshot,
@@ -1012,15 +1163,50 @@ impl CandidatePublicationFence {
             network_generation,
             peer_session_generation,
             candidate_hash,
+            candidate_version,
+            endpoint: None,
             allow_healthy_direct,
         })
     }
 
+    /// Bind the publication to the existing UDP endpoint owner/generation and
+    /// exact snapshot version. Uses the single EndpointPublicationFence truth
+    /// instead of introducing a second owner model.
+    pub(crate) fn with_endpoint(
+        self: Arc<Self>,
+        endpoint: EndpointPublicationFence,
+        candidate_version: Option<u64>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            peers: self.peers.clone(),
+            candidate_snapshot: self.candidate_snapshot.clone(),
+            peer_id: self.peer_id.clone(),
+            network_generation: self.network_generation,
+            peer_session_generation: self.peer_session_generation,
+            candidate_hash: self.candidate_hash,
+            candidate_version: candidate_version.or(self.candidate_version),
+            endpoint: Some(endpoint),
+            allow_healthy_direct: self.allow_healthy_direct,
+        })
+    }
+
+    pub(crate) fn endpoint_publication_identity(&self) -> Option<(u64, u64)> {
+        self.endpoint
+            .as_ref()
+            .map(|endpoint| (endpoint.owner, endpoint.generation))
+    }
+
+    pub(crate) fn lifecycle_is_current(&self) -> bool {
+        self.endpoint
+            .as_ref()
+            .is_none_or(EndpointPublicationFence::is_current)
+            && self.peers.current_network_generation_sync() == self.network_generation
+            && self.peers.peer_session_generation_sync(&self.peer_id)
+                == Some(self.peer_session_generation)
+    }
+
     pub(crate) async fn is_current(&self) -> bool {
-        if self.peers.current_network_generation_sync() != self.network_generation
-            || self.peers.peer_session_generation_sync(&self.peer_id)
-                != Some(self.peer_session_generation)
-        {
+        if !self.lifecycle_is_current() {
             return false;
         }
         if !self.peers.peer_online(&self.peer_id).await
@@ -1034,20 +1220,23 @@ impl CandidatePublicationFence {
         }
         // Read the coherent candidate lease after the peer-state awaits, so
         // a refresh that commits while those checks are blocked cannot leave
-        // an old hash looking current at the final HTTP admission boundary.
+        // an old hash/version looking current at the final HTTP admission.
         if let Some(candidate_snapshot) = self.candidate_snapshot.as_ref() {
             if !candidate_snapshot
                 .read()
                 .await
                 .as_ref()
-                .is_some_and(|lease| lease.hash == self.candidate_hash)
+                .is_some_and(|lease| {
+                    lease.hash == self.candidate_hash
+                        && self
+                            .candidate_version
+                            .is_none_or(|version| lease.version == version)
+                })
             {
                 return false;
             }
         }
-        self.peers.current_network_generation_sync() == self.network_generation
-            && self.peers.peer_session_generation_sync(&self.peer_id)
-                == Some(self.peer_session_generation)
+        self.lifecycle_is_current()
     }
 }
 
@@ -1079,6 +1268,7 @@ enum ControlCommand {
     UpdateEndpoint {
         endpoint: String,
         nat_type: String,
+        publication_fence: Option<crate::control::EndpointPublicationFence>,
         response_tx: oneshot::Sender<Result<()>>,
     },
     /// Send a relay-assisted peer-reflexive observation.

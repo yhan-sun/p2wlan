@@ -19,55 +19,66 @@ class _DashboardDetailsLayout extends StatelessWidget {
         key: const Key('home-traffic-panel'),
         child: traffic,
       );
-      if (constraints.maxWidth >= 900 &&
-          MediaQuery.textScalerOf(context).scale(14) <= 18) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 7, child: main),
-            const SizedBox(width: AppTokens.space16),
-            Expanded(flex: 3, child: aside),
-          ],
-        );
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      final wide =
+          constraints.maxWidth >= 900 &&
+          MediaQuery.textScalerOf(context).scale(14) <= 18;
+      // Keep the same element tree when changing orientation or text size.
+      // Replacing Row with Column would discard the live chart's samples,
+      // inspected interval, and keyboard focus.
+      return Flex(
+        direction: wide ? Axis.horizontal : Axis.vertical,
+        crossAxisAlignment: wide
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.stretch,
         children: [
-          main,
-          const SizedBox(height: AppTokens.space16),
-          aside,
+          Flexible(flex: wide ? 7 : 0, fit: FlexFit.tight, child: main),
+          SizedBox(
+            width: wide ? AppTokens.space12 : 0,
+            height: wide ? 0 : AppTokens.space12,
+          ),
+          Flexible(flex: wide ? 3 : 0, fit: FlexFit.tight, child: aside),
         ],
       );
     },
   );
 }
 
-/// Supporting Home sections use the same restrained surface treatment as the
-/// rest of the product. On wide layouts they form the dashboard's two-column
-/// information grid; on narrow layouts they stack with unchanged reading
-/// order.
+/// Compact Home sections sit directly on the neutral workspace canvas.
+/// Structure comes from aligned type and spacing instead of nested frames,
+/// gradients, or shadows; callers keep unchanged reading order on narrow
+/// layouts and the two-column grid on wide ones.
 class _DashboardSectionSurface extends StatelessWidget {
   const _DashboardSectionSurface({required this.child});
 
   final Widget child;
 
   @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppTokens.space2),
+    child: child,
+  );
+}
+
+/// The live chart and its real counters share the neutral canvas with the
+/// other Home sections. The wrapper only keeps the established key/ordering
+/// contract for the chart and summary widgets.
+class _TrafficDeck extends StatelessWidget {
+  const _TrafficDeck({this.activity, this.summary});
+
+  final Widget? activity;
+  final Widget? summary;
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(color: colors.border),
-        boxShadow: theme.brightness == Brightness.dark
-            ? const []
-            : AppTokens.shadowBorder,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space16),
-        child: child,
-      ),
+    return Column(
+      key: const Key('home-traffic-card'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ?activity,
+        if (activity != null && summary != null)
+          const SizedBox(height: AppTokens.space8),
+        ?summary,
+      ],
     );
   }
 }
@@ -197,8 +208,13 @@ class _ManualCommandCardState extends State<_ManualCommandCard> {
   }
 
   Future<void> _copy(BuildContext context, AppStrings strings) async {
+    final scope = AppNoticeScope.ownerOf(context);
     await Clipboard.setData(ClipboardData(text: widget.command));
     if (!context.mounted) return;
-    showAppNotice(context, content: Text(strings.copiedLaunchCommand));
+    showAppNotice(
+      context,
+      scope: scope,
+      content: Text(strings.copiedLaunchCommand),
+    );
   }
 }

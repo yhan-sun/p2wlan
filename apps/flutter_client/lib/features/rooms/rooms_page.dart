@@ -19,10 +19,12 @@ import '../../core/presentation/network_overview.dart';
 import '../../core/presentation/traffic_statistics.dart';
 import '../../app/app_strings.dart';
 import '../../app/p2wlan_colors.dart';
+import '../../app/app_theme.dart';
 import '../../app/app_tokens.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/formatters.dart';
 import '../../shared/widgets/traffic_history_scope.dart';
 import '../../shared/widgets/traffic_history_section.dart';
@@ -31,6 +33,7 @@ import '../../shared/widgets/status_badge.dart';
 import 'room_join_dialog.dart';
 import 'room_strings.dart';
 import '../nodes/nodes_page.dart';
+import '../nodes/nodes/dual_ring_art.dart';
 import '../../core/rooms/room_profiles.dart';
 import '../../core/rooms/room_connectivity.dart';
 import '../../core/rooms/parallel_rooms.dart';
@@ -79,6 +82,9 @@ class RoomsPage extends StatefulWidget {
 }
 
 class RoomsPageState extends State<RoomsPage> {
+  // Nested expansions and text selections must not read/write the outer
+  // ListView scroll offset under the same PageStorage identifier.
+  final _itemStorage = PageStorageBucket();
   RoomApi? _apiInstance;
   RoomApi get _api => _apiInstance!;
   List<FriendRoom> _rooms = [];
@@ -107,6 +113,14 @@ class RoomsPageState extends State<RoomsPage> {
   Duration? _scheduledInterval;
   final _roomViewRevision = ValueNotifier<int>(0);
   int _generation = 0;
+  Object _noticeOwner = Object();
+
+  void _resetRoomNoticeOwner() {
+    final previous = _noticeOwner;
+    _noticeOwner = Object();
+    clearAppNotices(owner: previous);
+  }
+
   String? _openedInitialDevice;
   bool _deviceOpenScheduled = false;
   DateTime? _lastRoomRefreshAt;
@@ -348,6 +362,7 @@ class RoomsPageState extends State<RoomsPage> {
         authenticationFailureRevision == _authenticationFailureRevision &&
         isCurrent();
     final selected = _selectedId;
+    final selectedBeforeLoad = _selectedId;
     try {
       final rooms = await _api.list();
       if (!refreshIsCurrent()) return;
@@ -442,6 +457,7 @@ class RoomsPageState extends State<RoomsPage> {
         if (errors.isEmpty && invitesError == null) _authenticationError = null;
         _error = null;
       });
+      if (_selectedId != selectedBeforeLoad) _resetRoomNoticeOwner();
       if (roster != null && _canConnect) {
         unawaited(_loadLocalIdentity(roster.room));
       }
@@ -578,30 +594,36 @@ class RoomsPageState extends State<RoomsPage> {
       return;
     }
     final isCurrent = _sessionGuard();
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
     _generation++;
     setState(() {
       _busy = true;
       _operationError = null;
     });
     try {
-      await operation(isCurrent);
-      if (isCurrent() && success != null) _notify(success);
+      await operation(current);
+      if (current() && success != null) _notify(success, owner: owner);
     } catch (error) {
-      if (isCurrent()) {
-        if (!_recordAuthenticationError(error, isCurrent)) {
+      if (current()) {
+        if (!_recordAuthenticationError(error, current)) {
           setState(() => _operationError = _message(error));
         }
       }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (isCurrent() && _authenticationError == null) {
+    if (current() && _authenticationError == null) {
       await _refreshAfterChange();
     }
   }
 
-  void _notify(String message) {
-    showAppNotice(context, content: Text(message));
+  void _notify(String message, {Object? owner}) {
+    showAppNotice(
+      context,
+      owner: owner ?? _noticeOwner,
+      content: Text(message),
+    );
   }
 
   bool _snapshotStale(DiagnosticsSnapshot snapshot) =>
@@ -617,15 +639,17 @@ class RoomsPageState extends State<RoomsPage> {
 
   Future<bool> _copyText(String value, {String? success}) async {
     final isCurrent = _sessionGuard();
-    if (!isCurrent()) return false;
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
+    if (!current()) return false;
     try {
       await Clipboard.setData(ClipboardData(text: value));
     } catch (_) {
-      if (isCurrent()) _notify(_s("复制失败，请手动选择并复制"));
+      if (current()) _notify(_s("复制失败，请手动选择并复制"), owner: owner);
       return false;
     }
-    if (!isCurrent()) return false;
-    if (success != null) _notify(success);
+    if (!current()) return false;
+    if (success != null) _notify(success, owner: owner);
     return true;
   }
 
@@ -667,6 +691,8 @@ class RoomsPageState extends State<RoomsPage> {
       return null;
     }
     final isCurrent = _sessionGuard();
+    final owner = _noticeOwner;
+    bool current() => isCurrent() && owner == _noticeOwner;
     final result = await showDialog<List<String>>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
@@ -675,11 +701,11 @@ class RoomsPageState extends State<RoomsPage> {
         fields: fields,
         description: description,
         strings: _strings,
-        isCurrent: isCurrent,
+        isCurrent: current,
         onSubmit: onSubmit == null
             ? null
             : (values) async {
-                if (!isCurrent()) return;
+                if (!current()) return;
                 if (_busy) {
                   throw RoomException(
                     _s('另一项房间操作仍在进行，请稍后重试。'),
@@ -690,9 +716,9 @@ class RoomsPageState extends State<RoomsPage> {
                 _generation++;
                 setState(() => _busy = true);
                 try {
-                  await onSubmit(values, isCurrent);
+                  await onSubmit(values, current);
                 } catch (error) {
-                  if (isCurrent()) _recordAuthenticationError(error, isCurrent);
+                  if (current()) _recordAuthenticationError(error, current);
                   rethrow;
                 } finally {
                   if (mounted) setState(() => _busy = false);
@@ -700,12 +726,12 @@ class RoomsPageState extends State<RoomsPage> {
               },
       ),
     );
-    if (!isCurrent()) return null;
+    if (!current()) return null;
     if (result != null && onSubmit != null) {
-      if (success != null) _notify(success);
-      if (isCurrent()) await _refreshAfterChange();
+      if (success != null) _notify(success, owner: owner);
+      if (current()) await _refreshAfterChange();
     }
-    return isCurrent() ? result : null;
+    return current() ? result : null;
   }
 
   _RoomField get _passwordField => _RoomField(
@@ -797,7 +823,7 @@ class RoomsPageState extends State<RoomsPage> {
         if (!isCurrent()) return;
         final result = await _parallel.connect(room);
         if (!result.ok) throw RoomException(result.message);
-      }, success: _s("已连接房间"));
+      }, success: _s("已连接本机，其他设备和房间保持运行"));
       return;
     }
     final name = room?.name ?? _s("个人网络");
@@ -1136,7 +1162,7 @@ class RoomsPageState extends State<RoomsPage> {
       margin: const EdgeInsets.only(bottom: 8),
       color: selected ? colors.selectedSurface : colors.surface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
         side: BorderSide(color: selected ? colors.borderStrong : colors.border),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1155,6 +1181,7 @@ class RoomsPageState extends State<RoomsPage> {
   Future<void> _selectRoom(String id) async {
     final isCurrent = _sessionGuard();
     if (!isCurrent()) return;
+    if (_selectedId != id) _resetRoomNoticeOwner();
     setState(() {
       _selectedId = id;
       _roster = _rosters[id];
@@ -1170,9 +1197,9 @@ class RoomsPageState extends State<RoomsPage> {
 
   Widget _catalogRow(int index, int columns, bool desktop) {
     if (desktop) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [const Divider(height: 1), _roomCard(_rooms[index])],
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppTokens.space10),
+        child: _roomCard(_rooms[index]),
       );
     }
     final start = index * columns;
@@ -1445,10 +1472,40 @@ class RoomsPageState extends State<RoomsPage> {
 
   Widget _connectionBadge(FriendRoom room, {bool compact = false}) {
     final status = _connectionStatus(room);
-    return StatusBadge(
-      label: status.label,
-      tone: status.tone,
-      compact: compact,
+    if (!compact) {
+      return StatusBadge(label: status.label, tone: status.tone);
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final textStyle = DefaultTextStyle.of(context).style.merge(
+          const TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 0,
+            fontFeatures: AppTokens.tabularFontFeatures,
+          ),
+        );
+        final painter = TextPainter(
+          text: TextSpan(text: status.label, style: textStyle),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        )..layout();
+        // Compact badges are capped at 200px and a single line. Keep short
+        // localized states unchanged, but let a key status that would be
+        // ellipsized wrap instead (with dot + gap taking 12px).
+        final maxWidth = constraints.maxWidth.isFinite
+            ? constraints.maxWidth.clamp(0.0, 200.0)
+            : 200.0;
+        final wraps = painter.width + 12 > maxWidth;
+        painter.dispose();
+        return StatusBadge(
+          label: status.label,
+          tone: status.tone,
+          compact: true,
+          wrap: wraps ? true : null,
+        );
+      },
     );
   }
 
@@ -1485,31 +1542,19 @@ class RoomsPageState extends State<RoomsPage> {
         : () => disconnect ? _disconnectRoom(room) : _connect(room);
     if (card && _isDesktop(context)) {
       final text = Text(label, textAlign: TextAlign.center);
-      const padding = EdgeInsets.symmetric(horizontal: 8, vertical: 4);
-      const minimumSize = Size(0, AppTokens.desktopControlHeight);
-      final shape = RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusSm),
-      );
       return disconnect
           ? OutlinedButton(
               key: key,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: palette.textPrimary,
+              style: AppButtonStyles.compactOutlined(
+                context,
                 side: BorderSide(color: DesktopCard.borderOf(context)),
-                padding: padding,
-                minimumSize: minimumSize,
-                shape: shape,
               ),
               onPressed: onPressed,
               child: text,
             )
           : FilledButton(
               key: key,
-              style: FilledButton.styleFrom(
-                padding: padding,
-                minimumSize: minimumSize,
-                shape: shape,
-              ),
+              style: AppButtonStyles.compactFilled(context),
               onPressed: onPressed,
               child: text,
             );
@@ -1695,7 +1740,7 @@ class RoomsPageState extends State<RoomsPage> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
-            if (constraints.maxWidth >= 748 &&
+            if (constraints.maxWidth >= 748 * _roomColumnScale(context) &&
                 MediaQuery.textScalerOf(context).scale(14) < 20)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
@@ -1706,8 +1751,14 @@ class RoomsPageState extends State<RoomsPage> {
                     children: [
                       Expanded(child: Text(_s("设备"))),
                       const SizedBox(width: 16),
-                      SizedBox(width: 156, child: Text(_s("虚拟 IP"))),
-                      SizedBox(width: 140, child: Text(_s("连接"))),
+                      SizedBox(
+                        width: 156 * _roomColumnScale(context),
+                        child: Text(_s("虚拟 IP")),
+                      ),
+                      SizedBox(
+                        width: 140 * _roomColumnScale(context),
+                        child: Text(_s("连接")),
+                      ),
                       const SizedBox(width: 66),
                     ],
                   ),
@@ -1967,7 +2018,11 @@ class RoomsPageState extends State<RoomsPage> {
         ),
       );
     } else {
-      await showDialog<void>(context: context, builder: details);
+      await showDialog<void>(
+        context: context,
+        animationStyle: AppMotion.dialogStyleOf(context),
+        builder: details,
+      );
     }
     if (mounted) widget.onDeviceDetailsClosed?.call();
   }
@@ -1992,24 +2047,7 @@ class RoomsPageState extends State<RoomsPage> {
     final access = _accessFor(room, device);
     final state = access?['state'] as String? ?? 'allowed';
     final online = state == 'allowed' && _deviceOnline(device, snapshot, peers);
-    final path = local
-        ? _s("本机")
-        : !online
-        ? _s("未连接")
-        : snapshot == null
-        ? _s("本机未连接")
-        : _snapshotStale(snapshot)
-        ? _s("状态待更新")
-        : mappingMismatch
-        ? _s("地址待同步")
-        : peer == null
-        ? (online ? _s("等待发现") : _s("离线"))
-        : switch (peer.path) {
-            'direct' => _s("直连"),
-            'relay' => _s("中继"),
-            'offline' => _s("离线"),
-            _ => _s("建立连接中"),
-          };
+    final staleSnapshot = snapshot != null && _snapshotStale(snapshot);
     final latency = peer?.latencyMs;
     final colors = Theme.of(context).colorScheme;
     final green = P2WlanColors.of(context).successText;
@@ -2197,21 +2235,56 @@ class RoomsPageState extends State<RoomsPage> {
             : colors.error,
       ),
     );
+    final roomDevicePathKey = ValueKey(
+      'room-device-path-${device['id'] ?? device['public_key'] ?? ip}',
+    );
+    final PeerPathIndicator? peerPathWidget =
+        !local && online && snapshot != null
+        ? mappingMismatch
+              ? PeerPathIndicator(
+                  key: roomDevicePathKey,
+                  kind: PeerPathKind.stale,
+                  label: _s("地址待同步"),
+                  compact: true,
+                )
+              : staleSnapshot
+              ? PeerPathIndicator(
+                  key: roomDevicePathKey,
+                  kind: PeerPathKind.stale,
+                  compact: true,
+                )
+              : peer != null
+              ? PeerPathIndicator.fromPeer(
+                  key: roomDevicePathKey,
+                  peer: peer,
+                  current: true,
+                  compact: true,
+                )
+              : null
+        : null;
     final pathLabel = staleRoster && peer == null && !local
         ? _s("成员信息待更新")
-        : path;
-    final palette = P2WlanColors.of(context);
-    final pathColor = !local && online && !mappingMismatch
-        ? switch (peer?.path) {
-            'direct' => palette.direct,
-            'relay' => palette.relay,
-            _ => palette.textSecondary,
-          }
-        : palette.textSecondary;
-    final pathWidget = Text(
-      pathLabel,
-      style: desktop ? TextStyle(color: pathColor) : null,
-    );
+        : local
+        ? _s("本机")
+        : !online
+        ? _s("未连接")
+        : snapshot == null
+        ? _s("本机未连接")
+        : staleSnapshot
+        ? _s("状态待更新")
+        : mappingMismatch
+        ? _s("地址待同步")
+        : peer == null
+        ? (online ? _s("等待发现") : _s("离线"))
+        : _s("等待发现");
+    final pathWidget =
+        peerPathWidget ??
+        Text(
+          pathLabel,
+          style: desktop
+              ? TextStyle(color: P2WlanColors.of(context).textSecondary)
+              : null,
+        );
     final dataLabel = _deviceDataLabel(device, snapshot);
     final dataWidget = Text(dataLabel);
     final content = _RoomActionSurface(
@@ -2231,7 +2304,9 @@ class RoomsPageState extends State<RoomsPage> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final largeText = MediaQuery.textScalerOf(context).scale(14) >= 20;
-            final wide = constraints.maxWidth >= 720 && !largeText;
+            final columnScale = _roomColumnScale(context);
+            final wide =
+                constraints.maxWidth >= 720 * columnScale && !largeText;
             final name = Text(
               '${device['device_name'] ?? _s("设备")}${local ? _s("（本机）") : ''}',
               style: Theme.of(context).textTheme.titleSmall
@@ -2295,7 +2370,10 @@ class RoomsPageState extends State<RoomsPage> {
                 ),
               ],
             );
-            final dataHint = dataLabel == pathLabel
+            final dataHint =
+                (peerPathWidget != null
+                    ? staleSnapshot
+                    : dataLabel == pathLabel)
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -2316,8 +2394,8 @@ class RoomsPageState extends State<RoomsPage> {
                     children: [
                       Expanded(child: header),
                       const SizedBox(width: 16),
-                      SizedBox(width: 156, child: ipWidget),
-                      SizedBox(width: 140, child: quality),
+                      SizedBox(width: 156 * columnScale, child: ipWidget),
+                      SizedBox(width: 140 * columnScale, child: quality),
                       SizedBox(width: 48, child: management),
                       if (interactive)
                         const Icon(Icons.chevron_right_rounded, size: 18),
@@ -2678,7 +2756,7 @@ class RoomsPageState extends State<RoomsPage> {
     );
   }
 
-  Widget _roomWorkspace(RoomRoster roster) => LayoutBuilder(
+  Widget _roomWorkspace(RoomRoster roster, Widget management) => LayoutBuilder(
     builder: (context, constraints) {
       final sidebar = Column(
         key: ValueKey('room-workspace-side-${roster.room.id}'),
@@ -2696,20 +2774,15 @@ class RoomsPageState extends State<RoomsPage> {
         key: ValueKey('room-workspace-main-${roster.room.id}'),
         child: _deviceList(roster),
       );
-      if (constraints.maxWidth >= (_isDesktop(context) ? 1000 : 1120) &&
-          MediaQuery.textScalerOf(context).scale(14) < 20) {
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(child: devices),
-            const SizedBox(width: 24),
-            SizedBox(width: 340, child: sidebar),
-          ],
-        );
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [devices, const SizedBox(height: 16), sidebar],
+      final wide =
+          constraints.maxWidth >= (_isDesktop(context) ? 1000 : 1120) &&
+          MediaQuery.textScalerOf(context).scale(14) < 20;
+      return _RoomWorkspaceLayout(
+        key: ValueKey('room-workspace-${roster.room.id}'),
+        wide: wide,
+        devices: devices,
+        sidebar: sidebar,
+        management: management,
       );
     },
   );
@@ -2832,6 +2905,303 @@ class RoomsPageState extends State<RoomsPage> {
         ),
       ],
     );
+    final management = KeyedSubtree(
+      key: ValueKey('room-workspace-management-${room.id}'),
+      child: DesktopCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (roster.members.any((member) => !member.containsKey('username')))
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: Text(
+                  _s("当前控制服务器尚未提供用户名，更新服务器后可同步显示。"),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ExpansionTile(
+              key: ValueKey('room-members-${room.id}'),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              dense: desktop,
+              tilePadding: desktop
+                  ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
+                  : null,
+              expansionAnimationStyle: expansionMotion,
+              title: Text(
+                '${room.isOwner ? _s("成员管理") : _s("房间成员")} · ${roster.members.length}',
+              ),
+              children: [
+                _managementList([
+                  for (final member in roster.members)
+                    _managementRow(
+                      title: Text(
+                        _memberLabel(member['user_id'] as String? ?? ''),
+                      ),
+                      subtitle: Text(
+                        member['role'] == 'owner' ? _s("房主") : _s("成员"),
+                      ),
+                      actionBesideSubtitle: true,
+                      action: room.isOwner && member['role'] != 'owner'
+                          ? PopupMenuButton<bool>(
+                              popUpAnimationStyle: AppMotion.menuStyleOf(
+                                context,
+                              ),
+                              tooltip: _s("管理成员 {0}", [
+                                _memberLabel(
+                                  member['user_id'] as String? ?? '',
+                                ),
+                              ]),
+                              enabled: !_serverActionsBusy,
+                              onSelected: (ban) => _removeMember(
+                                room,
+                                member['user_id'] as String,
+                                ban,
+                              ),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: false,
+                                  child: Text(_s("移除成员")),
+                                ),
+                                PopupMenuItem(
+                                  value: true,
+                                  child: Text(_s("封禁成员")),
+                                ),
+                              ],
+                            )
+                          : null,
+                    ),
+                ]),
+              ],
+            ),
+            if (!room.isOwner)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey('room-leave-${room.id}'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textSecondary,
+                  ),
+                  onPressed: _serverActionsBusy ? null : () => _leave(room),
+                  icon: const Icon(Icons.logout_rounded, size: 17),
+                  label: Text(_s("退出房间")),
+                ),
+              ),
+            if (room.isOwner) const Divider(height: 1),
+            if (room.isOwner)
+              ExpansionTile(
+                key: ValueKey('room-settings-${room.id}'),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                dense: desktop,
+                tilePadding: desktop
+                    ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
+                    : null,
+                expansionAnimationStyle: expansionMotion,
+                title: Text(_s("房间设置")),
+                children: [
+                  ...[
+                    const Divider(height: 28),
+                    if (room.deviceControls)
+                      SwitchListTile.adaptive(
+                        title: Text(_s("新设备需要房主审批")),
+                        subtitle: Text(
+                          _s("已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。"),
+                        ),
+                        value: roster.deviceApprovalRequired,
+                        onChanged: _serverActionsBusy
+                            ? null
+                            : (value) => _run((isCurrent) async {
+                                await _api.request(
+                                  'PUT',
+                                  [room.id, 'device-policy'],
+                                  {'require_approval': value},
+                                );
+                              }),
+                      ),
+                    SwitchListTile.adaptive(
+                      title: Text(_s("锁定新成员加入")),
+                      subtitle: Text(_s("锁定后密码和邀请都无法添加新成员")),
+                      value: room.locked,
+                      onChanged: _serverActionsBusy
+                          ? null
+                          : (value) => _run((isCurrent) async {
+                              await _api.request(
+                                'PATCH',
+                                [room.id],
+                                {'join_locked': value},
+                              );
+                            }),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: _serverActionsBusy
+                              ? null
+                              : () => _edit(room, false),
+                          child: Text(_s("重命名")),
+                        ),
+                        TextButton(
+                          onPressed: _serverActionsBusy
+                              ? null
+                              : () => _edit(room, true),
+                          child: Text(_s("更改密码")),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      key: ValueKey('room-danger-actions-${room.id}'),
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Divider(height: 16, color: palette.divider),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: palette.dangerText,
+                              ),
+                              onPressed: _serverActionsBusy
+                                  ? null
+                                  : () => _leave(room),
+                              icon: const Icon(Icons.delete_outline, size: 17),
+                              label: Text(_s("解散房间")),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            if (room.isOwner) const Divider(height: 1),
+            if (room.isOwner)
+              ExpansionTile(
+                key: ValueKey('room-invites-${room.id}'),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                dense: desktop,
+                tilePadding: desktop
+                    ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
+                    : null,
+                expansionAnimationStyle: expansionMotion,
+                title: Text(_s("邀请管理")),
+                children: [
+                  if (_invitesError != null)
+                    _managementRow(
+                      title: Text(_s("邀请信息更新失败")),
+                      subtitle: Text(_strings.runtimeText(_invitesError!)),
+                      action: TextButton(
+                        onPressed: _serverActionsBusy || _refreshing
+                            ? null
+                            : () => _refresh(),
+                        child: Text(_s("重试")),
+                      ),
+                    ),
+                  if (_invites.isEmpty && _invitesError == null)
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
+                    ),
+                  if (_invites.isNotEmpty)
+                    _managementList([
+                      for (final invite in _invites)
+                        _managementRow(
+                          title: Text(
+                            _s("已使用 {0} / {1} 次", [
+                              invite['uses'],
+                              invite['max_uses'],
+                            ]),
+                          ),
+                          subtitle: Text(
+                            _s("有效期至 {0}{1}", [
+                              DateTime.fromMillisecondsSinceEpoch(
+                                (invite['expires_at'] as num).toInt() * 1000,
+                              ).toLocal(),
+                              invite['revoked'] == true ? _s(" · 已撤销") : '',
+                            ]),
+                          ),
+                          action: IconButton(
+                            tooltip: _s("撤销邀请"),
+                            icon: const Icon(Icons.link_off_rounded),
+                            onPressed:
+                                _serverActionsBusy || invite['revoked'] == true
+                                ? null
+                                : () async {
+                                    if (await _confirm(
+                                          _s("撤销邀请"),
+                                          _s("链接将不能再用于加入，已加入成员不受影响。"),
+                                        ) &&
+                                        mounted) {
+                                      await _run((isCurrent) async {
+                                        await _api.request('DELETE', [
+                                          room.id,
+                                          'invites',
+                                          invite['id'] as String,
+                                        ]);
+                                      });
+                                    }
+                                  },
+                          ),
+                        ),
+                    ]),
+                  if (roster.bannedUserIds.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: Text(
+                          _s("封禁账号"),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                    _managementList([
+                      for (final user in roster.bannedUserIds)
+                        _managementRow(
+                          title: Text(_s("已封禁账号")),
+                          subtitle: SelectionArea(
+                            key: ValueKey(user),
+                            child: Text(user),
+                          ),
+                          action: Tooltip(
+                            message: _s("解除账号 {0} 的封禁", [user]),
+                            child: TextButton(
+                              onPressed: _serverActionsBusy
+                                  ? null
+                                  : () async {
+                                      if (await _confirm(
+                                            _s("解除封禁"),
+                                            _s(
+                                              "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
+                                              [user],
+                                            ),
+                                          ) &&
+                                          mounted) {
+                                        await _run((isCurrent) async {
+                                          await _api.request('DELETE', [
+                                            room.id,
+                                            'bans',
+                                            user,
+                                          ]);
+                                        });
+                                      }
+                                    },
+                              child: Text(_s("解除封禁")),
+                            ),
+                          ),
+                        ),
+                    ]),
+                  ],
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2843,20 +3213,23 @@ class RoomsPageState extends State<RoomsPage> {
             children: [
               LayoutBuilder(
                 builder: (context, constraints) {
-                  if (constraints.maxWidth >= (desktop ? 680 : 900) &&
-                      MediaQuery.textScalerOf(context).scale(14) < 20) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(child: identity),
-                        const SizedBox(width: 24),
-                        actions,
-                      ],
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [identity, const SizedBox(height: 12), actions],
+                  final wide =
+                      constraints.maxWidth >= (desktop ? 680 : 900) &&
+                      MediaQuery.textScalerOf(context).scale(14) < 20;
+                  return Flex(
+                    direction: wide ? Axis.horizontal : Axis.vertical,
+                    crossAxisAlignment: wide
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
+                    children: [
+                      Flexible(
+                        flex: wide ? 1 : 0,
+                        fit: FlexFit.tight,
+                        child: identity,
+                      ),
+                      SizedBox(width: wide ? 24 : 0, height: wide ? 0 : 12),
+                      actions,
+                    ],
                   );
                 },
               ),
@@ -2897,278 +3270,7 @@ class RoomsPageState extends State<RoomsPage> {
           ),
         ),
         SizedBox(height: desktop ? AppTokens.space4 : AppTokens.space12),
-        _roomWorkspace(roster),
-        if (roster.members.any((member) => !member.containsKey('username')))
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              _s("当前控制服务器尚未提供用户名，更新服务器后可同步显示。"),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-        const SizedBox(height: 12),
-        ExpansionTile(
-          key: ValueKey('room-members-${room.id}'),
-          dense: desktop,
-          tilePadding: desktop
-              ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-              : null,
-          expansionAnimationStyle: expansionMotion,
-          title: Text(
-            '${room.isOwner ? _s("成员管理") : _s("房间成员")} · ${roster.members.length}',
-          ),
-          children: [
-            _managementList([
-              for (final member in roster.members)
-                _managementRow(
-                  title: Text(_memberLabel(member['user_id'] as String? ?? '')),
-                  subtitle: Text(
-                    member['role'] == 'owner' ? _s("房主") : _s("成员"),
-                  ),
-                  actionBesideSubtitle: true,
-                  action: room.isOwner && member['role'] != 'owner'
-                      ? PopupMenuButton<bool>(
-                          popUpAnimationStyle: AppMotion.menuStyleOf(context),
-                          tooltip: _s("管理成员 {0}", [
-                            _memberLabel(member['user_id'] as String? ?? ''),
-                          ]),
-                          enabled: !_serverActionsBusy,
-                          onSelected: (ban) => _removeMember(
-                            room,
-                            member['user_id'] as String,
-                            ban,
-                          ),
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: false,
-                              child: Text(_s("移除成员")),
-                            ),
-                            PopupMenuItem(value: true, child: Text(_s("封禁成员"))),
-                          ],
-                        )
-                      : null,
-                ),
-            ]),
-          ],
-        ),
-        if (!room.isOwner)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: ValueKey('room-leave-${room.id}'),
-              style: TextButton.styleFrom(
-                foregroundColor: palette.textSecondary,
-              ),
-              onPressed: _serverActionsBusy ? null : () => _leave(room),
-              icon: const Icon(Icons.logout_rounded, size: 17),
-              label: Text(_s("退出房间")),
-            ),
-          ),
-        if (room.isOwner)
-          ExpansionTile(
-            key: ValueKey('room-settings-${room.id}'),
-            dense: desktop,
-            tilePadding: desktop
-                ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-                : null,
-            expansionAnimationStyle: expansionMotion,
-            title: Text(_s("房间设置")),
-            children: [
-              ...[
-                const Divider(height: 28),
-                if (room.deviceControls)
-                  SwitchListTile.adaptive(
-                    title: Text(_s("新设备需要房主审批")),
-                    subtitle: Text(
-                      _s("已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。"),
-                    ),
-                    value: roster.deviceApprovalRequired,
-                    onChanged: _serverActionsBusy
-                        ? null
-                        : (value) => _run((isCurrent) async {
-                            await _api.request(
-                              'PUT',
-                              [room.id, 'device-policy'],
-                              {'require_approval': value},
-                            );
-                          }),
-                  ),
-                SwitchListTile.adaptive(
-                  title: Text(_s("锁定新成员加入")),
-                  subtitle: Text(_s("锁定后密码和邀请都无法添加新成员")),
-                  value: room.locked,
-                  onChanged: _serverActionsBusy
-                      ? null
-                      : (value) => _run((isCurrent) async {
-                          await _api.request(
-                            'PATCH',
-                            [room.id],
-                            {'join_locked': value},
-                          );
-                        }),
-                ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    TextButton(
-                      onPressed: _serverActionsBusy
-                          ? null
-                          : () => _edit(room, false),
-                      child: Text(_s("重命名")),
-                    ),
-                    TextButton(
-                      onPressed: _serverActionsBusy
-                          ? null
-                          : () => _edit(room, true),
-                      child: Text(_s("更改密码")),
-                    ),
-                  ],
-                ),
-                Padding(
-                  key: ValueKey('room-danger-actions-${room.id}'),
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Divider(height: 16, color: palette.divider),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: palette.dangerText,
-                          ),
-                          onPressed: _serverActionsBusy
-                              ? null
-                              : () => _leave(room),
-                          icon: const Icon(Icons.delete_outline, size: 17),
-                          label: Text(_s("解散房间")),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
-          ),
-        if (room.isOwner)
-          ExpansionTile(
-            key: ValueKey('room-invites-${room.id}'),
-            dense: desktop,
-            tilePadding: desktop
-                ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-                : null,
-            expansionAnimationStyle: expansionMotion,
-            title: Text(_s("邀请管理")),
-            children: [
-              if (_invitesError != null)
-                _managementRow(
-                  title: Text(_s("邀请信息更新失败")),
-                  subtitle: Text(_strings.runtimeText(_invitesError!)),
-                  action: TextButton(
-                    onPressed: _serverActionsBusy || _refreshing
-                        ? null
-                        : () => _refresh(),
-                    child: Text(_s("重试")),
-                  ),
-                ),
-              if (_invites.isEmpty && _invitesError == null)
-                Padding(
-                  padding: EdgeInsets.symmetric(vertical: 12),
-                  child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
-                ),
-              if (_invites.isNotEmpty)
-                _managementList([
-                  for (final invite in _invites)
-                    _managementRow(
-                      title: Text(
-                        _s("已使用 {0} / {1} 次", [
-                          invite['uses'],
-                          invite['max_uses'],
-                        ]),
-                      ),
-                      subtitle: Text(
-                        _s("有效期至 {0}{1}", [
-                          DateTime.fromMillisecondsSinceEpoch(
-                            (invite['expires_at'] as num).toInt() * 1000,
-                          ).toLocal(),
-                          invite['revoked'] == true ? _s(" · 已撤销") : '',
-                        ]),
-                      ),
-                      action: IconButton(
-                        tooltip: _s("撤销邀请"),
-                        icon: const Icon(Icons.link_off_rounded),
-                        onPressed:
-                            _serverActionsBusy || invite['revoked'] == true
-                            ? null
-                            : () async {
-                                if (await _confirm(
-                                      _s("撤销邀请"),
-                                      _s("链接将不能再用于加入，已加入成员不受影响。"),
-                                    ) &&
-                                    mounted) {
-                                  await _run((isCurrent) async {
-                                    await _api.request('DELETE', [
-                                      room.id,
-                                      'invites',
-                                      invite['id'] as String,
-                                    ]);
-                                  });
-                                }
-                              },
-                      ),
-                    ),
-                ]),
-              if (roster.bannedUserIds.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Text(
-                      _s("封禁账号"),
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                ),
-                _managementList([
-                  for (final user in roster.bannedUserIds)
-                    _managementRow(
-                      title: Text(_s("已封禁账号")),
-                      subtitle: SelectionArea(
-                        key: ValueKey(user),
-                        child: Text(user),
-                      ),
-                      action: Tooltip(
-                        message: _s("解除账号 {0} 的封禁", [user]),
-                        child: TextButton(
-                          onPressed: _serverActionsBusy
-                              ? null
-                              : () async {
-                                  if (await _confirm(
-                                        _s("解除封禁"),
-                                        _s(
-                                          "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
-                                          [user],
-                                        ),
-                                      ) &&
-                                      mounted) {
-                                    await _run((isCurrent) async {
-                                      await _api.request('DELETE', [
-                                        room.id,
-                                        'bans',
-                                        user,
-                                      ]);
-                                    });
-                                  }
-                                },
-                          child: Text(_s("解除封禁")),
-                        ),
-                      ),
-                    ),
-                ]),
-              ],
-            ],
-          ),
+        _roomWorkspace(roster, management),
       ],
     );
   }
@@ -3255,7 +3357,7 @@ class RoomsPageState extends State<RoomsPage> {
         actions: actions,
       );
     }
-    return Column(
+    final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Wrap(
@@ -3271,7 +3373,8 @@ class RoomsPageState extends State<RoomsPage> {
                   _error != null
                       ? _s("已加入的房间")
                       : '${_s("已加入的房间")} · ${_rooms.length}',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
             actions,
@@ -3292,8 +3395,93 @@ class RoomsPageState extends State<RoomsPage> {
               ),
             ],
           ),
-        const SizedBox(height: AppTokens.space8),
       ],
+    );
+    final colors = P2WlanColors.of(context);
+    final primary = Theme.of(context).colorScheme.primary;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final showRibbon = constraints.maxWidth >= 620 && scale <= 1.2;
+        final dense = scale > 1.4 || constraints.maxWidth < 360;
+        return Container(
+          key: const Key('rooms-summary-hero'),
+          margin: EdgeInsets.only(
+            bottom: dense ? AppTokens.space8 : AppTokens.space12,
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: dense ? 12 : 16,
+            vertical: dense ? 8 : 14,
+          ),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: AlignmentDirectional.topStart,
+              end: AlignmentDirectional.bottomEnd,
+              colors: [
+                Color.alphaBlend(
+                  primary.withValues(alpha: dark ? 0.18 : 0.08),
+                  colors.surfaceElevated,
+                ),
+                Color.alphaBlend(
+                  colors.probing.withValues(alpha: dark ? 0.10 : 0.045),
+                  colors.surfaceElevated,
+                ),
+              ],
+            ),
+            border: Border.all(
+              color: Color.alphaBlend(
+                primary.withValues(alpha: dark ? 0.28 : 0.16),
+                colors.border,
+              ),
+            ),
+            borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+            boxShadow: [
+              BoxShadow(
+                color: Color.fromARGB(dark ? 54 : 18, 11, 31, 36),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: showRibbon
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: AppTokens.space12,
+                  children: [
+                    Expanded(child: content),
+                    SizedBox(
+                      width: 184,
+                      height: 58,
+                      child: DualRingRibbon(
+                        height: 58,
+                        compact: true,
+                        active: _authenticationError == null && _error == null,
+                      ),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    content,
+                    if (constraints.maxWidth >= 280 &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 17) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 36,
+                        child: DualRingRibbon(
+                          height: 36,
+                          compact: true,
+                          active:
+                              _authenticationError == null && _error == null,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        );
+      },
     );
   }
 
@@ -3429,6 +3617,7 @@ class RoomsPageState extends State<RoomsPage> {
     onPressed: _busy
         ? null
         : () {
+            _resetRoomNoticeOwner();
             setState(() {
               _selectedId = null;
               _roster = null;
@@ -3502,6 +3691,11 @@ class RoomsPageState extends State<RoomsPage> {
                           )
                         : null,
                   ),
+                  // Same-region issue priority is explicit: authentication
+                  // blocks the whole catalog; a dismissible operation failure
+                  // sits above a persistent catalog/roster load failure; a
+                  // selected room's roster failure replaces the catalog prompt
+                  // so the same outage is not shown twice.
                   if (_authenticationError != null)
                     _authenticationIssue()
                   else if (_selectedId == null)
@@ -3532,12 +3726,15 @@ class RoomsPageState extends State<RoomsPage> {
                     AppTokens.space24,
                   ),
                   itemCount: rows + 1,
-                  itemBuilder: (context, index) => Center(
-                    child: SizedBox(
-                      width: width,
-                      child: index == 0
-                          ? header
-                          : _catalogRow(index - 1, columns, desktop),
+                  itemBuilder: (context, index) => PageStorage(
+                    bucket: _itemStorage,
+                    child: Center(
+                      child: SizedBox(
+                        width: width,
+                        child: index == 0
+                            ? header
+                            : _catalogRow(index - 1, columns, desktop),
+                      ),
                     ),
                   ),
                 ),
@@ -3565,9 +3762,7 @@ class RoomsPageState extends State<RoomsPage> {
                       child: Align(
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: AppTokens.desktopPageMaxWidth,
-                          ),
+                          constraints: BoxConstraints(maxWidth: width),
                           child: Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: _roomBackButton(),
@@ -3587,6 +3782,66 @@ class RoomsPageState extends State<RoomsPage> {
 }
 
 /// Uses InkWell's focus owner, so nested actions retain their own activation.
+/// Wide rooms place management directly below devices, independently of
+/// the statistics column. Narrow screens keep statistics before management.
+class _RoomWorkspaceLayout extends StatefulWidget {
+  const _RoomWorkspaceLayout({
+    super.key,
+    required this.wide,
+    required this.devices,
+    required this.sidebar,
+    required this.management,
+  });
+
+  final bool wide;
+  final Widget devices;
+  final Widget sidebar;
+  final Widget management;
+
+  @override
+  State<_RoomWorkspaceLayout> createState() => _RoomWorkspaceLayoutState();
+}
+
+class _RoomWorkspaceLayoutState extends State<_RoomWorkspaceLayout> {
+  // Only the statistics/connection section changes parent on a resize.
+  // Its open disclosure, focus, and data stay attached to this room.
+  final _sidebarKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final sidebar = KeyedSubtree(key: _sidebarKey, child: widget.sidebar);
+    final wide = widget.wide;
+    return Flex(
+      direction: wide ? Axis.horizontal : Axis.vertical,
+      crossAxisAlignment: wide
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          flex: wide ? 1 : 0,
+          fit: FlexFit.tight,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              widget.devices,
+              const SizedBox(height: AppTokens.space16),
+              if (!wide) ...[
+                sidebar,
+                const SizedBox(height: AppTokens.space16),
+              ],
+              widget.management,
+            ],
+          ),
+        ),
+        if (wide) ...[
+          const SizedBox(width: AppTokens.space24),
+          SizedBox(width: 340, child: sidebar),
+        ],
+      ],
+    );
+  }
+}
+
 class _RoomActionSurface extends StatelessWidget {
   const _RoomActionSurface({
     super.key,
@@ -3846,3 +4101,6 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
     ),
   );
 }
+
+double _roomColumnScale(BuildContext context) =>
+    (MediaQuery.textScalerOf(context).scale(14) / 14).clamp(1.0, 1.35);

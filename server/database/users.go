@@ -13,6 +13,12 @@ import (
 
 // ---- User operations ----
 
+const (
+	UserStatusActive   = "active"
+	UserStatusDisabled = "disabled"
+	UserStatusBanned   = "banned"
+)
+
 // User represents a registered user.
 type User struct {
 	Username     string `json:"username"`
@@ -20,6 +26,11 @@ type User struct {
 	Email        string `json:"email"`
 	PasswordHash string `json:"-"`
 	CreatedAt    int64  `json:"created_at"`
+	Status       string `json:"status"`
+	// AuthEpoch increments on every administrator status transition. It is
+	// carried by user JWTs so a token issued before disable/ban/restore can
+	// never become valid again after the account is restored.
+	AuthEpoch int64 `json:"-"`
 }
 
 // Network represents a virtual network.
@@ -72,14 +83,14 @@ func insertUser(ctx context.Context, tx *sql.Tx, email, passwordHash string, now
 		VALUES (?, ?, 'default', 'member', ?)`, membershipID, id, now); err != nil {
 		return nil, fmt.Errorf("create default membership: %w", err)
 	}
-	return &User{ID: id, Email: email, PasswordHash: passwordHash, CreatedAt: now}, nil
+	return &User{ID: id, Email: email, PasswordHash: passwordHash, CreatedAt: now, Status: UserStatusActive}, nil
 }
 
 // GetUserByEmail looks up a user by email.
 func (db *DB) GetUserByEmail(email string) (*User, error) {
 	var u User
-	err := db.QueryRow(`SELECT id, email, password_hash, created_at, username FROM users WHERE email = ?`, email).
-		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt, &u.Username)
+	err := db.QueryRow(`SELECT id, email, password_hash, created_at, username, status, auth_epoch FROM users WHERE email = ?`, email).
+		Scan(&u.ID, &u.Email, &u.PasswordHash, &u.CreatedAt, &u.Username, &u.Status, &u.AuthEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +114,7 @@ func (db *DB) GetUserByLoginIdentifier(identifier string) (*User, error) {
 	}
 
 	rows, err := db.Query(`
-		SELECT id, email, password_hash, created_at, username
+		SELECT id, email, password_hash, created_at, username, status, auth_epoch
 		FROM users
 		WHERE username = ?
 		LIMIT 2`, identifier)
@@ -122,6 +133,8 @@ func (db *DB) GetUserByLoginIdentifier(identifier string) (*User, error) {
 			&user.PasswordHash,
 			&user.CreatedAt,
 			&user.Username,
+			&user.Status,
+			&user.AuthEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -155,7 +168,8 @@ func ValidUsername(name string) bool {
 
 func (db *DB) GetUserByID(id string) (*User, error) {
 	var u User
-	err := db.QueryRow(`SELECT id, email, username, created_at FROM users WHERE id = ?`, id).Scan(&u.ID, &u.Email, &u.Username, &u.CreatedAt)
+	err := db.QueryRow(`SELECT id, email, username, created_at, status, auth_epoch FROM users WHERE id = ?`, id).
+		Scan(&u.ID, &u.Email, &u.Username, &u.CreatedAt, &u.Status, &u.AuthEpoch)
 	return &u, err
 }
 

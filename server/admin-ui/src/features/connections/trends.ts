@@ -143,3 +143,15 @@ export function trendBucketAt(x: number, width: number, buckets: number): number
   if (!Number.isFinite(x) || width <= 0 || buckets <= 0 || x < 0 || x > width) return null
   return Math.min(buckets - 1, Math.floor(x / width * buckets))
 }
+
+/** Keep three readable, whole-number axis ticks for counts and milliseconds. */
+export function trendAxisMax(value: number): number {
+  if (!Number.isFinite(value) || value <= 2) return 2
+  const step = 10 ** Math.floor(Math.log10(value / 2))
+  return Math.ceil(value / (2 * step)) * 2 * step
+}
+
+/** Pointer coordinates are SVG-local, including its plot margins. */
+export function trendPlotBucket(x: number, y: number, width: number, height: number, buckets: number): number | null {
+  return Number.isFinite(y) && y >= 0 && y <= height ? trendBucketAt(x, width, buckets) : null
+}

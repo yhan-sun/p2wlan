@@ -99,6 +99,33 @@ impl KernelRead {
     }
 }
 
+impl DeviceLease {
+    #[cfg(all(unix, test))]
+    pub(super) fn live_for_test() -> Arc<Self> {
+        Arc::new(Self {
+            live: AtomicBool::new(true),
+        })
+    }
+    #[cfg(all(unix, test))]
+    pub(super) fn retire_for_test(&self) {
+        self.live.store(false, Ordering::Release);
+    }
+}
+
+impl KernelRead {
+    #[cfg(all(unix, test))]
+    pub(super) fn observed_for_test(device: &Arc<DeviceLease>, ordinal: u64, at: Instant) -> Self {
+        Self {
+            device: Arc::downgrade(device),
+            ordinal,
+            at,
+            // Deterministic nonzero fixture clock; the actual retention test
+            // uses the scoped clock below and asserts the publication boundary.
+            monotonic_ns: 1,
+        }
+    }
+}
+
 impl SystemTun {
     #[cfg(not(target_os = "android"))]
     pub(crate) fn create(config: &InterfaceConfig) -> p2pnet_tun::Result<Self> {

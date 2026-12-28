@@ -2,8 +2,10 @@
 //! No current connection state or final once permission is maintained here.
 use super::full::ReadFrameSpan;
 use super::inbound_loss::InboundLossSite;
+use super::published::First;
 use super::*;
-use crate::business_evidence::{OsUdpReqKey, RegisteredFlow, RequestKind};
+use crate::business_evidence::tcp_frame::TcpSegment;
+use crate::business_evidence::{OsUdpReqKey, ParsedOsUdp, RegisteredFlow, RequestKind};
 use crate::dataplane::InboundPacket;
 use crate::os_request_capture::device::KernelWrite;
 use crate::rooms::{OriginalRoomSendFailure, RoomAuthorization, RoomSendPermit};
@@ -34,21 +36,37 @@ pub(super) struct OriginalIncomingRoom {
     pub(super) permit: Result<Option<RoomSendPermit>, OriginalRoomSendFailure>,
 }
 
-pub(super) struct InboundFlow {
+pub(super) struct IngressWork {
     tcp_open: Option<u32>,
-    pub(super) invalid: Arc<AtomicBool>,
     coverage: Vec<Option<TcpFrameCoverage>>,
-    original_room: Vec<Option<Arc<OriginalIncomingRoom>>>,
+}
+
+struct InboundTarget<'a> {
+    index: usize,
+    plan: &'a RegisteredFlowPlan,
+    invalid: &'a Arc<AtomicBool>,
+    work: &'a std::sync::Mutex<IngressWork>,
+    rooms: &'a [First<Arc<OriginalIncomingRoom>>],
+    source: &'a OriginalOverlayIngressSource,
+}
+
+pub(super) struct InboundFlow {
+    pub(super) invalid: Arc<AtomicBool>,
+    pub(in crate::os_request_capture::registry) original_room:
+        Vec<First<Arc<OriginalIncomingRoom>>>,
+    pub(in crate::os_request_capture::registry) work: Arc<std::sync::Mutex<IngressWork>>,
 }
 
 impl InboundFlow {
     #[cfg(any(target_os = "linux", all(unix, test)))]
     pub(super) fn new(requests: usize) -> Self {
         Self {
-            tcp_open: None,
             invalid: Arc::new(AtomicBool::new(false)),
-            coverage: (0..requests).map(|_| None).collect(),
-            original_room: (0..requests).map(|_| None).collect(),
+            original_room: (0..requests).map(|_| First::new()).collect(),
+            work: Arc::new(std::sync::Mutex::new(IngressWork {
+                tcp_open: None,
+                coverage: (0..requests).map(|_| None).collect(),
+            })),
         }
     }
 }
@@ -255,6 +273,244 @@ impl KernelCaptureRuntime {
         if !scope.inbound_complete.load(Ordering::Acquire) {
             return Ok(None);
         }
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        {
+            self.capture_published(scope, transport, source, packet)
+        }
+        #[cfg(not(any(target_os = "linux", all(unix, test))))]
+        {
+            self.capture_legacy(scope, transport, source, packet)
+        }
+    }
+
+    // Authenticated input owns only its own gate and its immutable published
+    // flow handles. The original-read and control registry is never acquired,
+    // so capture_read cannot make a packet lose its original provenance.
+    #[cfg(any(target_os = "linux", all(unix, test)))]
+    fn capture_published(
+        &self,
+        scope: &Arc<CaptureSession>,
+        transport: &WireGuardTransport,
+        source: &OriginalOverlayIngressSource,
+        packet: &InboundPacket,
+    ) -> Result<Option<Arc<KernelIngressBinding>>, CaptureFailure> {
+        let udp = parse_os_udp(&packet.packet).ok();
+        let tcp = parse_tcp_segment(&packet.packet).ok();
+        if udp.is_none() && tcp.is_none() {
+            return Ok(None);
+        }
+        if tcp
+            .as_ref()
+            .is_some_and(|segment| segment.is_control_only() && !segment.is_syn())
+        {
+            return Ok(None);
+        }
+        let Some((index, flow)) =
+            scope
+                .sources
+                .flows
+                .iter()
+                .enumerate()
+                .find_map(|(index, flow)| {
+                    let matches = flow.plan.peer == packet.peer_id
+                        && match flow.plan.protocol {
+                            Protocol::Udp => udp
+                                .as_ref()
+                                .is_some_and(|parsed| parsed.flow == reverse(flow.plan.flow)),
+                            Protocol::Tcp => tcp
+                                .as_ref()
+                                .is_some_and(|segment| segment.flow() == reverse(flow.plan.flow)),
+                        };
+                    matches.then(|| (index, Arc::clone(flow)))
+                })
+        else {
+            return Ok(None);
+        };
+        if let Some(parsed) = udp.as_ref() {
+            if parsed.payload_bytes != flow.plan.payload_bytes
+                || !flow
+                    .plan
+                    .requests
+                    .iter()
+                    .any(|key| opposite(*key) == parsed.key)
+            {
+                return Ok(None);
+            }
+        }
+        let _authenticated = scope
+            .authenticated_state
+            .try_authenticated_lock()
+            .map_err(|_| CaptureFailure::Contended)?;
+        let authenticated = validate_input_source(scope, transport, source, packet)?;
+        let target = InboundTarget {
+            index,
+            plan: &flow.plan,
+            invalid: &flow.inbound_invalid,
+            work: &flow.inbound_work,
+            rooms: &flow.inbound_rooms,
+            source,
+        };
+        let result = self.capture_target(
+            scope,
+            packet,
+            target,
+            udp.as_ref(),
+            tcp.as_ref(),
+            authenticated,
+        );
+        drop(_authenticated);
+        result
+    }
+
+    fn capture_target(
+        &self,
+        scope: &Arc<CaptureSession>,
+        packet: &InboundPacket,
+        target: InboundTarget<'_>,
+        udp: Option<&ParsedOsUdp>,
+        tcp: Option<&TcpSegment<'_>>,
+        authenticated: Instant,
+    ) -> Result<Option<Arc<KernelIngressBinding>>, CaptureFailure> {
+        if let Some(parsed) = udp {
+            if parsed.payload_bytes != target.plan.payload_bytes
+                || !target
+                    .plan
+                    .requests
+                    .iter()
+                    .any(|key| opposite(*key) == parsed.key)
+            {
+                return Ok(None);
+            }
+        }
+        let mut work = target
+            .work
+            .try_lock()
+            .map_err(|_| CaptureFailure::Contended)?;
+        if target.invalid.load(Ordering::Acquire) {
+            return Err(CaptureFailure::FrameConflict);
+        }
+        let mut spans = Vec::with_capacity(MAX_BINDINGS_PER_PACKET);
+        if let Some(parsed) = udp {
+            let Some(slot) = target
+                .plan
+                .requests
+                .iter()
+                .position(|key| opposite(*key) == parsed.key)
+            else {
+                return Ok(None);
+            };
+            spans.push(ReadFrameSpan::new(slot, 0, 1));
+        } else if let Some(segment) = tcp {
+            if segment.is_syn() {
+                let base = segment.sequence().wrapping_add(1);
+                if work.tcp_open.is_some_and(|old| old != base) {
+                    target.invalid.store(true, Ordering::Release);
+                    return Err(CaptureFailure::FrameConflict);
+                }
+                work.tcp_open = Some(base);
+                return Ok(None);
+            }
+            if segment.is_control_only() {
+                return Ok(None);
+            }
+            let base = work.tcp_open.ok_or(CaptureFailure::MissingTcpOpen)?;
+            let length = 4 + 63 + u32::from(target.plan.payload_bytes);
+            let mut slots = Vec::with_capacity(MAX_BINDINGS_PER_PACKET);
+            for slot in 0..target.plan.requests.len() {
+                if segment.overlaps_frame(base.wrapping_add(slot as u32 * length), length as usize)
+                {
+                    if slots.len() == MAX_BINDINGS_PER_PACKET {
+                        target.invalid.store(true, Ordering::Release);
+                        return Err(CaptureFailure::Capacity);
+                    }
+                    slots.push(slot);
+                }
+            }
+            for slot in slots {
+                if work.coverage[slot].is_none() {
+                    let key = opposite(target.plan.requests[slot]);
+                    let frame = TcpFramePlan::new(
+                        reverse(target.plan.flow),
+                        TcpFrameKey {
+                            run: key.run,
+                            round: key.round,
+                            sequence: key.sequence,
+                            request_nonce: key.request_nonce,
+                            kind: key.kind,
+                        },
+                        target.plan.payload_bytes,
+                    )
+                    .ok_or(CaptureFailure::InvalidPlan)?;
+                    work.coverage[slot] = TcpFrameCoverage::new(
+                        frame,
+                        base.wrapping_add(slot as u32 * length),
+                        authenticated,
+                        scope.expires,
+                    );
+                }
+                let coverage = work.coverage[slot]
+                    .as_mut()
+                    .ok_or(CaptureFailure::InvalidPlan)?;
+                if matches!(
+                    coverage.observe(segment, authenticated),
+                    TcpCoverageResult::Conflict | TcpCoverageResult::Invalidated
+                ) {
+                    target.invalid.store(true, Ordering::Release);
+                    return Err(CaptureFailure::FrameConflict);
+                }
+                let (start, end) = coverage
+                    .matching_span(segment)
+                    .ok_or(CaptureFailure::FrameConflict)?;
+                spans.push(ReadFrameSpan::new(slot, start, end));
+            }
+        }
+        if spans.is_empty() {
+            return Ok(None);
+        }
+        let room = self.room.upgrade();
+        let permit = room
+            .as_ref()
+            .ok_or(OriginalRoomSendFailure::MissingOriginal)
+            .and_then(|room| {
+                room.try_capture_original_send_permit(
+                    &packet.peer_id,
+                    &target.plan.flow.dst_v4.to_string(),
+                    &target.plan.flow.src_v4.to_string(),
+                )
+            });
+        let new_room = Arc::new(OriginalIncomingRoom {
+            owner: self.room.clone(),
+            permit,
+        });
+        let mut original_rooms = Vec::with_capacity(spans.len());
+        for span in &spans {
+            let saved = target.rooms[span.slot()].get_or_init_cloned(|| new_room.clone());
+            original_rooms.push(saved);
+        }
+        let inbound_invalid = target.invalid.clone();
+        drop(work);
+        Ok(Some(Arc::new(KernelIngressBinding {
+            scope: Arc::downgrade(scope),
+            source: Arc::new(target.source.clone()),
+            flow: target.index,
+            spans,
+            original_rooms,
+            inbound_invalid,
+            packet_len: packet.packet.len(),
+            packet_sha256: Sha256::digest(&packet.packet).into(),
+            authenticated_observed_monotonic_ns: super::super::clock::monotonic_ns(),
+            write: OnceLock::new(),
+        })))
+    }
+
+    #[cfg(not(any(target_os = "linux", all(unix, test))))]
+    fn capture_legacy(
+        &self,
+        scope: &Arc<CaptureSession>,
+        transport: &WireGuardTransport,
+        source: &OriginalOverlayIngressSource,
+        packet: &InboundPacket,
+    ) -> Result<Option<Arc<KernelIngressBinding>>, CaptureFailure> {
         let udp = parse_os_udp(&packet.packet).ok();
         let tcp = parse_tcp_segment(&packet.packet).ok();
         if udp.is_none() && tcp.is_none() {
@@ -267,12 +523,12 @@ impl KernelCaptureRuntime {
             return Ok(None);
         }
         #[cfg(unix)]
-        let mut state = scope
+        let state = scope
             .state
             .try_authenticated_lock()
             .map_err(|_| CaptureFailure::Contended)?;
         #[cfg(not(unix))]
-        let mut state = scope
+        let state = scope
             .state
             .try_lock()
             .map_err(|_| CaptureFailure::Contended)?;
@@ -299,158 +555,60 @@ impl KernelCaptureRuntime {
         }) {
             return Ok(None);
         }
-        let authenticated = source.session().authenticated_at();
-        let read_at = match (source.original_udp_read(), source.original_relay_read()) {
-            (Some(read), None) => read.received_at(),
-            (None, Some(read)) => read.completed_at(),
-            _ => return Err(CaptureFailure::OriginalIngressSource),
+        let authenticated = validate_input_source(scope, transport, source, packet)?;
+        let flow = &state.flows[index];
+        let target = InboundTarget {
+            index,
+            plan: &flow.plan,
+            invalid: &flow.inbound.invalid,
+            work: &flow.inbound.work,
+            rooms: &flow.inbound.original_room,
+            source,
         };
-        if !scope.is_live(authenticated)
-            || read_at > authenticated
-            || !source.session().belongs_to(transport)
-            || source.session().peer_id() != packet.peer_id
-            || packet.session_instance != Some(source.session().session_instance())
-            || packet.from_previous_session != source.session().is_previous_session()
-            || source.network_generation().is_none()
-            || source
-                .relay_endpoint()
-                .is_some_and(|value| value.len() > MAX_ORIGINAL_ENDPOINT_BYTES)
-            || source
-                .relay_reader_endpoint()
-                .is_some_and(|value| value.len() > MAX_ORIGINAL_ENDPOINT_BYTES)
-            || (source.original_relay_read().is_some()
-                && source.relay_peer_id() != Some(packet.peer_id.as_str()))
-        {
-            return Err(CaptureFailure::InvalidPlan);
-        }
-        let flow = &mut state.flows[index];
-        if flow.inbound.invalid.load(Ordering::Acquire) {
-            return Err(CaptureFailure::FrameConflict);
-        }
-        let mut spans = Vec::with_capacity(MAX_BINDINGS_PER_PACKET);
-        if let Some(parsed) = udp {
-            if parsed.payload_bytes != flow.plan.payload_bytes {
-                return Ok(None);
-            }
-            let Some(slot) = flow
-                .plan
-                .requests
-                .iter()
-                .position(|key| opposite(*key) == parsed.key)
-            else {
-                return Ok(None);
-            };
-            spans.push(ReadFrameSpan::new(slot, 0, 1));
-        } else if let Some(segment) = tcp {
-            if segment.is_syn() {
-                let base = segment.sequence().wrapping_add(1);
-                if flow.inbound.tcp_open.is_some_and(|old| old != base) {
-                    flow.inbound.invalid.store(true, Ordering::Release);
-                    return Err(CaptureFailure::FrameConflict);
-                }
-                flow.inbound.tcp_open = Some(base);
-                return Ok(None);
-            }
-            if segment.is_control_only() {
-                return Ok(None);
-            }
-            let base = flow
-                .inbound
-                .tcp_open
-                .ok_or(CaptureFailure::MissingTcpOpen)?;
-            let length = 4 + 63 + u32::from(flow.plan.payload_bytes);
-            let mut slots = Vec::with_capacity(MAX_BINDINGS_PER_PACKET);
-            for slot in 0..flow.plan.requests.len() {
-                if segment.overlaps_frame(base.wrapping_add(slot as u32 * length), length as usize)
-                {
-                    if slots.len() == MAX_BINDINGS_PER_PACKET {
-                        flow.inbound.invalid.store(true, Ordering::Release);
-                        return Err(CaptureFailure::Capacity);
-                    }
-                    slots.push(slot);
-                }
-            }
-            for slot in slots {
-                if flow.inbound.coverage[slot].is_none() {
-                    let key = opposite(flow.plan.requests[slot]);
-                    let frame = TcpFramePlan::new(
-                        reverse(flow.plan.flow),
-                        TcpFrameKey {
-                            run: key.run,
-                            round: key.round,
-                            sequence: key.sequence,
-                            request_nonce: key.request_nonce,
-                            kind: key.kind,
-                        },
-                        flow.plan.payload_bytes,
-                    )
-                    .ok_or(CaptureFailure::InvalidPlan)?;
-                    flow.inbound.coverage[slot] = TcpFrameCoverage::new(
-                        frame,
-                        base.wrapping_add(slot as u32 * length),
-                        authenticated,
-                        scope.expires,
-                    );
-                }
-                let coverage = flow.inbound.coverage[slot]
-                    .as_mut()
-                    .ok_or(CaptureFailure::InvalidPlan)?;
-                if matches!(
-                    coverage.observe(&segment, authenticated),
-                    TcpCoverageResult::Conflict | TcpCoverageResult::Invalidated
-                ) {
-                    flow.inbound.invalid.store(true, Ordering::Release);
-                    return Err(CaptureFailure::FrameConflict);
-                }
-                let (start, end) = coverage
-                    .matching_span(&segment)
-                    .ok_or(CaptureFailure::FrameConflict)?;
-                spans.push(ReadFrameSpan::new(slot, start, end));
-            }
-        }
-        if spans.is_empty() {
-            return Ok(None);
-        }
-        // Try-only, before any post-decrypt await. First input for a frame owns
-        // its original permit result, including unknown/contended results.
-        let room = self.room.upgrade();
-        let permit = room
-            .as_ref()
-            .ok_or(OriginalRoomSendFailure::MissingOriginal)
-            .and_then(|room| {
-                room.try_capture_original_send_permit(
-                    &packet.peer_id,
-                    &flow.plan.flow.dst_v4.to_string(),
-                    &flow.plan.flow.src_v4.to_string(),
-                )
-            });
-        let new_room = Arc::new(OriginalIncomingRoom {
-            owner: self.room.clone(),
-            permit,
-        });
-        let mut original_rooms = Vec::with_capacity(spans.len());
-        for span in &spans {
-            let saved =
-                flow.inbound.original_room[span.slot()].get_or_insert_with(|| new_room.clone());
-            original_rooms.push(saved.clone());
-        }
-        let inbound_invalid = flow.inbound.invalid.clone();
-        // The original flow updates and first room-permit selection are done.
-        // Build the immutable binding without retaining the registry guard.
+        let result = self.capture_target(
+            scope,
+            packet,
+            target,
+            udp.as_ref(),
+            tcp.as_ref(),
+            authenticated,
+        );
         drop(state);
-        Ok(Some(Arc::new(KernelIngressBinding {
-            scope: Arc::downgrade(scope),
-            source: Arc::new(source.clone()),
-            flow: index,
-            spans,
-            original_rooms,
-            inbound_invalid,
-            packet_len: packet.packet.len(),
-            packet_sha256: Sha256::digest(&packet.packet).into(),
-            authenticated_observed_monotonic_ns: super::super::clock::monotonic_ns(),
-            write: OnceLock::new(),
-        })))
+        result
     }
+}
+
+fn validate_input_source(
+    scope: &Arc<CaptureSession>,
+    transport: &WireGuardTransport,
+    source: &OriginalOverlayIngressSource,
+    packet: &InboundPacket,
+) -> Result<Instant, CaptureFailure> {
+    let authenticated = source.session().authenticated_at();
+    let read_at = match (source.original_udp_read(), source.original_relay_read()) {
+        (Some(read), None) => read.received_at(),
+        (None, Some(read)) => read.completed_at(),
+        _ => return Err(CaptureFailure::OriginalIngressSource),
+    };
+    if !scope.is_live(authenticated)
+        || read_at > authenticated
+        || !source.session().belongs_to(transport)
+        || source.session().peer_id() != packet.peer_id
+        || packet.session_instance != Some(source.session().session_instance())
+        || packet.from_previous_session != source.session().is_previous_session()
+        || source.network_generation().is_none()
+        || source
+            .relay_endpoint()
+            .is_some_and(|value| value.len() > MAX_ORIGINAL_ENDPOINT_BYTES)
+        || source
+            .relay_reader_endpoint()
+            .is_some_and(|value| value.len() > MAX_ORIGINAL_ENDPOINT_BYTES)
+        || (source.original_relay_read().is_some()
+            && source.relay_peer_id() != Some(packet.peer_id.as_str()))
+    {
+        return Err(CaptureFailure::InvalidPlan);
+    }
+    Ok(authenticated)
 }
 
 #[cfg(any(target_os = "linux", all(unix, test)))]

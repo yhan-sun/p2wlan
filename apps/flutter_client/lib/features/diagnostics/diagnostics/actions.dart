@@ -23,7 +23,37 @@ Future<void> _copySummary(BuildContext context, StatusStore statusStore) async {
     if (health?.reason != null) 'health_reason=${health!.reason}',
   ];
   final safeSummary = redactSensitive(lines.join('\n'));
-  await Clipboard.setData(ClipboardData(text: safeSummary));
-  if (!context.mounted) return;
-  showAppNotice(context, content: Text(strings.diagnosticsSummaryCopied));
+  await _copyDiagnosticsText(
+    context,
+    safeSummary,
+    success: strings.diagnosticsSummaryCopied,
+  );
+}
+
+Future<bool> _copyDiagnosticsText(
+  BuildContext context,
+  String text, {
+  required String success,
+  Duration? duration,
+}) async {
+  final strings = AppStringsScope.of(context);
+  final scope = AppNoticeScope.ownerOf(context);
+  var copied = false;
+  try {
+    await Clipboard.setData(ClipboardData(text: text));
+    copied = true;
+  } catch (_) {
+    copied = false;
+  }
+  if (!context.mounted) return copied;
+  if (scope != null && AppNoticeScope.ownerOf(context) != scope) {
+    return copied;
+  }
+  final content = Text(copied ? success : strings.copyFailedRetry);
+  if (duration != null) {
+    showAppNotice(context, scope: scope, content: content, duration: duration);
+  } else {
+    showAppNotice(context, scope: scope, content: content);
+  }
+  return copied;
 }

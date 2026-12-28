@@ -1,5 +1,33 @@
 part of '../nodes_page.dart';
 
+class _SpeedResultReveal extends StatelessWidget {
+  const _SpeedResultReveal({required this.completed, required this.child});
+
+  final bool completed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return TweenAnimationBuilder<double>(
+      key: ValueKey<bool>(completed),
+      tween: Tween(begin: completed && !reducedMotion ? 0 : 1, end: 1),
+      duration: reducedMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 460),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) => Opacity(
+        opacity: 0.72 + 0.28 * value,
+        child: Transform.translate(
+          offset: Offset(0, (1 - value) * 6),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
 class _DesktopPathBadge extends StatelessWidget {
   const _DesktopPathBadge({required this.label, required this.color});
 

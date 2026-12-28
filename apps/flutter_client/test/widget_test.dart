@@ -325,8 +325,7 @@ void main() {
 
       expect(find.byType(DashboardPage), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
-      await tester.pumpAndSettle();
+      await _tapShellMenu(tester);
 
       expect(find.text('Troubleshooting'), findsOneWidget);
 
@@ -390,8 +389,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     await _pumpTestApp(tester);
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
-    await tester.pumpAndSettle();
+    await _tapShellMenu(tester);
     await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
@@ -415,8 +413,7 @@ void main() {
     await _pumpTestApp(tester);
 
     // Open troubleshooting from the mobile overflow menu.
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
-    await tester.pumpAndSettle();
+    await _tapShellMenu(tester);
     await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
@@ -486,12 +483,48 @@ void main() {
     expect(find.byType(AppNavRail), findsOneWidget);
 
     // Open Troubleshooting contextually from the mobile overflow, then verify
-    // it remains available across the desktop viewport changes.
+    // it remains available across the desktop viewport changes. The shell
+    // navigation menu and the Devices action menu share an ellipsis glyph at
+    // this width, so select each by its unique accessible name and scope.
     tester.view.physicalSize = const Size(390, 844);
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    final navMenu = _shellMenuFinder();
+    final devicesMenu = find.byKey(const Key('nodes-device-actions'));
+    expect(navMenu, findsOneWidget);
+    expect(devicesMenu, findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: devicesMenu),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: find.byType(NodesPage), matching: navMenu),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: devicesMenu,
+        matching: find.byTooltip('Device actions'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(devicesMenu);
     await tester.pumpAndSettle();
+    final wakeItem = find.byKey(const ValueKey('devices-remote-wake'));
+    expect(wakeItem, findsOneWidget);
+    expect(
+      find.descendant(of: wakeItem, matching: find.text('Remote wake…')),
+      findsOneWidget,
+    );
+    expect(find.text('Troubleshooting'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(wakeItem, findsNothing);
+
+    await tester.tap(navMenu);
+    await tester.pumpAndSettle();
+    expect(find.text('Troubleshooting'), findsOneWidget);
     await tester.tap(find.text('Troubleshooting'));
     await tester.pumpAndSettle();
     expect(find.byType(DiagnosticsPage), findsOneWidget);
@@ -616,6 +649,16 @@ void main() {
     expect(daemon.stopCalls, 1);
     expect(tester.takeException(), isNull);
   });
+}
+
+Finder _shellMenuFinder() =>
+    find.descendant(of: find.byType(AppBar), matching: find.byTooltip('Menu'));
+
+Future<void> _tapShellMenu(WidgetTester tester) async {
+  final menu = _shellMenuFinder();
+  expect(menu, findsOneWidget);
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
 }
 
 Future<_FakeDaemonController> _pumpTestApp(

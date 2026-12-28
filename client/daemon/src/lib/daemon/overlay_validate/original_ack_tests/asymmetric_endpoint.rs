@@ -6,7 +6,7 @@ use tokio::net::UdpSocket;
 #[path = "asymmetric_invalidation.rs"]
 mod invalidation;
 
-async fn register_noise_peer(
+pub(super) async fn register_noise_peer(
     endpoint: &Endpoint,
     remote_key: String,
     session: TransportSession,
@@ -51,7 +51,7 @@ async fn register_noise_peer(
     Ok(())
 }
 
-fn owned_return_identity(endpoint: &Endpoint, remote: SocketAddr) -> bool {
+pub(super) fn owned_return_identity(endpoint: &Endpoint, remote: SocketAddr) -> bool {
     let Some(snapshot) = endpoint
         .peers
         .committed_business_path_snapshot_sync(endpoint.remote_node)

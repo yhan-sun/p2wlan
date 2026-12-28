@@ -226,17 +226,17 @@ impl PeerManager {
             conn.retire_speculative_pairs_when_direct_confirmed(generation);
             return None;
         }
+        let recovery_shape = RecoveryProbeShape::for_connection(
+            conn,
+            local_nat_profile.as_ref(),
+            self.config.network.socket_pool_size,
+        );
         let (endpoints, birthday_plan) = conn.candidate_probe_endpoints(
             generation,
             &history,
             local_nat_profile.as_ref(),
             ProbeTargetMode::Synchronized,
-            recovery_target_cap(
-                recovery_stage,
-                relay_safety_net,
-                self.config.network.socket_pool_size,
-                conn.remote_nat_requires_port_scatter(),
-            ),
+            recovery_target_cap_for_shape(recovery_stage, relay_safety_net, recovery_shape),
         );
         if !endpoints.is_empty() {
             conn.record_direct_event(
@@ -756,6 +756,11 @@ impl PeerManager {
                 continue;
             }
             grant.plan_started = true;
+            let recovery_shape = RecoveryProbeShape::for_connection(
+                conn,
+                local_nat_profile.as_ref(),
+                self.config.network.socket_pool_size,
+            );
             let (endpoints, birthday_plan) = conn.candidate_probe_endpoints(
                 generation,
                 &history,
@@ -765,12 +770,7 @@ impl PeerManager {
                 } else {
                     ProbeTargetMode::Background
                 },
-                recovery_target_cap(
-                    Some(stage),
-                    relay_safety_net,
-                    self.config.network.socket_pool_size,
-                    conn.remote_nat_requires_port_scatter(),
-                ),
+                recovery_target_cap_for_shape(Some(stage), relay_safety_net, recovery_shape),
             );
             if endpoints.is_empty() {
                 continue;
@@ -1025,11 +1025,34 @@ impl PeerManager {
 /// 171 unique endpoints by the 512-datagram session cap (512/3 sockets), so
 /// the remaining window was never scanned, the birthday cursor could not
 /// advance, and the next session re-scanned the same 171 ports.
-fn recovery_target_cap(
-    stage: Option<RecoveryStage>,
-    relay_safety_net: bool,
+#[derive(Debug, Clone, Copy)]
+struct RecoveryProbeShape {
     socket_count: usize,
     remote_port_dependent: bool,
+    stable_side_unique_scatter: bool,
+    remote_allocation_random: bool,
+}
+
+impl RecoveryProbeShape {
+    fn for_connection(
+        conn: &PeerConnection,
+        local_nat_profile: Option<&NatProfile>,
+        socket_count: usize,
+    ) -> Self {
+        Self {
+            socket_count,
+            remote_port_dependent: conn.remote_nat_requires_port_scatter(),
+            stable_side_unique_scatter: conn
+                .should_use_stable_side_unique_scatter(local_nat_profile),
+            remote_allocation_random: conn.remote_nat_allocation_is_random(),
+        }
+    }
+}
+
+fn recovery_target_cap_for_shape(
+    stage: Option<RecoveryStage>,
+    relay_safety_net: bool,
+    shape: RecoveryProbeShape,
 ) -> Option<usize> {
     let stage = stage?;
     // A port-dependent remote's predicted window is destination-specific, so
@@ -1043,7 +1066,7 @@ fn recovery_target_cap(
     // Direct (field evidence v0.1.116: availability runs always have the
     // relay confirmed within ~100 ms, so a `!relay_safety_net` gate left the
     // stable side permanently capped at 64 unique ports).
-    let effective_stage = if remote_port_dependent
+    let effective_stage = if shape.remote_port_dependent
         && stage >= RecoveryStage::Predicted
         && stage < RecoveryStage::ScatterExtended
     {
@@ -1057,22 +1080,24 @@ fn recovery_target_cap(
         effective_stage.max_probes()
     };
     // The physical-datagram ceiling counts kernel datagrams, while an
-    // ActivePool sweep fan-outs every candidate to every socket — so the
-    // plan is sized `ceiling / sockets` so one session covers a COMPLETE
-    // window (field evidence: a 512-cap/3-socket truncation left a window
-    // half-scanned).  A port-dependent remote makes the local side the
-    // asymmetric STABLE role, which sweeps through `StableUniqueScatter`
-    // (ONE socket, one datagram per distinct remote port): the fan-out
-    // division must NOT apply there, otherwise a 192-datagram ceiling is
-    // spent as a 64-port window (field evidence v0.1.116, R4/R7/R8: the
-    // stable side covered only 64 unique CGNAT ports per session; at ~0.1%
-    // per-port hit odds that is why 3/10 rounds stayed on relay).
-    let max_candidates =
-        if remote_port_dependent && effective_stage >= RecoveryStage::ScatterExtended {
-            max_probes as usize
-        } else {
-            (max_probes / socket_count.max(1) as u32).max(1) as usize
-        };
+    // ActivePool/RemoteScatterPool sweep fans every candidate out to every
+    // socket — so the plan is sized `ceiling / sockets` so one session covers
+    // a COMPLETE window (field evidence: a 512-cap/3-socket truncation left a
+    // window half-scanned).  Only an actual single-socket stable sweep
+    // (`StableUniqueScatter`: one datagram per distinct remote port) may use
+    // the whole ceiling as candidates.  A structured `a=random` remote on a
+    // stable local side needs that window at Initial too, otherwise a 3-socket
+    // pool turns the 96-datagram ceiling into only 32 unique ports before the
+    // birthday plan is ever built.
+    let stable_unique_window_possible = shape.stable_side_unique_scatter
+        && (stage >= RecoveryStage::ScatterExtended
+            || (shape.remote_port_dependent && stage >= RecoveryStage::Predicted)
+            || (shape.remote_allocation_random && stage == RecoveryStage::Initial));
+    let max_candidates = if stable_unique_window_possible {
+        max_probes as usize
+    } else {
+        (max_probes / shape.socket_count.max(1) as u32).max(1) as usize
+    };
     Some(max_candidates)
 }
 
@@ -1110,13 +1135,20 @@ fn cap_targets_by_recovery_stage(
     socket_count: usize,
 ) {
     let remote_port_dependent = conn.remote_nat_requires_port_scatter();
-    let wide_scatter_allowed = stage >= RecoveryStage::ScatterExtended
+    let remote_allocation_random = conn.remote_nat_allocation_is_random();
+    let stable_side_unique_scatter = *remote_scatter_pool
+        && birthday_plan
+            .as_ref()
+            .is_some_and(|plan| plan.stable_side_unique_scatter);
+    let immediate_random_scatter = remote_allocation_random && stable_side_unique_scatter;
+    let wide_scatter_allowed = immediate_random_scatter
+        || stage >= RecoveryStage::ScatterExtended
         || (remote_port_dependent && stage >= RecoveryStage::Predicted);
     if !wide_scatter_allowed {
         *birthday_plan = None;
         *remote_scatter_pool = false;
     }
-    if stage == RecoveryStage::Initial {
+    if stage == RecoveryStage::Initial && !immediate_random_scatter {
         let trusted = endpoints
             .iter()
             .copied()
@@ -1148,19 +1180,20 @@ fn cap_targets_by_recovery_stage(
         effective_stage.max_probes()
     };
     // Same physical-datagram semantics as `recovery_target_cap`: the ceiling
-    // is per-datagram; an ActivePool sweep sends every candidate from every
-    // socket, so the truncation boundary is `ceiling / socket_count` — but a
-    // port-dependent remote's stable side sweeps through
-    // `StableUniqueScatter` (one socket, one datagram per distinct port), so
-    // the fan-out division is skipped there.  Field evidence v0.1.116:
-    // applying the division capped the stable side at 64 unique CGNAT ports
-    // while the session budget allowed 192.
-    let max_candidates =
-        if remote_port_dependent && effective_stage >= RecoveryStage::ScatterExtended {
-            max_probes as usize
-        } else {
-            (max_probes / socket_count.max(1) as u32).max(1) as usize
-        };
+    // is per-datagram; an ActivePool/RemoteScatterPool sweep sends every
+    // candidate from every socket, so the truncation boundary is
+    // `ceiling / socket_count`.  Only an actual single-socket stable sweep
+    // (a stable birthday plan on a remote scatter pool, sent through
+    // `StableUniqueScatter`) may use the full ceiling as candidate targets.
+    let stable_unique_scatter = *remote_scatter_pool
+        && birthday_plan
+            .as_ref()
+            .is_some_and(|plan| plan.stable_side_unique_scatter);
+    let max_candidates = if stable_unique_scatter {
+        max_probes as usize
+    } else {
+        (max_probes / socket_count.max(1) as u32).max(1) as usize
+    };
     if endpoints.len() > max_candidates {
         endpoints.truncate(max_candidates);
     }

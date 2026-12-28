@@ -161,7 +161,7 @@ async fn peer_reflexive_candidate_refreshes_the_committed_snapshot() {
 
     assert!(
         daemon
-            .add_local_peer_reflexive_candidate("198.51.100.11:40001")
+            .add_local_peer_reflexive_candidate_unfenced("198.51.100.11:40001")
             .await
     );
 

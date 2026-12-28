@@ -115,7 +115,7 @@ func (s *Server) SubmitDeviceCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	cred, token, err := s.db.CreateDeviceCredentialForSigningKey(req.DeviceID, claims.UserID, req.Ed25519PublicKey, 30*24*3600)
-	if errors.Is(err, database.ErrDeviceSigningKeyMismatch) {
+	if errors.Is(err, database.ErrDeviceSigningKeyMismatch) || errors.Is(err, database.ErrInvalidDeviceCredential) {
 		http.Error(w, `{"error":"challenge verification failed"}`, http.StatusUnauthorized)
 		return
 	}

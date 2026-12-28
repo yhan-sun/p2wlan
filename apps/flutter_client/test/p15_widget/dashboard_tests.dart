@@ -736,13 +736,13 @@ void _registerDashboardTests() {
         const Key('home-device-row-selected-before-validation'),
       );
       expect(
-        find.descendant(of: row, matching: find.text('probing')),
+        find.descendant(of: row, matching: find.text('Pending')),
         findsOneWidget,
       );
     },
   );
 
-  testWidgets('Home counts an online peer without a verified path as probing', (
+  testWidgets('Home counts an online peer without a verified path as pending', (
     tester,
   ) async {
     final base = (await tester.runAsync(_loadFixtureSnapshot))!;
@@ -779,7 +779,7 @@ void _registerDashboardTests() {
     expect(_heroCount(tester, 'dashboard-count-direct'), '0');
     expect(_heroCount(tester, 'dashboard-count-relay'), '0');
     expect(find.text('online-no-path'), findsOneWidget);
-    expect(find.text('probing'), findsOneWidget);
+    expect(find.text('Pending'), findsOneWidget);
   });
 
   testWidgets('Home keeps technical noise off the default page', (
@@ -1176,9 +1176,10 @@ void _registerDashboardTests() {
     );
 
     expect(find.text('No other devices online'), findsOneWidget);
+    expect(find.byKey(const Key('home-device-empty')), findsOneWidget);
     expect(
       find.text('Invite another device to the same room to see it here.'),
-      findsOneWidget,
+      findsNothing,
     );
     await _expandHomeConnectionDetails(tester);
     expect(find.text('0 / 0'), findsOneWidget);
@@ -1330,63 +1331,68 @@ void _registerDashboardTests() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets('Shell: View all devices opens the Devices section', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1280, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
+  testWidgets(
+    'Shell: Home opens peer details without switching pages; View all navigates',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
 
-    final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
-    final stores = (await tester.runAsync(
-      () => _makeStores(
-        api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
-      ),
-    ))!;
-    addTearDown(stores.dispose);
-
-    await stores.statusStore.refresh();
-    await tester.pumpWidget(
-      _TestApp(
-        child: P2WlanShell(
-          settingsStore: stores.settingsStore,
-          statusStore: stores.statusStore,
-          capabilities: PlatformCapabilities.fromPlatform('macos'),
+      final snapshot = (await tester.runAsync(_loadFixtureSnapshot))!;
+      final stores = (await tester.runAsync(
+        () => _makeStores(
+          api: _FakeDiagnosticsApi(health: true, snapshot: snapshot),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      ))!;
+      addTearDown(stores.dispose);
 
-    expect(find.byType(DashboardPage), findsOneWidget);
-    expect(find.byType(DesktopSidebar), findsOneWidget);
+      await stores.statusStore.refresh();
+      await tester.pumpWidget(
+        _TestApp(
+          child: P2WlanShell(
+            settingsStore: stores.settingsStore,
+            statusStore: stores.statusStore,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('home-device-row-peer-direct-001')));
-    await tester.pumpAndSettle();
-    // Home hands the selected peer to the real Devices page. The list owns
-    // the detail surface, so actions such as speed test are identical from
-    // either entry point. At this width the device list remains interactive.
-    expect(find.byType(NodesPage), findsOneWidget);
-    expect(find.byType(Dialog), findsNothing);
-    expect(find.byKey(const Key('peer-detail-header')), findsOneWidget);
-    expect(
-      find.byKey(const Key('node-detail-speedtest-peer-direct-001')),
-      findsOneWidget,
-    );
-    expect(find.text('24 ms'), findsWidgets);
-    await tester.tap(find.byKey(const Key('nodes-detail-close')));
-    await tester.pumpAndSettle();
+      expect(find.byType(DashboardPage), findsOneWidget);
+      expect(find.byType(DesktopSidebar), findsOneWidget);
 
-    // A detail opened from Home returns to Home after it is dismissed.
-    expect(find.byType(DashboardPage), findsOneWidget);
-    expect(find.byType(NodesPage), findsNothing);
-    await tester.tap(find.byKey(const Key('home-view-all-devices')));
-    await tester.pumpAndSettle();
+      final homeState = tester.state(find.byType(DashboardPage));
+      await tester.tap(
+        find.byKey(const Key('home-device-row-peer-direct-001')),
+      );
+      await tester.pump();
+      expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+      await tester.pumpAndSettle();
+      expect(tester.state(find.byType(DashboardPage)), same(homeState));
+      expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byKey(const Key('peer-detail-header')), findsOneWidget);
+      expect(
+        find.byKey(const Key('node-detail-speedtest-peer-direct-001')),
+        findsOneWidget,
+      );
+      expect(find.text('24 ms'), findsWidgets);
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
+      await tester.pumpAndSettle();
 
-    expect(find.byType(NodesPage), findsOneWidget);
-    expect(find.byType(DashboardPage), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+      // Closing the overlay retains the exact existing Home state.
+      expect(tester.state(find.byType(DashboardPage)), same(homeState));
+      expect(find.byType(DashboardPage), findsOneWidget);
+      expect(find.byType(NodesPage), findsNothing);
+      await tester.tap(find.byKey(const Key('home-view-all-devices')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NodesPage), findsOneWidget);
+      expect(find.byType(DashboardPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('Shell: issue CTA opens Troubleshooting on mobile', (
     tester,

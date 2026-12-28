@@ -21,7 +21,7 @@ async function source(entry, plugins = []) {
   new Function('module', 'exports', 'require', result.outputFiles[0].text)(module, module.exports, require)
   return module.exports
 }
-const { connectionTrends, isMissingTrendNetwork, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendBucketAt, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
+const { connectionTrends, isMissingTrendNetwork, clearHealthScope, readHealthSearch, selectHealthDirection, summarizeTrends, bucketP95, lineSegments, trendBucketAt, trendAxisMax, trendPlotBucket, trendWindowForTimestamp } = await source('src/features/connections/trends.ts')
 const { adminApi } = await source('src/api.ts')
 const { ConnectionTrends } = await source('src/features/connections/ConnectionTrends.tsx')
 const { ConnectionHealthPage } = await source('src/features/health/ConnectionHealthPage.tsx', [{
@@ -256,4 +256,32 @@ test('the keyboard-accessible hour control precedes its charts', (t) => {
   assert.match(html, /aria-valuetext="[^"]+"/)
   assert.equal((html.match(/class="trend-chart"/g) || []).length, 3)
   assert.doesNotMatch(html, /trend-plot-scroll/)
+})
+
+test('chart axes retain whole-number midpoints and never truncate actual maxima', () => {
+  for (const observed of [0, 1, 2, 3, 47, 99, 12000, 72117]) {
+    const max = trendAxisMax(observed)
+    assert.ok(max >= observed)
+    assert.ok(Number.isInteger(max / 2))
+  }
+  assert.equal(trendAxisMax(3), 4)
+  assert.equal(trendAxisMax(47), 60)
+  assert.equal(trendAxisMax(100), 100)
+  assert.equal(trendAxisMax(NaN), 2)
+})
+
+test('both hover and click reject axis space, including non-finite coordinates', () => {
+  assert.equal(trendPlotBucket(25, 50, 100, 100, 24), 6)
+  assert.equal(trendPlotBucket(25, -1, 100, 100, 24), null)
+  assert.equal(trendPlotBucket(25, 101, 100, 100, 24), null)
+  assert.equal(trendPlotBucket(25, NaN, 100, 100, 24), null)
+  assert.equal(trendPlotBucket(-1, 50, 100, 100, 24), null)
+})
+
+test('selection markers preserve true missing RTT and zero event values', (t) => {
+  const html = renderTrend(t, [bucket({validation_rtt_samples: 1, average_validation_rtt_ms: 30, validation_rtt_p95_upper_bound_ms: 50}), bucket()])
+  assert.equal((html.match(/class="trend-marker trend-(switch|direct-failure|relay-failure)"/g) || []).length, 3)
+  assert.doesNotMatch(html, /class="trend-marker trend-(average|p95)"/)
+  const measured = renderTrend(t, [bucket({validation_rtt_samples: 1, average_validation_rtt_ms: 0, validation_rtt_p95_upper_bound_ms: 50})])
+  assert.equal((measured.match(/class="trend-marker trend-(average|p95)"/g) || []).length, 2)
 })

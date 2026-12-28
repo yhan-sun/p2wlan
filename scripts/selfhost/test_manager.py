@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -9,6 +10,8 @@ import tempfile
 import unittest
 
 from test_support_log_storage import SupportLogStorageTests
+from test_service_activation import ServiceActivationTests
+from test_release_download import resume_fixture_curl
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -146,6 +149,13 @@ exit 0
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Relay TLS certificate/key are not configured as readable files', result.stdout)
 
+    def test_upgrade_recovery_documentation_matches_schema_migration_behavior(self):
+        doc = (ROOT / 'docs/guides/upgrade-and-recovery.md').read_text()
+        self.assertIn('数据库 schema 未变化', doc)
+        self.assertIn('数据库 schema 已变化', doc)
+        self.assertIn('.recovery-required', doc)
+        self.assertNotIn('将数据库与服务版本恢复至本次升级前的快照', doc)
+
     def test_backup_restore_and_rollback_contracts_are_explicit(self):
         manager = (ROOT/'scripts/p2wlan-server').read_text()
         self.assertIn('p2wlan-db" --source "$db_path" --output', manager)
@@ -191,12 +201,28 @@ if [ "$1" = restart ] && [ "$2" = "${FIXTURE_FAIL_RESTART:-none}" ]; then
 fi
 ''')
         self.executable(self.bin / 'python3', '''#!/bin/sh
-printf 'storage %s\\n' "$*" >> "$MANAGER_CALLS"
+if [ "$2" = prepare ] || [ "$2" = check ]; then
+  printf 'storage %s\\n' "$*" >> "$MANAGER_CALLS"
+fi
 cat >/dev/null
 ''')
         self.executable(self.bin / 'chown', '''#!/bin/sh
 printf 'chown %s\\n' "$*" >> "$MANAGER_CALLS"
 ''')
+        cert = self.config / 'tls.crt'
+        key = self.config / 'tls.key'
+        cert.write_text('fixture certificate')
+        key.write_text('fixture private key')
+        key.chmod(0o600)
+        (self.config / 'relay.env').write_text(
+            'RELAY_REQUIRE_AUTH=true\nRELAY_ALLOW_INSECURE_PLAINTEXT=false\n'
+            'RELAY_TICKET_KEYRING_JSON={"fixture":"' + '01' * 32 + '"}\n'
+            'RELAY_AUDIENCE=fixture\nRELAY_REGION=fixture\n'
+            f'RELAY_TLS_CERT={cert}\nRELAY_TLS_KEY={key}\n'
+            'RELAY_REVOCATION_FEED_URL=http://127.0.0.1:18080/api/v1/relay/revocations\n'
+            'RELAY_REVOCATION_FEED_TOKEN=fixture-private-feed\n'
+            'RELAY_METRICS_BIND=127.0.0.1:18082\n'
+        )
         # Release extraction and publication stay real inside the temporary
         # installation; intercept the manager's global launcher installation.
         self.executable(self.bin / 'install', '''#!/bin/sh
@@ -248,6 +274,24 @@ esac
         self.assertTrue(any(call.startswith('storage ') for call in calls))
         self.assertFalse(any(call.startswith('systemctl ') for call in calls), calls)
 
+    def test_manager_version_download_resumes_before_install(self):
+        log = self.root / 'download-calls'
+        self.env.update(FIXTURE_DOWNLOAD_ARCHIVE=str(self.archive), FIXTURE_DOWNLOAD_CALLS=str(log),
+                        P2WLAN_DOWNLOAD_TIMEOUT='0')
+        self.executable(self.bin / 'curl', resume_fixture_curl())
+        self.executable(self.bin / 'uname', '#!/bin/sh\necho x86_64\n')
+        self.manager_calls.write_text('')
+        result = subprocess.run(['bash', str(ROOT / 'scripts/p2wlan-server'), 'update',
+                                 '--version', self.version, '--no-restart'], env=self.env,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [json.loads(row) for row in log.read_text().splitlines()]
+        self.assertEqual(len(calls), 3)
+        self.assertIn('--max-time', calls[0])
+        self.assertNotIn('--max-time', calls[1])
+        self.assertIn('-C', calls[2])
+        self.assertEqual((self.root / 'current').resolve().name, self.version)
+
     def test_default_update_restarts_only_selected_services(self):
         for service, expected in (
             ('control', ['p2wlan-control.service']),
@@ -265,16 +309,28 @@ esac
                 self.assertIn('systemctl daemon-reload', calls)
                 self.assertEqual(any(call.startswith('storage ') for call in calls), service != 'relay')
 
+    def test_update_restarts_only_previously_active_services(self):
+        self.env['FIXTURE_INACTIVE'] = 'p2wlan-relay.service'
+        result = self.run_update()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.manager_calls.read_text().splitlines()
+        restarts = [call.removeprefix('systemctl restart ') for call in calls
+                    if call.startswith('systemctl restart ')]
+        self.assertEqual(restarts, ['p2wlan-control.service'])
+        self.assertNotIn('systemctl start p2wlan-relay.service', calls)
+        self.assertNotIn('systemctl restart p2wlan-relay.service', calls)
+
     def test_failed_activation_after_prepare_restores_only_previously_active_units(self):
         self.assertEqual(self.run_update('--no-restart').returncode, 0)
-        self.env.update(FIXTURE_FAIL_RESTART='p2wlan-relay.service', FIXTURE_INACTIVE='p2wlan-relay.service')
+        self.env.update(FIXTURE_FAIL_RESTART='p2wlan-control.service', FIXTURE_INACTIVE='p2wlan-relay.service')
         result = self.run_update()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('restored', result.stderr)
-        self.assertEqual((self.root / 'current').resolve(), self.root / 'release')
+        self.assertEqual((self.root / 'current').resolve(), (self.root / 'release').resolve())
         calls = self.manager_calls.read_text().splitlines()
         self.assertIn('systemctl start p2wlan-control.service', calls)
         self.assertNotIn('systemctl start p2wlan-relay.service', calls)
+        self.assertNotIn('systemctl restart p2wlan-relay.service', calls)
         self.assertEqual(next(self.root.glob('.upgrade-*/database.sqlite')).read_text(), 'test-db')
 
     def test_migrated_database_is_preserved_with_snapshot_and_services_stopped(self):

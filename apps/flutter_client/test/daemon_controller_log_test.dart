@@ -212,6 +212,37 @@ void main() {
     expect(invalidConfig.message, isNot(contains('secret-value')));
   });
 
+  test('Control HTTPS certificate failures are not classified as PID identity errors', () {
+    const tlsLog =
+        'WARN p2pnet_daemon::control: Control registration failed (attempt 1); '
+        'retrying in 500ms: error sending request for url '
+        '(https://control.example.com/api/v1/register): client error (Connect): '
+        'invalid peer certificate: UnknownIssuer\n'
+        'DEBUG p2pnet_daemon::control::websocket: WebSocket signaling connection '
+        'failed; HTTP fallback remains active: invalid peer certificate: UnknownIssuer';
+    expect(classifyDaemonStartupLog(tlsLog), isNull);
+    final pending = classifyDaemonStartupProbe(
+      healthReady: false,
+      childAlive: true,
+      logFailure: classifyDaemonStartupLog(tlsLog),
+      deadlineReached: false,
+    );
+    expect(pending.ready, isFalse);
+    expect(pending.failure, isNull);
+    final timeout = classifyDaemonStartupProbe(
+      healthReady: false,
+      childAlive: true,
+      logFailure: classifyDaemonStartupLog(tlsLog),
+      deadlineReached: true,
+    );
+    expect(timeout.failure?.code, DaemonStartupFailureCode.startupTimeout);
+    expect(
+      classifyDaemonStartupLog('failed to write PID marker: access denied')
+          ?.code,
+      DaemonStartupFailureCode.pidMarkerFailed,
+    );
+  });
+
   test(
     'startup probe fails fast on child exit and preserves stage details',
     () {

@@ -447,15 +447,23 @@ func (s *RelayTicketSigner) PublicKeyring() map[string]string {
 
 // SignTicket creates a signed relay ticket JWT for the given claims.
 func (s *RelayTicketSigner) SignTicket(deviceID, credentialID, networkID, nodeID, audience, region string, now time.Time) (string, int64, error) {
+	token, expiresAt, _, err := s.SignTicketWithID(deviceID, credentialID, networkID, nodeID, audience, region, now)
+	return token, expiresAt, err
+}
+
+// SignTicketWithID is SignTicket plus the generated JTI, which Control records
+// so account disable/ban can revoke every previously issued Relay ticket.
+func (s *RelayTicketSigner) SignTicketWithID(deviceID, credentialID, networkID, nodeID, audience, region string, now time.Time) (string, int64, string, error) {
 	if s == nil {
-		return "", 0, ErrRelayTicketSignerNotConfigured
+		return "", 0, "", ErrRelayTicketSignerNotConfigured
 	}
 
 	exp := now.Add(s.ttl)
 	jti := make([]byte, 16)
 	if _, err := rand.Read(jti); err != nil {
-		return "", 0, fmt.Errorf("generate jti: %w", err)
+		return "", 0, "", fmt.Errorf("generate jti: %w", err)
 	}
+	jtiID := hex.EncodeToString(jti)
 
 	claims := &RelayTicketClaims{
 		DeviceID:      deviceID,
@@ -471,7 +479,7 @@ func (s *RelayTicketSigner) SignTicket(deviceID, credentialID, networkID, nodeID
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now.Add(-1 * time.Second)),
 			ExpiresAt: jwt.NewNumericDate(exp),
-			ID:        hex.EncodeToString(jti),
+			ID:        jtiID,
 		},
 	}
 
@@ -481,8 +489,8 @@ func (s *RelayTicketSigner) SignTicket(deviceID, credentialID, networkID, nodeID
 
 	tokenStr, err := token.SignedString(s.active.PrivateKey)
 	if err != nil {
-		return "", 0, fmt.Errorf("sign ticket: %w", err)
+		return "", 0, "", fmt.Errorf("sign ticket: %w", err)
 	}
 
-	return tokenStr, exp.Unix(), nil
+	return tokenStr, exp.Unix(), jtiID, nil
 }

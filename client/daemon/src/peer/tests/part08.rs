@@ -193,3 +193,38 @@ fn slow_relay_candidate_is_quarantined_until_a_new_observation() {
         "a refreshed source observation must reopen the candidate immediately"
     );
 }
+
+#[test]
+fn failure_marking_preserves_advertised_host_source_when_pair_was_pruned() {
+    let mut conn = PeerConnection::new("peer-b", "10.20.0.2");
+    let generation = 0;
+    let host_v6: SocketAddr = "[2001:db8::10]:51820".parse().unwrap();
+    conn.candidates = vec![host_v6.to_string()];
+    conn.candidate_sources
+        .insert(host_v6.to_string(), CandidatePairSource::Host);
+
+    // Simulate a previously pruned Host pair: the signaled candidate and its
+    // authoritative source remain registered, but the pair table entry is gone.
+    assert!(conn.candidate_pairs.is_empty());
+    conn.mark_current_candidate_pairs_failed(
+        generation,
+        "direct_probe_failed",
+        "probe window timed out",
+        None,
+    );
+
+    let pair = conn
+        .candidate_pairs
+        .iter()
+        .find(|pair| {
+            pair.remote_endpoint == host_v6
+                && pair.local_generation == generation
+                && pair.remote_candidate_epoch == conn.remote_candidate_epoch
+        })
+        .expect("failure marking must recreate the missing candidate pair");
+    assert_eq!(
+        pair.source,
+        CandidatePairSource::Host,
+        "recreating a pruned pair must keep its advertised Host provenance"
+    );
+}

@@ -293,6 +293,63 @@ impl PeerManager {
             .cloned()
     }
 
+    #[cfg(test)]
+    pub(crate) async fn hard_hard_test_install_session(
+        &self,
+        peer_id: &str,
+        token: &str,
+        local_profile_generation: u64,
+        local_network_generation: u64,
+    ) {
+        let endpoint: SocketAddr = "127.0.0.1:41000".parse().unwrap();
+        let record = HardHardSessionRecord {
+            session_id: format!("hh1:i:{token}"),
+            probe_session_id: None,
+            session_token: token.to_string(),
+            peer_id: peer_id.to_string(),
+            initiator: true,
+            pair_nomination: None,
+            coordinated_plan: None,
+            remote_network_generation: 0,
+            local_network_generation,
+            remote_candidate_epoch: 1,
+            local_profile_generation,
+            remote_profile_generation: 1,
+            local_prediction_confidence: 90,
+            remote_prediction_confidence: 0,
+            requested_birthday_level: 0,
+            generated_candidate_count: 1,
+            signaled_candidate_count: 1,
+            birthday: false,
+            requested_socket_indices: vec![4000],
+            requested_socket_count: 1,
+            prediction_window: vec![endpoint],
+            remote_prediction: Vec::new(),
+            fresh_socket: HardHardFreshSocketIdentity {
+                peer_id: peer_id.to_string(),
+                session_token: token.to_string(),
+                network_generation: local_network_generation,
+                remote_candidate_epoch: 1,
+                local_profile_generation,
+                remote_profile_generation: 1,
+                punch_generation: 1,
+                socket_index: 4000,
+                socket_local_endpoint: endpoint,
+            },
+            punch_at_ms: 1,
+            expires_at_ms: u64::MAX,
+            state: HardHardSessionState::AwaitingPeer,
+            attempt_count: 0,
+            measurement: HardHardMeasurementObservation::default(),
+            created_at: Instant::now(),
+            cancellation: Arc::new(crate::PunchSessionCancellation::default()),
+        };
+        self.hard_hard_sessions
+            .lock()
+            .await
+            .insert((peer_id.to_string(), record.session_id.clone()), record);
+    }
+
     /// Pure exact snapshot used by the cleanup owner. Unlike the admission
     /// getters this intentionally includes a Retiring record so a cleanup
     /// task can retain the latest winner identity without reviving it.
@@ -891,15 +948,48 @@ impl PeerManager {
     }
 
     pub(crate) async fn clear_hard_hard_sessions(&self, peer_id: Option<&str>) {
+        self.retire_hard_hard_sessions_matching(|record| {
+            peer_id.is_none_or(|peer| record.peer_id == peer)
+        })
+        .await;
+    }
+
+    /// Retire only sessions created under an older local NAT profile
+    /// generation.  Sessions admitted after the profile commit belong to the
+    /// new generation and must survive the delayed cleanup.
+    pub(crate) async fn clear_hard_hard_sessions_before_profile_generation(
+        &self,
+        profile_generation: u64,
+    ) {
+        self.retire_hard_hard_sessions_matching(|record| {
+            record.local_profile_generation < profile_generation
+        })
+        .await;
+    }
+
+    /// Retire only sessions bound to an older network generation.  A session
+    /// admitted after the generation bump owns the new generation and must not
+    /// be killed by the delayed cleanup of an earlier handover.
+    pub(crate) async fn clear_hard_hard_sessions_before_network_generation(
+        &self,
+        network_generation: u64,
+    ) {
+        self.retire_hard_hard_sessions_matching(|record| {
+            record.local_network_generation < network_generation
+        })
+        .await;
+    }
+
+    async fn retire_hard_hard_sessions_matching(
+        &self,
+        matches: impl Fn(&HardHardSessionRecord) -> bool,
+    ) {
         let mut sessions = self.hard_hard_sessions.lock().await;
-        let retiring = match peer_id {
-            Some(peer_id) => sessions
-                .iter()
-                .filter(|((owner, _), _)| owner == peer_id)
-                .map(|(key, _)| key.clone())
-                .collect::<Vec<_>>(),
-            None => sessions.keys().cloned().collect::<Vec<_>>(),
-        };
+        let retiring = sessions
+            .iter()
+            .filter(|(_, record)| matches(record))
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
         let retired_tokens = retiring
             .iter()
             .filter_map(|key| {

@@ -33,6 +33,7 @@ class _TrafficHistoryEntry extends StatelessWidget {
           key: const Key('home-traffic-history-entry'),
           onPressed: () => showDialog<void>(
             context: context,
+            animationStyle: AppMotion.dialogStyleOf(context),
             builder: (_) => AppStringsScope(
               strings: strings,
               child: _TrafficDetailsDialog(
@@ -83,16 +84,15 @@ class _TrafficOverviewSection extends StatelessWidget {
               Expanded(
                 child: Text(
                   strings.trafficUsage,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               TextButton.icon(
                 key: const Key('home-traffic-details'),
                 onPressed: () => showDialog<void>(
                   context: context,
+                  animationStyle: AppMotion.dialogStyleOf(context),
                   builder: (_) => AppStringsScope(
                     strings: strings,
                     child: _TrafficDetailsDialog(
@@ -100,6 +100,10 @@ class _TrafficOverviewSection extends StatelessWidget {
                       selectedId: selectedId,
                     ),
                   ),
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
                 label: Text(strings.trafficDetailsAction),
                 icon: const Icon(Icons.chevron_right_rounded, size: 17),
@@ -109,15 +113,17 @@ class _TrafficOverviewSection extends StatelessWidget {
           ),
           if (scopes.length == 1 &&
               scopes.single.isPrimary &&
-              scopes.single.isRunning)
+              (scopes.single.isRunning ||
+                  (scopes.single.state == NetworkDisplayState.stale &&
+                      scopes.single.snapshot != null)))
             _NetworkActivity(
               scope: scopes.single,
               store: statusStore,
               rate: _scopeRate(scopes.single, statusStore),
             ),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppTokens.space6),
           TrafficTotals(counters: counters, keyPrefix: 'home-traffic-current'),
-          const SizedBox(height: 10),
+          const SizedBox(height: AppTokens.space8),
           Wrap(
             spacing: 12,
             runSpacing: 6,

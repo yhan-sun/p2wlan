@@ -44,6 +44,22 @@ void main() {
       expect(en.troubleshooting, 'Troubleshooting');
     });
 
+    test('diagnostics scope caption describes scope, not active checking', () {
+      final en = AppStrings.fromCode('en');
+      final zh = AppStrings.fromCode('zh-Hans');
+      expect(
+        en.diagnosticsScopeDefaultLocal,
+        'Scope: default local connection',
+      );
+      expect(
+        en.diagnosticsScopeDefaultLocal.toLowerCase(),
+        isNot(contains('checking')),
+      );
+      expect(en.rechecking, 'Checking…');
+      expect(en.overviewUnavailableTitle, 'Diagnostics unavailable');
+      expect(zh.diagnosticsScopeDefaultLocal, '检查范围：本机默认连接');
+    });
+
     test('pending NAT classification uses a clear detection state', () {
       final zh = AppStrings.fromCode('zh-Hans');
       final en = AppStrings.fromCode('en');
@@ -239,6 +255,44 @@ void main() {
           reason: 'Missing code key: $key',
         );
       }
+    });
+
+    test('Windows PID identity, Control TLS timeout, and UAC failures stay distinct', () {
+      final en = AppStrings.fromCode('en');
+      final zh = AppStrings.fromCode('zh-Hans');
+      const failed = DaemonCommandResult(ok: false, message: '');
+      final enPid = daemonStartupFailurePresentation(
+        en,
+        failed,
+        failureCode: DaemonStartupFailureCode.pidMarkerFailed,
+      );
+      final zhPid = daemonStartupFailurePresentation(
+        zh,
+        failed,
+        failureCode: DaemonStartupFailureCode.pidMarkerFailed,
+      );
+      final enTimeout = daemonStartupFailurePresentation(
+        en,
+        failed,
+        failureCode: DaemonStartupFailureCode.startupTimeout,
+      );
+      final zhTimeout = daemonStartupFailurePresentation(
+        zh,
+        failed,
+        failureCode: DaemonStartupFailureCode.startupTimeout,
+      );
+      expect(enPid.toLowerCase(), contains('process identity'));
+      expect(zhPid, contains('进程身份'));
+      expect(enPid.toLowerCase(), isNot(contains('certificate')));
+      expect(zhPid, isNot(contains('证书')));
+      expect(enTimeout, contains('Control HTTPS/WSS'));
+      expect(zhTimeout, contains('Control HTTPS/WSS'));
+      expect(enTimeout, contains('CA'));
+      expect(zhTimeout, contains('CA'));
+      expect(enTimeout.toLowerCase(), isNot(contains('process identity')));
+      expect(zhTimeout, isNot(contains('进程身份')));
+      expect(en.windowsUacCancelled.toLowerCase(), contains('authorization'));
+      expect(zh.windowsUacCancelled, contains('管理员授权'));
     });
 
     test('runtime and startup errors localize cleanly without leaking CJK in en', () {

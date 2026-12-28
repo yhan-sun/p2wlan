@@ -72,6 +72,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
       (option) => option.value == widget.value,
     );
     final enabled = widget.onChanged != null;
+    final largeText = MediaQuery.textScalerOf(context).scale(13) > 18;
 
     return Builder(
       builder: (anchorContext) {
@@ -145,7 +146,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
               Expanded(
                 child: Text(
                   selected.label,
-                  maxLines: 1,
+                  maxLines: largeText ? 3 : 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.left,
                   style: TextStyle(
@@ -295,7 +296,7 @@ class _AppSelectState<T> extends State<AppSelect<T>> {
         width: anchor.size.width < 220 ? 220 : anchor.size.width,
       ),
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
+        borderRadius: BorderRadius.circular(AppTokens.radiusOverlay),
         side: BorderSide(color: colors.border),
       ),
       items: [
@@ -453,17 +454,11 @@ class _AppSelectSheet<T> extends StatelessWidget {
       constraints: BoxConstraints(maxHeight: media.size.height * 0.72),
       decoration: BoxDecoration(
         color: colors.surfaceElevated,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppTokens.radiusLg * 1.5),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppTokens.radiusOverlay + 6),
         ),
         border: Border(top: BorderSide(color: colors.border)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x33000000),
-            blurRadius: 28,
-            offset: Offset(0, -8),
-          ),
-        ],
+        boxShadow: AppTokens.shadowOverlay,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,

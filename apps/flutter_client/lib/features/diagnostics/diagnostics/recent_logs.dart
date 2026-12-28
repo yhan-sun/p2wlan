@@ -103,8 +103,8 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
           ? const SizedBox(height: 56)
           : _LogMessage(message: strings.cannotReadLogs);
     }
-    if (preview.error case final error?) {
-      return _LogMessage(message: redactSensitive(error), muted: true);
+    if (preview.error != null) {
+      return _LogMessage(message: strings.cannotReadLogs, muted: true);
     }
     if (preview.content.isEmpty) {
       return _LogMessage(
@@ -253,13 +253,14 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
 
   Future<void> _openLogs() async {
     final strings = AppStringsScope.of(context);
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await (widget.openLogs ?? _openLogsDefault)();
     } catch (_) {
       if (!mounted) return;
       showAppNotice(
         context,
-
+        scope: scope,
         content: Text(
           '${strings.cannotOpenLogsTitle}\n${strings.cannotOpenLogsDetail}',
         ),
@@ -267,14 +268,16 @@ class _RecentLogsPanelState extends State<_RecentLogsPanel> {
       return;
     }
     if (!mounted) return;
-    showAppNotice(context, content: Text(strings.logsOpened));
+    showAppNotice(context, scope: scope, content: Text(strings.logsOpened));
   }
 
   Future<void> _copyLogs(String content) async {
     final strings = AppStringsScope.of(context);
-    await Clipboard.setData(ClipboardData(text: content));
-    if (!mounted) return;
-    showAppNotice(context, content: Text(strings.logExcerptCopied));
+    await _copyDiagnosticsText(
+      context,
+      content,
+      success: strings.logExcerptCopied,
+    );
   }
 }
 

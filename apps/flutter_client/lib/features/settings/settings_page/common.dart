@@ -203,15 +203,23 @@ class _SettingsSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = P2WlanColors.of(context);
-    final radius = BorderRadius.circular(12);
+    final dark = Ui29BVisual.isDark(context);
+    final radius = BorderRadius.circular(20);
     return Container(
-      decoration: BoxDecoration(borderRadius: radius),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: dark ? const Color(0x26000000) : const Color(0x0C16325C),
+            blurRadius: 18,
+          ),
+        ],
+      ),
       child: Material(
-        color: colors.surface,
+        color: P2WlanColors.of(context).surface,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
-          side: BorderSide(color: colors.border),
+          side: BorderSide(color: Ui29BVisual.panelBorder(context)),
         ),
         clipBehavior: Clip.antiAlias,
         child: Padding(padding: padding, child: child),
@@ -359,19 +367,47 @@ class _SettingsGroup extends StatelessWidget {
       ],
     );
     if (desktop) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: AppTokens.space16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (showTitle || subtitle != null || headingStatus != null) heading,
-            if (showTitle || subtitle != null) ...[
-              const SizedBox(height: AppTokens.space6),
-              const Divider(height: 1),
-              const SizedBox(height: AppTokens.space4),
+      final cardDesktop = MediaQuery.sizeOf(context).width >= 600;
+      if (!cardDesktop) {
+        // Narrow desktop windows (e.g. 390/200% checks) keep the original
+        // full-width content so controls are not squeezed by card insets.
+        return Padding(
+          padding: const EdgeInsets.only(bottom: AppTokens.space16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showTitle || subtitle != null || headingStatus != null)
+                heading,
+              if (showTitle || subtitle != null) ...[
+                const SizedBox(height: AppTokens.space6),
+                const Divider(height: 1),
+                const SizedBox(height: AppTokens.space4),
+              ],
+              ...children,
             ],
-            ...children,
-          ],
+          ),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.only(bottom: AppTokens.space14),
+        child: _SettingsSurface(
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (showTitle || subtitle != null || headingStatus != null)
+                heading,
+              if (showTitle || subtitle != null) ...[
+                const SizedBox(height: AppTokens.space8),
+                Divider(
+                  height: 1,
+                  color: Ui29BVisual.accent(context).withValues(alpha: .18),
+                ),
+                const SizedBox(height: AppTokens.space4),
+              ],
+              ...children,
+            ],
+          ),
         ),
       );
     }
@@ -415,18 +451,28 @@ class _SettingsValue extends StatelessWidget {
             ],
           ),
         ),
-        IconButton(
-          tooltip: AppStringsScope.of(context).copy,
-          onPressed: () async {
-            await Clipboard.setData(ClipboardData(text: value));
-            if (context.mounted) {
-              showAppNotice(
-                context,
-                content: Text(AppStringsScope.of(context).copied),
-              );
-            }
-          },
-          icon: const Icon(Icons.copy_outlined, size: 18),
+        Tooltip(
+          message: AppStringsScope.of(context).copyLabeled(label),
+          excludeFromSemantics: true,
+          child: Semantics(
+            label: AppStringsScope.of(context).copyLabeled(label),
+            button: true,
+            child: IconButton(
+              onPressed: () async {
+                final strings = AppStringsScope.of(context);
+                final scope = AppNoticeScope.ownerOf(context);
+                await Clipboard.setData(ClipboardData(text: value));
+                if (context.mounted) {
+                  showAppNotice(
+                    context,
+                    scope: scope,
+                    content: Text(strings.copied),
+                  );
+                }
+              },
+              icon: const Icon(Icons.copy_outlined, size: 18),
+            ),
+          ),
         ),
       ],
     ),
@@ -692,7 +738,7 @@ class _SaveBar extends StatelessWidget {
 /// Restrained error surface shown near the top of a category detail when a
 /// save fails validation. Not a giant red banner.
 class _SettingsErrorNotice extends StatelessWidget {
-  const _SettingsErrorNotice({required this.message});
+  const _SettingsErrorNotice({super.key, required this.message});
 
   final String message;
 

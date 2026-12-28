@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../app/app_constants.dart';
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
+import '../../app/ui_perf_probe.dart';
 import '../../app/session_ui_state.dart';
 import '../../core/capabilities/platform_capabilities.dart';
 import '../../core/daemon/daemon_controller.dart';
@@ -22,11 +24,13 @@ import '../../core/state/status_store.dart';
 import '../../shared/formatters.dart';
 import '../../shared/permission_copy.dart';
 import '../../shared/widgets/app_motion.dart';
+import '../../shared/widgets/p2wlan_brand.dart';
+import '../../shared/widgets/p2wlan_connection_visual.dart';
 import '../../shared/widgets/app_notice.dart';
 import '../../shared/widgets/app_select.dart';
-import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/widgets/traffic_totals.dart';
 import '../../shared/widgets/traffic_history_scope.dart';
 import '../../shared/widgets/traffic_history_section.dart';
@@ -38,6 +42,7 @@ import '../rooms/room_strings.dart';
 part 'dashboard/actions.dart';
 part 'dashboard/activity.dart';
 part 'dashboard/components.dart';
+part 'dashboard/connection_ribbon.dart';
 part 'dashboard/devices.dart';
 part 'dashboard/desktop_overview.dart';
 part 'dashboard/desktop_metrics.dart';
@@ -311,11 +316,10 @@ class _DashboardPageState extends State<DashboardPage> {
                           peerTransferRates: peerTransferRates,
                           onOpenDevices: widget.onOpenDevices,
                           onOpenPeer: widget.onOpenPeer,
-                          onOpenRooms: widget.onOpenRooms,
                         ),
                       ),
                       if (!primaryStale) ...[
-                        const SizedBox(height: AppTokens.space12),
+                        const SizedBox(height: AppTokens.space8),
                         _ConnectionDetails(snapshot: snapshot, counts: counts),
                       ],
                     ],

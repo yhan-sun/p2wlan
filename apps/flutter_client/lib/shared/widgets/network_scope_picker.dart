@@ -26,6 +26,20 @@ class NetworkScopePicker extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final selected = overview.selected(selectedId);
     final allLabel = strings.scopeAllRoomsAndNetworks;
+    final nameCounts = <String, int>{};
+    for (final scope in overview.scopes) {
+      if (scope.isPrimary) continue;
+      final label = networkScopeLabel(strings, scope);
+      nameCounts.update(label, (count) => count + 1, ifAbsent: () => 1);
+    }
+    String optionLabel(NetworkScopeSnapshot scope) {
+      final label = networkScopeLabel(strings, scope);
+      if (scope.isPrimary || (nameCounts[label] ?? 0) < 2) return label;
+      final id = scope.roomId ?? scope.id;
+      final suffix = id.length <= 4 ? id : id.substring(id.length - 4);
+      return '$label · $suffix';
+    }
+
     return Align(
       alignment: AlignmentDirectional.centerStart,
       widthFactor: inline ? 1 : null,
@@ -43,9 +57,10 @@ class NetworkScopePicker extends StatelessWidget {
           ),
           for (final scope in overview.scopes)
             CheckedPopupMenuItem(
+              key: ValueKey('network-scope-option-${scope.id}'),
               value: scope.id,
               checked: selectedId == scope.id,
-              child: Text(networkScopeLabel(strings, scope)),
+              child: Text(optionLabel(scope)),
             ),
         ],
         child: ConstrainedBox(
@@ -64,7 +79,7 @@ class NetworkScopePicker extends StatelessWidget {
                   child: Text(
                     selectedId == null || selected.isEmpty
                         ? allLabel
-                        : networkScopeLabel(strings, selected.first),
+                        : optionLabel(selected.first),
                     style: const TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,

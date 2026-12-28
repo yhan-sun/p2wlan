@@ -34,6 +34,8 @@ struct RelayRendezvous {
     stopped: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     stop_attempted: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    forward_failure_count: tokio::sync::watch::Sender<u64>,
 }
 
 impl RelayRendezvous {
@@ -100,7 +102,7 @@ impl RelayRendezvous {
         writer: &Arc<RelayClient>,
         connection_id: u64,
         transfer: tokio::sync::oneshot::Sender<StandbyTransfer>,
-    ) {
+    ) -> bool {
         let mut routes = self.routes.lock().unwrap_or_else(|p| p.into_inner());
         if !self.stopped.load(std::sync::atomic::Ordering::Acquire)
             && routes
@@ -115,7 +117,9 @@ impl RelayRendezvous {
                     transfer,
                 },
             );
+            return true;
         }
+        false
     }
 
     fn detach_standby(&self, endpoint: &str, writer: &Arc<RelayClient>) -> bool {
@@ -130,6 +134,20 @@ impl RelayRendezvous {
         routes.clients.remove(endpoint);
         routes.peers.retain(|_, route| route != endpoint);
         true
+    }
+
+    fn owns_auxiliary_client(&self, endpoint: &str, writer: &Arc<RelayClient>) -> bool {
+        let routes = self.routes.lock().unwrap_or_else(|p| p.into_inner());
+        routes
+            .clients
+            .get(endpoint)
+            .is_some_and(|client| Arc::ptr_eq(client, writer))
+    }
+
+    #[cfg(test)]
+    fn record_forward_failure_for_test(&self) {
+        let next = self.forward_failure_count.borrow().wrapping_add(1);
+        self.forward_failure_count.send_replace(next);
     }
 
     fn retire_primary(&self) {
@@ -259,6 +277,8 @@ impl RelayTransport {
             stopped: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             stop_attempted: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            forward_failure_count: tokio::sync::watch::channel(0).0,
         });
         pool.insert(self.endpoint(), self.client.clone());
         let (tx, rx) = mpsc::channel(256);
@@ -309,6 +329,7 @@ impl RelayTransport {
             let plan = plan.clone();
             let tx = tx.clone();
             let task = tokio::spawn(async move {
+                let mut forward_failure_reported = false;
                 loop {
                     if weak
                         .upgrade()
@@ -368,16 +389,15 @@ impl RelayTransport {
                     let eligible = I::ORIGINAL_READER
                         && plan.peers.warm_relay_failover()
                         && transport.ticket_expiry().is_some();
-                    if eligible {
-                        if let Some(pool) = weak.upgrade() {
+                    let registered = eligible
+                        && weak.upgrade().is_some_and(|pool| {
                             pool.register_standby(
                                 &candidate.endpoint,
                                 &transport.client,
                                 transport.connection_id(),
                                 transfer_tx,
-                            );
-                        }
-                    }
+                            )
+                        });
                     // ticket_for() refreshes at the same margin; after this
                     // deadline the next registration cannot reuse an expiring ticket.
                     let renewal_at = expiry.map(|expiry| {
@@ -417,7 +437,41 @@ impl RelayTransport {
                                     Some(pool) => pool.observe(&candidate.endpoint, message.message()),
                                     None => return,
                                 };
-                                if forward && tx.send(message).await.is_err() { return; }
+                                if forward && tx.send(message).await.is_err() {
+                                    let Some(pool) = weak.upgrade() else {
+                                        return;
+                                    };
+                                    #[cfg(test)]
+                                    pool.record_forward_failure_for_test();
+                                    let retained = registered
+                                        && eligible
+                                        && expiry.is_some_and(|at| {
+                                            at > now_unix() + RELAY_TICKET_REFRESH_MARGIN_SECS
+                                        })
+                                        && pool.owns_auxiliary_client(
+                                            &candidate.endpoint,
+                                            &transport.client,
+                                        );
+                                    if !forward_failure_reported {
+                                        forward_failure_reported = true;
+                                        warn!(
+                                            event = "relay_standby_forward_failed",
+                                            reason_code = "primary_merged_receiver_closed",
+                                            relay_endpoint = %candidate.endpoint,
+                                            relay_connection_id = transport.connection_id(),
+                                            retained_standby = retained,
+                                            "auxiliary relay message could not be forwarded"
+                                        );
+                                    }
+                                    if !retained {
+                                        pool.remove_if_client(
+                                            &candidate.endpoint,
+                                            &transport.client,
+                                        );
+                                        drop(guard);
+                                        return;
+                                    }
+                                }
                             }
                         }
                     }

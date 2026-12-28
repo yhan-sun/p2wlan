@@ -22,7 +22,7 @@ Usage:
   sudo p2wlan-server verify [--service control|relay|all]
   sudo p2wlan-server check [--service control|relay|all]
   sudo p2wlan-server update --archive FILE [--service control|relay|all] [--no-restart]
-  sudo p2wlan-server update --version VERSION [--base-url URL]
+  sudo p2wlan-server update --version VERSION [--base-url URL] [--download-timeout SECONDS]
   sudo p2wlan-server backup [--include-config --age-recipient RECIPIENT]
   sudo p2wlan-server restore --backup DIRECTORY [--age-identity FILE]
   sudo p2wlan-server rollback [--version VERSION]
@@ -30,12 +30,91 @@ Usage:
 
 Updates preserve existing configuration and data. A missing log upload path
 is filled with the private managed data directory; custom paths are preserved.
+Updates restart active services only; initial installs remain stopped until
+their configuration is complete and an explicit start is requested.
 Set P2WLAN_SERVER_ROOT, P2WLAN_SERVER_CONFIG, or P2WLAN_SERVER_DATA to use
-an isolated staging installation.
+an isolated staging installation. P2WLAN_DOWNLOAD_TIMEOUT defaults to 0
+(no total archive deadline), or can be set to 300–21600 seconds.
 EOF
 }
 
 die() { echo "p2wlan-server: $*" >&2; exit 1; }
+# Self-contained release download policy: keep this block identical in the
+# bootstrap, standalone installer, manager and both SSH deploy entry points.
+# Each caller verifies the complete archive against its existing checksum policy.
+archive_deadline() {
+  local timeout=${P2WLAN_DOWNLOAD_TIMEOUT:-0}
+  if [ "$timeout" = 0 ]; then printf '0\n'; return; fi
+  if ! [[ "$timeout" =~ ^[1-9][0-9]{2,4}$ ]] || [ "$timeout" -lt 300 ] || [ "$timeout" -gt 21600 ]; then
+    echo 'P2WLAN_DOWNLOAD_TIMEOUT must be 0 (no total deadline) or 300–21600 seconds' >&2
+    return 2
+  fi
+  printf '%s\n' "$((SECONDS+timeout))"
+}
+
+download_release_archive() {
+  local url=$1 target=$2 limit=$3 deadline=$4
+  local attempt rc remaining size resume restarted=0 http1=0 file_limit
+  local -a options
+  # A different origin always starts at byte zero, in the caller's private dir.
+  rm -f -- "$target" || return
+  for ((attempt=1; attempt<=4; attempt++)); do
+    options=(-q -fSL --progress-bar --connect-timeout 15 --speed-limit 1 --speed-time 90 --max-filesize "$limit")
+    # Canonical HTTPS and HTTPS mirrors may never downgrade. Only the manager
+    # can explicitly select a legacy custom (non-HTTPS) base URL.
+    [[ "$url" != https://* ]] || options+=(--proto '=https' --proto-redir '=https')
+    [ "$http1" = 0 ] || options+=(--http1.1)
+    if [ "$deadline" -gt 0 ]; then
+      remaining=$((deadline-SECONDS))
+      [ "$remaining" -gt 0 ] || { echo 'release archive download deadline reached' >&2; return 28; }
+      options+=(--max-time "$remaining")
+    fi
+    resume=0
+    if [ -s "$target" ]; then
+      resume=1
+      options+=(-C -)
+    fi
+    # Older curl versions enforce --max-filesize only with known response
+    # lengths. A per-process file limit also bounds chunked and resumed writes.
+    if (
+      file_limit=$(ulimit -S -f)
+      if [ "$file_limit" = unlimited ] || [ "$file_limit" -gt "$((limit/1024))" ]; then
+        ulimit -S -f "$((limit/1024))" || exit 23
+      fi
+      curl "${options[@]}" -o "$target" "$url"
+    ); then
+      [ -s "$target" ] || { echo 'empty release archive' >&2; return 18; }
+      size=$(wc -c < "$target") || return 23
+      [ "$size" -le "$limit" ] || { echo 'release archive exceeds size limit' >&2; return 63; }
+      return 0
+    else
+      rc=$?
+    fi
+    if [ "$deadline" -gt 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
+      echo 'release archive download deadline reached' >&2; return 28
+    fi
+    case "$rc" in
+      33|36)
+        # The server rejected Range, not an HTTP 4xx verdict. Start over at
+        # most once at this same URL; never append a full 200 response.
+        [ "$resume" = 1 ] && [ "$restarted" = 0 ] || return "$rc"
+        restarted=1
+        rm -f -- "$target" || return
+        ;;
+      16|18|28|52|55|56|92|5|6|7)
+        # Transport-only retry. The next attempt resumes from bytes already
+        # written; fall back to HTTP/1.1 after the first transport failure.
+        http1=1
+        ;;
+      *) return "$rc" ;; # TLS, HTTP status, cancellation, local/disk, size
+    esac
+    [ "$attempt" -lt 4 ] || return "$rc"
+    printf '\nRelease archive interrupted (curl %s); retry %s/3 at the same source.\n' "$rc" "$attempt" >&2
+    if [ "$deadline" = 0 ] || [ "$((deadline-SECONDS))" -gt 1 ]; then sleep 1 || return; fi
+  done
+}
+# End self-contained release download policy.
+
 need_root() { [ "$(id -u)" -eq 0 ] || die "this command requires root; run with sudo"; }
 lock_release() {
   need_root
@@ -62,6 +141,66 @@ restart_services() {
       systemctl restart "$unit" || return 1
     fi
   done < <(service_list "$selected")
+}
+
+active_service_units() {
+  local selected=${1:-all}
+  if ! systemd_available; then return 0; fi
+  local unit
+  while IFS= read -r unit; do
+    if systemctl cat "$unit" >/dev/null 2>&1 && systemctl is-active --quiet "$unit"; then
+      printf '%s\n' "$unit"
+    fi
+  done < <(service_list "$selected")
+}
+
+unit_scope() {
+  local units=${1:-} unit scope=
+  [ -n "$units" ] || return 0
+  for unit in $units; do
+    case "$unit" in
+      p2wlan-control.service) scope="${scope:+$scope }control" ;;
+      p2wlan-relay.service) scope="${scope:+$scope }relay" ;;
+      *) die "unknown systemd unit: $unit" ;;
+    esac
+  done
+  case "$scope" in
+    "control relay"|"relay control") printf 'all\n' ;;
+    control|relay) printf '%s\n' "$scope" ;;
+    *) printf '\n' ;;
+  esac
+}
+
+restart_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  systemctl daemon-reload || return 1
+  for unit in $units; do
+    systemctl restart "$unit" || return 1
+  done
+}
+
+start_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  for unit in $units; do
+    systemctl start "$unit" || return 1
+  done
+}
+
+stop_service_units() {
+  local units=${1:-} unit
+  if ! systemd_available; then return 0; fi
+  for unit in $units; do
+    systemctl stop "$unit" || return 1
+  done
+}
+
+wait_service_units_health() {
+  local units=${1:-} scope
+  scope=$(unit_scope "$units")
+  [ -n "$scope" ] || return 0
+  wait_service_health "$scope"
 }
 
 service_units_exist() {
@@ -103,6 +242,105 @@ env_value() {
   local key=$2
   [ -f "$file" ] || return 0
   awk -F= -v key="$key" '$1 == key { value=$0; sub(/^[^=]*=/, "", value); print value; exit }' "$file"
+}
+
+env_last_value() {
+  local file=$1 key=$2
+  [ -f "$file" ] || return 0
+  # EnvironmentFile keeps the last assignment. This presence reader never
+  # evaluates shell syntax and never prints the configured value.
+  awk -F= -v key="$key" '
+    { name=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", name) }
+    name == key { value=$0; sub(/^[^=]*=/, "", value); found=1 }
+    END { if (found) print value }
+  ' "$file"
+}
+
+env_scalar() {
+  local file=$1 key=$2 value
+  value=$(env_last_value "$file" "$key")
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  if [ "${#value}" -ge 2 ]; then
+    if [ "${value:0:1}" = '"' ] && [ "${value: -1}" = '"' ]; then
+      value=${value:1:${#value}-2}
+    elif [ "${value:0:1}" = "'" ] && [ "${value: -1}" = "'" ]; then
+      value=${value:1:${#value}-2}
+    fi
+  fi
+  value=${value#"${value%%[![:space:]]*}"}
+  value=${value%"${value##*[![:space:]]}"}
+  printf '%s' "$value"
+}
+
+relay_start_preflight() {
+  local selected=${1:-all}
+  case "$selected" in control) return 0 ;; relay|all) ;; *) die "service must be control, relay, or all" ;; esac
+  systemd_available || return 0
+  systemctl cat p2wlan-relay.service >/dev/null 2>&1 || return 0
+  local file="$CONFIG_DIR/relay.env" key value auth plaintext
+  local -a required=() missing=() unreadable=() invalid=()
+  auth=$(env_scalar "$file" RELAY_REQUIRE_AUTH)
+  plaintext=$(env_scalar "$file" RELAY_ALLOW_INSECURE_PLAINTEXT)
+  # Only recognize simple scalar booleans here. The Relay binary remains the
+  # authority for parsing, authentication, matching keys, and TLS validation.
+  case "$auth" in
+    0|f|F|false|False|FALSE) ;;
+    *) required+=(RELAY_TICKET_KEYRING_JSON RELAY_AUDIENCE RELAY_REGION) ;;
+  esac
+  case "$plaintext" in
+    1|t|T|true|True|TRUE) ;;
+    *) required+=(RELAY_TLS_CERT RELAY_TLS_KEY) ;;
+  esac
+  value=$(env_scalar "$file" RELAY_REVOCATION_FEED_URL)
+  if [ -n "$value" ]; then required+=(RELAY_REVOCATION_FEED_TOKEN); fi
+  if [ "${#required[@]}" -gt 0 ]; then
+    for key in "${required[@]}"; do
+      value=$(env_scalar "$file" "$key")
+      if [ -z "$value" ]; then
+        missing+=("$key")
+        continue
+      fi
+      case "$key" in
+        RELAY_TLS_CERT|RELAY_TLS_KEY)
+          if [ ! -f "$value" ] || [ ! -r "$value" ]; then unreadable+=("$key"); fi
+          ;;
+        RELAY_TICKET_KEYRING_JSON)
+          if command -v python3 >/dev/null 2>&1; then
+            if ! python3 - "$value" <<'PY_RELAY_KEYRING_PREFLIGHT' >/dev/null 2>&1
+import json
+import re
+import sys
+
+try:
+    keyring = json.loads(sys.argv[1])
+except (TypeError, ValueError):
+    sys.exit(1)
+if not isinstance(keyring, dict) or not keyring:
+    sys.exit(1)
+for kid, public_key in keyring.items():
+    if not isinstance(kid, str) or not kid or not isinstance(public_key, str):
+        sys.exit(1)
+    if not re.fullmatch(r'[0-9a-fA-F]{64}', public_key):
+        sys.exit(1)
+PY_RELAY_KEYRING_PREFLIGHT
+            then
+              invalid+=("$key")
+            fi
+          fi
+          ;;
+      esac
+    done
+  fi
+  if [ "${#missing[@]}" -gt 0 ]; then
+    die "Relay configuration is incomplete in $file (missing: ${missing[*]}). Configure matching Control/Relay ticket keys, audience/region and TLS using p2wlan-config; see docs/guides/self-hosting.md. Existing credentials were not changed."
+  fi
+  if [ "${#unreadable[@]}" -gt 0 ]; then
+    die "Relay configuration references unreadable files in $file (${unreadable[*]}); check paths and file permissions before starting. Existing credentials were not changed."
+  fi
+  if [ "${#invalid[@]}" -gt 0 ]; then
+    die "Relay configuration is invalid in $file (${invalid[*]} must map key ids to 64-hex Ed25519 public keys). Values were not printed; fix the keyring before starting."
+  fi
 }
 
 # Keep this narrow filesystem transaction embedded in the released manager:
@@ -736,6 +974,10 @@ activate_native_release() {
       systemctl cat "$unit" >/dev/null 2>&1 || die "required systemd unit is missing: $unit"
       if systemctl is-active --quiet "$unit"; then active="$active $unit"; fi
     done < <(service_list "$role")
+    active=${active# }
+    local active_scope
+    active_scope=$(unit_scope "$active")
+    [ -z "$active_scope" ] || relay_start_preflight "$active_scope"
     if [ "$role" != relay ] && [ -n "$previous" ] && [ "$previous" != "$target" ]; then
       db=$(resolve_db_path)
       if [ -f "$db" ]; then
@@ -760,16 +1002,16 @@ activate_native_release() {
   fi
   if [ -n "$db" ]; then printf 'Snapshot: %s\n' "${snapshot:-no prior database}" > "$blocked"; fi
   ln -sfn "$target" "$CURRENT_LINK"
-  if restart_services "$role" && wait_service_health "$role" &&
+  if { [ -z "$active" ] || { restart_service_units "$active" && wait_service_units_health "$active"; }; } &&
       install -m 0755 "$target/p2wlan-server" /usr/local/bin/p2wlan-server; then
     clear_checkpoints "$role"
     if [ -n "$snapshot" ]; then rm -rf "$snapshot"; fi
     return 0
   fi
 
-  while IFS= read -r unit; do
-    systemctl stop "$unit" || die "could not stop $unit after failed activation; inspect $ROOT_DIR"
-  done < <(service_list "$role")
+  if [ -n "$active" ]; then
+    stop_service_units "$active" || die "could not stop active services after failed activation; inspect $ROOT_DIR"
+  fi
   if [ -n "$snapshot" ]; then echo "Pre-upgrade SQLite snapshot: $snapshot/database.sqlite" >&2; fi
   if [ -n "$db" ] && [ -e "$db" ]; then
     current_schema=$("${schema_tool:-$target/p2wlan-db}" --schema-id "$db") || current_schema=unreadable
@@ -1099,15 +1341,25 @@ rollback_server() {
     if ! systemctl cat p2wlan-relay.service >/dev/null 2>&1; then role=control
     elif ! systemctl cat p2wlan-control.service >/dev/null 2>&1; then role=relay; fi
   fi
+  local active= unit active_scope
+  while IFS= read -r unit; do
+    if systemctl cat "$unit" >/dev/null 2>&1 && systemctl is-active --quiet "$unit"; then active="$active $unit"; fi
+  done < <(service_list "$role")
+  active=${active# }
+  active_scope=$(unit_scope "$active")
+  [ -z "$active_scope" ] || relay_start_preflight "$active_scope"
   ln -sfn "$RELEASE_DIR/$version" "$CURRENT_LINK"
-  if ! restart_services "$role" || ! wait_service_health "$role"; then
-    ln -sfn "$old_target" "$CURRENT_LINK"
-    restart_services "$role" || die "rollback failed and the previous services could not be restarted"
-    die "rollback target failed health verification; restored current=$current_version"
+  if { [ -z "$active" ] || { restart_service_units "$active" && wait_service_units_health "$active"; }; }; then
+    install -m 0755 "$CURRENT_LINK/p2wlan-server" /usr/local/bin/p2wlan-server
+    clear_checkpoints "$role"
+    echo "rolled back to $version"
+    return 0
   fi
-  install -m 0755 "$CURRENT_LINK/p2wlan-server" /usr/local/bin/p2wlan-server
-  clear_checkpoints "$role"
-  echo "rolled back to $version"
+  ln -sfn "$old_target" "$CURRENT_LINK"
+  if [ -n "$active" ]; then
+    restart_service_units "$active" && wait_service_units_health "$active" || die "rollback failed and the previously active services could not be restarted"
+  fi
+  die "rollback target failed health verification; restored current=$current_version"
 }
 
 cmd=${1:-}
@@ -1127,6 +1379,7 @@ case "$cmd" in
       case "$1" in --service) selected=${2:?missing service}; shift 2 ;; *) die "unknown start option: $1" ;; esac
     done
     need_root
+    relay_start_preflight "$selected"
     start_services "$selected"
     echo "started service=$selected"
     ;;
@@ -1145,6 +1398,7 @@ case "$cmd" in
       case "$1" in --service) selected=${2:?missing service}; shift 2 ;; *) die "unknown restart option: $1" ;; esac
     done
     need_root
+    relay_start_preflight "$selected"
     restart_services "$selected"
     echo "restarted service=$selected"
     ;;
@@ -1167,9 +1421,10 @@ case "$cmd" in
     archive=
     no_restart=0
     while [ "$#" -gt 0 ]; do
-      case "$1" in --archive) archive=${2:?missing archive}; shift 2 ;; --version) version=${2:?missing version}; shift 2 ;; --service) selected=${2:?missing service}; shift 2 ;; --base-url) base_url=${2:?missing URL}; shift 2 ;; --no-restart) no_restart=1; shift ;; *) die "unknown update option: $1" ;; esac
+      case "$1" in --archive) archive=${2:?missing archive}; shift 2 ;; --version) version=${2:?missing version}; shift 2 ;; --service) selected=${2:?missing service}; shift 2 ;; --base-url) base_url=${2:?missing URL}; shift 2 ;; --download-timeout) P2WLAN_DOWNLOAD_TIMEOUT=${2:?missing timeout}; shift 2 ;; --no-restart) no_restart=1; shift ;; *) die "unknown update option: $1" ;; esac
     done
     service_list "${selected:-all}" >/dev/null
+    archive_deadline >/dev/null || die 'invalid archive download timeout'
     lock_release
     if [ -z "${archive:-}" ] && [ -n "${version:-}" ]; then
       command -v curl >/dev/null 2>&1 || die "curl is required for --version updates"
@@ -1179,8 +1434,12 @@ case "$cmd" in
       tmp_dir=$(mktemp -d /tmp/p2wlan-server-update.XXXXXX)
       trap 'rm -rf "$tmp_dir"' EXIT
       archive="$tmp_dir/p2wlan-server-linux-$arch.tar.gz"
-      curl -fL --retry 3 -o "$archive" "$base_url/$version/p2wlan-server-linux-$arch.tar.gz"
-      curl -fL --retry 3 -o "$archive.sha256" "$base_url/$version/p2wlan-server-linux-$arch.tar.gz.sha256"
+      url="$base_url/$version/p2wlan-server-linux-$arch.tar.gz"
+      protocol=()
+      [[ "$url" != https://* ]] || protocol=(--proto '=https' --proto-redir '=https')
+      curl -q -fSL "${protocol[@]}" --connect-timeout 15 --max-time 30 --max-filesize 1024 -o "$archive.sha256" "$url.sha256"
+      deadline=$(archive_deadline) || die 'invalid archive download timeout'
+      download_release_archive "$url" "$archive" 268435456 "$deadline" || die "failed to download $version archive"
       (cd "$tmp_dir" && sha256sum -c "$(basename "$archive.sha256")")
     fi
     [ -n "${archive:-}" ] || die "update requires --archive FILE or --version server-vX.Y.Z"

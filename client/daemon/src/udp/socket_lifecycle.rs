@@ -634,6 +634,22 @@ impl ProvisionalSocketGuard {
                     );
                     return false;
                 }
+                if let Some((owner, generation)) = self.transport.probe_publication_identity() {
+                    let current = self
+                        .transport
+                        .dplpmtud
+                        .try_with_business_publication_gate(|| {
+                            owner != 0
+                                && self.transport.inbound_publication_owner() == owner
+                                && self.transport.peers.current_network_generation_sync()
+                                    == generation
+                                && !self.cancellation.is_cancelled()
+                        })
+                        .unwrap_or(false);
+                    if !current {
+                        return false;
+                    }
+                }
                 state
                     .dynamic
                     .get_mut(&self.socket_index)

@@ -3,6 +3,40 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 
 void main() {
+  testWidgets(
+    'outgoing animated icons are decoration, not duplicate semantics',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+
+      Widget host(bool busy) => MaterialApp(
+        home: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 110),
+            layoutBuilder: AppMotion.iconLayout,
+            transitionBuilder: AppMotion.iconTransition,
+            child: Semantics(
+              key: ValueKey(busy),
+              label: busy ? 'Refreshing' : 'Refresh available',
+              child: Icon(busy ? Icons.more_horiz : Icons.refresh),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(false));
+      expect(find.bySemanticsLabel('Refresh available'), findsOneWidget);
+      await tester.pumpWidget(host(true));
+      expect(find.byKey(const ValueKey(false)), findsOneWidget);
+      expect(find.bySemanticsLabel('Refresh available'), findsNothing);
+      // Advance beyond the first zero-opacity frame, then read only the new icon.
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(find.bySemanticsLabel('Refreshing'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey(false)), findsNothing);
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    },
+  );
+
   testWidgets('live readings convey actual values without a replacement tree', (
     tester,
   ) async {

@@ -84,6 +84,32 @@ function ownerColor(node: AdminTopologyNode): string {
   return accountColor(node.account_id || (node.kind === 'account' ? node.account_id : node.owner_id))
 }
 
+export function indexTopologyNodes(nodes: AdminTopologyNode[]): Map<string, AdminTopologyNode> {
+  return new Map(nodes.map((node) => [node.id, node]))
+}
+
+function kindLabel(node: AdminTopologyNode): string {
+  return tr(node.kind === 'account' ? '账号' : node.kind === 'device' ? '设备' : node.kind === 'room' ? '房间' : '网络')
+}
+
+/**
+ * Accessible name for graph nodes. The visual card carries an icon, presence
+ * dot and meta line; keyboard and screen-reader users get the same facts from
+ * the name itself: resource kind, name, device presence and network context.
+ */
+export function topologyNodeAriaLabel(node: AdminTopologyNode): string {
+  const parts = [kindLabel(node), node.label]
+  if (node.kind === 'device') {
+    parts.push(tr(node.online === true ? '在线' : node.online === false ? '离线' : '状态未知'))
+  }
+  if (node.username) parts.push(`${tr('账号')} ${node.username}`)
+  if (node.virtual_ip) parts.push(`${tr('Virtual IP')} ${node.virtual_ip}`)
+  if (node.cidr) parts.push(`${tr('CIDR')} ${node.cidr}`)
+  if (node.room_code) parts.push(`${tr('房间号')} ${node.room_code}`)
+  if (node.network_id) parts.push(`${tr('网络')} ${node.network_id}`)
+  return parts.join(', ')
+}
+
 function TopologyNodeLabel({ node }: { node: AdminTopologyNode }) {
   const identity = accountIdentity(node.account_id || (node.kind === 'account' ? node.account_id : node.owner_id))
   const color = identity.color
@@ -95,7 +121,7 @@ function TopologyNodeLabel({ node }: { node: AdminTopologyNode }) {
       <div className="topology-node-copy">
         <div className="topology-node-title-row">
           <strong title={node.label}>{node.label}</strong>
-          <span className="account-identity-code" style={{ color, borderColor: colorWithAlpha(color, 0.3), background: colorWithAlpha(color, 0.08) }}>{identity.code}</span>
+          <span className="account-identity-code" style={{ '--account-mark-color': color, borderColor: colorWithAlpha(color, 0.3), background: colorWithAlpha(color, 0.08) } as CSSProperties}>{identity.code}</span>
           {node.kind === 'device' && <span className={`presence-dot ${node.online ? 'online' : ''}`} title={tr(node.online ? '在线' : '离线')} />}
         </div>
         <span>{nodeMeta(node)}</span>
@@ -196,21 +222,21 @@ function buildGraph(data: AdminTopology, narrow = false): { nodes: Node[]; edges
         width: size.width,
         height: size.height,
         padding: 0,
-        borderRadius: 12,
-        border: node.focus ? `2px solid ${color}` : neutral ? '1px solid var(--topology-neutral-border, #cfd6df)' : `1px solid ${colorWithAlpha(color, 0.38)}`,
-        background: neutral ? 'var(--topology-node-surface, #ffffff)' : colorWithAlpha(color, node.focus ? 0.09 : 0.045),
+        borderRadius: 'var(--topology-node-radius, 12px)',
+        border: node.focus ? `2px solid ${color}` : neutral ? '1px solid var(--topology-neutral-border)' : `1px solid ${colorWithAlpha(color, 0.38)}`,
+        background: neutral ? 'var(--topology-node-surface)' : colorWithAlpha(color, node.focus ? 0.09 : 0.045),
         boxShadow: node.focus
-          ? `0 0 0 4px ${colorWithAlpha(color, 0.1)}, var(--topology-node-shadow, 0 10px 28px rgba(15, 23, 42, .09))`
-          : 'var(--topology-node-shadow, 0 5px 18px rgba(15, 23, 42, .055))',
-        color: 'var(--topology-node-text, #0f172a)',
+          ? `0 0 0 4px ${colorWithAlpha(color, 0.1)}, var(--topology-node-shadow-focus)`
+          : 'var(--topology-node-shadow)',
+        color: 'var(--topology-node-text)',
         opacity: 1,
-        transition: 'opacity 150ms ease, box-shadow 150ms ease',
+        transition: 'var(--topology-node-transition)',
       },
       draggable: false,
       selectable: true,
       focusable: true,
       ariaRole: 'button',
-      ariaLabel: node.label,
+      ariaLabel: topologyNodeAriaLabel(node),
     }
   })
 
@@ -218,7 +244,7 @@ function buildGraph(data: AdminTopology, narrow = false): { nodes: Node[]; edges
     const source = sourceNodes.get(edge.source)
     const target = sourceNodes.get(edge.target)
     const colorSource = edge.kind === 'attachment' ? target : source
-    const color = colorSource ? ownerColor(colorSource) : '#94a3b8'
+    const color = colorSource ? ownerColor(colorSource) : 'var(--topology-node-muted)'
     const isSignal = edge.kind === 'pending_signal'
     return {
       id: edge.id,
@@ -227,15 +253,15 @@ function buildGraph(data: AdminTopology, narrow = false): { nodes: Node[]; edges
       type: 'smoothstep',
       animated: false,
       style: {
-        stroke: isSignal ? '#d97706' : edge.kind === 'attachment' ? '#64748b' : color,
+        stroke: isSignal ? 'var(--topology-edge-signal)' : edge.kind === 'attachment' ? 'var(--topology-edge-neutral)' : color,
         strokeWidth: isSignal ? 1.7 : edge.kind === 'membership' ? 2 : 1.5,
         strokeDasharray: isSignal ? '7 6' : edge.kind === 'attachment' ? '4 4' : undefined,
         opacity: isSignal ? 0.78 : 0.46,
       },
-      markerEnd: isSignal ? { type: MarkerType.ArrowClosed, color: '#d97706', width: 14, height: 14 } : undefined,
+      markerEnd: isSignal ? { type: MarkerType.ArrowClosed, color: 'var(--topology-edge-signal)', width: 14, height: 14 } : undefined,
       label: isSignal && edge.count && edge.count > 1 ? `${edge.signal_type || 'signal'} ×${edge.count}` : undefined,
-      labelStyle: { fontSize: 12, fill: '#92400e', fontWeight: 600 },
-      labelBgStyle: { fill: '#fffbeb', fillOpacity: 0.96 },
+      labelStyle: { fontSize: 12, fill: 'var(--topology-edge-label)', fontWeight: 600 },
+      labelBgStyle: { fill: 'var(--topology-edge-label-bg)', fillOpacity: 1 },
     }
   })
 
@@ -331,7 +357,8 @@ export function TopologyCanvas({ data, loading, error, search = '', compact = fa
   const mobileStackHeight = mobileStack
     ? Math.max(540, Math.ceil(graph.nodes.reduce((height, node) => height + (node.height ?? 76) + 16, 56)))
     : undefined
-  const selected = visibleData?.nodes.find((node) => node.id === selectedId)
+  const dataNodesById = useMemo(() => indexTopologyNodes(visibleData?.nodes ?? []), [visibleData?.nodes])
+  const selected = selectedId ? dataNodesById.get(selectedId) : undefined
   const canvasVisible = !loading && !error && graph.nodes.length > 0
   useOverlay(fullscreen && canvasVisible, () => setFullscreen(false), { modalRef: surfaceRef })
   useEffect(() => {
@@ -360,7 +387,7 @@ export function TopologyCanvas({ data, loading, error, search = '', compact = fa
         ariaLabelConfig={getFlowAriaLabelConfig()}
         minZoom={0.08}
         maxZoom={1.7}
-        style={{ '--xy-background-color': 'var(--topology-flow-surface, #f8fafc)' } as CSSProperties}
+        style={{ '--xy-background-color': 'var(--topology-flow-surface)' } as CSSProperties}
         zoomOnScroll={!narrow}
         onlyRenderVisibleElements
         nodesConnectable={false}
@@ -370,7 +397,7 @@ export function TopologyCanvas({ data, loading, error, search = '', compact = fa
         proOptions={{ hideAttribution: true }}
       >
         <TopologyViewport nodes={graph.nodes} fullscreen={fullscreen} padding={narrow ? 0.1 : compact ? 0.12 : 0.18} maxZoom={narrow ? 0.92 : 1.15} />
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--topology-grid, #d8dee8)" />
+        <Background variant={BackgroundVariant.Dots} gap={22} size={1} color="var(--topology-grid)" />
         <Controls showInteractive={false} position="bottom-left" />
         {!compact && <MiniMap
           pannable
@@ -379,9 +406,9 @@ export function TopologyCanvas({ data, loading, error, search = '', compact = fa
           maskColor="var(--minimap-mask)"
           nodeStrokeWidth={3}
           nodeColor={(node) => {
-            const source = data.nodes.find((item) => item.id === node.id)
-            if (!source) return '#94a3b8'
-            return source.kind === 'network' || source.kind === 'room' ? '#cbd5e1' : ownerColor(source)
+            const source = dataNodesById.get(node.id)
+            if (!source) return 'var(--topology-node-muted)'
+            return source.kind === 'network' || source.kind === 'room' ? 'var(--topology-neutral-node)' : ownerColor(source)
           }}
         />}
       </ReactFlow>

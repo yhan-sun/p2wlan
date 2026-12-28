@@ -44,15 +44,19 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface> {
     final hoverFill = widget.outlineOnHover
         ? colors.hoverSurface
         : colors.hoverSurface.withValues(alpha: 0.65);
+    final accent = Ui29BVisual.accent(context);
+    final focusColor = Theme.of(context).colorScheme.primary;
     final border = _focused
-        ? Theme.of(context).colorScheme.primary
+        ? focusColor
+        : widget.selected
+        ? accent.withValues(alpha: .40)
         : _hover.value && widget.outlineOnHover
-        ? colors.borderStrong
-        : colors.borderStrong.withValues(alpha: 0);
+        ? accent.withValues(alpha: .22)
+        : Colors.transparent;
     return Material(
       animationDuration: AppMotion.feedbackDurationOf(context),
       color: widget.selected
-          ? colors.selectedSurface
+          ? accent.withValues(alpha: .14)
           : _hover.value
           ? hoverFill
           : hoverFill.withValues(alpha: 0),

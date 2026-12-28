@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_constants.dart';
 import '../../app/app_strings.dart';
+import '../../app/app_theme.dart';
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../app/session_ui_state.dart';
@@ -35,7 +36,9 @@ import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_device_row.dart';
 import '../../shared/widgets/desktop_icon.dart';
+import '../../shared/widgets/peer_path_indicator.dart';
 import '../../shared/widgets/device_type_icon.dart';
+import '../../shared/widgets/console_surface.dart';
 import '../../shared/widgets/info_card.dart';
 import '../../shared/widgets/page_heading.dart';
 import '../../shared/widgets/page_scaffold.dart';
@@ -43,6 +46,7 @@ import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/traffic_history_section.dart';
 import '../../shared/widgets/traffic_totals.dart';
 import '../../shared/widgets/windows_window_controls.dart';
+import 'nodes/dual_ring_art.dart';
 
 part 'nodes/local_node.dart';
 part 'nodes/toolbar.dart';
@@ -62,6 +66,8 @@ part 'nodes/remote_only.dart';
 part 'nodes/network_scope.dart';
 part 'nodes/desktop_devices.dart';
 part 'nodes/docked_inspector.dart';
+part 'nodes/peer_actions.dart';
+part 'nodes/peer_route.dart';
 
 class NodesPage extends StatefulWidget {
   const NodesPage({
@@ -71,9 +77,6 @@ class NodesPage extends StatefulWidget {
     this.showHeader = true,
     this.controlApi,
     this.capabilities,
-    this.initialPeerId,
-    this.onInitialPeerOpened,
-    this.onPeerDetailsClosed,
     this.onInspectorCloseChanged,
     this.onOpenRooms,
     this.onOpenRoom,
@@ -94,17 +97,6 @@ class NodesPage extends StatefulWidget {
   /// fabricated offline local node.
   final PlatformCapabilities? capabilities;
 
-  /// Optional peer requested by another shell surface (Home). The page opens
-  /// it through the exact same list interaction after the Devices page has
-  /// mounted, so detail actions never diverge by entry point.
-  final String? initialPeerId;
-  final VoidCallback? onInitialPeerOpened;
-
-  /// Called after a device detail surface opened by this page is dismissed.
-  /// The shell uses this to restore the section that originally opened a
-  /// Home preview detail without changing the canonical detail flow.
-  final VoidCallback? onPeerDetailsClosed;
-
   /// A desktop pane has no Navigator route. The shell consumes system Back
   /// here before leaving Devices; narrow dialogs and mobile routes pop first.
   final ValueChanged<VoidCallback?>? onInspectorCloseChanged;
@@ -117,7 +109,17 @@ class NodesPage extends StatefulWidget {
   State<NodesPage> createState() => _NodesPageState();
 }
 
-class _NodesPageState extends State<NodesPage> {
+class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
+  @override
+  SettingsStore get _actionSettingsStore => widget.settingsStore;
+  @override
+  StatusStore get _actionStatusStore => widget.statusStore;
+  @override
+  void _peerRemoved(String nodeId) {
+    if (mounted) setState(() => _hiddenPeerIds.add(nodeId));
+  }
+
+  @override
   late final ControlApi _controlApi;
   final _hiddenPeerIds = <String>{};
   final _searchController = TextEditingController();
@@ -125,11 +127,6 @@ class _NodesPageState extends State<NodesPage> {
   String? _selectedScopeId;
   var _filter = _NodeFilter.all;
   var _sort = _NodeSort.recommended;
-  String? _copiedKey;
-  Timer? _copyFeedbackTimer;
-  String? _busyPeerId;
-  String? _openedInitialPeerId;
-  var _initialPeerOpenScheduled = false;
   String? _selectedDesktopPeerId;
   _InspectorSelection? _inspector;
   double _desktopContentWidth = 0;
@@ -164,10 +161,6 @@ class _NodesPageState extends State<NodesPage> {
       oldWidget.statusStore.removeListener(_pruneHiddenPeers);
       widget.statusStore.addListener(_pruneHiddenPeers);
     }
-    if (oldWidget.initialPeerId != widget.initialPeerId) {
-      _openedInitialPeerId = null;
-      _scheduleInitialPeerOpen();
-    }
   }
 
   @override
@@ -178,7 +171,6 @@ class _NodesPageState extends State<NodesPage> {
     widget.statusStore.removeListener(_pruneHiddenPeers);
     _searchController.dispose();
     _searchFocusNode.dispose();
-    _copyFeedbackTimer?.cancel();
     _controlApi.close();
     super.dispose();
   }
@@ -214,37 +206,8 @@ class _NodesPageState extends State<NodesPage> {
     });
   }
 
-  void _scheduleInitialPeerOpen() {
-    final requestedId = widget.initialPeerId?.trim();
-    if (requestedId == null ||
-        requestedId.isEmpty ||
-        requestedId == _openedInitialPeerId ||
-        _initialPeerOpenScheduled) {
-      return;
-    }
-    _initialPeerOpenScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initialPeerOpenScheduled = false;
-      if (!mounted || widget.initialPeerId?.trim() != requestedId) return;
-      final peers =
-          widget.statusStore.snapshot?.peers ?? const <PeerSnapshot>[];
-      PeerSnapshot? requestedPeer;
-      for (final peer in peers) {
-        if (peer.nodeId == requestedId) {
-          requestedPeer = peer;
-          break;
-        }
-      }
-      if (requestedPeer == null) return;
-      _openedInitialPeerId = requestedId;
-      _openPeer(requestedPeer);
-      widget.onInitialPeerOpened?.call();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    _scheduleInitialPeerOpen();
     return CallbackShortcuts(
       bindings: {
         if (_inspector != null)
@@ -389,6 +352,23 @@ class _NodesPageState extends State<NodesPage> {
                           selectedId: selectedId,
                           onOpenRoom: widget.onOpenRoom,
                         ),
+                      if (!overview.hasRooms &&
+                          snapshot != null &&
+                          MediaQuery.textScalerOf(context).scale(12) <= 16)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                          child: SizedBox(
+                            height: 44,
+                            child: DualRingRibbon(
+                              height: 44,
+                              compact: true,
+                              active:
+                                  snapshot.health.controlConnected &&
+                                  !primaryStale,
+                              semanticLabel: stringsOf(context).thisDeviceTitle,
+                            ),
+                          ),
+                        ),
                       _NodesSectionLabel(
                         showMetrics: visiblePeers.isNotEmpty,
                         showCompactTitle: !overview.hasRooms,
@@ -453,7 +433,7 @@ class _NodesPageState extends State<NodesPage> {
         selectedId: selectedId,
         onChanged: (id) {
           // Selecting a scope is deliberate navigation within Devices.
-          _clearDockedInspector(notifyClosed: false, restoreFocus: false);
+          _clearDockedInspector(restoreFocus: false);
           setState(() {
             _selectedScopeId = id;
             _saveUiState();
@@ -503,7 +483,7 @@ class _NodesPageState extends State<NodesPage> {
       onPressed: _openWakeCatalog,
       icon: const Icon(Icons.power_settings_new_rounded, size: 18),
       label: Text(
-        WakeStrings.forLanguage(stringsOf(context).appLanguage).title,
+        WakeStrings.forLanguage(stringsOf(context).appLanguage).catalogAction,
       ),
     ),
   );
@@ -596,13 +576,9 @@ class _NodesPageState extends State<NodesPage> {
     widget.onInspectorCloseChanged?.call(_closeDockedInspector);
   }
 
-  void _closeDockedInspector() =>
-      _clearDockedInspector(notifyClosed: true, restoreFocus: true);
+  void _closeDockedInspector() => _clearDockedInspector(restoreFocus: true);
 
-  void _clearDockedInspector({
-    required bool notifyClosed,
-    required bool restoreFocus,
-  }) {
+  void _clearDockedInspector({required bool restoreFocus}) {
     final selection = _inspector;
     if (selection == null) return;
     widget.onInspectorCloseChanged?.call(null);
@@ -621,7 +597,6 @@ class _NodesPageState extends State<NodesPage> {
         }
       });
     }
-    if (notifyClosed) widget.onPeerDetailsClosed?.call();
   }
 
   bool _ownsInspector(_InspectorSelection selection) =>
@@ -650,7 +625,7 @@ class _NodesPageState extends State<NodesPage> {
     if (selection != null && selected == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !identical(_inspector, selection)) return;
-        _clearDockedInspector(notifyClosed: false, restoreFocus: false);
+        _clearDockedInspector(restoreFocus: false);
       });
     }
     bool acceptsAction() {
@@ -723,41 +698,7 @@ class _NodesPageState extends State<NodesPage> {
     );
     if (!mounted) return;
     if (!mobile) setState(() => _selectedDesktopPeerId = null);
-    widget.onPeerDetailsClosed?.call();
   }
-
-  Future<void> _copy(String value, String key) async {
-    if (value.trim().isEmpty) return;
-    final store = widget.statusStore;
-    final revision = store.sessionRevision;
-    bool isCurrent() =>
-        widget.statusStore == store && store.sessionRevision == revision;
-    try {
-      await Clipboard.setData(ClipboardData(text: value));
-    } catch (_) {
-      if (mounted && isCurrent()) {
-        _showSnack(stringsOf(context).copyFailedRetry);
-      }
-      return;
-    }
-    if (!mounted || !isCurrent()) return;
-    setState(() => _copiedKey = key);
-    showAppNotice(context, content: Text(stringsOf(context).copied));
-    _copyFeedbackTimer?.cancel();
-    _copyFeedbackTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted && _copiedKey == key) setState(() => _copiedKey = null);
-    });
-  }
-
-  void _showSnack(String message) {
-    if (!mounted) return;
-    showAppNotice(context, content: Text(message));
-  }
-
-  bool _acceptsAccount(AppSettings settings) =>
-      mounted &&
-      accountSessionKey(settings) ==
-          accountSessionKey(widget.settingsStore.settings);
 
   Future<void> _editLocalNode(DiagnosticsSnapshot? snapshot) async {
     final strings = stringsOf(context);
@@ -812,44 +753,6 @@ class _NodesPageState extends State<NodesPage> {
     }
   }
 
-  Future<void> _editPeer(
-    PeerSnapshot peer, {
-    bool Function()? acceptsPeer,
-  }) async {
-    if (_busyPeerId != null) return;
-    final strings = stringsOf(context);
-    final settings = widget.settingsStore.settings;
-    final result = await _promptDeviceName(
-      initialName: peer.displayName,
-      title: strings.renameDevice,
-    );
-    if (result == null ||
-        !_acceptsAccount(settings) ||
-        acceptsPeer?.call() == false ||
-        _busyPeerId != null) {
-      return;
-    }
-    setState(() => _busyPeerId = peer.nodeId);
-    try {
-      final savedName = await _controlApi.renameDevice(
-        controlServer: settings.controlServer,
-        authToken: settings.authToken,
-        deviceId: peer.nodeId,
-        deviceName: result,
-      );
-      if (!_acceptsAccount(settings)) return;
-      _showSnack(strings.deviceNameSynced(savedName));
-      await widget.statusStore.refresh();
-    } catch (error) {
-      if (!_acceptsAccount(settings)) return;
-      _showSnack(strings.deviceRenameFailed);
-    } finally {
-      if (mounted && _busyPeerId == peer.nodeId) {
-        setState(() => _busyPeerId = null);
-      }
-    }
-  }
-
   void _editDesktopPeer(NetworkPeerSnapshot selected) {
     bool acceptsPeer() {
       final settings = widget.settingsStore.settings;
@@ -879,233 +782,25 @@ class _NodesPageState extends State<NodesPage> {
     }
   }
 
-  /// Removes a device from the control plane. Returns true only when the
-  /// control-plane deletion succeeded and the peer is now hidden; false when
-  /// the user cancelled or the deletion failed.
-  Future<bool> _deletePeer(
-    PeerSnapshot peer, {
-    bool Function()? acceptsPeer,
-  }) async {
-    if (_busyPeerId != null) return false;
-    final strings = stringsOf(context);
-    final settings = widget.settingsStore.settings;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(strings.removeDevice),
-        content: _RemoveDeviceDialogContent(peer: peer, strings: strings),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(strings.cancel),
-          ),
-          FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: P2WlanColors.of(context).dangerText,
-              foregroundColor: P2WlanColors.of(context).dangerSurface,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            icon: const Icon(Icons.delete_outline_rounded, size: 17),
-            label: Text(strings.removeDevice),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true ||
-        !_acceptsAccount(settings) ||
-        acceptsPeer?.call() == false ||
-        _busyPeerId != null) {
-      return false;
-    }
-    setState(() => _busyPeerId = peer.nodeId);
-    try {
-      await _controlApi.deleteDevice(
-        controlServer: settings.controlServer,
-        authToken: settings.authToken,
-        deviceId: peer.nodeId,
-      );
-      if (!_acceptsAccount(settings)) return false;
-      setState(() => _hiddenPeerIds.add(peer.nodeId));
-      await widget.statusStore.refresh();
-      if (!_acceptsAccount(settings)) return false;
-      _showSnack(strings.deviceRemoved(peer.displayName));
-      return true;
-    } catch (error) {
-      if (!mounted) return false;
-      _showSnack(strings.deviceRemoveFailed);
-      return false;
-    } finally {
-      if (mounted && _busyPeerId == peer.nodeId) {
-        setState(() => _busyPeerId = null);
-      }
-    }
-  }
-
   Future<void> _showPeerDetails(
     PeerSnapshot peer, {
     required bool mobile,
     required bool showDiagnostics,
   }) async {
-    final snapshot = widget.statusStore.snapshot;
-    final networkId =
-        snapshot?.peers.any((item) => item.nodeId == peer.nodeId) == true
-        ? snapshot!.networkId
-        : null;
-    if (mobile) {
-      final strings = stringsOf(context);
-      await Navigator.of(context, rootNavigator: true).push(
-        MaterialPageRoute<void>(
-          settings: RouteSettings(name: '/devices/${peer.nodeId}'),
-          builder: (_) => AppStringsScope(
-            strings: strings,
-            child: _MobilePeerDetails(
-              peer: peer,
-              strings: strings,
-              showDiagnostics: showDiagnostics,
-              statusStore: widget.statusStore,
-              networkId: networkId,
-              copiedKey: _copiedKey,
-              busyPeerId: _busyPeerId,
-              onCopy: _copy,
-              onEdit: _editPeer,
-              onDelete: _deletePeer,
-              onSpeedTest: _showSpeedTest,
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    var speedTestOpen = false;
-    await showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-      barrierColor: Theme.of(context).colorScheme.scrim.withValues(alpha: 0.14),
-      transitionDuration: AppMotion.navigationDurationOf(context),
-      transitionBuilder: (context, animation, _, child) {
-        final progress = animation.drive(
-          CurveTween(curve: AppMotion.revealCurve),
-        );
-        return FadeTransition(
-          opacity: progress,
-          child: SlideTransition(
-            position: progress.drive(
-              Tween(begin: const Offset(0.12, 0), end: Offset.zero),
-            ),
-            child: child,
-          ),
-        );
-      },
-      pageBuilder: (dialogContext, _, _) => StatefulBuilder(
-        builder: (context, setInspectorState) => Visibility(
-          visible: !speedTestOpen,
-          maintainState: true,
-          child: DeviceDetailsDialog(
-            peer: peer,
-            strings: stringsOf(this.context),
-            statusStore: widget.statusStore,
-            networkId: networkId,
-            copiedKey: _copiedKey,
-            busyPeerId: _busyPeerId,
-            onCopy: _copy,
-            onEdit: _editPeer,
-            onDelete: _deletePeer,
-            onSpeedTest: (target) async {
-              setInspectorState(() => speedTestOpen = true);
-              try {
-                await _showSpeedTest(target, fromInspector: true);
-              } finally {
-                if (context.mounted) {
-                  setInspectorState(() => speedTestOpen = false);
-                }
-              }
-            },
-            desktopInspector: true,
-            showDiagnostics: showDiagnostics,
-          ),
-        ),
-      ),
+    final selected = NetworkOverview.read(widget.statusStore).peers
+        .where((item) => item.isPrimary && item.peer.nodeId == peer.nodeId)
+        .firstOrNull;
+    if (selected == null) return;
+    await showNetworkPeerDetails(
+      context,
+      settingsStore: widget.settingsStore,
+      statusStore: widget.statusStore,
+      selection: selected,
+      mobile: mobile,
+      showDiagnostics: showDiagnostics,
+      controlApi: _controlApi,
+      onRemoved: _peerRemoved,
     );
-  }
-
-  Future<void> _showSpeedTest(
-    PeerSnapshot peer, {
-    bool fromInspector = false,
-  }) async {
-    await showDialog<void>(
-      context: context,
-      // The hidden device inspector already dims the page behind this route.
-      barrierColor: fromInspector ? Colors.transparent : null,
-      builder: (dialogContext) => _SpeedTestDialog(
-        peer: peer,
-        statusStore: widget.statusStore,
-        strings: stringsOf(context),
-      ),
-    );
-  }
-
-  Future<String?> _promptDeviceName({
-    required String initialName,
-    required String title,
-  }) async {
-    final strings = stringsOf(context);
-    final controller = TextEditingController(text: initialName);
-    String? error;
-    try {
-      final result = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              void submit() {
-                final name = controller.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() {
-                    error = strings.deviceNameRequired;
-                  });
-                  return;
-                }
-                Navigator.of(dialogContext).pop(name);
-              }
-
-              return AlertDialog(
-                title: Text(title),
-                content: SingleChildScrollView(
-                  child: TextField(
-                    controller: controller,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    decoration: InputDecoration(
-                      labelText: strings.deviceName,
-                      errorText: error,
-                    ),
-                    onChanged: (_) {
-                      if (error != null) setDialogState(() => error = null);
-                    },
-                    onSubmitted: (_) => submit(),
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(strings.cancel),
-                  ),
-                  FilledButton(onPressed: submit, child: Text(strings.save)),
-                ],
-              );
-            },
-          );
-        },
-      );
-      final name = result?.trim();
-      if (name == null || name.isEmpty) return null;
-      return name;
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        controller.dispose();
-      });
-    }
   }
 
   Future<_LocalNodeProfileResult?> _promptLocalNodeProfile({
@@ -1113,107 +808,106 @@ class _NodesPageState extends State<NodesPage> {
     required String initialVirtualIp,
   }) async {
     final strings = stringsOf(context);
-    final nameController = TextEditingController(text: initialName);
-    final ipController = TextEditingController(text: initialVirtualIp);
     String? nameError;
     String? ipError;
-    try {
-      final result = await showDialog<_LocalNodeProfileResult>(
-        context: context,
-        builder: (dialogContext) {
-          return StatefulBuilder(
-            builder: (context, setDialogState) {
-              void submit() {
-                final name = nameController.text.trim();
-                final virtualIp = ipController.text.trim();
-                if (name.isEmpty) {
-                  setDialogState(() {
-                    nameError = strings.deviceNameRequired;
-                    ipError = null;
-                  });
-                  return;
+    final result = await showDialog<_LocalNodeProfileResult>(
+      context: context,
+      animationStyle: AppMotion.dialogStyleOf(context),
+      builder: (dialogContext) {
+        return _DialogTextControllers(
+          initialTexts: [initialName, initialVirtualIp],
+          builder: (context, controllers) {
+            final nameController = controllers[0];
+            final ipController = controllers[1];
+            return StatefulBuilder(
+              builder: (context, setDialogState) {
+                void submit() {
+                  final name = nameController.text.trim();
+                  final virtualIp = ipController.text.trim();
+                  if (name.isEmpty) {
+                    setDialogState(() {
+                      nameError = strings.deviceNameRequired;
+                      ipError = null;
+                    });
+                    return;
+                  }
+                  final parsedIp = virtualIp.isEmpty
+                      ? null
+                      : InternetAddress.tryParse(virtualIp);
+                  if (virtualIp.isNotEmpty &&
+                      parsedIp?.type != InternetAddressType.IPv4) {
+                    setDialogState(() {
+                      nameError = null;
+                      ipError = strings.virtualIpFormatHint;
+                    });
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(
+                    _LocalNodeProfileResult(
+                      deviceName: name,
+                      virtualIp: virtualIp,
+                    ),
+                  );
                 }
-                final parsedIp = virtualIp.isEmpty
-                    ? null
-                    : InternetAddress.tryParse(virtualIp);
-                if (virtualIp.isNotEmpty &&
-                    parsedIp?.type != InternetAddressType.IPv4) {
-                  setDialogState(() {
-                    nameError = null;
-                    ipError = strings.virtualIpFormatHint;
-                  });
-                  return;
-                }
-                Navigator.of(dialogContext).pop(
-                  _LocalNodeProfileResult(
-                    deviceName: name,
-                    virtualIp: virtualIp,
-                  ),
-                );
-              }
 
-              return AlertDialog(
-                title: Text(strings.editThisDevice),
-                content: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        TextField(
-                          controller: nameController,
-                          autofocus: true,
-                          textInputAction: TextInputAction.next,
-                          decoration: InputDecoration(
-                            labelText: strings.deviceName,
-                            errorText: nameError,
+                return AlertDialog(
+                  title: Text(strings.editThisDevice),
+                  content: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextField(
+                            controller: nameController,
+                            autofocus: true,
+                            textInputAction: TextInputAction.next,
+                            decoration: InputDecoration(
+                              labelText: strings.deviceName,
+                              errorText: nameError,
+                            ),
+                            onChanged: (_) {
+                              if (nameError != null) {
+                                setDialogState(() => nameError = null);
+                              }
+                            },
                           ),
-                          onChanged: (_) {
-                            if (nameError != null) {
-                              setDialogState(() => nameError = null);
-                            }
-                          },
-                        ),
-                        const SizedBox(height: AppTokens.space12),
-                        TextField(
-                          controller: ipController,
-                          textInputAction: TextInputAction.done,
-                          decoration: InputDecoration(
-                            labelText: strings.requestedVirtualIp,
-                            helperText: strings.requestedVirtualIpHelper,
-                            errorText: ipError,
+                          const SizedBox(height: AppTokens.space12),
+                          TextField(
+                            controller: ipController,
+                            textInputAction: TextInputAction.done,
+                            decoration: InputDecoration(
+                              labelText: strings.requestedVirtualIp,
+                              helperText: strings.requestedVirtualIpHelper,
+                              errorText: ipError,
+                            ),
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) {
+                              if (ipError != null) {
+                                setDialogState(() => ipError = null);
+                              }
+                            },
+                            onSubmitted: (_) => submit(),
                           ),
-                          keyboardType: TextInputType.number,
-                          onChanged: (_) {
-                            if (ipError != null) {
-                              setDialogState(() => ipError = null);
-                            }
-                          },
-                          onSubmitted: (_) => submit(),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(strings.cancel),
-                  ),
-                  FilledButton(onPressed: submit, child: Text(strings.save)),
-                ],
-              );
-            },
-          );
-        },
-      );
-      return result;
-    } finally {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        nameController.dispose();
-        ipController.dispose();
-      });
-    }
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(strings.cancel),
+                    ),
+                    FilledButton(onPressed: submit, child: Text(strings.save)),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+    return result;
   }
 }
 

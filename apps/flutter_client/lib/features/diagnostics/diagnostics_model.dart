@@ -10,6 +10,38 @@ import '../../app/app_strings.dart';
 import '../../core/models/diagnostics_models.dart';
 import '../../core/security/redactor.dart';
 
+class DiagnosticsModelCache {
+  Object? _key;
+  DiagnosticsModel? _value;
+
+  DiagnosticsModel resolve({
+    required AppStrings strings,
+    required bool healthReachable,
+    required bool statusReachable,
+    required bool snapshotStale,
+    required DiagnosticsSnapshot? snapshot,
+  }) {
+    final key = (
+      snapshot,
+      healthReachable,
+      statusReachable,
+      snapshotStale,
+      strings.appLanguage.code,
+    );
+    if (_key == key && _value != null) return _value!;
+    final model = buildDiagnosticsModel(
+      strings: strings,
+      healthReachable: healthReachable,
+      statusReachable: statusReachable,
+      snapshotStale: snapshotStale,
+      snapshot: snapshot,
+    );
+    _key = key;
+    _value = model;
+    return model;
+  }
+}
+
 enum DiagnosticSeverity { good, warning, bad, neutral }
 
 /// Lightweight presentation-level issue category. Drives the *safe* action a
@@ -470,8 +502,14 @@ List<DiagnosticIssue> _buildIssues({
     );
   }
 
+  // Relay selection history is not a current fault while the relay transport
+  // is connected, and stale snapshots are already represented by the stale
+  // issue instead of replaying point-in-time path errors as current.
   final relayError = snapshot.relaySelection.lastError?.trim();
-  if (relayError != null && relayError.isNotEmpty) {
+  if (!snapshotStale &&
+      !snapshot.relayConnected &&
+      relayError != null &&
+      relayError.isNotEmpty) {
     issues.add(
       DiagnosticIssue(
         title: strings.issueRelayTitle,
@@ -486,7 +524,7 @@ List<DiagnosticIssue> _buildIssues({
   final pathWarnings = snapshot.peers
       .where((peer) => peer.lastError != null)
       .length;
-  if (pathWarnings > 0) {
+  if (!snapshotStale && pathWarnings > 0) {
     issues.add(
       DiagnosticIssue(
         title: strings.devicesNeedPathReview(pathWarnings),

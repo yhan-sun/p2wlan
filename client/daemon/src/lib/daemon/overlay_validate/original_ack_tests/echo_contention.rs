@@ -195,22 +195,16 @@ pub(super) async fn exercise_echo_contention(
                     && matches!(a.overlay.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
                 "expired original Echo emitted or consumed once",
             )?;
-            // Queue expiry also reports its existing local ICMP error to the
-            // real TUN. Consume and verify that separate output before the
-            // next REQUEST; it has no authenticated OverlayIngress source.
-            let feedback = budget
-                .step("actual expired Echo local ICMP output", b.written.recv())
-                .await?
-                .ok_or("expired Echo did not produce local TUN feedback")?;
-            let ip = p2pnet_tun::Ipv4Packet::new(&feedback)
-                .map_err(|e| format!("expired Echo feedback is malformed: {e}"))?;
+            // Queue expiry is a local delivery-deadline loss. The merged
+            // NET07 contract forbids injecting a synthetic host-unreachable
+            // into the TUN for local generation/timeout drops; assert that no
+            // separate local ICMP output is produced before the next REQUEST.
             require(
-                ip.protocol() == p2pnet_tun::Protocol::Icmp
-                    && ip.src_addr().to_string() == a.vip
-                    && ip.dst_addr().to_string() == b.vip
-                    && ip.payload().get(..2) == Some(&[3, 1])
-                    && ip.payload().get(8..) == Some(&echo.packet[..28]),
-                "expired Echo local feedback is not the exact quoted host-unreachable",
+                matches!(
+                    b.written.try_recv(),
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+                ),
+                "expired Echo must not inject a local ICMP host-unreachable",
             )?;
             lifecycle::new_actual_positive(a, b, &request, path, budget).await?;
         }

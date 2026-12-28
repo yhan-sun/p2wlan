@@ -842,3 +842,349 @@ async fn hard_hard_reservation_preserves_authenticated_detached_receive_arc_hand
         .is_none());
     fixture.cleanup().await;
 }
+
+// Regression: the second birthday wave must be scheduled from the first
+// wave's start, not from the moment every first-wave worker completed.
+// With paused time the shared 5ms pacer gives deterministic wave schedules.
+struct BirthdayTimingFixture {
+    peers: Arc<PeerManager>,
+    udp: Arc<UdpTransport>,
+    indices: Vec<usize>,
+    peer_session: crate::peer::PeerSessionGeneration,
+    profile_fence: (u64, u64),
+    _remote: UdpSocket,
+}
+
+impl BirthdayTimingFixture {
+    async fn new() -> Self {
+        let local = NodeIdentity::generate();
+        let remote_identity = NodeIdentity::generate();
+        let remote = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = remote.local_addr().unwrap();
+        let peers = Arc::new(PeerManager::new(config_for_identity(&local, "peer-a")));
+        let mut peer = peer_with_public_key(
+            "peer-b",
+            "10.20.0.2",
+            hex::encode(remote_identity.public_key()),
+            Some(endpoint),
+        );
+        peer.nat_type =
+            "p2v2:m=address_or_port_dependent;a=linear;d=4;c=90;f=address_dependent;h=unknown;g=1"
+                .into();
+        peers.add_peer(&peer).await;
+        peers
+            .update_nat_profile(hard_nat_profile().await.nat_profile)
+            .await;
+        let (tx, _rx) = mpsc::channel(8);
+        let udp = Arc::new(
+            UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+                .await
+                .unwrap()
+                .with_local_node_id("peer-a")
+                .with_inbound_channel(tx),
+        );
+        let mut indices = Vec::new();
+        for position in 0..2 {
+            let generation = position + 1;
+            let (index, socket) = udp.bind_fresh_punch_socket().await.unwrap();
+            let guard = udp
+                .attach_dynamic_punch_socket("peer-b", index, socket, 0, generation, None)
+                .await
+                .unwrap();
+            assert!(udp.reserve_hard_hard_socket("peer-b", index).await);
+            let commit = if position == 0 {
+                guard
+                    .commit_and_pin(&udp, "peer-b", index, 0, generation)
+                    .await
+            } else {
+                guard
+                    .commit_speculative(&udp, "peer-b", index, 0, generation)
+                    .await
+            };
+            assert!(commit.committed());
+            assert!(guard.finalize().await);
+            assert!(udp.tag_hard_hard_socket("peer-b", index, TOKEN).await);
+            indices.push(index);
+        }
+        let plan = peers
+            .hard_hard_plan_for_peer("peer-b")
+            .await
+            .expect("test fixture must admit a Hard<->Hard plan");
+        let crate::peer::RecoveryAdmission::Accepted { .. } =
+            peers.recovery_epoch_admit("peer-b").await
+        else {
+            panic!("recovery epoch must be admitted");
+        };
+        let peer_session = peers
+            .peer_session_generation_sync("peer-b")
+            .expect("peer session");
+        let remote_candidate_epoch = peers
+            .current_remote_candidate_epoch("peer-b")
+            .await
+            .unwrap();
+        let local_network_generation = peers.current_network_generation_sync();
+        // Keep this unit fixture independent of the process-wide test clock
+        // override used by other parallel Hard<->Hard tests. The birthday
+        // scheduler under test only needs a valid, far-future session window.
+        let now = 10_000_000_000_000u64;
+        let identities = {
+            let state = udp.socket_state.lock().await;
+            indices
+                .iter()
+                .map(|index| state.dynamic[index].socket.local_addr().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            peers
+                .hard_hard_register_session(crate::peer::HardHardSessionRecord {
+                    pair_nomination: None,
+                    coordinated_plan: None,
+                    session_id: "birthday-wave-timing-session".into(),
+                    probe_session_id: None,
+                    session_token: TOKEN.into(),
+                    peer_id: "peer-b".into(),
+                    initiator: true,
+                    remote_network_generation: local_network_generation,
+                    local_network_generation,
+                    remote_candidate_epoch,
+                    local_profile_generation: plan.local_profile_generation,
+                    remote_profile_generation: plan.remote_profile_generation,
+                    local_prediction_confidence: 90,
+                    remote_prediction_confidence: 90,
+                    requested_birthday_level: 64,
+                    generated_candidate_count: 64,
+                    signaled_candidate_count: 64,
+                    birthday: true,
+                    requested_socket_indices: indices.clone(),
+                    requested_socket_count: 2,
+                    prediction_window: vec![endpoint],
+                    remote_prediction: vec![endpoint],
+                    fresh_socket: crate::peer::HardHardFreshSocketIdentity {
+                        peer_id: "peer-b".into(),
+                        session_token: TOKEN.into(),
+                        network_generation: local_network_generation,
+                        remote_candidate_epoch,
+                        local_profile_generation: plan.local_profile_generation,
+                        remote_profile_generation: plan.remote_profile_generation,
+                        punch_generation: 1,
+                        socket_index: indices[0],
+                        socket_local_endpoint: identities[0],
+                    },
+                    punch_at_ms: now,
+                    expires_at_ms: now.saturating_add(30_000),
+                    state: crate::peer::HardHardSessionState::Sweeping,
+                    attempt_count: 1,
+                    measurement: crate::peer::HardHardMeasurementObservation::default(),
+                    created_at: Instant::now(),
+                    cancellation: Arc::new(crate::PunchSessionCancellation::default()),
+                })
+                .await
+        );
+        Self {
+            peers,
+            udp,
+            indices,
+            peer_session,
+            profile_fence: (
+                plan.local_profile_generation,
+                plan.remote_profile_generation,
+            ),
+            _remote: remote,
+        }
+    }
+
+    async fn run_scatter(
+        &self,
+        targets: Vec<SocketAddr>,
+        progress: Option<Arc<tokio::sync::Mutex<BirthdaySweepProgress>>>,
+    ) -> Result<PunchSendReport> {
+        self.udp
+            .punch_hard_hard_birthday_candidates_with_metadata(
+                "peer-b",
+                self.indices.clone(),
+                targets,
+                64,
+                64,
+                64,
+                self.peer_session,
+                self.profile_fence,
+                TOKEN,
+                progress,
+            )
+            .await
+    }
+
+    async fn cleanup(&self) {
+        self.udp
+            .detach_all_dynamic_punch_sockets("birthday_wave_timing_test_cleanup")
+            .await;
+    }
+}
+
+fn birthday_timing_targets(count: usize) -> Vec<SocketAddr> {
+    (0..count)
+        .map(|offset| SocketAddr::from(([127, 0, 0, 1], 41_000 + offset as u16)))
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn birthday_second_wave_waits_until_first_wave_start_plus_interval() {
+    let fixture = BirthdayTimingFixture::new().await;
+    let started = tokio::time::Instant::now();
+    let report = fixture
+        .run_scatter(birthday_timing_targets(4), None)
+        .await
+        .expect("bounded birthday scheduler must complete both waves");
+    let elapsed = started.elapsed();
+    let birthday = report.birthday.as_ref().expect("birthday report");
+    assert_eq!(birthday.waves_planned, 2);
+    assert_eq!(birthday.waves_fully_completed, 2);
+    assert_eq!(report.packets_sent, 8);
+    // 4 targets / 2 sockets -> first wave completes at 15ms; wave two must
+    // start at 20ms and finish at 35ms, not wait another 20ms after completion.
+    assert!(
+        elapsed <= Duration::from_millis(40),
+        "second wave must not add a full 20ms interval after a 15ms first wave: elapsed={elapsed:?}"
+    );
+    fixture.cleanup().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn birthday_second_wave_starts_without_extra_wait_after_long_first_wave() {
+    let fixture = BirthdayTimingFixture::new().await;
+    let started = tokio::time::Instant::now();
+    let report = fixture
+        .run_scatter(birthday_timing_targets(6), None)
+        .await
+        .expect("bounded birthday scheduler must complete both waves");
+    let elapsed = started.elapsed();
+    let birthday = report.birthday.as_ref().expect("birthday report");
+    assert_eq!(birthday.waves_planned, 2);
+    assert_eq!(birthday.waves_fully_completed, 2);
+    assert_eq!(report.packets_sent, 12);
+    // First wave takes 25ms (>20ms interval); the second wave must begin
+    // immediately at its not-before instant instead of waiting until 45ms.
+    assert!(
+        elapsed >= Duration::from_millis(50) && elapsed <= Duration::from_millis(60),
+        "a first wave longer than the interval must not add another full interval: elapsed={elapsed:?}"
+    );
+    fixture.cleanup().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn birthday_network_generation_change_before_second_wave_stops_sweep() {
+    let fixture = BirthdayTimingFixture::new().await;
+    let progress = Arc::new(tokio::sync::Mutex::new(BirthdaySweepProgress::default()));
+    let peers = fixture.peers.clone();
+    let mutator = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(17)).await;
+        peers
+            .advance_network_generation("birthday-second-wave-handover")
+            .await;
+    });
+    let result = timeout(
+        Duration::from_secs(1),
+        fixture.run_scatter(birthday_timing_targets(4), Some(progress.clone())),
+    )
+    .await
+    .expect("network change must terminate the bounded sweep");
+    mutator.await.unwrap();
+    let error = result.expect_err("generation change before wave two must stop the birthday sweep");
+    assert!(
+        error.to_string().contains("network_generation_changed"),
+        "unexpected error: {error}"
+    );
+    let snapshot = progress.lock().await;
+    assert_eq!(snapshot.birthday.waves_planned, 2);
+    assert_eq!(snapshot.birthday.waves_started, 1);
+    assert_eq!(
+        snapshot.birthday.stop_reason.as_deref(),
+        Some("network_generation_changed")
+    );
+    assert!(
+        snapshot.live.lock().unwrap().counters.logical_probes_sent <= 4,
+        "no second-wave probes after generation change"
+    );
+    drop(snapshot);
+    fixture.cleanup().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn birthday_direct_confirmation_before_second_wave_stops_sweep() {
+    let fixture = BirthdayTimingFixture::new().await;
+    let progress = Arc::new(tokio::sync::Mutex::new(BirthdaySweepProgress::default()));
+    let peers = fixture.peers.clone();
+    let mutator = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(17)).await;
+        peers.update_state("peer-b", ConnectionState::Direct).await;
+    });
+    let report = timeout(
+        Duration::from_secs(1),
+        fixture.run_scatter(birthday_timing_targets(4), Some(progress.clone())),
+    )
+    .await
+    .expect("direct confirmation must terminate the bounded sweep")
+    .expect("a direct-confirmed birthday sweep is a normal stop");
+    mutator.await.unwrap();
+    let birthday = report.birthday.as_ref().expect("birthday report");
+    assert_eq!(birthday.waves_planned, 2);
+    assert_eq!(birthday.waves_started, 1);
+    assert_eq!(birthday.waves_fully_completed, 1);
+    assert_eq!(birthday.stop_reason.as_deref(), Some("direct_confirmed"));
+    assert_eq!(report.packets_sent, 4);
+    let snapshot = progress.lock().await;
+    assert_eq!(snapshot.birthday.waves_started, 1);
+    drop(snapshot);
+    fixture.cleanup().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn birthday_task_cancellation_during_second_wave_delay_stops_sweep() {
+    let fixture = BirthdayTimingFixture::new().await;
+    let progress = Arc::new(tokio::sync::Mutex::new(BirthdaySweepProgress::default()));
+    let udp = fixture.udp.clone();
+    let indices = fixture.indices.clone();
+    let peer_session = fixture.peer_session;
+    let profile_fence = fixture.profile_fence;
+    let progress_for_task = progress.clone();
+    let task = tokio::spawn(async move {
+        udp.punch_hard_hard_birthday_candidates_with_metadata(
+            "peer-b",
+            indices,
+            birthday_timing_targets(4),
+            64,
+            64,
+            64,
+            peer_session,
+            profile_fence,
+            TOKEN,
+            Some(progress_for_task),
+        )
+        .await
+    });
+    let abort = task.abort_handle();
+    let canceller = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(17)).await;
+        abort.abort();
+    });
+    let joined = timeout(Duration::from_secs(1), task)
+        .await
+        .expect("cancelled birthday task must finish promptly");
+    assert!(joined
+        .expect_err("task must be cancelled during the second-wave delay")
+        .is_cancelled());
+    canceller.await.unwrap();
+    // Advance virtual time past the would-be second wave; a dropped future
+    // must not emit any second-wave probes.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let snapshot = progress.lock().await;
+    assert_eq!(snapshot.birthday.waves_planned, 2);
+    assert_eq!(snapshot.birthday.waves_started, 1);
+    assert_eq!(snapshot.birthday.waves_fully_completed, 1);
+    assert!(
+        snapshot.live.lock().unwrap().counters.logical_probes_sent <= 4,
+        "cancelled sweep must not emit second-wave probes"
+    );
+    drop(snapshot);
+    fixture.cleanup().await;
+}

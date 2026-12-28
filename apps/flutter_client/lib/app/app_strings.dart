@@ -583,6 +583,15 @@ class AppStrings {
   String get loginErrorRegistrationFailedBody =>
       _t('loginErrorRegistrationFailedBody');
   String get loginErrorRateLimitedBody => _t('loginErrorRateLimitedBody');
+  String get loginErrorTlsTitle => _t('loginErrorTlsTitle');
+  String get loginErrorTlsBody => _t('loginErrorTlsBody');
+  String get runtimeControlPermissionDenied =>
+      _t('runtimeControlPermissionDenied');
+  String get runtimeLogUploadUnauthorized => _t('runtimeLogUploadUnauthorized');
+  String get runtimeLogUploadForbidden => _t('runtimeLogUploadForbidden');
+  String get runtimeLogUploadTooLarge => _t('runtimeLogUploadTooLarge');
+  String get runtimeControlUnsupported => _t('runtimeControlUnsupported');
+  String get runtimeControlBadResponse => _t('runtimeControlBadResponse');
   String get loginErrorNetworkTitle => _t('loginErrorNetworkTitle');
   String get loginErrorNetworkBody => _t('loginErrorNetworkBody');
   String get loginErrorTimeoutBody => _t('loginErrorTimeoutBody');
@@ -673,6 +682,25 @@ class AppStrings {
   String get subnetOfflineDetail => _t('subnetOfflineDetail');
   String get subnetStaleDetail => _t('subnetStaleDetail');
   String get subnetPermissionDetail => _t('subnetPermissionDetail');
+  String get subnetUnavailable => _t('subnetUnavailable');
+  String subnetUnavailableOnlineDetail(String gateway) =>
+      _f('subnetUnavailableOnlineDetail', [gateway]);
+  String get subnetUnavailableUnknownDetail =>
+      _t('subnetUnavailableUnknownDetail');
+  String get subnetGatewayUnavailableDetail =>
+      _t('subnetGatewayUnavailableDetail');
+  String get subnetSessionWaitingDetail => _t('subnetSessionWaitingDetail');
+  String get subnetGatewayWaitingDetail => _t('subnetGatewayWaitingDetail');
+  String get subnetHttpsDetail => _t('subnetHttpsDetail');
+  String get subnetForbiddenDetail => _t('subnetForbiddenDetail');
+  String get subnetSessionInvalidDetail => _t('subnetSessionInvalidDetail');
+  String get subnetLanInterfaceDetail => _t('subnetLanInterfaceDetail');
+  String get subnetInvalidGatewayDetail => _t('subnetInvalidGatewayDetail');
+  String get subnetInvalidPrefixDetail => _t('subnetInvalidPrefixDetail');
+  String get subnetAccountConflictDetail => _t('subnetAccountConflictDetail');
+  String get subnetServerUnsupportedDetail =>
+      _t('subnetServerUnsupportedDetail');
+  String get subnetInvalidCatalogDetail => _t('subnetInvalidCatalogDetail');
   String get routeInstalled => _t('routeInstalled');
   String get routeConflict => _t('routeConflict');
   String get routeMissing => _t('routeMissing');
@@ -805,6 +833,7 @@ class AppStrings {
   String get diagnosticsUrlRequired => _t('diagnosticsUrlRequired');
   String get diagnosticsUrlScheme => _t('diagnosticsUrlScheme');
   String get diagnosticsUrlHost => _t('diagnosticsUrlHost');
+  String get diagnosticsUrlLoopback => _t('diagnosticsUrlLoopback');
   String get settingsNetworkIdRequiredModel =>
       _t('settingsNetworkIdRequiredModel');
   String get settingsOverlayCidrRequiredModel =>
@@ -1141,6 +1170,18 @@ class AppStrings {
   String devicesOnlineOk(int online) => _f('devicesOnlineOk', [online]);
   String devicesOnlineNeedsCheck(int online, int count) =>
       _f('devicesOnlineNeedsCheck', [online, count]);
+  String homeOnlineAndConfirmed(int online, int confirmed) =>
+      _f('homeOnlineAndConfirmed', [online, confirmed]);
+  String homePathPendingSummary(int count) =>
+      _plural('homePathPendingSummary', count);
+  String get homeTrafficCollecting => _t('homeTrafficCollecting');
+  String get homeTrafficNoData => _t('homeTrafficNoData');
+  String get homeTrafficTemporarilyUnavailable =>
+      _t('homeTrafficTemporarilyUnavailable');
+  String get homeTrafficStale => _t('homeTrafficStale');
+  String get homeTrafficMeasured => _t('homeTrafficMeasured');
+  String get pathPendingLabel => _t('pathPendingLabel');
+  String get pathUnknownLabel => _t('pathUnknownLabel');
   String devicesNeedPathReview(int count) =>
       _plural('devicesNeedPathReview', count);
   String deviceCountSummary(int total, int online) =>
@@ -1366,6 +1407,9 @@ class AppStrings {
     'Diagnostics URL is required' => _t('diagnosticsUrlRequired'),
     'Diagnostics URL must use http or https' => _t('diagnosticsUrlScheme'),
     'Diagnostics URL must include a host' => _t('diagnosticsUrlHost'),
+    'Diagnostics URL must use localhost or a loopback address' => _t(
+      'diagnosticsUrlLoopback',
+    ),
     _ => message,
   };
 

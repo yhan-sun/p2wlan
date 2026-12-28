@@ -171,7 +171,9 @@ impl CaptureSession {
                 if original.is_err() {
                     self.gap();
                 }
-                let room = state.flows[flow].inbound.original_room[*slot].clone();
+                let room = state.flows[flow].inbound.original_room[*slot]
+                    .as_ref()
+                    .cloned();
                 let _ = state.flows[flow].requests[*slot]
                     .first_response
                     .set(Arc::new(ResponseCapture {

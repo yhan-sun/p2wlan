@@ -200,6 +200,7 @@ async fn spawn_c0_synchronized_fresh_pair(
             return;
         }
         let dispatch_at_ms = session.mark_first_send_started();
+        let dispatch_monotonic_ms = crate::udp::monotonic_millis();
         let mut send_result = None;
         let outcome =
             run_owned_punch_session_with_deadline(&session, C0_RENDEZVOUS_DEADLINE, async {
@@ -235,9 +236,18 @@ async fn spawn_c0_synchronized_fresh_pair(
             }
             PunchSessionOutcome::Completed => match send_result {
                 Some(Ok(report)) => {
-                    let first_send_deviation_ms = report
-                        .first_send_at_ms
-                        .map(|actual| i128::from(actual) - i128::from(punch_at_ms));
+                    let actual_first_send_at_ms = report.first_send_at_ms;
+                    let actual_first_send_at_unix_ms = crate::actual_first_send_wall_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                    );
+                    let first_send_deviation_ms = crate::punch_first_send_deviation_ms(
+                        dispatch_at_ms,
+                        dispatch_monotonic_ms,
+                        actual_first_send_at_ms,
+                        Some(punch_at_ms),
+                    );
                     let socket_index = report.per_socket_sent.first().map(|(index, _)| *index);
                     let per_socket_sent = report
                         .per_socket_sent
@@ -254,8 +264,7 @@ async fn spawn_c0_synchronized_fresh_pair(
                         Some(targets.len()),
                         Some(report.packets_sent),
                         format!(
-                            "C=0 fresh-fresh pair session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} actual_first_send_at_ms={:?} first_send_deviation_ms={first_send_deviation_ms:?} local_fresh={local_fresh_endpoint} per_socket_actual_datagrams={per_socket_sent}",
-                            report.first_send_at_ms,
+                            "C=0 fresh-fresh pair session_id={session_id} recovery_epoch={epoch} punch_at_ms={punch_at_ms} dispatch_at_ms={dispatch_at_ms} dispatch_monotonic_ms={dispatch_monotonic_ms} actual_first_send_at_ms={actual_first_send_at_ms:?} actual_first_send_at_unix_ms={actual_first_send_at_unix_ms:?} first_send_deviation_ms={first_send_deviation_ms:?} local_fresh={local_fresh_endpoint} per_socket_actual_datagrams={per_socket_sent}",
                         ),
                     ).await;
                     peers.record_direct_event_for_generation_with_socket(

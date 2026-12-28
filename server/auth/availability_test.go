@@ -53,17 +53,16 @@ func TestDeviceAuthenticationStorageFailureIsRetryable(t *testing.T) {
 		})
 	}
 
-	// A valid account JWT needs no device lookup, even if that storage is
-	// temporarily unavailable. Its protected handler still owns data access.
+	// Account status and session epoch are authoritative in the account store:
+	// a valid-looking JWT must fail closed when that store is unavailable so a
+	// disabled/banned account cannot bypass revocation during an outage.
 	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
 	request.Header.Set("Authorization", "Bearer "+signedUserToken(t, "availability-test-secret", "p2pnet", jwt.SigningMethodHS256))
 	response := httptest.NewRecorder()
 	RequireAnyAuth(service, db)(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+		t.Fatal("unavailable account store reached the protected handler")
 	})(response, request)
-	if response.Code != http.StatusNoContent {
-		t.Fatalf("valid account JWT rejected: HTTP %d", response.Code)
-	}
+	assertAuthenticationUnavailable(t, response)
 }
 
 func TestRegistrationStorageFailureIsNotALifecycleConflict(t *testing.T) {

@@ -117,32 +117,57 @@ List<PeerSnapshot> _topOverviewPeers(
   return visible.sublist(0, limit);
 }
 
-String _peerStatusLabel(AppStrings strings, PeerSnapshot peer) {
-  if (!peer.online || peer.path == 'offline') return strings.offline;
-  if (!peer.isDirectVerified && !peer.isRelayVerified) return strings.probing;
-  return switch (peer.path) {
-    'direct' => strings.direct,
-    'relay' => strings.relay,
-    'probing' || 'direct_trial' => strings.probing,
-    _ => strings.offline,
-  };
+String _peerStatusLabel(
+  AppStrings strings,
+  PeerSnapshot peer, {
+  bool current = true,
+}) => peerPathLabel(strings, peerPathKind(peer, current: current));
+
+/// Traffic rate presentation states, kept distinct from raw chart geometry.
+enum _TrafficRateState { collecting, noSample, unavailable, stale, measured }
+
+/// A rate is "measured" only when the scope is fresh and the published rate
+/// covers every online peer. Missing data is classified from reliable state
+/// rather than shown as zero or a generic "awaiting samples" label.
+_TrafficRateState _trafficRateState({
+  required NetworkScopeSnapshot scope,
+  required StatusStore store,
+  required PeerTransferRate? rate,
+  required bool hasHistory,
+}) {
+  final snapshot = scope.snapshot;
+  final stale =
+      scope.state == NetworkDisplayState.stale ||
+      store.snapshotStale ||
+      store.statusSnapshotTimedOut ||
+      (snapshot != null && !snapshot.hasFreshPeerSnapshot);
+  if (stale) return _TrafficRateState.stale;
+  if (!scope.isPrimary || !scope.isRunning || snapshot == null) {
+    return _TrafficRateState.unavailable;
+  }
+  if (rate != null) return _TrafficRateState.measured;
+  final onlinePeers = scope.peers.where((item) => item.online).toList();
+  if (onlinePeers.isEmpty) return _TrafficRateState.unavailable;
+  final baselineAt = store.peerTransferSampleAt;
+  final intervalStart = store.peerTransferIntervalStartAt;
+  if (baselineAt == null) return _TrafficRateState.collecting;
+  if (intervalStart == null) {
+    return hasHistory
+        ? _TrafficRateState.noSample
+        : _TrafficRateState.collecting;
+  }
+  return _TrafficRateState.noSample;
 }
 
-/// Status color semantics: Direct=good, Relay=brand accent (a normal usable
-/// path, never an error), probing=warn, offline=neutral.
-Color _peerStatusColor(BuildContext context, PeerSnapshot peer) {
-  final c = P2WlanColors.of(context);
-  if (!peer.online || peer.path == 'offline') {
-    return c.offline;
-  }
-  if (!peer.isDirectVerified && !peer.isRelayVerified) return c.probing;
-  return switch (peer.path) {
-    'direct' => c.direct,
-    'relay' => c.relay,
-    'probing' || 'direct_trial' => c.probing,
-    _ => c.offline,
-  };
-}
+String _trafficRateStateMessage(AppStrings strings, _TrafficRateState state) =>
+    switch (state) {
+      _TrafficRateState.collecting => strings.homeTrafficCollecting,
+      _TrafficRateState.noSample => strings.homeTrafficNoData,
+      _TrafficRateState.unavailable =>
+        strings.homeTrafficTemporarilyUnavailable,
+      _TrafficRateState.stale => strings.homeTrafficStale,
+      _TrafficRateState.measured => strings.homeTrafficMeasured,
+    };
 
 String? _dashboardIssueMessage({
   required AppStrings strings,

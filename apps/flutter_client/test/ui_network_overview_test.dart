@@ -12,6 +12,7 @@ import 'package:p2wlan_flutter_client/app/navigation_model.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/session_ui_state.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
+import 'package:p2wlan_flutter_client/core/api/control_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
@@ -21,6 +22,8 @@ import 'package:p2wlan_flutter_client/core/rooms/room_api.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/core/traffic/traffic_history_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/dashboard_page.dart';
 import 'package:p2wlan_flutter_client/features/diagnostics/diagnostics_page.dart';
 import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
@@ -35,10 +38,10 @@ const _roomTwo = 'room-00000000000000000000000000000002';
 final _token =
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'member'})))}.b';
 
-FriendRoom _room(int number) => FriendRoom(
+FriendRoom _room(int number, {String? name}) => FriendRoom(
   id: 'room-${number.toString().padLeft(32, '0')}',
   code: '$number'.padLeft(8, '0'),
-  name: 'Room $number',
+  name: name ?? 'Room $number',
   cidr: '10.21.$number.0/24',
   ownerId: 'member',
   role: 'owner',
@@ -80,6 +83,77 @@ DiagnosticsSnapshot _snapshot(
     },
   ],
 });
+
+DiagnosticsSnapshot _historySnapshot(
+  String networkId, {
+  required int sent,
+  required int received,
+  required int revision,
+}) => DiagnosticsSnapshot.fromJson({
+  'network_id': networkId,
+  'node_id': 'history-local',
+  'virtual_ip': '10.22.0.2',
+  'process_id': 501,
+  'runtime_incarnation': 1,
+  'network_generation': 1,
+  'revision': revision,
+  'captured_revision': revision,
+  'stats': {'total_peers': 1},
+  'health': {'status': 'healthy'},
+  'peers': [
+    {
+      'node_id': 'history-peer',
+      'device_name': 'History peer',
+      'virtual_ip': '10.22.0.3',
+      'online': true,
+      'state': 'direct',
+      'active_path': 'direct',
+      'bytes_sent': sent,
+      'bytes_received': received,
+      'direct': {'latency_ms': 12, 'last_success_age_ms': 0},
+    },
+  ],
+});
+
+NetworkScopeSnapshot _historyScope(DiagnosticsSnapshot snapshot) =>
+    NetworkScopeSnapshot(
+      id: NetworkOverview.primaryScopeId,
+      roomId: null,
+      name: null,
+      profileId: null,
+      ownerRevision: 0,
+      snapshot: snapshot,
+      state: NetworkDisplayState.running,
+      peers: snapshot.peers,
+      transferRates: const {},
+    );
+
+Future<TrafficHistoryStore> _seededHistory(
+  AppSettings settings, {
+  required String primaryNetwork,
+  required String settingsNetwork,
+}) async {
+  final history = TrafficHistoryStore(persistent: false);
+  await history.load();
+  void observe(String network, int sent, int received, int revision) {
+    final snapshot = _historySnapshot(
+      network,
+      sent: sent,
+      received: received,
+      revision: revision,
+    );
+    history.observe(settings: settings, scopes: [_historyScope(snapshot)]);
+  }
+
+  for (final (network, bytes) in [
+    (primaryNetwork, 8192),
+    (settingsNetwork, 4096),
+  ]) {
+    observe(network, 100, 100, 1);
+    observe(network, 100 + bytes, 100 + bytes, 2);
+  }
+  return history;
+}
 
 class _Runtime implements RoomRuntime {
   _Runtime(this.plan);
@@ -154,6 +228,32 @@ class _Store extends StatusStore {
   };
 }
 
+class _PeerActionApi extends ControlApi {
+  final renames = <(String, String)>[];
+  final deletions = <String>[];
+  VoidCallback? onDelete;
+  @override
+  Future<String> renameDevice({
+    required String controlServer,
+    required String authToken,
+    required String deviceId,
+    required String deviceName,
+  }) async {
+    renames.add((deviceId, deviceName));
+    return deviceName;
+  }
+
+  @override
+  Future<void> deleteDevice({
+    required String controlServer,
+    required String authToken,
+    required String deviceId,
+  }) async {
+    deletions.add(deviceId);
+    onDelete?.call();
+  }
+}
+
 class _Harness {
   _Harness(this.directory, this.settings, this.store);
   final Directory directory;
@@ -166,7 +266,10 @@ class _Harness {
   }
 }
 
-Future<_Harness> _harness({int rooms = 2}) async {
+Future<_Harness> _harness({
+  int rooms = 2,
+  String Function(int)? nameFor,
+}) async {
   final directory = await Directory.systemTemp.createTemp(
     'network-overview-test-',
   );
@@ -191,7 +294,10 @@ Future<_Harness> _harness({int rooms = 2}) async {
   );
   final store = _Store(settingsStore: settings, parallelRooms: manager);
   for (var index = 1; index <= rooms; index++) {
-    expect((await manager.connect(_room(index))).ok, isTrue);
+    expect(
+      (await manager.connect(_room(index, name: nameFor?.call(index)))).ok,
+      isTrue,
+    );
   }
   return _Harness(directory, settings, store);
 }
@@ -523,6 +629,29 @@ void main() {
       ];
       harness.store.parallelRooms.session(_roomOne)!.snapshot =
           DiagnosticsSnapshot.fromJson(roomRaw);
+      // The compact home can fit a single device row in a 500px-tall window;
+      // keep Room 2 scrollable so this test continues to exercise real offset
+      // restoration rather than an overscroll snapshot.
+      final roomTwoRaw = Map<String, dynamic>.from(_snapshot(_roomTwo, 2).raw);
+      final roomTwoPeer = Map<String, dynamic>.from(
+        (roomTwoRaw['peers'] as List).single as Map,
+      );
+      roomTwoRaw['peers'] = [
+        roomTwoPeer,
+        for (var i = 0; i < 4; i++)
+          {
+            ...roomTwoPeer,
+            'node_id': 'room-two-peer-$i',
+            'device_name': 'Shared room laptop $i',
+            'virtual_ip': '10.21.2.${10 + i}',
+          },
+      ];
+      roomTwoRaw['stats'] = {
+        ...(roomTwoRaw['stats'] as Map<String, dynamic>? ?? const {}),
+        'total_peers': 5,
+      };
+      harness.store.parallelRooms.session(_roomTwo)!.snapshot =
+          DiagnosticsSnapshot.fromJson(roomTwoRaw);
       await tester.pumpWidget(
         _app(
           P2WlanShell(
@@ -618,12 +747,20 @@ void main() {
       final home = tester.widget<DashboardPage>(find.byType(DashboardPage));
       home.onOpenRoomDevice!(_roomTwo, 'same-node');
       await tester.pumpAndSettle();
-      final roomPage = tester.widget<RoomsPage>(find.byType(RoomsPage));
-      expect(roomPage.initialRoomId, _roomTwo);
-      expect(roomPage.initialDeviceId, 'same-node');
-      roomPage.onDeviceDetailsClosed!();
+      expect(find.byType(RoomsPage, skipOffstage: false), findsNothing);
+      final detail = find.byType(DeviceDetailsDialog);
+      expect(
+        find.descendant(of: detail, matching: find.text('Room 2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: detail, matching: find.text('10.21.2.3')),
+        findsWidgets,
+      );
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
       await tester.pumpAndSettle();
       expect(find.byType(DashboardPage), findsOneWidget);
+      expect(restoredList.controller!.offset, closeTo(homeOffset, 1));
       expect(
         tester
             .widget<DashboardPage>(find.byType(DashboardPage))
@@ -734,6 +871,47 @@ void main() {
   );
 
   testWidgets(
+    'connected relay historical selection error is not the room issue reason',
+    (tester) async {
+      final harness = (await tester.runAsync(() => _harness(rooms: 1)))!;
+      addTearDown(harness.dispose);
+      final session = harness.store.parallelRooms.session(_roomOne)!;
+      final raw =
+          jsonDecode(jsonEncode(session.snapshot!.raw)) as Map<String, dynamic>;
+      raw['relay_connected'] = true;
+      raw['relay_selection'] = {
+        'selected_region': 'cn-east',
+        'selected_endpoint': '203.0.113.10:18081',
+        'selected_connect_latency_ms': 38,
+        'last_error': 'historical relay reconnect failure',
+      };
+      final health = Map<String, dynamic>.from(
+        raw['health'] as Map<String, dynamic>,
+      );
+      health['status'] = 'degraded';
+      raw['health'] = health;
+      session.snapshot = DiagnosticsSnapshot.fromJson(raw);
+
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+          ),
+        ),
+      );
+      final strings = AppStrings.fromCode('en');
+      expect(find.byKey(const Key('home-room-issue')), findsOneWidget);
+      expect(
+        find.textContaining(strings.issueServiceStatusDetail),
+        findsOneWidget,
+      );
+      expect(find.textContaining(strings.issueRelayDetail), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'connected rooms with no online peers invite devices and hide technical health reasons',
     (tester) async {
       final harness = (await tester.runAsync(_harness))!;
@@ -833,6 +1011,235 @@ void main() {
   );
 
   testWidgets(
+    'Home peer quick double activation opens one detail at the reported Mac width',
+    (tester) async {
+      tester.view.physicalSize = const Size(893, 566);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.primary = _snapshot(defaultNetworkId, 9);
+      await tester.pumpWidget(
+        _app(
+          P2WlanShell(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final home = find.byType(DashboardPage);
+      final state = tester.state(home);
+      final page = tester.widget<DashboardPage>(home);
+      final peer = harness.store.snapshot!.peers.single;
+      page.onOpenPeer!(peer);
+      page.onOpenPeer!(peer);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+      expect(tester.state(home), same(state));
+      expect(
+        find.byKey(const Key('node-detail-speedtest-same-node')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.state(home), same(state));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'standalone detail refuses a rename after the selected runtime is replaced',
+    (tester) async {
+      tester.view.physicalSize = const Size(893, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+      addTearDown(harness.dispose);
+      harness.store.primary = _snapshot(defaultNetworkId, 9);
+      final api = _PeerActionApi();
+      addTearDown(api.close);
+      await tester.pumpWidget(
+        _app(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showNetworkPeerDetails(
+                context,
+                settingsStore: harness.settings,
+                statusStore: harness.store,
+                selection: NetworkOverview.read(harness.store).peers.single,
+                mobile: false,
+                controlApi: api,
+              ),
+              child: const Text('Open detail'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open detail'));
+      await tester.pumpAndSettle();
+      final strings = AppStrings.fromCode('en');
+      final rename = find.text(strings.renameDevice);
+      await tester.ensureVisible(rename);
+      await tester.tap(rename);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'New label');
+      harness.store.replacePrimary(_snapshot(defaultNetworkId, 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(strings.save));
+      await tester.pumpAndSettle();
+      expect(api.renames, isEmpty);
+      expect(find.text(strings.deviceUnavailableBody), findsOneWidget);
+      await tester.tap(find.byKey(const Key('nodes-detail-close')));
+      await tester.pumpAndSettle();
+      expect(find.text('Open detail'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'standalone detail removes only the selected device and dismisses its route mobile=$mobile',
+      (tester) async {
+        tester.view.physicalSize = mobile
+            ? const Size(390, 844)
+            : const Size(893, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
+        addTearDown(harness.dispose);
+        harness.store.primary = _snapshot(defaultNetworkId, 9);
+        final api = _PeerActionApi();
+        addTearDown(api.close);
+        api.onDelete = () {
+          final raw = Map<String, dynamic>.from(harness.store.primary!.raw)
+            ..['peers'] = <Object>[];
+          harness.store.replacePrimary(DiagnosticsSnapshot.fromJson(raw));
+        };
+        await tester.pumpWidget(
+          _app(
+            Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showNetworkPeerDetails(
+                  context,
+                  settingsStore: harness.settings,
+                  statusStore: harness.store,
+                  selection: NetworkOverview.read(harness.store).peers.single,
+                  mobile: mobile,
+                  controlApi: api,
+                ),
+                child: const Text('Open detail'),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open detail'));
+        await tester.pumpAndSettle();
+        final strings = AppStrings.fromCode('en');
+        final remove = find.text(strings.removeDevice);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.removeDevice),
+        );
+        await tester.pumpAndSettle();
+        expect(api.deletions, ['same-node']);
+        expect(find.byType(DeviceDetailsDialog), findsNothing);
+        expect(find.byKey(const Key('nodes-mobile-detail')), findsNothing);
+        expect(find.text('Open detail').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'Home opens exact room peer without visiting Rooms or Devices mobile=$mobile',
+      (tester) async {
+        final size = mobile ? const Size(390, 844) : const Size(820, 700);
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final harness = (await tester.runAsync(_harness))!;
+        addTearDown(harness.dispose);
+        await tester.pumpWidget(
+          _app(
+            P2WlanShell(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+              capabilities: PlatformCapabilities.fromPlatform(
+                mobile ? 'android' : 'macos',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final home = tester.state(find.byType(DashboardPage));
+        final selection = NetworkOverview.read(harness.store).peers.last;
+        final row = find.byKey(Key('home-device-row-${selection.identity}'));
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        final detail = find.byType(DeviceDetailsDialog);
+        expect(detail, findsOneWidget);
+        expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+        expect(find.byType(RoomsPage, skipOffstage: false), findsNothing);
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.2.3')),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.1.3')),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: detail, matching: find.text('Room 2')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: detail,
+            matching: find.text(AppStrings.fromCode('en').renameDevice),
+          ),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const Key('nodes-detail-close')));
+        await tester.pumpAndSettle();
+        expect(tester.state(find.byType(DashboardPage)), same(home));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pumpAndSettle();
+        harness.store.nextSession();
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: detail, matching: find.text('10.21.2.3')),
+          findsNothing,
+        );
+        expect(
+          find.text(AppStrings.fromCode('en').deviceUnavailableBody),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('nodes-detail-close')));
+        await tester.pumpAndSettle();
+        // Account/session changes intentionally replace the Home state.
+        expect(find.byType(DashboardPage), findsOneWidget);
+        expect(find.byType(NodesPage, skipOffstage: false), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  testWidgets(
     'home traffic deduplicates a room across owners and limits selected scope',
     (tester) async {
       final harness = (await tester.runAsync(_harness))!;
@@ -901,6 +1308,64 @@ void main() {
       expect(
         find.byKey(const ValueKey('traffic-network-primary-total')),
         findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'selected primary traffic history uses the runtime network, not settings network',
+    (tester) async {
+      final harness = (await tester.runAsync(_harness))!;
+      addTearDown(harness.dispose);
+      const runtimeNetwork = 'runtime-primary-network';
+      const settingsNetwork = 'settings-primary-network';
+      await tester.runAsync(
+        () => harness.settings.updateSettings(
+          harness.settings.settings.copyWith(networkId: settingsNetwork),
+        ),
+      );
+      harness.store.primary = _snapshot(runtimeNetwork, 9);
+      final history = await tester.runAsync(
+        () => _seededHistory(
+          harness.settings.settings,
+          primaryNetwork: runtimeNetwork,
+          settingsNetwork: settingsNetwork,
+        ),
+      );
+      addTearDown(history!.dispose);
+      await tester.pumpWidget(
+        _app(
+          TrafficHistoryScope(
+            store: history,
+            settings: harness.settings.settings,
+            onRefresh: () {},
+            child: DashboardPage(
+              settingsStore: harness.settings,
+              statusStore: harness.store,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const Key('network-scope-picker'));
+      await tester.ensureVisible(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-primary')),
+      );
+      await tester.pumpAndSettle();
+      final saved = tester
+          .widget<Text>(find.byKey(const Key('home-traffic-history-total')))
+          .data;
+      expect(saved, contains('16.0 KB'));
+      expect(
+        saved,
+        isNot(contains('8.0 KB')),
+        reason:
+            'primary history must not borrow the different settings network',
       );
       expect(tester.takeException(), isNull);
     },
@@ -1471,7 +1936,7 @@ void main() {
   });
 
   testWidgets(
-    'selected but unverified direct path stays probing in filters and detail actions',
+    'selected but unverified direct path stays pending in filters and detail actions',
     (tester) async {
       final harness = (await tester.runAsync(() => _harness(rooms: 0)))!;
       addTearDown(harness.dispose);
@@ -1500,7 +1965,7 @@ void main() {
       );
       final row = find.byKey(const Key('node-row-same-node'));
       expect(
-        find.descendant(of: row, matching: find.text('probing')),
+        find.descendant(of: row, matching: find.text('Pending')),
         findsOneWidget,
       );
       Future<void> selectFilter(String name) async {
@@ -1823,4 +2288,238 @@ void main() {
       expect(overview.needsAttention, isFalse);
     },
   );
+
+  testWidgets(
+    'same-name rooms keep distinct IDs in scope picker and route by room ID',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = (await tester.runAsync(
+        () => _harness(rooms: 2, nameFor: (_) => 'Same room'),
+      ))!;
+      addTearDown(harness.dispose);
+      final opened = <String>[];
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onOpenRooms: () {},
+            onOpenRoom: opened.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final overview = NetworkOverview.read(harness.store);
+      final rooms = overview.rooms.toList();
+      expect(rooms, hasLength(2));
+      expect(rooms.map((scope) => scope.id).toSet(), {
+        'room:$_roomOne',
+        'room:$_roomTwo',
+      });
+      await tester.ensureVisible(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('network-scope-picker')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomOne')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+        findsOneWidget,
+      );
+      expect(find.text('Same room · 0001'), findsOneWidget);
+      expect(find.text('Same room · 0002'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Same room · 0002'), findsOneWidget);
+      final second = overview.peers.firstWhere(
+        (peer) => peer.roomId == _roomTwo,
+      );
+      final row = find.byKey(Key('home-device-row-${second.identity}'));
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pump();
+      expect(opened, [_roomTwo]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'same-name peer in two rooms keeps independent path after room switch',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final harness = (await tester.runAsync(() => _harness(rooms: 2)))!;
+      addTearDown(harness.dispose);
+      DiagnosticsSnapshot roomSnapshot(
+        String roomId,
+        int subnet, {
+        required String state,
+        required String activePath,
+        required String directType,
+        required String activePathType,
+        required Map<String, dynamic> direct,
+        required Map<String, dynamic> relay,
+        required bool isRelay,
+        String? confirmedEndpoint,
+        int? confirmedGeneration,
+      }) {
+        final session = harness.store.parallelRooms.session(roomId)!;
+        final raw = jsonDecode(
+          jsonEncode(session.snapshot!.raw),
+        ) as Map<String, dynamic>;
+        raw['network_generation'] = subnet;
+        raw['peers'] = [
+          {
+            'node_id': 'same-node',
+            'device_name': 'Shared laptop',
+            'virtual_ip': '10.21.$subnet.3',
+            'online': true,
+            'state': state,
+            'active_path': activePath,
+            'active_path_type': activePathType,
+            'direct_type': directType,
+            'is_relay': isRelay,
+            'relay_confirmed_endpoint': confirmedEndpoint,
+            'relay_confirmed_generation': confirmedGeneration,
+            'direct': direct,
+            'relay': relay,
+            'current_path_selection': {
+              'path': activePath,
+              'reason_code': activePath == 'relay'
+                  ? 'path_relay_fallback'
+                  : 'path_direct_confirmed',
+              'reason': activePath == 'relay'
+                  ? 'direct path failed; relay confirmed'
+                  : 'confirmed direct path',
+              'direct_confirmed': activePath == 'direct',
+              'relay_hedged': false,
+            },
+          },
+        ];
+        raw['stats'] = {
+          ...?(raw['stats'] as Map<String, dynamic>?),
+          'total_peers': 1,
+        };
+        return DiagnosticsSnapshot.fromJson(raw);
+      }
+
+      final first = roomSnapshot(
+        _roomOne,
+        1,
+        state: 'direct',
+        activePath: 'direct',
+        directType: 'public_udp',
+        activePathType: 'udp_direct',
+        direct: {'latency_ms': 12, 'last_success_age_ms': 50},
+        relay: const {},
+        isRelay: false,
+      );
+      final second = roomSnapshot(
+        _roomTwo,
+        2,
+        state: 'relay',
+        activePath: 'relay',
+        directType: 'relay',
+        activePathType: 'tls_relay',
+        direct: const {},
+        relay: {'latency_ms': 43, 'last_success_age_ms': 50},
+        isRelay: true,
+        confirmedEndpoint: 'relay.test:443',
+        confirmedGeneration: 2,
+      );
+      harness.store.parallelRooms.session(_roomOne)!.snapshot = first;
+      harness.store.parallelRooms.session(_roomTwo)!.snapshot = second;
+      harness.store.notifyListeners();
+      final overview = NetworkOverview.read(harness.store);
+      final firstPeer = overview.peers.firstWhere(
+        (item) => item.roomId == _roomOne,
+      );
+      final secondPeer = overview.peers.firstWhere(
+        (item) => item.roomId == _roomTwo,
+      );
+      expect(firstPeer.peer.nodeId, 'same-node');
+      expect(secondPeer.peer.nodeId, 'same-node');
+      expect(firstPeer.identity, isNot(secondPeer.identity));
+      expect(firstPeer.peer.path, 'direct');
+      expect(secondPeer.peer.path, 'relay');
+
+      await tester.pumpWidget(
+        _app(
+          DashboardPage(
+            settingsStore: harness.settings,
+            statusStore: harness.store,
+            capabilities: PlatformCapabilities.fromPlatform('macos'),
+            onOpenRooms: () {},
+            onOpenRoom: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const Key('network-scope-picker'));
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomOne')),
+      );
+      await tester.pumpAndSettle();
+      final firstRow = find.byKey(Key('home-device-row-${firstPeer.identity}'));
+      await tester.ensureVisible(firstRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: firstRow, matching: find.text('Direct')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(Key('home-device-row-${secondPeer.identity}')),
+        findsNothing,
+      );
+
+      await tester.tap(picker);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('network-scope-option-room:$_roomTwo')),
+      );
+      await tester.pumpAndSettle();
+      final secondRow = find.byKey(
+        Key('home-device-row-${secondPeer.identity}'),
+      );
+      await tester.ensureVisible(secondRow);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: secondRow, matching: find.text('Relay')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(Key('home-device-row-${firstPeer.identity}')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test('overview cache does not leak previous account room scopes after session change', () async {
+    final harness = await _harness(rooms: 2);
+    addTearDown(harness.dispose);
+    harness.store.primary = _snapshot(harness.settings.settings.networkId, 9);
+    final before = NetworkOverview.read(harness.store);
+    expect(before.rooms, hasLength(2));
+    await harness.settings.updateSettings(
+      harness.settings.settings.copyWith(authToken: 'another-account'),
+    );
+    final after = NetworkOverview.read(harness.store);
+    expect(identical(before, after), isFalse);
+    expect(after.rooms, isEmpty);
+    expect(
+      after.peers.where((peer) => peer.roomId != null),
+      isEmpty,
+      reason: 'old account parallel room peers must not cross session cache',
+    );
+  });
 }

@@ -135,3 +135,317 @@ async fn uncommitted_full_discovery_does_not_disable_an_active_socket_pool() {
         "accepted reports still apply the policy"
     );
 }
+
+#[tokio::test]
+async fn candidate_gather_commit_blocks_on_nat_writer_and_rejects_stale_generation() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let old_endpoint = "198.51.100.9:40000";
+    let old_profile = report.nat_profile;
+    let held_nat_writer = nat_store.write().await;
+    let mut future = Box::pin(commit_candidate_gather(
+        &fence,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        old_profile,
+        Some((
+            vec![old_endpoint.to_string()],
+            HashMap::from([(old_endpoint.to_string(), "stun_observed".to_string())]),
+            vec!["public-ip:198.51.100.9".to_string()],
+        )),
+        Some("test stale gather commit"),
+    ));
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(waker);
+    assert!(
+        std::future::Future::poll(future.as_mut(), &mut context).is_pending(),
+        "commit must be blocked on the held nat_profile writer"
+    );
+    let accepted_generation = peers.advance_network_generation("test new handover").await;
+    assert!(udp.clear_inbound_publication_owner_if_matches(1));
+    drop(held_nat_writer);
+    let outcome = future.await;
+    assert!(
+        matches!(
+            outcome,
+            Err(CandidateGatherCommitFailure::Stale(
+                "network_generation_changed"
+            ))
+        ),
+        "stale gather must be rejected at the commit writer barrier: {outcome:?}"
+    );
+    assert_eq!(peers.current_network_generation_sync(), accepted_generation);
+    assert!(nat_store.read().await.is_none());
+    assert!(snapshots.read().await.is_none());
+    assert!(local_candidates.read().await.is_empty());
+    assert!(local_sources.read().await.is_empty());
+    assert!(local_identity.read().await.is_empty());
+    assert_eq!(peers.current_local_profile_generation_sync(), 0);
+}
+
+#[tokio::test]
+async fn candidate_gather_commit_wait_does_not_hold_candidate_locks() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let held_nat_writer = nat_store.write().await;
+    let mut future = Box::pin(commit_candidate_gather(
+        &fence,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        report.nat_profile,
+        Some((
+            vec!["198.51.100.11:40000".into()],
+            HashMap::new(),
+            vec!["public-ip:198.51.100.11".into()],
+        )),
+        None,
+    ));
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(waker);
+    assert!(
+        std::future::Future::poll(future.as_mut(), &mut context).is_pending(),
+        "commit must wait for the held nat_profile writer"
+    );
+    {
+        let snapshot_probe = snapshots
+            .try_write()
+            .expect("candidate snapshot writer must not be held while waiting for another lock");
+        drop(snapshot_probe);
+        let _sources_probe = local_sources
+            .try_write()
+            .expect("candidate source mirror must not be held while waiting for another lock");
+    }
+    drop(held_nat_writer);
+    let outcome = future.await;
+    assert!(
+        outcome.is_ok(),
+        "current commit should succeed once the writer is released: {outcome:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn candidate_gather_commit_lock_contention_deadline_is_typed_and_zero_write() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    drop(refresh_guard);
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let held_nat_writer = nat_store.write().await;
+    let started = tokio::time::Instant::now();
+    let outcome = commit_candidate_gather(
+        &fence,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        report.nat_profile,
+        Some((
+            vec!["198.51.100.12:40000".into()],
+            HashMap::new(),
+            vec!["public-ip:198.51.100.12".into()],
+        )),
+        Some("bounded contention test"),
+    )
+    .await;
+    assert!(matches!(
+        outcome,
+        Err(CandidateGatherCommitFailure::LockContentionDeadline)
+    ));
+    assert!(started.elapsed() >= Duration::from_millis(250));
+    assert!(peers.current_local_profile_generation_sync() == 0);
+    assert!(peers.current_network_generation_sync() == 0);
+    assert!(snapshots.read().await.is_none());
+    assert!(local_candidates.read().await.is_empty());
+    assert!(local_sources.read().await.is_empty());
+    assert!(local_identity.read().await.is_empty());
+    drop(held_nat_writer);
+    assert!(nat_store.read().await.is_none());
+}
+
+#[tokio::test]
+async fn candidate_gather_commit_cancellation_before_locks_leave_no_write_or_held_guard() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    drop(refresh_guard);
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let held_nat_writer = nat_store.write().await;
+    let mut future = Box::pin(commit_candidate_gather(
+        &fence,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        report.nat_profile,
+        Some((
+            vec!["198.51.100.13:40000".into()],
+            HashMap::new(),
+            vec!["public-ip:198.51.100.13".into()],
+        )),
+        Some("cancel before lock test"),
+    ));
+    let waker = std::task::Waker::noop();
+    let mut context = std::task::Context::from_waker(waker);
+    assert!(std::future::Future::poll(future.as_mut(), &mut context).is_pending());
+    drop(future);
+    assert!(snapshots.try_write().is_ok());
+    assert!(local_candidates.try_write().is_ok());
+    assert!(peers.current_local_profile_generation_sync() == 0);
+    assert!(peers.current_network_generation_sync() == 0);
+    drop(held_nat_writer);
+    assert!(nat_store.read().await.is_none());
+}
+
+#[tokio::test]
+async fn candidate_commit_cleanup_scopes_old_profile_and_network_generations() {
+    let (peers, udp) = gather_fence_transport().await;
+    peers
+        .hard_hard_test_install_session("old-profile", "old-profile-token", 0, 0)
+        .await;
+    peers
+        .hard_hard_test_install_session("new-profile", "new-profile-token", 1, 0)
+        .await;
+    peers
+        .clear_hard_hard_sessions_before_profile_generation(1)
+        .await;
+    assert!(!peers.hard_hard_session_is_active("old-profile").await);
+    assert!(peers.hard_hard_session_is_active("new-profile").await);
+
+    peers
+        .hard_hard_test_install_session("old-network-a", "old-network-token-a", 1, 0)
+        .await;
+    peers
+        .hard_hard_test_install_session("old-network-b", "old-network-token-b", 1, 0)
+        .await;
+    let advanced = peers
+        .advance_network_generation_if_current(0, "scoped network cleanup")
+        .await;
+    assert_eq!(advanced, Some(1));
+    assert!(!peers.hard_hard_session_is_active("old-network-a").await);
+    assert!(!peers.hard_hard_session_is_active("old-network-b").await);
+    assert!(
+        !peers.hard_hard_session_is_active("new-profile").await,
+        "the network-generation advance clears sessions bound to the old network generation"
+    );
+    peers
+        .hard_hard_test_install_session("new-network", "new-network-token", 1, 1)
+        .await;
+    assert_eq!(
+        peers
+            .advance_network_generation_if_current(0, "stale advance")
+            .await,
+        None
+    );
+    assert_eq!(peers.current_network_generation_sync(), 1);
+    assert!(peers.hard_hard_session_is_active("new-network").await);
+    let _ = udp;
+}
+
+#[tokio::test]
+async fn candidate_gather_commit_scopes_hard_hard_cleanup_to_old_profile_generation() {
+    let (peers, udp) = gather_fence_transport().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    let nat_store = Arc::new(RwLock::new(None));
+    let local_candidates = Arc::new(RwLock::new(Vec::new()));
+    let local_sources = Arc::new(RwLock::new(HashMap::new()));
+    let local_identity = Arc::new(RwLock::new(Vec::new()));
+    let refresh_lock = Mutex::new(());
+    let refresh_guard = refresh_lock.lock().await;
+    let fence = CandidateGatherFence::capture(&refresh_guard, &udp, &peers, &snapshots).await;
+    drop(refresh_guard);
+    peers
+        .hard_hard_test_install_session("old-profile", "old-profile-token", 0, 0)
+        .await;
+    peers
+        .hard_hard_test_install_session("new-profile", "new-profile-token", 1, 0)
+        .await;
+    let report = p2pnet_nat::candidate_report_from_observations(
+        udp.local_addr().unwrap(),
+        false,
+        Vec::new(),
+    );
+    let outcome = commit_candidate_gather(
+        &fence,
+        &udp,
+        &peers,
+        &snapshots,
+        &nat_store,
+        &local_candidates,
+        &local_sources,
+        &local_identity,
+        report.nat_profile,
+        Some((
+            vec!["198.51.100.14:40000".into()],
+            HashMap::new(),
+            vec!["public-ip:198.51.100.14".into()],
+        )),
+        None,
+    )
+    .await;
+    assert!(outcome.is_ok(), "commit should succeed: {outcome:?}");
+    assert!(!peers.hard_hard_session_is_active("old-profile").await);
+    assert!(
+        peers.hard_hard_session_is_active("new-profile").await,
+        "session admitted under the committed profile generation must survive cleanup"
+    );
+}

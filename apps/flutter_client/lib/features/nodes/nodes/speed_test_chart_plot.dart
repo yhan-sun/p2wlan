@@ -52,7 +52,7 @@ class _SpeedChartPlotState extends State<_SpeedChartPlot>
     _fromMax = _targetMax = widget.maxSpeed;
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 134),
+      duration: AppTokens.durationChartSampleReveal,
       value: 1,
     );
   }

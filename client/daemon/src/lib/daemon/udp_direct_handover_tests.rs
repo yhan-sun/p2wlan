@@ -449,3 +449,124 @@ async fn network_hint_interrupts_bind_backoff_and_preserves_later_fault_delay() 
         .await
         .is_none());
 }
+
+#[tokio::test]
+async fn simultaneous_hints_same_port_rebind_once_with_fresh_publication_identity() {
+    let daemon = Daemon::new(Config::generate_default("https://ctrl.test", "net1").unwrap());
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let (network_tx, network_rx) = broadcast::channel(8);
+    let mut context = test_context(&daemon, shutdown_rx);
+    context.android_network_change_rx = Some(Arc::new(Mutex::new(network_rx)));
+    let mut updates = daemon.udp_transport_publication.subscribe();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let first_addr = Arc::new(std::sync::Mutex::new(None::<SocketAddr>));
+    let binder_attempts = attempts.clone();
+    let binder_addr = first_addr.clone();
+    let worker = tokio::spawn(run_udp_direct_task_with_binder(
+        context,
+        move |bind, peers| {
+            let attempt = binder_attempts.fetch_add(1, Ordering::SeqCst);
+            let first_addr = binder_addr.clone();
+            async move {
+                let bind_addr = if attempt == 0 {
+                    bind
+                } else {
+                    first_addr
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .expect("first bind address must exist")
+                };
+                let udp = UdpTransport::bind(bind_addr, peers).await?;
+                if attempt == 0 {
+                    *first_addr.lock().unwrap_or_else(|p| p.into_inner()) = Some(udp.local_addr()?);
+                }
+                Ok(UdpDirectBinding {
+                    udp,
+                    route_signature: Vec::new(),
+                })
+            }
+        },
+    ));
+    timeout(Duration::from_secs(2), updates.changed())
+        .await
+        .expect("initial UDP publication did not arrive")
+        .expect("UDP publication sender closed");
+    let old_transport = updates
+        .borrow()
+        .clone()
+        .expect("initial UDP transport must be published");
+    let old_addr = old_transport.local_addr().unwrap();
+    let old_owner = old_transport.inbound_publication_owner();
+    assert_ne!(old_owner, 0, "published transport must carry an owner");
+    let old_generation = daemon.peers.current_network_generation_sync();
+    let old_instance = old_transport.transport_instance_id();
+    let old_fence = crate::control::EndpointPublicationFence::new(&old_transport, &daemon.peers);
+    assert!(old_fence.is_current());
+    // Release the test's strong handle before the same-port rebind. The
+    // worker owns the socket until withdrawal; keeping our clone would prevent
+    // the OS from reusing the port and would not model production replacement.
+    drop(old_transport);
+
+    // Two physical edges arrive together before the worker can consume the
+    // first; newest-wins coalescing must produce exactly one replacement bind.
+    network_tx
+        .send(AndroidNetworkChangeHint {
+            kotlin_network_generation: 2,
+            network_identity_hash: "simultaneous-handover-a".into(),
+        })
+        .unwrap();
+    network_tx
+        .send(AndroidNetworkChangeHint {
+            kotlin_network_generation: 3,
+            network_identity_hash: "simultaneous-handover-b".into(),
+        })
+        .unwrap();
+
+    timeout(Duration::from_secs(2), updates.changed())
+        .await
+        .expect("old UDP publication was not withdrawn")
+        .expect("UDP publication sender closed");
+    assert!(updates.borrow().is_none());
+    timeout(Duration::from_secs(2), updates.changed())
+        .await
+        .expect("replacement UDP publication did not arrive")
+        .expect("UDP publication sender closed");
+    let new_transport = updates
+        .borrow()
+        .clone()
+        .expect("replacement UDP transport must be published");
+    assert_eq!(
+        attempts.load(Ordering::SeqCst),
+        2,
+        "two queued edges must bind once"
+    );
+    assert_eq!(new_transport.local_addr().unwrap(), old_addr);
+    assert_ne!(old_instance, new_transport.transport_instance_id());
+    assert_eq!(
+        daemon.peers.current_network_generation_sync(),
+        old_generation.saturating_add(1),
+        "one effective handover must advance the authoritative generation once"
+    );
+    assert_ne!(new_transport.inbound_publication_owner(), 0);
+    assert_ne!(
+        new_transport.inbound_publication_owner(),
+        old_owner,
+        "same-port replacement must receive a fresh publication owner"
+    );
+    assert!(
+        !old_fence.is_current(),
+        "old owner/generation fence must not match the same-port replacement"
+    );
+
+    let _ = shutdown_tx.send(true);
+    timeout(Duration::from_secs(2), worker)
+        .await
+        .expect("UDP supervisor must stop promptly")
+        .expect("UDP supervisor task must not panic")
+        .expect("UDP supervisor must exit cleanly");
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        daemon.peers.current_network_generation_sync(),
+        old_generation.saturating_add(1)
+    );
+}

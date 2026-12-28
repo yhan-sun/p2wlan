@@ -79,9 +79,9 @@ JsonMap _map(dynamic value) {
   return {};
 }
 
-String _value(dynamic value) {
+String _value(dynamic value, AppStrings strings) {
   if (value == null) return '—';
-  if (value is bool) return value ? 'yes' : 'no';
+  if (value is bool) return value ? strings.yes : strings.no;
   if (value is num) return value.toString();
   if (value is Iterable) return value.join(', ');
   if (value is Map) return jsonEncode(value);

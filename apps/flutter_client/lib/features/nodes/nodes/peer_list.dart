@@ -91,6 +91,7 @@ class _PeerListRow extends StatelessWidget {
                   peer: peer,
                   speedBytesPerSecond: speedBytesPerSecond,
                   strings: strings,
+                  pathKey: Key('node-path-${scopeIdentity ?? peer.nodeId}'),
                   compact: compact,
                   scopeLabel: scopeLabel,
                   current: current,
@@ -120,6 +121,7 @@ class _RowContent extends StatelessWidget {
     required this.peer,
     required this.speedBytesPerSecond,
     required this.strings,
+    required this.pathKey,
     required this.compact,
     this.scopeLabel,
     this.current = true,
@@ -130,6 +132,7 @@ class _RowContent extends StatelessWidget {
   final PeerSnapshot peer;
   final int? speedBytesPerSecond;
   final AppStrings strings;
+  final Key pathKey;
   final bool compact;
 
   @override
@@ -140,6 +143,7 @@ class _RowContent extends StatelessWidget {
         peer: peer,
         speedBytesPerSecond: speedBytesPerSecond,
         strings: strings,
+        pathKey: pathKey,
         scopeLabel: scopeLabel,
         current: current,
       );
@@ -147,7 +151,7 @@ class _RowContent extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        _PeerLeading(peer: peer, strings: strings, current: current),
+        _PeerLeading(peer: peer, current: current),
         const SizedBox(width: AppTokens.space10),
         Expanded(
           child: _PeerPrimaryText(
@@ -158,7 +162,7 @@ class _RowContent extends StatelessWidget {
         ),
         const SizedBox(width: AppTokens.space10),
         SizedBox(
-          width: 202,
+          width: 238,
           child: Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
@@ -180,12 +184,17 @@ class _RowContent extends StatelessWidget {
                 animate: true,
               ),
               const SizedBox(width: 8),
-              _PeerMetricText(
-                value: current ? _rowPathLabel(strings, peer) : strings.stale,
-                width: 60,
-                color: current
-                    ? _rowStatusColor(context, peer)
-                    : P2WlanColors.of(context).offline,
+              SizedBox(
+                width: 96,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: PeerPathIndicator.fromPeer(
+                    key: pathKey,
+                    peer: peer,
+                    current: current,
+                    compact: true,
+                  ),
+                ),
               ),
             ],
           ),
@@ -207,6 +216,7 @@ class _CompactRowContent extends StatelessWidget {
     required this.peer,
     required this.speedBytesPerSecond,
     required this.strings,
+    required this.pathKey,
     this.scopeLabel,
     this.current = true,
   });
@@ -216,14 +226,11 @@ class _CompactRowContent extends StatelessWidget {
   final PeerSnapshot peer;
   final int? speedBytesPerSecond;
   final AppStrings strings;
+  final Key pathKey;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final statusLabel = current ? _rowPathLabel(strings, peer) : strings.stale;
-    final statusColor = current
-        ? _rowStatusColor(context, peer)
-        : P2WlanColors.of(context).offline;
     Widget metric(String value, String kind) => LiveReading(
       key: ValueKey(kind),
       identity: value,
@@ -242,7 +249,7 @@ class _CompactRowContent extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _PeerLeading(peer: peer, strings: strings, current: current),
+            _PeerLeading(peer: peer, current: current),
             const SizedBox(width: AppTokens.space8),
             Expanded(
               child: _PeerPrimaryText(
@@ -267,13 +274,11 @@ class _CompactRowContent extends StatelessWidget {
             spacing: 12,
             runSpacing: 4,
             children: [
-              Text(
-                statusLabel,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: statusColor,
-                ),
+              PeerPathIndicator.fromPeer(
+                key: pathKey,
+                peer: peer,
+                current: current,
+                compact: true,
               ),
               if (current && peer.online && peer.latencyMs != null)
                 metric('RTT ${formatLatency(peer.latencyMs)}', 'rtt'),
@@ -325,26 +330,21 @@ class _PeerMetricText extends StatelessWidget {
 }
 
 class _PeerLeading extends StatelessWidget {
-  const _PeerLeading({
-    required this.peer,
-    required this.strings,
-    this.current = true,
-  });
+  const _PeerLeading({required this.peer, this.current = true});
 
   final bool current;
 
   final PeerSnapshot peer;
-  final AppStrings strings;
 
   @override
   Widget build(BuildContext context) {
     final colors = P2WlanColors.of(context);
     final theme = Theme.of(context);
-    final statusColor = current
-        ? _rowStatusColor(context, peer)
-        : P2WlanColors.of(context).offline;
-    return Semantics(
-      label: current ? _rowPathLabel(strings, peer) : strings.stale,
+    final statusColor = peerPathColor(
+      colors,
+      peerPathKind(peer, current: current),
+    );
+    return ExcludeSemantics(
       child: SizedBox(
         width: 32,
         height: 32,

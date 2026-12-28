@@ -29,7 +29,13 @@ class PlatformCapabilities {
     this.canConfigureWakeTarget = false,
     this.canAutoStartPersonalNetwork = false,
     this.canConfigureTransportOverrides = false,
+    this.platform,
   });
+
+  /// Normalized OS name when known (windows, macos, linux, android, ios,
+  /// fuchsia, ohos, web). Used for platform-specific font/renderer decisions
+  /// without re-reading Platform.isX in widgets.
+  final String? platform;
 
   /// Desktop/local can start, stop, restart the local daemon.
   final bool canControlLocalDaemon;
@@ -101,6 +107,7 @@ class PlatformCapabilities {
           canConfigureWakeTarget: os == 'windows',
           canConfigureTransportOverrides: true,
           canAutoStartPersonalNetwork: true,
+          platform: os,
         );
       case 'android':
         return const PlatformCapabilities(
@@ -116,6 +123,7 @@ class PlatformCapabilities {
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
           canAutoStartPersonalNetwork: true,
+          platform: 'android',
         );
       case 'ios':
         return const PlatformCapabilities(
@@ -130,6 +138,7 @@ class PlatformCapabilities {
           canManageRemoteDevices: true,
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
+          platform: 'ios',
         );
       case 'fuchsia':
         return const PlatformCapabilities(
@@ -144,6 +153,7 @@ class PlatformCapabilities {
           canManageRemoteDevices: true,
           canReceiveRoomLinks: false,
           canOpenExternalUrls: false,
+          platform: 'fuchsia',
         );
       case 'ohos':
         return const PlatformCapabilities(
@@ -159,6 +169,7 @@ class PlatformCapabilities {
           canReceiveRoomLinks: false,
           canOpenExternalUrls: false,
           canReadNativeBuildInfo: true,
+          platform: 'ohos',
         );
       case 'web':
         return const PlatformCapabilities(
@@ -173,9 +184,10 @@ class PlatformCapabilities {
           canManageRemoteDevices: true,
           canReceiveRoomLinks: true,
           canOpenExternalUrls: true,
+          platform: 'web',
         );
       default:
-        return const PlatformCapabilities(
+        return PlatformCapabilities(
           canControlLocalDaemon: false,
           canRequestElevation: false,
           canVerifyRoutes: false,
@@ -187,6 +199,7 @@ class PlatformCapabilities {
           canManageRemoteDevices: true,
           canReceiveRoomLinks: false,
           canOpenExternalUrls: false,
+          platform: os,
         );
     }
   }
@@ -224,6 +237,7 @@ class PlatformCapabilities {
           canConfigureTransportOverrides && !off('canControlLocalDaemon'),
       canAutoStartPersonalNetwork:
           canAutoStartPersonalNetwork && !off('canActAsLocalVpnNode'),
+      platform: platform,
     );
   }
 }

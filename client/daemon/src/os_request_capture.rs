@@ -20,6 +20,8 @@ pub(crate) use registry::{
 pub(crate) use registry::{
     OriginalKernelCurrentOwners, OriginalKernelExchange, OriginalKernelOnce,
 };
+#[cfg(all(unix, test))]
+pub(crate) use registry::{TestCompletionCallback, TestCompletionStep};
 
 #[cfg(any(target_os = "linux", all(unix, test)))]
 pub(crate) fn original_kernel_monotonic_ns() -> Option<u64> {

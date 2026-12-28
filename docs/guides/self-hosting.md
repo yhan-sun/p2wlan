@@ -36,7 +36,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 使用内置 edge 的公网 Docker 部署会为 HTTPS 入口预留主机 TCP 80 和 443。安装器使用配置的域名和证书信任链，经本机 HTTPS 端口请求 Control 的 `/health`，收到 HTTP 200 后才报告成功。ACME 钩子保存在 Certbot 管理目录中，仅注册到选中的证书。续期会按原运行状态重建受影响的容器，并核对 HTTPS 和 Relay 端口实际提供的证书指纹。已有的托管全局钩子会迁移，原续期配置保存在专用钩子目录；检测到自定义钩子时会提示整合。
 
 
-这个入口要求 `main` 已提供 `bootstrap-server.sh`，并已有包含对应安装器与资产的正式服务端 Release。脚本分别按原生归档和 Docker 资产筛选，只有原生归档的版本不会被 Docker 方式选中；历史归档仍须具备相应安装器接口。查找不到匹配发布或校验失败时会停止，不回退到未校验源码部署。Docker 公网部署可在向导内自动申请并续期 Let's Encrypt 证书，也可以继续使用自带证书；原生 systemd 部署仍需部署者准备可信 HTTPS/WSS 反向代理和 Relay 证书。
+这个入口要求 `main` 已提供 `bootstrap-server.sh`，并已有包含对应安装器与资产的正式服务端 Release。脚本分别按原生归档和 Docker 资产筛选，只有原生归档的版本不会被 Docker 方式选中；历史归档仍须具备相应安装器接口。查找不到匹配发布或校验失败时会停止，不回退到未校验源码部署。支持相应安装功能的 Docker 与原生 systemd 发布包均可在公网部署向导内自动申请并续期 Let's Encrypt 证书，也可以继续使用自带证书。原生自动模式配置宿主 nginx；自带证书模式由部署者维护 HTTPS/WSS 反代。
 
 引导脚本的 `main` 地址用于获取当前安装入口；实际程序、源码和 Docker 模板来自一个已经解析并固定的 Release。需要固定复现时显式指定方式和 tag，例如选择默认的 Docker 源码构建：
 
@@ -44,12 +44,30 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 直接安装将 `--method docker` 换为 `--method native`。Docker 的 `--docker-mode build` 是默认值，无额外选择菜单；只有所选版本另有镜像资产时，才可显式加 `--docker-mode image` 使用预构建镜像。
 
-自动发现最多读取 5 页、每页 100 条 Release，并直接选择最新完整发布。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
+自动发现按 GitHub 返回的顺序每页查 10 条（最多 500 条；目录查询共享约 45 秒等待预算），在首个含匹配发布的页面内按发布时间选最新的完整包，不再等待后续页。传输中断或 HTTP/2 错误时会尝试 HTTP/1.1，证书校验保持启用。需要固定或回退版本时，使用上面的明确版本命令绕过版本比较。无人值守默认安装最新完整发布；建议用 `--method` 明确方式，未传时默认 Docker；允许安装缺失依赖时再加 `--install-deps`，需要复现时再传 `--version`。Docker 示例：
 
     curl -fsSL https://raw.githubusercontent.com/yhan-sun/p2wlan/main/scripts/bootstrap-server.sh | sudo bash -s -- \
       --method docker --docker-mode build --version server-vX.Y.Z --non-interactive --install-deps \
       --dir /opt/p2wlan-docker --relay-endpoint tls://relay.example.com:18081 \
       --tls-cert /etc/ssl/p2wlan/fullchain.pem --tls-key /etc/ssl/p2wlan/privkey.pem
+
+**慢速下载。** 正式发布归档默认没有总下载时限；保持传输即可继续，连接超时为 15 秒，持续 90 秒低于 1 B/s 才判定传输停滞。网络中断后同一来源最多重试三次并尝试 HTTP Range 断点续传，不支持 Range 时最多从头重试一次。切换镜像与 GitHub 时丢弃旧来源的部分文件，完整包依旧必须通过原有 SHA-256 和包内校验。版本列表、签名索引及 checksum 仍使用较短时限。无人值守部署如需总时限，可传 `--download-timeout 3600`（0 表示默认无总时限，其他允许 300–21600 秒），也可设 `P2WLAN_DOWNLOAD_TIMEOUT`；该预算包含同一归档的所有来源与重试，不包含依赖安装或容器镜像拉取。原生安装器、管理器在线升级和 SSH 部署助手同样支持此归档参数，已发布旧版本的脚本需更新后才能使用。
+
+**镜像与离线。** 默认不假定存在国内镜像，也不需要注册表帐号。官方 bootstrap 的对象域名、发行公钥和镜像仓库默认值当前留空；只有经确认的公共入口和公钥以源码更改发布后，原仓库的一行默认命令才会自动使用它们，其他仓库不会继承。若维护者已配置对象镜像，可用 `--asset-mirror HTTPS_BASE`（或 `P2WLAN_ASSET_MIRROR`）先从镜像取包；镜像超时、内容不符则回到同版本 GitHub 资产。无独立公钥时，版本和 SHA-256 只取自官方 GitHub 分发索引，或旧版的 GitHub Release 及其校验文件。不会相信镜像自己的 `.sha256`。只添加 `--use-index` 可试用轻量官方索引。未同步的版本仍可用原入口安装。
+
+若维护者在独立可信渠道提供了 **服务端分发公钥**，可再传 `--index-key BASE64`（或环境变量 `P2WLAN_DISTRIBUTION_PUBLIC_KEY`）。此时可从镜像读取单个 `distribution-index.signed.json`（同时包含索引与签名），用预先信任的公钥验证索引原始字节，失败则重试同一签名策略的 GitHub 源，绝不改用无签名列表。需 Python 3、支持 Ed25519 的 OpenSSL 和正确系统时间。仅接受过去 24 小时内或至多超前 5 分钟签发的索引；该窗口内旧签名快照并不会自动失效。已知最近可信签发时间时可用 `--index-not-before UTC_EPOCH` 禁止更早快照；可复现部署应另行固定 tag。不要从提供 bootstrap 和二进制的同一不可信镜像临时抄取公钥或摘要。
+
+原生离线安装：先在可信设备独立获得固定版本的 SHA-256 和已验证的 bootstrap，把该架构的归档放进本地目录。先执行 `bash bootstrap-server.sh --method native --version "$TAG" --offline-dir "$DIR" --bundle-sha256 "$TRUSTED_SHA256" --dry-run`，再在备好依赖的 Linux 主机上按需去掉 `--dry-run`。离线时不查询目录，也不安装缺失依赖；不会因无法联网而跳过校验。同一组参数也可离线验证 Docker 部署包，但不是离线构建镜像。只想避开 GitHub 又可访问 R2，可把 `--offline-dir` 换为 `--asset-mirror` 并保留独立 SHA。
+
+预构建 Docker 模式支持 `--image-mirror REGISTRY/NAMESPACE/REPO`（可重复）与 `--offline-image`（本地须已有正确 RepoDigest）；能力取决于对应已发布包内安装器。后者不代表 nginx、证书申请等外部依赖离线，旧包不支持这些参数时会明确报错。国内 registry 须由维护者事先配置并同步对应多架构 digest；不修改 Docker 的 daemon.json。R2 上的 Docker 部署包仅含安装器与镜像清单，不是 OCI 镜像归档。
+
+验证国内部署时，先用已经从可信渠道核验过的 bootstrap 执行一次演练。以下三个变量分别是已上线对象镜像的 HTTPS 地址、独立获得的分发公钥，以及已同步同一 digest 的容器仓库；它们不是默认存在的服务：
+
+    bash bootstrap-server.sh --method docker --docker-mode image --dry-run \
+      --asset-mirror "$OBJECT_MIRROR_URL" --index-key "$TRUSTED_DISTRIBUTION_PUBLIC_KEY" \
+      --image-mirror "$SERVER_IMAGE_REPOSITORY"
+
+这里的演练验证发布包及安装器接口，不拉取镜像层；正式部署需可访问对应 registry，并在使用私有仓库时预先登录。手动分发流程和配置名称见[发布契约](../reference/release-contract.md)。
 
 直接安装示例：
 
@@ -72,10 +90,10 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 1. **选择安装方式。** 首屏 `1` 是直接安装到系统、`2` 是 Docker 部署（默认）、`0` 退出。选择发生在依赖安装之前。
 2. **检查对应环境。** 识别系统与架构，检查该方式所需工具。缺少依赖时选 `1` 安装或 `0` 退出，默认 `1`；已有可用环境会直接复用。原生分支使用 systemd，Docker 分支检查 Engine / Compose。
-3. **获取最新发布版本。** 脚本自动选择符合该方式资产要求的发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
+3. **获取最新发布版本。** 脚本在首个符合要求的页面选择发布时间最新的正式服务端 Release，不显示版本列表、也不要求输入编号。显式 `--version` 则使用指定 tag。随后下载并校验同 tag 的对应包。
 4. **确认持久路径。** 原生分支分别确认程序、配置与数据目录；Docker 分支确认一个持久部署目录，默认值见上表。已有部署进入保留配置和凭据的升级流程。
 5. **选择部署模式。** 新部署选择公网服务或本机测试。公网服务使用真实证书；本机测试生成短期 loopback 测试证书，不面向公网客户端。
-6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供客户端信任）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
+6. **填写 Relay、HTTPS 入口和 TLS。** 公网模式先选 HTTPS 入口：`1` 使用内置 edge（自动生成 nginx 配置，默认占用 80/443），`2` 自动配置宿主机 nginx（监听 80/443，把 `/` 反代到 Control，需要 root 权限；随后可填写面板域名，默认与 Relay 主机相同），`3` 复用已有 nginx/反向代理（只停止 edge，不改现有 nginx）。随后选证书来源：`1` 自动申请 Let's Encrypt 证书（HTTP-01，需要域名和 80 端口，签发后自动续期，ACME 邮箱可留空跳过）、`2` 自签名证书（Relay 是 IP 或主机名时可用，无需域名和邮箱，生成 `config/relay-ca.crt` 供 Relay 客户端信任；不用于 Control HTTPS/WSS 客户端）、`3` 使用已有证书文件。自动申请要求证书域名与 Relay 主机名一致；使用已有证书时依次填写完整证书链和匹配私钥的 PEM 路径。内置入口下面板与 Relay 共用同一份证书；复用现有 nginx 时，P2WLAN 只保留 Relay 的 TLS 证书，面板 TLS 由现有代理负责。
 7. **确认内部端口。** Control 内部 HTTP 默认 `18080`、Relay 健康检查默认 `18082`，Relay 端口默认 `18081`。Docker 还确认 Relay 发布绑定 IP，公网默认 `0.0.0.0`。Docker 的网页入口默认使用 TCP 80 和 443，可以在公网部署摘要选 `3` 更改；已有部署还可在摘要选 `4` 更改 Relay/Control 主机端口，公网部署可在摘要选 `5` 在内置 edge 与现有 nginx 之间切换。原生部署的 Control 监听 loopback。
 8. **选择执行方式并确认摘要。** 启动方式选 `1` 安装并启动、`2` 只准备，默认 `1`。摘要列出固定版本、目录、Relay、端口、TLS 文件和执行方式，Docker 还列出源码身份或显式选择的镜像身份，不显示秘密；最后选 `1` 确认、`2` 重填、`0`／`q` 取消。已有部署保留凭据、证书和数据库；重填只调整允许的端口、HTTPS 入口与执行选项。
 9. **设置管理员账号。** 支持账号登录的服务端版本在首次交互部署确认后询问管理员账号（默认 `admin`）并要求两次隐藏输入密码。密码为 12–72 个 UTF-8 字节，配置文件保存加盐哈希。升级沿用已有凭据。无人值守安装默认使用独立管理令牌。
@@ -83,7 +101,7 @@ Docker 默认使用 `p2wlan-server-source.tar.gz` 和同名 `.sha256`。包内�
 
 Docker 在初装和升级时检查主机监听和 Docker 已发布的端口，并识别本部署正在运行的 Control、Relay 和网页入口。Relay 或 Control 主机端口被其他服务占用时，安装器直接提示输入新的 Relay/Control 端口，并在写入配置前重新检测；不会等到 `docker compose up` 才以绑定失败退出。网页端口冲突沿用菜单处理：选 `1` 可以保留原网站并给 P2WLAN 换端口。例如选 HTTP `8080` 和 HTTPS `8443` 后，后台地址为 `https://你的域名:8443/admin/`。公网访问需要在防火墙和云安全组放行选定的端口。无人值守部署遇到 Relay/Control 冲突时会在构建前退出并提示可用的 `--relay-endpoint`／`--control-port` 参数；网页端口可传 `--http-port 8080 --https-port 8443`。如果 80/443 已由现有 nginx 使用，可使用 `--edge-mode nginx` 让脚本接管一个专用站点，或用 `--edge-mode external` 只停止 edge、由你维护代理。
 
-也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书的客户端需要信任生成的 CA。
+也可以手动释放端口后选 `2` 重新检测。如果向导能核实占用端口的容器或 systemd Web 服务，会提供选项 `3`。输入显示的完整名称后，向导会再次核对占用者并停止该服务。宿主 nginx 模式在构建或拉取前检查 TCP 80/443 的实际监听者；只有确认由 nginx 持有的端口才可共用，其他服务保持不变，可选择内置 edge 使用备用端口（例如 8080/8443）。如果上次宿主 nginx 部署失败且尚未生成受管理站点，重新运行时可用 `--edge-mode builtin --http-port 8080 --https-port 8443` 切换，同时保留现有证书和配置。无人值守模式遇到冲突会在激活部署前退出。Certbot standalone 首次签发和续期仍需要公网 TCP 80。如果 80 要长期留给其他网站，新部署可选择已有证书或自签名证书。使用自签名证书时，Relay 客户端需要信任生成的 `config/relay-ca.crt`；daemon 的 Control HTTP/WSS 只信任内置公有根证书，不加载系统或自签 CA，因此 Control 的 HTTPS 入口仍需使用公网受信任证书。
 
 ### 自动配置宿主机 nginx（80/443）
 
@@ -221,7 +239,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
 在部署目录执行 `sudo docker compose ps`、`sudo docker compose logs -f` 或 `sudo docker compose down` 管理服务；默认安装会启动服务，再次运行会读取已有配置并等待服务健康。不要删除 `config/data/` 来更新服务，也不要在日志或工单中公开 `.env` 和服务配置内容。
 
-首次安装会将证书与私钥复制为 `config/tls.crt` 和 `config/tls.key`。自签名模式另外生成 `config/relay-ca.crt`：客户端需要把它加入信任，或在客户端 JSON 配置里将 `relay.ca_cert_path` 指向该文件；未信任时 Relay TLS 校验失败，浏览器访问面板也会提示证书不受信任。自动申请模式下，`certbot.timer` 在到期前续期，`/etc/letsencrypt/renewal-hooks/` 中的钩子会停用 edge、更新这两个文件、重启 Relay 并恢复 edge，无需手工操作；可用 `sudo certbot renew --dry-run` 验证续期链路。自带证书模式不会自动续期：替换部署目录中的这两个文件并保持原 UID/GID 和 `0600` 权限，执行 `sudo docker compose restart relay`，需要面板同步时再 `sudo docker compose restart edge`。
+首次安装会将证书与私钥复制为 `config/tls.crt` 和 `config/tls.key`。自签名模式另外生成 `config/relay-ca.crt`：桌面客户端可在 JSON 配置中把 `relay.ca_cert_path` 指向该文件，或使用已由系统证书存储信任的 Relay CA；该字段只影响 Relay，不适用于 Control HTTPS/WSS（Control 只信任内置公有根证书）。未信任时 Relay TLS 校验失败，浏览器访问面板也会提示证书不受信任。Windows 开机服务的机器级配置不接受 `relay.ca_cert_path`，限制见 [Windows 远程开机](remote-wake.md)。自动申请模式下，`certbot.timer` 在到期前续期，`/etc/letsencrypt/renewal-hooks/` 中的钩子会停用 edge、更新这两个文件、重启 Relay 并恢复 edge，无需手工操作；可用 `sudo certbot renew --dry-run` 验证续期链路。自带证书模式不会自动续期：替换部署目录中的这两个文件并保持原 UID/GID 和 `0600` 权限，执行 `sudo docker compose restart relay`，需要面板同步时再 `sudo docker compose restart edge`。
 
 ### 原生 systemd 交互安装
 
@@ -229,7 +247,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
     sudo bash scripts/install-server.sh
 
-无参数时进入终端向导，也可显式使用 `--interactive`。首次同机部署 Control + Relay 时，按提示填写固定的 `server-vX.Y.Z`、客户端可访问的 `tls://host:port` Relay 地址、完整证书链和匹配私钥的本机路径。证书须覆盖 Relay 地址中的主机名且在有效期内；公网客户端还必须信任其签发链。
+无参数时进入终端向导，也可显式使用 `--interactive`。首次同机部署 Control + Relay 时，按提示填写固定的 `server-vX.Y.Z`、客户端可访问的 `tls://host:port` Relay 地址，选择自动申请或使用已有证书。自动申请要求 Relay 为公网域名（不是 IP），DNS 解析到服务器，且 TCP 80/443 可由宿主 nginx 使用；可选填 ACME 账户邮箱。已有证书需填写完整证书链与匹配私钥，覆盖 Relay 主机名且在有效期内；公网客户端还必须信任其签发链。
 
 主机须已运行 systemd。缺少 Python 3、curl、OpenSSL 等工具时，向导可提示使用 `apt-get` 或 `dnf` 安装；无人值守安装可显式加 `--install-deps`。没有支持的包管理器时，先按脚本提示安装所缺工具。
 
@@ -237,7 +255,7 @@ Relay绑定IP [0.0.0.0]: 0.0.0.0
 
 此安装流程要求同一归档内的 manager 支持 `update --no-restart`；首次生成配套配置还要求生成器支持 `--config-dir` 和 `--data-dir`。不具备相应接口的历史归档会在写入持久配置和安装服务前被拒绝，须选择包含这些接口的固定服务端发布包。
 
-Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS 反向代理，并按下文的网络边界放行入口；向导不自动签发公信证书或修改防火墙。`--dev-localhost` 只用于隔离的本机测试，其证书不受正式客户端信任。
+Control 保持 loopback HTTP 监听。自动申请模式用 Certbot webroot 签发、由单独的 nginx 站点提供 HTTPS/WSS；通过 nginx 配置、证书和本机 HTTPS 健康检查后启用系统 Certbot 续期定时器。续期钩子仅处理本次部署的证书，以 p2wlan 服务账号更新 Relay 证书，只重启活动 Relay 并重载活动 nginx。自动模式需要安装并启动服务，不支持 `--no-start`。使用已有证书仍须自行维护可信 HTTPS/WSS 反代。安装器不会修改防火墙或自动停止占用 80/443 的其他服务；如冲突，选择已有证书配合外部反代，或在部署前手动解决冲突。`--dev-localhost` 只用于隔离的本机测试，其证书不受正式客户端信任。
 
 ### 原生固定版本与无人值守安装
 
@@ -253,6 +271,15 @@ Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS �
       --tls-cert /etc/ssl/p2wlan/fullchain.pem \
       --tls-key /etc/ssl/p2wlan/privkey.pem --start
 
+自动 TLS 无人值守示例（需要含该功能的正式归档、域名解析及 TCP 80/443）：
+
+    sudo bash scripts/install-server.sh --non-interactive \
+      --version server-vX.Y.Z --role all \
+      --relay-endpoint tls://relay.example.com:18081 \
+      --tls-mode auto --tls-domain relay.example.com --start --install-deps
+
+自动申请只用于新部署；重新执行已有部署会保留现有证书、站点与数据，不自动转为另一种证书管理方式。首次签发及续期需要正常访问 ACME 服务；`sudo certbot renew --dry-run` 可检验公开 HTTP-01 续期链路。旧版归档不支持上述新参数时须使用新版，不能用新版 bootstrap 强行为旧安装器增加能力。
+
 已有下载包可用 `--archive FILE` 代替 `--version`。归档旁必须保留同名 `.sha256` 文件；安装器从已校验的同一归档提取 manager 和配置生成器，不依赖脚本旁另有 manager，也不从 `main` 或其他可变分支补取文件。使用发布包内的脚本时，先校验并解包对应架构的完整归档：
 
     sha256sum -c p2wlan-server-linux-amd64.tar.gz.sha256
@@ -263,7 +290,7 @@ Control 保持 loopback HTTP 监听。公网部署还需准备可信 HTTPS/WSS �
 
 ## 网络边界
 
-Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器通过选定的网页端口提供 HTTPS 和 WebSocket；`--edge-mode external` 或原生部署由现有 HTTPS 反向代理转发到该 loopback 地址。Relay 使用独立的 TLS 入口，Relay 的 metrics 和 readyz 监听 loopback。
+Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器通过选定的网页端口提供 HTTPS 和 WebSocket；`--edge-mode external` 或原生部署由宿主 nginx（自动 TLS）/现有 HTTPS 反向代理（已有证书）转发到该 loopback 地址。Relay 使用独立的 TLS 入口，Relay 的 metrics 和 readyz 监听 loopback。
 
 推荐的最小公网入口：
 
@@ -276,17 +303,17 @@ Docker 公网部署的 Control HTTP 只发布到 loopback。内置 edge 容器�
 | HTTP 18080 | Control 内部监听 | 否 |
 | HTTP 18082 | Relay metrics、readyz | 否 |
 
-原生部署由外部反向代理提供 HTTPS，80 是否开放取决于 ACME 或跳转策略。Control 与 Relay 分机时，撤权 feed 使用 HTTPS 和独立 Bearer token。JWT、设备凭据、Relay ticket、票据签名密钥和 TLS 私钥各有独立用途。
+原生自动模式由宿主 nginx 提供 HTTPS/WSS，HTTP-01 必须可通过公网 TCP 80 访问；已有证书模式由外部反代提供 HTTPS，80 是否开放取决于对应 ACME 或跳转策略。Control 与 Relay 分机时，撤权 feed 使用 HTTPS 和独立 Bearer token。JWT、设备凭据、Relay ticket、票据签名密钥和 TLS 私钥各有独立用途。
 
 启用 UDP Relay 时，在私有 `relay.env` 设置 `RELAY_UDP_BIND=:18081`，并在防火墙放通与 Relay catalog 端点相同的 UDP 端口。独立 Docker 部署可以把 `deploy/selfhost/compose.udp-relay.yml` 与当前 Compose 配置一起加载，将 UDP 发布到指定的 Relay 主机地址。UDP 流量应直接到 Relay 容器或原生进程。
 
 ## 配置
 
-交互安装器复用发布包内的 `p2wlan-config` 生成匹配的 Control/Relay 配置，无需手工拼接密钥和 JSON。需要单独生成时，在新目录运行 `p2wlan-config`，参数和环境变量见[配置参考](../reference/configuration.md)。native 模式可用 `--config-dir` 和 `--data-dir` 指定配置中的最终运行路径，便于先在 staging 目录生成再安装；生成器仍只写入 `--output` 的新目录，不创建这些外部运行目录。配置文件和数据库由专用 p2wlan 用户拥有，权限限制为服务需要的最小范围。
+交互安装器复用发布包内的 `p2wlan-config` 生成匹配的 Control/Relay 配置，无需手工拼接密钥和 JSON。需要单独生成时，在新目录运行 `p2wlan-config`，参数和环境变量见[配置参考](../reference/configuration.md)。native 模式可用 `--config-dir` 和 `--data-dir` 指定配置中的最终运行路径，便于先在 staging 目录生成再安装；生成器仍只写入 `--output` 的新目录，不创建这些外部运行目录。配置文件和数据库由专用 p2wlan 用户拥有，权限限制为服务需要的最小范围。启动前 `p2wlan-server` 会检查 Relay 所需的 keyring、audience/region、撤权凭据和 TLS 文件；缺失时拒绝启动并提示使用与签名配置匹配的 `p2wlan-config` 补齐，具体恢复步骤见[Relay 配置缺失时恢复](#relay-配置缺失时恢复)。
 
-`p2wlan-config` 与 `p2wlan-server init` 都会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。
+`p2wlan-config` 会为新部署自动生成独立的随机 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、Relay 签票密钥与吊销凭据并写入受保护的配置目录；`p2wlan-server init` 只初始化控制面凭据并创建仍需补齐的 Relay 模板，不会自动生成 Relay 签票密钥、keyring 或 TLS。升级已有部署且缺少 `CONTROL_ADMIN_TOKEN` 时，运行 `sudo p2wlan-server setup --role all` 即可补齐（保留原有 JWT、Relay 与 TLS 凭据）。升级已有部署只重启升级前处于活动状态的服务，原本停止的服务保持停止；需要启动时显式运行 `sudo p2wlan-server start --service control|relay|all`。
 
-支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；关闭审批模式、清除管理台和审批令牌并重启 Control 后，`/admin` 入口即完全关闭（返回 `404`）。请注意勿将 `CONTROL_ADMIN_TOKEN` 与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明见[运维指南](operations.md)。
+支持日志默认存放在数据目录下的独立私有目录（`LOG_UPLOAD_DIR`，权限 `0700`）。运维管理台可通过与 Control 同一可信 HTTPS 入口下的 `/admin/` 访问；只读视图使用 `CONTROL_ADMIN_TOKEN` 或配置的管理员账号密码，注册审批和账号禁用/恢复/封禁还需要独立的 `CONTROL_REGISTRATION_ADMIN_TOKEN` 与 `CONTROL_REGISTRATION_ADMIN_NAME`（不能复用只读令牌）。清空管理台只读令牌和写令牌并重启 Control 后，`/admin` 入口关闭（返回 `404`）。请注意勿将管理令牌与其他秘密混用或写入公开日志/代理日志，更多管理台界面说明和撤销传播边界见[运维指南](operations.md)与[配置参考](../reference/configuration.md)。
 
 Docker 构建使用 `deploy/selfhost/compose.build.yml` 的独立 builder，生产服务使用 `deploy/selfhost/compose.production.yml`；生产模板只运行已核验的本地镜像 ID 或显式固定镜像摘要，不包含 build。`deploy/selfhost/compose.yml` 保留给 CI 和开发验证。默认 Control 只发布到 loopback；运行容器以非 root、只读根文件系统和无额外 capability 运行。源码部署只构建已校验、绑定固定 tag 和提交的发布快照。
 
@@ -295,6 +322,48 @@ Compose 镜像也包含 `p2wlan-db`。在部署目录中，可用运行中的 Co
     sudo docker compose exec -T control sh -c 'umask 077; mkdir -p /data/backups; exec p2wlan-db --source /data/p2pnet.db --output "/data/backups/database-$(date -u +%Y%m%dT%H%M%SZ).sqlite"'
 
 快照应另行复制到受保护的独立备份存储。恢复前先停止 Control 和 Relay，用同一固定镜像的 `p2wlan-db --verify` 验证快照，再按原 UID/GID 和私有权限恢复数据库；只有服务完全停止后才处理旧 WAL/SHM 文件。最后启动并检查健康、账号与业务数据。`p2wlan-server backup/restore` 只适用于原生归档的 systemd 管理路径，不管理 Docker 数据卷。
+
+### Relay 配置缺失时恢复
+
+`require-auth is enabled but no ticket keyring configured` 表示 Relay 没有可用的 `RELAY_TICKET_KEYRING_JSON`。保持 `RELAY_REQUIRE_AUTH=true`；补齐 keyring 后还需有匹配的 audience、region、撤权 feed 和 TLS。`setup` 只补齐缺失的管理台凭据，不会自动生成这些 Relay 配置。
+
+如果安装仅有 `init` 模板，尚无 Relay 签名密钥、keyring 和 TLS，先备份现有配置，再从已校验的发布包向新的私有目录生成一对配置：
+
+```sh
+sudo /opt/p2wlan-server/current/p2wlan-config --mode native \
+  --output /etc/p2wlan-relay-setup \
+  --relay-endpoint tls://relay.example.com:18081 \
+  --tls-cert /absolute/path/fullchain.pem \
+  --tls-key /absolute/path/privkey.pem
+sudo install -o p2wlan -g p2wlan -m 0600 /etc/p2wlan-relay-setup/tls.crt /etc/p2wlan/tls.crt
+sudo install -o p2wlan -g p2wlan -m 0600 /etc/p2wlan-relay-setup/tls.key /etc/p2wlan/tls.key
+sudoedit /etc/p2wlan-relay-setup/control.env /etc/p2wlan-relay-setup/relay.env \
+  /etc/p2wlan/control.env /etc/p2wlan/relay.env
+```
+
+通过受保护的编辑器，从新 `control.env` 仅合入 `RELAY_CATALOG_JSON`、`RELAY_TICKET_SIGNER_JSON`、`RELAY_TICKET_TTL` 和 `RELAY_REVOCATION_FEED_TOKEN`；保留原 `JWT_SECRET`、`CONTROL_ADMIN_TOKEN`、`DB_PATH`、`LOG_UPLOAD_DIR` 与其他设置。从同一次生成的 `relay.env` 合入 Relay 设置，将其中 TLS 路径改为 `/etc/p2wlan/tls.crt` 和 `/etc/p2wlan/tls.key`。两份环境文件保持 `0600` 并归 `p2wlan` 所有。不要用新生成的整份 `control.env` 覆盖已有配置，也不要通过 shell `source` 加载包含 JSON 的环境文件。
+
+如果 Control 已有签名密钥，应恢复对应的公钥 keyring，不重新生成签名密钥。使用包含 `--print-relay-keyring` 的同版本生成器，可从现有 PKCS#8 PEM 配置导出公钥；替换下面的文件名与 key id 为现有值：
+
+```sh
+sudo env RELAY_TICKET_SIGNER_KEY_FILE=/etc/p2wlan/relay-signing.pem \
+  RELAY_TICKET_SIGNER_KID=existing-key-id \
+  /opt/p2wlan-server/current/p2wlan-config --print-relay-keyring
+```
+
+输出仅为公钥 JSON，将完整结果写入 Relay 的 `RELAY_TICKET_KEYRING_JSON`。轮换期间还须提供现有的 `RELAY_TICKET_SIGNER_PREV_KEY_FILE` 与 `RELAY_TICKET_SIGNER_PREV_KID`。使用 `RELAY_TICKET_SIGNER_JSON` 的生成器部署，应优先恢复同次生成的 `relay.env`；不要把私钥 JSON 粘贴到命令参数或公开日志中。旧发布包缺少导出选项时，先按固定版本升级工具。
+
+配置完成后重新加载两端，并验证 Relay 就绪：
+
+    sudo p2wlan-server restart --service all
+    sudo p2wlan-server check --service all
+    sudo p2wlan-server doctor --service all
+
+### Control 与 Relay 分机
+
+从同一对配置分发：Control 保存 Ed25519 签名私钥，Relay 只需要其 key id 对应的 32 字节公钥。两台机器共享的是独立的 `RELAY_REVOCATION_FEED_TOKEN`，不分发 Control 的 JWT、管理台令牌或签名私钥到 Relay。
+
+将 Relay 的 `RELAY_REVOCATION_FEED_URL` 改为 Control 的可信 HTTPS 地址加 `/api/v1/relay/revocations`，并保证 Relay 可访问它；生成器的 loopback feed 地址只适合同机。Control catalog 中的 `region`、`audience` 必须与该 Relay 一致，`endpoint` 必须是客户端可访问且与 TLS 证书匹配的地址。票据中的设备与网络范围由 Control 签发，不能通过填写 keyring 扩大。Control 在账号禁用/封禁时写入设备凭据和已签发 Ticket JTI 的撤权记录（保留 24 小时）；Relay 按 `RELAY_REVOCATION_POLL_INTERVAL` 同步（默认 30 秒，生成器默认 5 秒），并拒绝已撤销 Ticket、关闭对应中继连接。已配置的撤权 feed 尚未同步或超过 `3 × 间隔 + 10 秒` 未成功同步时，Relay 不会通过 readiness 检查、拒绝新的票据认证并关闭票据认证的中继连接；已建立的 Direct WireGuard 直连会话不经过 Relay，不会被服务端主动终止。
 
 ## 验证
 

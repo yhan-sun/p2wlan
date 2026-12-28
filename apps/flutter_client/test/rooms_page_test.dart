@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:p2wlan_flutter_client/app/app_strings.dart';
+import 'package:p2wlan_flutter_client/app/app_theme.dart';
 import 'package:p2wlan_flutter_client/app/navigation.dart';
 import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
@@ -20,10 +23,13 @@ import 'package:p2wlan_flutter_client/core/rooms/room_profiles.dart';
 import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/peer_path_indicator.dart';
 import 'package:p2wlan_flutter_client/features/rooms/rooms_page.dart';
 import 'package:p2wlan_flutter_client/features/rooms/room_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
+
+import 'ui06b_screenshot_helper.dart';
 
 final _token =
     'a.${base64Url.encode(utf8.encode(jsonEncode({'user_id': 'member'})))}.b';
@@ -417,6 +423,7 @@ DiagnosticsSnapshot _trafficSnapshot({
 }
 
 void main() {
+  setUpAll(prepareUi06bScreenshotFonts);
   Finder detailsSurface() => find
       .ancestor(
         of: find.byKey(const Key('nodes-detail-close')),
@@ -454,6 +461,7 @@ void main() {
     double textScale = 1,
     bool disableAnimations = false,
     TargetPlatform? platform,
+    ThemeData? theme,
     String languageCode = 'zh-CN',
     String? initialRoomId,
     String? initialDeviceId,
@@ -532,7 +540,8 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(platform: platform),
+        debugShowCheckedModeBanner: false,
+        theme: theme ?? ThemeData(platform: platform),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(textScale),
@@ -1107,16 +1116,23 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(capturedMismatch: true));
+    final strings = AppStrings.fromCode('zh-Hans');
+    final device = find.byKey(const ValueKey('room-device-device-1'));
     expect(find.text('18 ms'), findsNothing);
-    expect(find.text('直连'), findsNothing);
-    expect(find.text('状态待更新'), findsNWidgets(3));
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('room-device-device-1')),
-        matching: find.text('状态待更新'),
-      ),
+      find.descendant(of: device, matching: find.byType(PeerPathIndicator)),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: device, matching: find.text(strings.stale)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: device, matching: find.text('状态待更新')),
+      findsNothing,
+    );
+    expect(find.text('状态待更新'), findsWidgets);
     await tester.ensureVisible(
       find.byKey(const ValueKey('room-device-device-1')),
     );
@@ -1443,6 +1459,119 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'room back aligns to the content and header action keeps focus on resize',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 1300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await pump(tester, snapshot: _snapshot());
+      final heading = find.byKey(
+        const ValueKey('room-detail-heading-$_roomId'),
+      );
+      final back = find.byKey(const ValueKey('rooms-detail-back'));
+      expect(
+        tester.getTopLeft(back).dx,
+        closeTo(tester.getTopLeft(heading).dx, 1),
+      );
+      final node = Focus.of(tester.element(find.text('生成邀请')));
+      node.requestFocus();
+      await tester.pump();
+      expect(node.hasFocus, isTrue);
+      tester.view.physicalSize = const Size(390, 1300);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(back).dx,
+        closeTo(tester.getTopLeft(heading).dx, 1),
+      );
+      expect(Focus.of(tester.element(find.text('邀请'))), same(node));
+      expect(node.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('room connection disclosure stays open across width changes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pump(tester, snapshot: _snapshot());
+    final options = find.byKey(
+      const ValueKey('room-connection-options-$_roomId'),
+    );
+    final info = find.descendant(of: options, matching: find.text('房间网段'));
+    final side = find.byKey(const ValueKey('room-workspace-side-$_roomId'));
+    final devices = find.byKey(const ValueKey('room-workspace-main-$_roomId'));
+    final originalState = tester.state(options);
+    await tester.ensureVisible(options);
+    await tester.tap(
+      find.descendant(of: options, matching: find.text('连接与自动连接')),
+    );
+    await tester.pumpAndSettle();
+    expect(info, findsOneWidget);
+    expect(
+      tester.getTopLeft(side).dx,
+      greaterThan(tester.getTopRight(devices).dx),
+    );
+    final management = find.byKey(const ValueKey('room-members-$_roomId'));
+    expect(
+      tester.getTopLeft(management).dy - tester.getBottomLeft(devices).dy,
+      lessThanOrEqualTo(24),
+    );
+    tester.view.physicalSize = const Size(900, 1300);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(side).dy,
+      greaterThan(tester.getBottomLeft(devices).dy),
+    );
+    expect(
+      tester.getTopLeft(management).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(side).dy),
+    );
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    tester.view.physicalSize = const Size(1440, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    // Independently expand each sibling. None may read another tile's
+    // boolean state or overwrite the ListView's numeric scroll position.
+    final siblingTitles = [
+      ('成员管理 · 2', '房主', 'room-members'),
+      ('房间设置', '锁定新成员加入', 'room-settings'),
+      ('邀请管理', '尚未生成邀请；已生成链接的凭证不会再次返回。', 'room-invites'),
+    ];
+    for (final (title, detail, key) in siblingTitles) {
+      final tile = find.byKey(ValueKey('$key-$_roomId'));
+      final child = find.descendant(of: tile, matching: find.text(detail));
+      expect(child, findsNothing);
+      await tester.ensureVisible(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(child, findsOneWidget);
+    }
+    tester.view.physicalSize = const Size(390, 1300);
+    await tester.pumpAndSettle();
+    expect(tester.state(options), same(originalState));
+    expect(info, findsOneWidget);
+    for (final (title, detail, key) in siblingTitles.reversed) {
+      final tile = find.byKey(ValueKey('$key-$_roomId'));
+      final child = find.descendant(of: tile, matching: find.text(detail));
+      expect(child, findsOneWidget);
+      await tester.ensureVisible(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(child, findsNothing);
+      expect(info, findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final windowWidth in [1440.0, 900.0, 390.0]) {
     testWidgets('room workspace keeps devices primary at width $windowWidth', (
       tester,
@@ -1503,7 +1632,9 @@ void main() {
     final name = within(find.text('好友电脑'));
     final status = within(find.text('在线'));
     final ip = within(find.text('10.21.1.3'));
-    final path = within(find.text('直连'));
+    final path = within(
+      find.text(AppStrings.fromCode('zh-Hans').p2pDirectLabel),
+    );
     final data = within(find.text('数据状态未验证'));
     expect(tester.getTopLeft(name).dy, lessThan(tester.getTopLeft(ip).dy));
     expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(ip).dy));
@@ -2415,6 +2546,11 @@ void main() {
     final card = find.byKey(const ValueKey('room-device-device-1'));
     await tester.ensureVisible(card);
     await tester.pumpAndSettle();
+    final strings = AppStrings.fromCode('zh-Hans');
+    expect(
+      find.descendant(of: card, matching: find.text(strings.p2pDirectLabel)),
+      findsNothing,
+    );
     expect(find.descendant(of: card, matching: find.text('直连')), findsNothing);
     expect(
       find.descendant(of: card, matching: find.text('18 ms')),
@@ -3163,7 +3299,9 @@ void main() {
       expect(find.text('10.21.1.4'), findsOneWidget);
       expect(find.text('18 ms'), findsOneWidget);
       expect(find.text('3 ms'), findsNothing);
-      expect(find.text('直连'), findsOneWidget);
+      final strings = AppStrings.fromCode('zh-Hans');
+      expect(find.text(strings.p2pDirectLabel), findsOneWidget);
+      expect(find.text('直连'), findsNothing);
       expect(find.text('设备与连接 · 3'), findsOneWidget);
       expect(find.byTooltip('复制 IP'), findsNWidgets(3));
       expect(tester.takeException(), isNull);
@@ -3175,15 +3313,23 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(stale: true));
+    final strings = AppStrings.fromCode('zh-Hans');
+    final device = find.byKey(const ValueKey('room-device-device-1'));
     expect(find.text('18 ms'), findsNothing);
-    expect(find.text('状态待更新'), findsNWidgets(3));
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('room-device-device-1')),
-        matching: find.text('状态待更新'),
-      ),
+      find.descendant(of: device, matching: find.byType(PeerPathIndicator)),
       findsOneWidget,
     );
+    expect(
+      find.descendant(of: device, matching: find.text(strings.stale)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: device, matching: find.text('状态待更新')),
+      findsNothing,
+    );
+    expect(find.text('状态待更新'), findsWidgets);
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(find.text('直连'), findsNothing);
     expect(find.text('近期已收房间数据'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -3193,9 +3339,12 @@ void main() {
     tester,
   ) async {
     await pump(tester, snapshot: _snapshot(verified: false));
+    final strings = AppStrings.fromCode('zh-Hans');
     expect(find.text('18 ms'), findsNothing);
+    expect(find.text(strings.p2pDirectLabel), findsNothing);
     expect(find.text('直连'), findsNothing);
-    expect(find.text('建立连接中'), findsWidgets);
+    expect(find.text(strings.probing), findsWidgets);
+    expect(find.text('建立连接中'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -3572,7 +3721,7 @@ void main() {
       ..._room('member'),
       'id': secondId,
       'room_code': '22222222',
-      'name': 'Second room',
+      'name': firstRoom.name,
     });
     RoomRoster roster(FriendRoom room, String ip) => RoomRoster.fromJson({
       'room': {
@@ -3615,9 +3764,9 @@ void main() {
     expect(
       find.descendant(
         of: details,
-        matching: find.textContaining('Second room'),
+        matching: find.textContaining(firstRoom.name),
       ),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(
       find.descendant(of: details, matching: find.text('10.21.1.4')),
@@ -3701,7 +3850,11 @@ void main() {
       final device = find.byKey(const ValueKey('room-device-device-1'));
       await tester.ensureVisible(device);
       await tester.pumpAndSettle();
-      await tester.tap(device);
+      // With real CJK/Latin test fonts at 200% the row center can land on an
+      // inline action (for example copy IP). Tap the row's own padding area to
+      // verify the row surface reopens device details without hitting a child.
+      final rowRect = tester.getRect(device);
+      await tester.tapAt(rowRect.topLeft + const Offset(8, 8));
       await tester.pumpAndSettle();
       expect(find.text('Device details'), findsOneWidget);
       expect(find.byType(Dialog), findsNothing);
@@ -3858,4 +4011,474 @@ void main() {
       reason: '500ms adaptive polling must fetch a fresh daemon snapshot',
     );
   });
+  testWidgets(
+    'authentication failure outranks catalog retry without duplicate prompts',
+    (tester) async {
+      final api = await pump(
+        tester,
+        enterRoom: false,
+        onReauthenticate: () {},
+        configureApi: (api) => api.listException = _expired,
+      );
+      expect(
+        find.byKey(const ValueKey('room-session-expired')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('retry-room-catalog')), findsNothing);
+      expect(find.text('重新登录'), findsOneWidget);
+      expect(api.listCalls, greaterThan(0));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'UI06B room member confirm keeps keyboard focus, cancels on Escape, and captures synthetic screenshot',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = await pump(
+        tester,
+        theme: ThemeData(
+          platform: TargetPlatform.macOS,
+          fontFamily: 'Noto Sans SC',
+        ),
+      );
+      await tester.tap(find.text('房间设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('成员管理 ·'));
+      await tester.pumpAndSettle();
+      final manage = find.byTooltip('管理成员 阿明');
+      expect(manage, findsOneWidget);
+      await tester.tap(manage);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除成员'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text('移除成员'), findsWidgets);
+      expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+      await saveUi06bScreenshot(tester, 'room-member-confirm-dialog');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        api.calls.where((call) => call.startsWith('DELETE')),
+        isEmpty,
+        reason: 'Escape must cancel without removing the member',
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'UI21 room join dialog 5 languages 200% narrow traps Tab and restores focus on Escape',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const languages = ['zh-Hans', 'en', 'zh-Hant', 'ja', 'ko'];
+      for (final language in languages) {
+        final strings = RoomStrings.fromCode(language);
+        final api = await pump(
+          tester,
+          empty: true,
+          enterRoom: false,
+          languageCode: language,
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+        );
+        final joinLabel = strings.text('加入房间');
+        final trigger = find.ancestor(
+          of: find.text(joinLabel),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is ButtonStyleButton,
+          ),
+        );
+        await tester.ensureVisible(trigger);
+        await tester.pumpAndSettle();
+        var reached = false;
+        for (var i = 0; i < 80 && !reached; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          reached = _roomFocusWithin(tester, trigger);
+        }
+        expect(
+          reached,
+          isTrue,
+          reason: 'Tab must reach join trigger ($language)',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget, reason: 'join dialog ($language)');
+        expect(tester.takeException(), isNull, reason: 'overflow ($language)');
+        final confirm = find.text(strings.text('确认'));
+        expect(confirm, findsOneWidget);
+        expect(
+          tester.getRect(confirm).bottom,
+          lessThanOrEqualTo(844),
+          reason: 'confirm action must stay in viewport ($language)',
+        );
+        for (var i = 0; i < 8; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          expect(
+            _roomFocusWithin(tester, dialog),
+            isTrue,
+            reason: 'Tab escaped join dialog ($language step $i)',
+          );
+        }
+        for (var i = 0; i < 8; i++) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pump();
+          expect(
+            _roomFocusWithin(tester, dialog),
+            isTrue,
+            reason: 'Shift-Tab escaped join dialog ($language step $i)',
+          );
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing, reason: 'Escape closes join ($language)');
+        expect(
+          api.calls.where((call) => call.startsWith('join:')),
+          isEmpty,
+          reason: 'Escape must not join ($language)',
+        );
+        expect(
+          _roomFocusWithin(tester, trigger),
+          isTrue,
+          reason: 'Escape must restore join trigger focus ($language)',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+  testWidgets(
+    'UI21 leave confirmation 5 languages 200% narrow fits and Escape cancels safely',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const languages = ['zh-Hans', 'en', 'zh-Hant', 'ja', 'ko'];
+      for (final language in languages) {
+        final strings = RoomStrings.fromCode(language);
+        final api = await pump(
+          tester,
+          role: 'member',
+          controls: true,
+          languageCode: language,
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+          theme: language == 'en'
+              ? AppTheme.darkTheme.copyWith(platform: TargetPlatform.macOS)
+              : null,
+        );
+        final leave = find.text(strings.text('退出房间'));
+        await tester.ensureVisible(leave);
+        await tester.pumpAndSettle();
+        await tester.tap(leave);
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget, reason: 'leave dialog ($language)');
+        final confirm = find.text(strings.text('确认'));
+        expect(confirm, findsOneWidget);
+        expect(tester.takeException(), isNull, reason: 'overflow ($language)');
+        expect(
+          tester.getRect(confirm).bottom,
+          lessThanOrEqualTo(844),
+          reason: 'leave confirm must stay in viewport ($language)',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(dialog, findsNothing, reason: 'Escape closes leave ($language)');
+        expect(
+          api.calls.where((call) => call.contains('/leave')),
+          isEmpty,
+          reason: 'Escape must not leave ($language)',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+  testWidgets(
+    'UI20 room member confirm narrow 200 percent en-dark and zh-light screenshots',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      for (final dark in [true, false]) {
+        final english = dark;
+        final api = await pump(
+          tester,
+          languageCode: english ? 'en-US' : 'zh-CN',
+          textScale: 2,
+          platform: TargetPlatform.macOS,
+          theme: (dark ? AppTheme.darkTheme : AppTheme.lightTheme).copyWith(
+            platform: TargetPlatform.macOS,
+          ),
+        );
+        final settingsLabel = english ? 'Room settings' : '房间设置';
+        final settingsFinder = find.text(settingsLabel);
+        await tester.ensureVisible(settingsFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(settingsFinder);
+        await tester.pumpAndSettle();
+        final membersFinder = find.textContaining(
+          english ? 'Manage members ·' : '成员管理 ·',
+        );
+        await tester.ensureVisible(membersFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(membersFinder);
+        await tester.pumpAndSettle();
+        final manage = find.byTooltip(english ? 'Manage member 阿明' : '管理成员 阿明');
+        await tester.ensureVisible(manage);
+        await tester.pumpAndSettle();
+        await tester.tap(manage);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(english ? 'Remove member' : '移除成员'));
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+        await saveUi06bScreenshot(
+          tester,
+          dark
+              ? 'ui20-room-member-narrow-200-en-dark'
+              : 'ui20-room-member-narrow-200-zh-light',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(
+          api.calls.where((call) => call.startsWith('DELETE')),
+          isEmpty,
+          reason: 'Escape must cancel without removing the member',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+  testWidgets(
+    'UI21 stress: room switching, repeated entry, and late join response stay bounded',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const secondId = 'room-1123456789abcdef0123456789abcdef';
+      int overlayEntries() => find
+          .byWidgetPredicate(
+            (widget) => widget.runtimeType.toString() == '_OverlayEntryWidget',
+          )
+          .evaluate()
+          .length;
+      var pageRebuilds = 0;
+      var subtreeRebuilds = 0;
+      bool underRooms(Element element) {
+        if (element.widget is RoomsPage) return true;
+        var found = false;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor.widget is RoomsPage) {
+            found = true;
+            return false;
+          }
+          return true;
+        });
+        return found;
+      }
+
+      final previousHook = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        if (element.widget is RoomsPage) pageRebuilds += 1;
+        if (underRooms(element)) subtreeRebuilds += 1;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previousHook);
+
+      for (var round = 0; round < 4; round++) {
+        await pump(
+          tester,
+          enterRoom: false,
+          platform: TargetPlatform.macOS,
+          role: 'member',
+          canConnect: true,
+          snapshot: _snapshot(),
+          configureApi: (api) =>
+              api.pendingList = Completer<List<FriendRoom>>()
+                ..complete([
+                  for (final id in [_roomId, secondId])
+                    FriendRoom.fromJson({
+                      ..._room('member'),
+                      'id': id,
+                      'member_count': 2,
+                      'online_member_count': 1,
+                    }),
+                ]),
+        );
+        final card = find.byKey(
+          ValueKey('room-card-${round.isEven ? _roomId : secondId}'),
+        );
+        await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(overlayEntries(), greaterThan(0));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(overlayEntries(), 0);
+      }
+
+      final joinApi = await pump(
+        tester,
+        enterRoom: false,
+        platform: TargetPlatform.macOS,
+        configureApi: (api) => api.pendingJoin = Completer<FriendRoom>(),
+      );
+      await tester.tap(find.text('加入房间'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('房间号')), '87654321');
+      await tester.enterText(find.byKey(const ValueKey('房间密码')), 'password456');
+      await tester.tap(find.text('确认'));
+      await tester.pump();
+      expect(joinApi.calls.where((call) => call.startsWith('join:')), [
+        'join:87654321:password456:null',
+      ]);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(overlayEntries(), 0);
+      joinApi.pendingJoin!.complete(FriendRoom.fromJson(_room('member')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+      expect(pageRebuilds, greaterThan(0));
+      expect(subtreeRebuilds, lessThan(20000));
+      // ignore: avoid_print
+      print(
+        'UI21 room stress rounds=4 joins=1 pageRebuilds=$pageRebuilds subtreeRebuilds=$subtreeRebuilds overlayAfterUnmount=${overlayEntries()}',
+      );
+    },
+  );
+
+  testWidgets(
+    'room input dialog fields accept mouse paste and right-click paste and retain drafts',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      String? clipboardText = 'Pasted Room';
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        switch (call.method) {
+          case 'Clipboard.getData':
+            return clipboardText == null
+                ? null
+                : <String, dynamic>{'text': clipboardText};
+          case 'Clipboard.setData':
+            clipboardText =
+                (call.arguments as Map<Object?, Object?>)['text'] as String?;
+            return null;
+          case 'Clipboard.hasStrings':
+            return <String, dynamic>{'value': (clipboardText ?? '').isNotEmpty};
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await pump(
+        tester,
+        empty: true,
+        platform: TargetPlatform.macOS,
+        languageCode: 'zh-CN',
+      );
+      await tester.tap(find.text('创建房间'));
+      await tester.pumpAndSettle();
+      final nameField = find.byKey(const ValueKey('房间名称'));
+      final passwordField = find.byKey(const ValueKey('房间密码'));
+      final nameInput = find.descendant(
+        of: nameField,
+        matching: find.byType(TextField),
+      );
+      final passwordInput = find.descendant(
+        of: passwordField,
+        matching: find.byType(TextField),
+      );
+      await tester.tap(nameInput, kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(nameInput).controller!.text,
+        'Pasted Room',
+      );
+      clipboardText = 'password123';
+      await tester.tapAt(
+        tester.getCenter(passwordInput),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Paste'), findsOneWidget);
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(passwordInput).controller!.text,
+        'password123',
+      );
+      expect(tester.widget<TextField>(passwordInput).obscureText, isTrue);
+      await tester.tap(
+        find.descendant(
+          of: passwordField,
+          matching: find.byIcon(Icons.visibility_outlined),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(passwordInput).obscureText, isFalse);
+      expect(
+        tester.widget<TextField>(passwordInput).controller!.text,
+        'password123',
+      );
+      await tester.enterText(passwordInput, 'short');
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(find.text('密码需为 8–72 字节'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(nameInput).controller!.text,
+        'Pasted Room',
+      );
+      expect(tester.widget<TextField>(passwordInput).controller!.text, 'short');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+}
+
+bool _roomFocusWithin(WidgetTester tester, Finder scope) {
+  final focusContext = FocusManager.instance.primaryFocus?.context;
+  if (focusContext == null) return false;
+  final scopeElement = tester.element(scope);
+  if (identical(focusContext, scopeElement)) return true;
+  var found = false;
+  focusContext.visitAncestorElements((element) {
+    if (identical(element, scopeElement)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }

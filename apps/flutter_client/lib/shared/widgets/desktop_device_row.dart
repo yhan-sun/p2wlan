@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app/app_strings.dart';
 import '../../app/app_tokens.dart';
+import '../../app/app_typography.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../core/presentation/network_overview.dart';
 import '../../features/wake/wake_strings.dart';
@@ -13,6 +14,7 @@ import 'app_motion.dart';
 import 'app_notice.dart';
 import 'desktop_icon.dart';
 import 'device_type_icon.dart';
+import 'peer_path_indicator.dart';
 import 'sidebar_item.dart' show SidebarHoverIntent;
 import 'status_badge.dart';
 
@@ -23,7 +25,7 @@ const _previewRttWidth = 76.0;
 const _previewActionWidth = 28.0;
 const _previewCopyWidth = 40.0;
 const _previewQuickMenuWidth = 40.0;
-const _copyFeedbackDuration = Duration(seconds: 2);
+const _copyFeedbackDuration = AppTokens.durationCopyFeedback;
 const _catalogColumnBreakpoint = 540.0;
 const _catalogPadding = AppTokens.space16;
 const _catalogMenuSize = 32.0;
@@ -182,6 +184,7 @@ class DesktopDeviceRow extends StatefulWidget {
     this.catalog = false,
     this.firstInCatalog = false,
     this.lastInCatalog = false,
+    this.useSharedPathIndicator = false,
   });
 
   final NetworkPeerSnapshot item;
@@ -197,6 +200,10 @@ class DesktopDeviceRow extends StatefulWidget {
   final bool catalog;
   final bool firstInCatalog;
   final bool lastInCatalog;
+
+  /// Dashboard previews opt into the shared path presentation; the Devices
+  /// page is wired by its owner after C's shared component merges.
+  final bool useSharedPathIndicator;
 
   @override
   State<DesktopDeviceRow> createState() => _DesktopDeviceRowState();
@@ -239,12 +246,18 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
     bool isCurrent() =>
         widget.item.identity == identity &&
         widget.item.peer.virtualIp.trim() == address;
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: address));
-      if (!mounted || !isCurrent()) return;
+      if (!mounted ||
+          !isCurrent() ||
+          (scope != null && AppNoticeScope.ownerOf(context) != scope)) {
+        return;
+      }
       if (!widget.showCopy || widget.catalog) {
         showAppNotice(
           context,
+          scope: scope,
           content: Text(AppStringsScope.of(context).copied),
         );
         return;
@@ -255,11 +268,16 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
         if (mounted) setState(() => _copiedAddress = null);
       });
     } on PlatformException {
-      if (!mounted || !isCurrent()) return;
+      if (!mounted ||
+          !isCurrent() ||
+          (scope != null && AppNoticeScope.ownerOf(context) != scope)) {
+        return;
+      }
       _copyFeedback?.cancel();
       if (_copiedAddress != null) setState(() => _copiedAddress = null);
       showAppNotice(
         context,
+        scope: scope,
         content: Text(AppStringsScope.of(context).copyIpFailed),
       );
     }
@@ -284,6 +302,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                   duration: AppMotion.feedbackDurationOf(context),
                   switchInCurve: AppMotion.revealCurve,
                   switchOutCurve: AppMotion.collapseCurve,
+                  layoutBuilder: AppMotion.iconLayout,
                   transitionBuilder: AppMotion.iconTransition,
                   child: Icon(
                     copied ? Icons.check_rounded : Icons.copy_outlined,
@@ -420,6 +439,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                       highlighted: selected || _rowFocused,
                       hovered: _hover.value,
                       showActions: _hover.value || _rowFocused || _menuOpen,
+                      useSharedPathIndicator: widget.useSharedPathIndicator,
                       onCopy: hasAddress ? _copyAddress : null,
                       onRename: widget.onRename,
                       menu: hasMenu
@@ -539,7 +559,11 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               style: metricStyle,
             ),
           );
-          final path = _CatalogDevicePath(item: item, wrap: !columns);
+          final path = _CatalogDevicePath(
+            item: item,
+            wrap: !columns,
+            useSharedIndicator: widget.useSharedPathIndicator,
+          );
           final menuWidth = widget.showCopy
               ? _previewQuickMenuWidth
               : _previewActionWidth;
@@ -680,6 +704,7 @@ class _CatalogDeviceRow extends StatelessWidget {
     required this.onCopy,
     required this.onRename,
     required this.menu,
+    this.useSharedPathIndicator = false,
   });
 
   final NetworkPeerSnapshot item;
@@ -690,6 +715,7 @@ class _CatalogDeviceRow extends StatelessWidget {
   final bool highlighted;
   final bool hovered;
   final bool showActions;
+  final bool useSharedPathIndicator;
   final VoidCallback? onCopy;
   final VoidCallback? onRename;
   final Widget? menu;
@@ -709,17 +735,17 @@ class _CatalogDeviceRow extends StatelessWidget {
       dash(peer.displayName),
       maxLines: largeText ? null : 2,
       overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
-      style: theme.textTheme.bodyMedium!.copyWith(
-        color: colors.textPrimary,
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-      ),
+      style: AppTypography.rowTitle(context),
     );
-    final address = Text(
-      dash(peer.virtualIp),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: _metricStyle(theme, colors),
+    final address = Tooltip(
+      message: dash(peer.virtualIp),
+      excludeFromSemantics: true,
+      child: Text(
+        dash(peer.virtualIp),
+        maxLines: largeText ? null : 2,
+        overflow: largeText ? TextOverflow.clip : TextOverflow.ellipsis,
+        style: _metricStyle(theme, colors),
+      ),
     );
     final latencyReading = item.online ? formatLatency(peer.latencyMs) : '—';
     final latencyValue = _DeviceValue(value: latencyReading);
@@ -729,7 +755,13 @@ class _CatalogDeviceRow extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final wide = _showCatalogColumns(context, constraints.maxWidth);
-        final path = _CatalogDevicePath(item: item, wrap: !wide);
+        // The active path is key status: wrap it instead of truncating the
+        // label when a narrow column or large translation needs two lines.
+        final path = _CatalogDevicePath(
+          item: item,
+          wrap: true,
+          useSharedIndicator: useSharedPathIndicator,
+        );
         final ownStatus = wide && _showStatus(context, constraints.maxWidth);
         final ownLastSeen = _showLastSeen(context, constraints.maxWidth);
         final status = _CatalogDeviceStatus(
@@ -796,9 +828,7 @@ class _CatalogDeviceRow extends StatelessWidget {
                           caption,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall!.copyWith(
-                            color: colors.textMuted,
-                          ),
+                          style: AppTypography.caption(context),
                         ),
                       if (wide && !ownStatus) status,
                       if (!wide)
@@ -981,38 +1011,53 @@ class _LastSeen extends StatelessWidget {
 }
 
 class _CatalogDevicePath extends StatelessWidget {
-  const _CatalogDevicePath({required this.item, this.wrap = false});
+  const _CatalogDevicePath({
+    required this.item,
+    this.wrap = false,
+    this.useSharedIndicator = false,
+  });
 
   final NetworkPeerSnapshot item;
   final bool wrap;
+  final bool useSharedIndicator;
 
   @override
   Widget build(BuildContext context) {
     if (!item.online) return const _DeviceValue(value: '—');
     final strings = AppStringsScope.of(context);
     final colors = P2WlanColors.of(context);
-    final (label, text, icon) = item.peer.isDirectVerified
-        ? (strings.p2pDirectLabel, colors.direct, 'path-direct')
-        : item.peer.isRelayVerified
-        ? (strings.relayChipLabel, colors.relay, 'path-relay')
-        : (strings.probing, colors.probing, 'path-probing');
     final error = item.peer.lastError?.trim();
-    final path = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DesktopIcon(icon, size: 14, color: text),
-        const SizedBox(width: 4),
-        Flexible(
-          child: Text(
-            label,
-            maxLines: wrap ? null : 1,
-            overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall!
-                .copyWith(color: text, fontWeight: FontWeight.w600),
+    final Widget path;
+    if (useSharedIndicator) {
+      path = PeerPathIndicator.fromPeer(
+        peer: item.peer,
+        current: item.current,
+        compact: true,
+        labelStyle: Theme.of(context).textTheme.labelSmall,
+      );
+    } else {
+      final (label, text, icon) = item.peer.isDirectVerified
+          ? (strings.p2pDirectLabel, colors.direct, 'path-direct')
+          : item.peer.isRelayVerified
+          ? (strings.relayChipLabel, colors.relay, 'path-relay')
+          : (strings.probing, colors.probing, 'path-probing');
+      path = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DesktopIcon(icon, size: 14, color: text),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: wrap ? null : 1,
+              overflow: wrap ? TextOverflow.clip : TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall!
+                  .copyWith(color: text, fontWeight: FontWeight.w600),
+            ),
           ),
-        ),
-      ],
-    );
+        ],
+      );
+    }
     return Align(
       alignment: AlignmentDirectional.centerStart,
       widthFactor: 1,
@@ -1039,7 +1084,17 @@ class _PreviewMetrics extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       SizedBox(width: _previewAddressWidth, child: address),
-      SizedBox(width: _previewPathWidth, child: path),
+      SizedBox(
+        width: _previewPathWidth,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.only(end: 8),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: path,
+          ),
+        ),
+      ),
       SizedBox(width: _previewRttWidth, child: latency),
     ],
   );

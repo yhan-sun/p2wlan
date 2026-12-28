@@ -1548,10 +1548,26 @@ impl Daemon {
                         {
                             self.control.refresh_peers_now();
                         }
+                        let endpoint_fence = match self.udp_transport.read().await.clone() {
+                            Some(udp) => {
+                                let snapshot_version =
+                                    self.candidate_snapshot.try_read().ok().and_then(|guard| {
+                                        guard.as_ref().map(|snapshot| snapshot.version)
+                                    });
+                                Some(crate::control::EndpointPublicationFence::with_snapshot(
+                                    &udp,
+                                    &self.peers,
+                                    &self.candidate_snapshot,
+                                    snapshot_version,
+                                ))
+                            }
+                            None => None,
+                        };
                         let work = PendingPeerReflexive {
                             from_node_id: from_node_id.clone(),
                             observed_endpoint,
                             punch_at_ms,
+                            endpoint_fence,
                             peer_session_generation: self
                                 .peers
                                 .peer_session_generation_sync(&from_node_id),

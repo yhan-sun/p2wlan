@@ -17,6 +17,8 @@ fn network_change_test_command() -> ControlCommand {
 // loop's next move.
 
 use crate::config::ControlProxyMode;
+use crate::control::{EndpointPublicationFence, PeerCapabilities};
+use crate::{PeerManager, UdpTransport};
 
 /// One recorded request line, e.g. `PATCH /api/v1/devices/node-a/endpoint HTTP/1.1`.
 type RequestLine = String;
@@ -346,6 +348,7 @@ async fn update_endpoint_publishes_the_snapshot_and_device_lease_health() {
     let disposition = harness
         .invoke(
             ControlCommand::UpdateEndpoint {
+                publication_fence: None,
                 endpoint: "203.0.113.7:41000".to_string(),
                 nat_type: "p2v2:m=address_or_port_dependent".to_string(),
                 response_tx,
@@ -382,6 +385,7 @@ async fn update_endpoint_failure_clears_the_device_lease_without_touching_the_sn
     let disposition = harness
         .invoke(
             ControlCommand::UpdateEndpoint {
+                publication_fence: None,
                 endpoint: "203.0.113.8:41000".to_string(),
                 nat_type: "p2v2:m=endpoint_independent".to_string(),
                 response_tx,
@@ -424,6 +428,7 @@ async fn update_endpoint_permanent_auth_re_registers_before_answering_the_caller
     let disposition = harness
         .invoke(
             ControlCommand::UpdateEndpoint {
+                publication_fence: None,
                 endpoint: "203.0.113.9:41000".to_string(),
                 nat_type: "p2v2:m=endpoint_independent".to_string(),
                 response_tx,
@@ -457,6 +462,7 @@ async fn update_endpoint_lifecycle_conflict_exits_the_control_loop() {
     let disposition = harness
         .invoke(
             ControlCommand::UpdateEndpoint {
+                publication_fence: None,
                 endpoint: "203.0.113.10:41000".to_string(),
                 nat_type: "p2v2:m=endpoint_independent".to_string(),
                 response_tx,
@@ -778,4 +784,417 @@ async fn lifecycle_conflict_command_exits_the_control_loop() {
         "a lifecycle conflict is a terminal local transition"
     );
     assert!(!harness.device_lease_healthy().await);
+}
+
+async fn endpoint_fence_fixture() -> (Arc<PeerManager>, UdpTransport, EndpointPublicationFence) {
+    let peers = Arc::new(PeerManager::new(test_config()));
+    let udp = UdpTransport::bind("127.0.0.1:0".parse().unwrap(), peers.clone())
+        .await
+        .unwrap();
+    udp.set_inbound_publication_owner(1);
+    let fence = EndpointPublicationFence::new(&udp, &peers);
+    assert!(fence.is_current());
+    (peers, udp, fence)
+}
+
+async fn retire_endpoint_publication(
+    peers: &Arc<PeerManager>,
+    udp: &UdpTransport,
+    change_generation: bool,
+) {
+    if change_generation {
+        peers
+            .advance_network_generation("test endpoint publication handover")
+            .await;
+    } else {
+        assert!(udp.clear_inbound_publication_owner_if_matches(1));
+    }
+}
+
+async fn invoke_fenced_endpoint(
+    harness: &mut CommandHarness,
+    fence: EndpointPublicationFence,
+    critical: bool,
+) -> Result<()> {
+    let (response_tx, response_rx) = oneshot::channel();
+    if critical {
+        let (_auth_tx, auth_rx) = watch::channel(Some(CriticalControlAuth {
+            wake_device_credential: false,
+            wake_proxy_v1: false,
+            accepted_peer_capabilities: PeerCapabilities::current(),
+            base_url: harness.base_url.clone(),
+            token: harness.token.clone(),
+            self_node_id: harness.self_node_id.clone(),
+            registration_seq: harness.registration_seq,
+            signal_signing_identity: None,
+        }));
+        let (lifecycle_tx, _lifecycle_rx) = mpsc::unbounded_channel();
+        run_critical_endpoint_command(
+            harness.http.clone(),
+            auth_rx,
+            "203.0.113.7:41000".into(),
+            "p2v2:m=endpoint_independent".into(),
+            Some(fence),
+            response_tx,
+            harness.event_tx.clone(),
+            Arc::new(Semaphore::new(1)),
+            None,
+            Some(harness.health.clone()),
+            harness.advertised_snapshot.clone(),
+            lifecycle_tx,
+        )
+        .await;
+    } else {
+        assert_eq!(
+            harness
+                .invoke(
+                    ControlCommand::UpdateEndpoint {
+                        endpoint: "203.0.113.7:41000".into(),
+                        nat_type: "p2v2:m=endpoint_independent".into(),
+                        publication_fence: Some(fence),
+                        response_tx,
+                    },
+                    None,
+                )
+                .await,
+            ControlCommandDisposition::Continue,
+        );
+    }
+    response_rx
+        .await
+        .expect("retired endpoint caller receives a terminal result")
+}
+
+#[tokio::test]
+async fn endpoint_fence_rejects_retired_queued_publications() {
+    for critical in [false, true] {
+        for change_generation in [false, true] {
+            let (peers, udp, fence) = endpoint_fence_fixture().await;
+            retire_endpoint_publication(&peers, &udp, change_generation).await;
+            assert!(!fence.is_current());
+            let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+            let mut harness = CommandHarness::new(&stub.base_url);
+            harness.health.set_device_lease_healthy(true);
+            let result = invoke_fenced_endpoint(&mut harness, fence, critical).await;
+            assert!(result.is_err());
+            assert!(
+                stub.requests().is_empty(),
+                "retired queued endpoint publication must not start HTTP (critical={critical}, generation={change_generation})"
+            );
+            assert!(harness.advertised().endpoint.is_empty());
+            assert!(harness.device_lease_healthy().await);
+            assert!(harness.events().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn endpoint_fence_does_not_commit_retired_inflight_success() {
+    for critical in [false, true] {
+        for change_generation in [false, true] {
+            let (peers, udp, fence) = endpoint_fence_fixture().await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let (arrived_tx, arrived_rx) = oneshot::channel();
+            let (release_tx, release_rx) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut socket).await.unwrap();
+                assert!(request
+                    .line
+                    .starts_with("PATCH /api/v1/devices/node-a/endpoint"));
+                arrived_tx.send(()).unwrap();
+                release_rx.await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"success\":true}")
+                    .await
+                    .unwrap();
+            });
+            let mut harness = CommandHarness::new(&base);
+            harness.health.set_device_lease_healthy(true);
+            let snapshot = harness.advertised_snapshot.clone();
+            {
+                let request = invoke_fenced_endpoint(&mut harness, fence, critical);
+                tokio::pin!(request);
+                timeout(Duration::from_secs(2), async {
+                    tokio::select! {
+                        result = &mut request => panic!("HTTP finished before controlled handover: {result:?}"),
+                        arrived = arrived_rx => arrived.unwrap(),
+                    }
+                })
+                .await
+                .unwrap();
+                retire_endpoint_publication(&peers, &udp, change_generation).await;
+                snapshot.lock().unwrap().endpoint = "203.0.113.8:42000".into();
+                release_tx.send(()).unwrap();
+                assert!(request.await.is_err());
+            }
+            server.await.unwrap();
+            assert_eq!(harness.advertised().endpoint, "203.0.113.8:42000");
+            assert!(harness.device_lease_healthy().await);
+            assert!(harness.events().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelled_queued_endpoint_publication_does_not_start_http_or_update_snapshot() {
+    let (peers, _udp, fence) = endpoint_fence_fixture().await;
+    let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+    let mut harness = CommandHarness::new(&stub.base_url);
+    harness.health.set_device_lease_healthy(true);
+    let (response_tx, response_rx) = oneshot::channel();
+    drop(response_rx);
+    let disposition = harness
+        .invoke(
+            ControlCommand::UpdateEndpoint {
+                endpoint: "203.0.113.9:41000".into(),
+                nat_type: "p2v2:m=endpoint_independent".into(),
+                publication_fence: Some(fence),
+                response_tx,
+            },
+            None,
+        )
+        .await;
+    assert_eq!(disposition, ControlCommandDisposition::Continue);
+    assert!(stub.requests().is_empty());
+    assert!(harness.advertised().endpoint.is_empty());
+    assert!(harness.device_lease_healthy().await);
+    assert!(harness.events().is_empty());
+    assert_eq!(peers.current_network_generation_sync(), 0);
+}
+
+#[tokio::test]
+async fn endpoint_fence_rejects_same_owner_generation_snapshot_version_interleave() {
+    let (peers, udp, _base_fence) = endpoint_fence_fixture().await;
+    let snapshots = Arc::new(RwLock::new(None));
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let version = snapshots.read().await.as_ref().unwrap().version;
+    let fence = EndpointPublicationFence::with_snapshot(&udp, &peers, &snapshots, Some(version));
+    assert!(fence.is_current());
+    // Same candidate hash, same owner and same generation: only the snapshot
+    // version changes. This is still a new authoritative commit.
+    crate::publish_candidate_snapshot_to_store(
+        &snapshots,
+        vec!["198.51.100.1:40000".into()],
+        HashMap::new(),
+        Vec::new(),
+    )
+    .await;
+    let new_version = snapshots.read().await.as_ref().unwrap().version;
+    assert!(new_version > version);
+    assert!(!fence.is_current());
+    for critical in [false, true] {
+        let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+        let mut harness = CommandHarness::new(&stub.base_url);
+        harness.health.set_device_lease_healthy(true);
+        let result = invoke_fenced_endpoint(&mut harness, fence.clone(), critical).await;
+        assert!(result.is_err());
+        assert!(
+            stub.requests().is_empty(),
+            "stale snapshot version must not start HTTP (critical={critical})"
+        );
+        assert!(harness.advertised().endpoint.is_empty());
+        assert!(harness.device_lease_healthy().await);
+        assert!(harness.events().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn endpoint_fence_late_http_error_after_retirement_does_not_mark_unhealthy_or_retry() {
+    for critical in [false, true] {
+        for change_generation in [false, true] {
+            let (peers, udp, fence) = endpoint_fence_fixture().await;
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let (arrived_tx, arrived_rx) = oneshot::channel();
+            let (release_tx, release_rx) = oneshot::channel();
+            let server = tokio::spawn(async move {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let request = read_http_request(&mut socket).await.unwrap();
+                assert!(request
+                    .line
+                    .starts_with("PATCH /api/v1/devices/node-a/endpoint"));
+                arrived_tx.send(()).unwrap();
+                release_rx.await.unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\ncontent-length: 20\r\nconnection: close\r\n\r\n{\"error\":\"stale-fail\"}")
+                    .await
+                    .unwrap();
+            });
+            let mut harness = CommandHarness::new(&base);
+            harness.health.set_device_lease_healthy(true);
+            let snapshot = harness.advertised_snapshot.clone();
+            {
+                let request = invoke_fenced_endpoint(&mut harness, fence, critical);
+                tokio::pin!(request);
+                timeout(Duration::from_secs(2), async {
+                    tokio::select! {
+                        result = &mut request => panic!("HTTP finished before retirement: {result:?}"),
+                        arrived = arrived_rx => arrived.unwrap(),
+                    }
+                })
+                .await
+                .unwrap();
+                retire_endpoint_publication(&peers, &udp, change_generation).await;
+                release_tx.send(()).unwrap();
+                assert!(request.await.is_err());
+            }
+            server.await.unwrap();
+            assert_eq!(snapshot.lock().unwrap().endpoint, "");
+            assert!(
+                harness.health.snapshot(&[]).await.device_lease_healthy,
+                "a late stale error must not clear the lease health of the new owner"
+            );
+            assert!(
+                harness.events().is_empty(),
+                "stale errors must not emit ServerError/ControlHealthy or request retry"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn cancelled_queued_critical_endpoint_publication_does_not_start_http() {
+    let (_peers, _udp, fence) = endpoint_fence_fixture().await;
+    let stub = ControlStub::start(|_| (200, r#"{"success":true}"#.into())).await;
+    let mut harness = CommandHarness::new(&stub.base_url);
+    harness.health.set_device_lease_healthy(true);
+    let (response_tx, response_rx) = oneshot::channel();
+    drop(response_rx);
+    let (_auth_tx, auth_rx) = watch::channel(Some(CriticalControlAuth {
+        wake_device_credential: false,
+        wake_proxy_v1: false,
+        accepted_peer_capabilities: PeerCapabilities::current(),
+        base_url: harness.base_url.clone(),
+        token: harness.token.clone(),
+        self_node_id: harness.self_node_id.clone(),
+        registration_seq: harness.registration_seq,
+        signal_signing_identity: None,
+    }));
+    let (lifecycle_tx, _lifecycle_rx) = mpsc::unbounded_channel();
+    run_critical_endpoint_command(
+        harness.http.clone(),
+        auth_rx,
+        "203.0.113.10:41000".into(),
+        "p2v2:m=endpoint_independent".into(),
+        Some(fence),
+        response_tx,
+        harness.event_tx.clone(),
+        Arc::new(Semaphore::new(1)),
+        None,
+        Some(harness.health.clone()),
+        harness.advertised_snapshot.clone(),
+        lifecycle_tx,
+    )
+    .await;
+    assert!(stub.requests().is_empty());
+    assert!(harness.advertised().endpoint.is_empty());
+    assert!(harness.device_lease_healthy().await);
+    assert!(harness.events().is_empty());
+}
+
+struct CaptureLogs(Arc<std::sync::Mutex<Vec<String>>>);
+
+struct CaptureFields {
+    fields: Vec<String>,
+}
+
+impl tracing::field::Visit for CaptureFields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        self.fields.push(format!("{}={:?}", field.name(), value));
+    }
+
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.fields.push(format!("{}={:?}", field.name(), value));
+    }
+}
+
+impl tracing::Subscriber for CaptureLogs {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = CaptureFields { fields: Vec::new() };
+        event.record(&mut fields);
+        self.0.lock().unwrap().push(format!(
+            "{} {} {}",
+            event.metadata().level(),
+            event.metadata().target(),
+            fields.fields.join(" ")
+        ));
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[tokio::test]
+async fn confirmed_route_logs_never_include_raw_signature_or_kotlin_label() {
+    let logs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _guard = tracing::subscriber::set_default(CaptureLogs(logs.clone()));
+    let changes = Arc::new(ControlNetworkChanges::default());
+    let signature = vec![
+        "default:SENTINEL_IFACE:SENTINEL_GATEWAY".to_string(),
+        "address:SENTINEL_IFACE:SENTINEL_PREFIX".to_string(),
+    ];
+    assert!(changes.observe_confirmed_route(signature));
+    let edge_debug = format!("{:?}", changes.snapshot().expect("route edge"));
+    assert!(
+        !edge_debug.contains("SENTINEL"),
+        "published edge must not retain the raw route signature: {edge_debug}"
+    );
+    let mut harness = CommandHarness::new("http://127.0.0.1:9");
+    assert_eq!(
+        harness
+            .invoke(ControlCommand::NetworkChanged(changes.clone()), None)
+            .await,
+        ControlCommandDisposition::Reregister
+    );
+    // A second invoke exercises the absorbed-edge debug path too.
+    assert_eq!(
+        harness
+            .invoke(ControlCommand::NetworkChanged(changes), None)
+            .await,
+        ControlCommandDisposition::Continue
+    );
+    let traces = logs.lock().unwrap().clone();
+    let joined = traces.join("\n");
+    assert!(
+        joined.contains("DEBUG"),
+        "expected the absorbed-edge debug trace to be captured: {joined}"
+    );
+    assert!(
+        !joined.contains("SENTINEL"),
+        "raw desktop route signature leaked into logs: {joined}"
+    );
+    assert!(
+        !joined.to_ascii_lowercase().contains("kotlin"),
+        "desktop route generation must not be labeled kotlin: {joined}"
+    );
+    assert!(
+        joined.contains("network_source=\"confirmed_route\"")
+            || joined.contains("network_source=confirmed_route"),
+        "expected non-sensitive route source log: {joined}"
+    );
+    assert!(
+        joined.contains("route_generation=1"),
+        "expected non-sensitive route generation log: {joined}"
+    );
 }

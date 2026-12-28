@@ -15,6 +15,7 @@ import { ConnectionDrawer } from './ConnectionDrawer'
 import { CONNECTION_PAGE_SIZE, closeConnectionDetailSearch, connectionDetailIsOpen, isolateConnectionSearch, lastAvailableConnectionPage, readConnectionSearch, readDirectionOnlySearch, selectConnectionSearch, updateConnectionSearch, type ConnectionIdentity } from './connectionNavigation'
 import { ConnectionDirection, ConnectionMobileCard, ErrorBlock, LoadingBlock, ObservedPath, formatAgo, formatMilliseconds, formatRTT, isSnapshot, pathLabel, reasonLabel } from './connectionPresentation'
 import { useConnectionSearchParams } from './useConnectionSearch'
+import { shouldActivateRow } from '../../rowActivation'
 
 const PAGE_SIZE = CONNECTION_PAGE_SIZE
 const TOPOLOGY_LIMIT = 100
@@ -244,8 +245,10 @@ export function ConnectionsPage() {
             return <th key={header.id}>{header.isPlaceholder ? null : typeof heading === 'string' ? tr(heading) : flexRender(heading, header.getContext())}</th>
           })}</tr>)}</thead>
           <tbody>
-            {table.getRowModel().rows.map((row) => <tr key={row.id} className={`clickable ${selected && row.original.network_id === selected.network_id && row.original.reporting_device_id === selected.reporting_device_id && row.original.remote_device_id === selected.remote_device_id ? 'connection-selected-row' : ''}`} tabIndex={0} aria-label={`${tr('连接详情')}: ${row.original.reporting_device_name} → ${row.original.remote_device_name}`} onClick={() => selectConnection(row.original)} onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
+            {table.getRowModel().rows.map((row) => <tr key={row.id} className={`clickable ${selected && row.original.network_id === selected.network_id && row.original.reporting_device_id === selected.reporting_device_id && row.original.remote_device_id === selected.remote_device_id ? 'connection-selected-row' : ''}`} tabIndex={0} aria-label={`${tr('连接详情')}: ${row.original.reporting_device_name} → ${row.original.remote_device_name}`} onClick={(event) => {
+              if (shouldActivateRow(event)) selectConnection(row.original)
+            }} onKeyDown={(event) => {
+              if ((event.key === 'Enter' || event.key === ' ') && shouldActivateRow(event)) {
                 event.preventDefault()
                 selectConnection(row.original)
               }

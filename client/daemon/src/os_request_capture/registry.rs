@@ -70,6 +70,21 @@ pub(crate) use ingress::{KernelCaptureRuntime, KernelIngressBinding};
 #[cfg(any(target_os = "linux", all(unix, test)))]
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(all(unix, test))]
+pub(crate) enum TestCompletionStep {
+    Contended,
+    Ready {
+        outcome: crate::overlay_requests::OverlayCreditOutcome,
+        owner_check: &'static str,
+        committed: bool,
+        commit_ns: Option<u64>,
+    },
+}
+
+#[cfg(all(unix, test))]
+pub(crate) type TestCompletionCallback =
+    Box<dyn FnMut(usize, usize) -> Option<TestCompletionStep> + Send + 'static>;
+
 pub(crate) struct CaptureSession {
     #[cfg(unix)]
     owner: u64,
@@ -103,6 +118,8 @@ pub(crate) struct CaptureSession {
     clock_scope: Option<NativeClockScope>,
     #[cfg(any(target_os = "linux", all(unix, test)))]
     sources: native::source_index::SourceIndex,
+    #[cfg(all(unix, test))]
+    test_completion: std::sync::Mutex<Option<TestCompletionCallback>>,
     // Only the sole descriptor actor installs original window metadata.
     // Packet read/retention never locks this disjoint partition.
     #[cfg(any(target_os = "linux", all(unix, test)))]
@@ -110,6 +127,11 @@ pub(crate) struct CaptureSession {
     // The sole Full-write history appender does not exclude the original
     // authenticated-input owner. Readers share its immutable published cells.
     system_write_state: RegistryMutex<ingress::SystemWriteState>,
+    // Authenticated input never contends with original read capture. The gate
+    // only owns its try/refusal diagnostics; immutable source cells are shared
+    // through the flow's published handles.
+    #[cfg(unix)]
+    authenticated_state: control_lock::ControlState<()>,
     state: RegistryMutex<RegistryState>,
     gaps: AtomicU64,
 }
@@ -329,6 +351,7 @@ impl CaptureSession {
         });
         let window_commands = state.sibling(());
         let system_write_state = state.sibling(system_write_history);
+        let authenticated_state = state.sibling(());
         let session = Arc::new(Self {
             owner,
             active: Arc::new(AtomicBool::new(true)),
@@ -359,9 +382,13 @@ impl CaptureSession {
             producer_scope: plan.producer_scope,
             clock_scope: NativeClockScope::capture(),
             sources,
+            #[cfg(all(unix, test))]
+            test_completion: std::sync::Mutex::new(None),
             state,
             window_commands,
             system_write_state,
+            #[cfg(unix)]
+            authenticated_state,
             gaps: AtomicU64::new(0),
         });
         if !plan.flows.is_empty() {
@@ -439,6 +466,30 @@ impl CaptureSession {
         self.emit_trace.deactivate();
     }
 
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn install_test_completion(
+        &self,
+        callback: TestCompletionCallback,
+    ) {
+        *self
+            .test_completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(callback);
+    }
+
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn test_completion_step(
+        &self,
+        flow: usize,
+        slot: usize,
+    ) -> Option<TestCompletionStep> {
+        let mut callback = self
+            .test_completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        callback.as_mut()?.as_mut()(flow, slot)
+    }
+
     pub(super) fn bind_system_device(&self, device: &Arc<DeviceLease>) -> bool {
         let Ok(mut state) = self.state.try_lock() else {
             self.gap();
@@ -467,6 +518,17 @@ impl CaptureSession {
         let _ = self
             .gaps
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1));
+    }
+
+    #[cfg(all(unix, test))]
+    pub(in crate::os_request_capture) fn observe_system_read_for_test(
+        self: &Arc<Self>,
+        device: &Arc<DeviceLease>,
+        ordinal: u64,
+        at: Instant,
+        packet: &[u8],
+    ) -> Option<Arc<KernelReadBinding>> {
+        self.observe_system_read(KernelRead::observed_for_test(device, ordinal, at), packet)
     }
 
     pub(super) fn observe_system_read(
@@ -706,9 +768,40 @@ impl CaptureSession {
 
     #[cfg(unix)]
     pub(super) async fn snapshot_control(
-        &self,
+        self: &Arc<Self>,
         end: tokio::time::Instant,
     ) -> Result<ReadSnapshot, CaptureFailure> {
+        #[cfg(any(target_os = "linux", all(unix, test)))]
+        while self.contended_retry_pending() && tokio::time::Instant::now() < end {
+            if self.normal_completion_pending() {
+                self.complete_pending_fulls();
+            }
+            if !self.contended_retry_pending() {
+                break;
+            }
+            let Some(due) = self.contended_retry_due() else {
+                break;
+            };
+            let now = tokio::time::Instant::now();
+            if now >= due {
+                self.complete_contended_retries();
+                continue;
+            }
+            let wake = due.min(end);
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(wake) => {
+                    if tokio::time::Instant::now() >= due {
+                        self.complete_contended_retries();
+                    }
+                },
+                _ = self.full_completion_ready() => {
+                    if self.normal_completion_pending() {
+                        self.complete_pending_fulls();
+                    }
+                },
+            }
+        }
         let buffers = snapshot::SnapshotBuffers::prepare();
         let state = self.state.lock_until(end).await?;
         let captured = self.capture_snapshot_with_buffers(&state, buffers)?;

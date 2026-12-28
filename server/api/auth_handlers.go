@@ -39,9 +39,15 @@ func (s *Server) Login(w http.ResponseWriter, r *http.Request) {
 
 	token, user, err := s.auth.Login(identifier, req.Password)
 	if err != nil {
-		if errors.Is(err, auth.ErrInvalidCredentials) {
+		w.Header().Set("Cache-Control", "no-store")
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
 			http.Error(w, `{"error":"invalid credentials"}`, http.StatusUnauthorized)
-		} else {
+		case errors.Is(err, auth.ErrAccountDisabled):
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account is disabled", "error_code": "account_disabled"})
+		case errors.Is(err, auth.ErrAccountBanned):
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account is banned", "error_code": "account_banned"})
+		default:
 			auth.WriteAuthenticationUnavailable(w)
 		}
 		return

@@ -1028,3 +1028,70 @@ fn ipv6_host_alternatives_keep_distinct_addresses_not_extra_ports() {
         ));
     }
 }
+
+/// Air-first startup may publish a full 96-candidate IPv4 predicted set before
+/// the dual-stack interface collection appends the global IPv6 host candidates.
+/// The second prepare/normalize pass must keep both IPv6 host families inside
+/// the wire budget by displacing only ordinary IPv4 predictions.
+#[test]
+fn air_startup_first_96_ipv4_then_added_ipv6_host_keeps_both_families() {
+    let mut candidates = (41000..41096u16)
+        .map(|port| format!("93.184.216.34:{port}"))
+        .collect::<Vec<_>>();
+    let mut sources = candidates
+        .iter()
+        .cloned()
+        .map(|endpoint| (endpoint, "predicted".to_string()))
+        .collect::<HashMap<_, _>>();
+    let _first = prepare_signal_candidates_and_network_identity(
+        &[],
+        &HashMap::new(),
+        &mut candidates,
+        &mut sources,
+    );
+    assert_eq!(candidates.len(), MAX_SIGNAL_CANDIDATES);
+    assert!(sources.values().all(|source| source == "predicted"));
+    let previous_candidates = candidates.clone();
+    let previous_sources = sources.clone();
+
+    let ipv6 = ["[2001:db8:1::10]:51820", "[2001:db8:1::20]:51820"];
+    for endpoint in ipv6 {
+        candidates.push(endpoint.to_string());
+        sources.insert(endpoint.to_string(), "host".to_string());
+    }
+    let identity = prepare_signal_candidates_and_network_identity(
+        &previous_candidates,
+        &previous_sources,
+        &mut candidates,
+        &mut sources,
+    );
+    let (wire, wire_sources, contract) =
+        crate::candidate_refresh::normalize_signal_candidates(&candidates, &sources);
+    assert_eq!(contract.requested_candidate_count, candidates.len());
+    assert_eq!(wire.len(), MAX_SIGNAL_CANDIDATES);
+    assert_eq!(wire_sources.len(), wire.len());
+    for endpoint in ipv6 {
+        assert!(
+            wire.iter().any(|candidate| candidate == endpoint),
+            "IPv6 host {endpoint} must survive the 96-candidate cap"
+        );
+        assert_eq!(wire_sources.get(endpoint).map(String::as_str), Some("host"));
+    }
+    assert_eq!(
+        wire_sources
+            .values()
+            .filter(|source| *source == "host")
+            .count(),
+        2
+    );
+    assert_eq!(
+        wire_sources
+            .values()
+            .filter(|source| *source == "predicted")
+            .count(),
+        MAX_SIGNAL_CANDIDATES - 2
+    );
+    assert!(identity
+        .iter()
+        .any(|entry| entry.starts_with("physical-host-ip:2001:db8:")));
+}

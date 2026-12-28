@@ -81,7 +81,7 @@ impl NativeClockScope {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn monotonic_ns() -> Option<u64> {
+fn monotonic_ns_clock() -> Option<u64> {
     let mut value = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
@@ -96,6 +96,38 @@ pub(super) fn monotonic_ns() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn monotonic_ns() -> Option<u64> {
+fn monotonic_ns_clock() -> Option<u64> {
     None
+}
+
+#[cfg(all(unix, test))]
+thread_local! {
+    static TEST_MONOTONIC_NS: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test-only scoped clock value for exercising a real Full retention on hosts
+/// without Linux CLOCK_MONOTONIC. Production callers never set this cell.
+#[cfg(all(unix, test))]
+pub(in crate::os_request_capture) fn with_test_monotonic_ns<R>(
+    value: Option<u64>,
+    operation: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_MONOTONIC_NS.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = TEST_MONOTONIC_NS.with(|cell| cell.replace(value));
+    let _restore = Restore(previous);
+    operation()
+}
+
+pub(super) fn monotonic_ns() -> Option<u64> {
+    #[cfg(all(unix, test))]
+    if let Some(value) = TEST_MONOTONIC_NS.with(|cell| cell.get()) {
+        return Some(value);
+    }
+    monotonic_ns_clock()
 }

@@ -8,6 +8,13 @@ pub(crate) struct OriginalKernelAckCommitPermit {
     _private: (),
 }
 
+impl OriginalKernelAckCommitPermit {
+    #[cfg(all(unix, test))]
+    pub(crate) fn for_test() -> Self {
+        Self { _private: () }
+    }
+}
+
 impl PeerManager {
     pub(crate) fn try_commit_original_kernel_exchange(
         &self,
@@ -16,6 +23,10 @@ impl PeerManager {
         once: &mut OriginalKernelOnce<'_>,
         owner_check: &mut &'static str,
     ) -> OverlayCreditOutcome {
+        // Every Contended return in this transaction comes from a try-only
+        // owner/registry lock before commit_original_kernel_locked. None can
+        // consume once or mutate a connection; only the final locked commit
+        // performs those side effects after all owners and window checks pass.
         use OverlayCreditOutcome::{Contended, Stale, Unknown};
         *owner_check = "original_peer";
         let expected = match request.original_peer() {

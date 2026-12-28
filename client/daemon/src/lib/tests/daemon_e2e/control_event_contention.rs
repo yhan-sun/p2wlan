@@ -55,11 +55,11 @@ async fn assert_lifecycle_commit_drives_granted_lane(lane: ContendedLifecycleLan
     let mut context = std::task::Context::from_waker(waker);
     let poll = match lane {
         ContendedLifecycleLane::Initiator => {
-            let mut next = Box::pin(slow_work.next());
+            let mut next = std::pin::pin!(slow_work.next());
             std::future::Future::poll(next.as_mut(), &mut context)
         }
         ContendedLifecycleLane::Responder => {
-            let mut next = Box::pin(responder_work.next());
+            let mut next = std::pin::pin!(responder_work.next());
             std::future::Future::poll(next.as_mut(), &mut context)
         }
     };

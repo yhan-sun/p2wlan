@@ -65,12 +65,15 @@ use http::{
     control_label_with_registration_seq, create_tunnel, fetch_relay_ticket_http,
     normalize_http_base_url, obtain_device_credential, poll_peers, poll_signals,
     prepare_signal_payload, register_device, register_device_with_authoritative_cidr,
-    release_presence, route_aware_control_http_clients, route_aware_control_http_clients_with_wake,
+    release_presence, route_aware_control_http_clients_with_wake_and_route_notifier,
     send_prepared_signal, send_signal, update_endpoint, RouteAwareControlHttpClient,
     SignalDeliveryTracker, SignalSigningIdentity, SIGNAL_REST_PROTOCOL_VERSION,
 };
 #[cfg(test)]
-use http::{register_device_payload, register_device_payload_with_incarnation};
+use http::{
+    register_device_payload, register_device_payload_with_incarnation,
+    route_aware_control_http_clients, route_aware_control_http_clients_with_wake,
+};
 use websocket::spawn_signal_websocket;
 /// Stable WebSocket proxy policy label (`direct_only`).  Signaling never rides
 /// an ambient proxy.

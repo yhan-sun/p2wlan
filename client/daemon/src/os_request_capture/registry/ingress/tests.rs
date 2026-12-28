@@ -281,7 +281,7 @@ async fn contended_original_ingress_cannot_rearm_on_duplicate_after_room_renewal
     let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
     let lock_scope = scope.clone();
     let owner = std::thread::spawn(move || {
-        let _held = lock_scope.state.lock().unwrap();
+        let _held = lock_scope.authenticated_state.lock().unwrap();
         ready_tx.send(()).unwrap();
         let _ = release_rx.recv_timeout(Duration::from_secs(5));
     });
@@ -323,6 +323,40 @@ async fn contended_original_ingress_cannot_rearm_on_duplicate_after_room_renewal
         assert_eq!(refusal[key], false);
     }
     assert!(snapshot.get("original_input_registry_refusal").is_none());
+}
+
+#[tokio::test]
+async fn authenticated_input_succeeds_while_capture_read_state_lock_is_held() {
+    let mut harness = Harness::new(true, true).await;
+    let raw = packet(true);
+    let scope = harness.setup.session.clone();
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let lock_scope = scope.clone();
+    // capture_read holds this exact registry guard across its packet work.
+    let owner = std::thread::spawn(move || {
+        let _held = lock_scope.state.lock().unwrap();
+        ready_tx.send(()).unwrap();
+        let _ = release_rx.recv_timeout(Duration::from_secs(5));
+    });
+    tokio::time::timeout(Duration::from_secs(2), ready_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let first = harness.receive_packet(&raw).await;
+    release_tx.send(()).unwrap();
+    owner.join().unwrap();
+    harness.close().await;
+    assert!(
+        first.authenticated_ingress.is_some(),
+        "an original-read registry guard cannot revoke authenticated input provenance"
+    );
+    let snapshot = serde_json::to_value(scope.snapshot().unwrap()).unwrap();
+    assert_eq!(snapshot["incoming_provenance_complete"], true);
+    assert!(snapshot.get("first_original_inbound_loss").is_none());
+    assert!(snapshot
+        .get("original_authenticated_input_registry_refusal")
+        .is_none());
 }
 
 impl Drop for Harness {

@@ -303,6 +303,7 @@ private func parseElevationChildPID(_ output: Data) -> (pid: Int32?, invalid: Bo
 class MainFlutterWindow: NSWindow {
   private var macosElevationBridge: P2wlanMacosElevationBridge?
   private var windowLifecycleChannel: FlutterMethodChannel?
+  private var pasteMenuRouter: P2wlanPasteMenuRouter?
 
   func presentMainWindow(requestActivation: Bool) {
     if NSApp.isHidden {
@@ -373,5 +374,10 @@ class MainFlutterWindow: NSWindow {
     // Launch Services owns cold-start activation. Don't force a second one
     // from awakeFromNib, before the desktop has settled the app's stage.
     presentMainWindow(requestActivation: false)
+  }
+
+  func installPasteMenuRouterIfNeeded() {
+    guard pasteMenuRouter == nil, let mainMenu = NSApp.mainMenu else { return }
+    pasteMenuRouter = P2wlanPasteMenuRouter.install(on: mainMenu)
   }
 }

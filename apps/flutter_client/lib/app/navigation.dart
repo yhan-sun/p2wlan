@@ -24,12 +24,13 @@ import '../features/rooms/rooms_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/update/update_banner.dart';
 import '../shared/layout/app_breakpoints.dart';
+import '../shared/layout/ui29_b_visual.dart';
 import '../shared/network_overview_presentation.dart';
 import '../shared/widgets/app_back_button.dart';
 import '../shared/widgets/app_nav_rail.dart';
 import '../shared/widgets/app_motion.dart';
+import '../shared/widgets/app_notice.dart';
 import '../shared/widgets/desktop_sidebar.dart';
-import '../shared/widgets/desktop_card.dart';
 import '../shared/widgets/desktop_icon.dart';
 import '../shared/widgets/status_badge.dart';
 import '../shared/widgets/windows_window_controls.dart';
@@ -72,10 +73,10 @@ class P2WlanShell extends StatefulWidget {
 class _P2WlanShellState extends State<P2WlanShell> {
   var _section = P2WlanSection.home;
 
-  /// Home previews hand the selected peer to the Devices page. Keeping only
-  /// the id avoids passing a stale snapshot while the list is mounting; the
-  /// list resolves the newest peer and opens its own full detail surface.
-  String? _pendingPeerId;
+  bool get _usesMacosChrome => _usesMacosChromeFor(widget.capabilities);
+  bool get _usesWindowsChrome => _usesWindowsChromeFor(widget.capabilities);
+
+  bool _homeDetailOpen = false;
   String? _selectedRoomId;
   String? _pendingRoomDeviceId;
   P2WlanSection? _roomDeviceReturnSection;
@@ -85,10 +86,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
   DateTime? _roomsSampledAt;
   bool _roomsRefreshRequested = false;
 
-  /// Home opens a peer through the canonical Devices detail flow. Remember
-  /// the originating section so dismissing that detail returns to Home rather
-  /// than leaving the shell on the intermediate Devices section.
-  P2WlanSection? _peerDetailsReturnSection;
   VoidCallback? _closeDeviceInspector;
 
   /// Last primary (bottom-bar) section, kept so the mobile bar keeps a valid
@@ -214,6 +211,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
               autofocus: _isDesktopShell,
               skipTraversal: true,
               child: Scaffold(
+                backgroundColor: _isDesktopShell ? Colors.transparent : null,
                 appBar: _isDesktopShell
                     ? null
                     : _buildTopBar(strings, useBottomNav, useDesktopSidebar),
@@ -251,13 +249,13 @@ class _P2WlanShellState extends State<P2WlanShell> {
       return;
     }
     setState(() {
-      _pendingPeerId = null;
       _pendingRoomDeviceId = null;
       _roomDeviceReturnSection = null;
       _selectedRoomId = null;
       _roomsSampledAt = null;
-      _peerDetailsReturnSection = null;
-      _settingsDirty = false;
+      // The mounted Settings page owns its draft state across its own session
+      // transition; receive its onDirtyChanged callback instead of clearing it.
+      if (_section != P2WlanSection.settings) _settingsDirty = false;
     });
   }
 
@@ -329,7 +327,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
     bool labeled, {
     required bool shortWindow,
   }) {
-    final colors = P2WlanColors.of(context);
     final sidebarWidth = labeled
         ? DesktopSidebar.width
         : AppNavRail.compactWidth;
@@ -340,53 +337,61 @@ class _P2WlanShellState extends State<P2WlanShell> {
       shortWindow: shortWindow,
       compactRail: !labeled,
     );
-    return Row(
-      children: [
-        SizedBox(
-          width: sidebarWidth,
-          child: ColoredBox(
-            color: colors.surfaceMuted,
+    return Ui29BBackdrop(
+      child: Row(
+        children: [
+          SizedBox(
+            width: sidebarWidth,
+            child: ColoredBox(
+              color: Ui29BVisual.sidebarSurface(context),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // AppKit draws its real traffic lights over this reserved area.
+                  if (_usesMacosChrome)
+                    const SizedBox(
+                      key: Key('desktop-native-chrome-slot'),
+                      height: 44,
+                    ),
+                  if (_usesWindowsChrome)
+                    const DragToMoveArea(
+                      child: SizedBox(
+                        key: Key('desktop-windows-drag-sidebar'),
+                        height: AppTokens.desktopToolbarHeight,
+                      ),
+                    ),
+                  Expanded(child: _buildNavigation(strings, labeled)),
+                ],
+              ),
+            ),
+          ),
+          VerticalDivider(width: 1, color: Ui29BVisual.hairline(context)),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // AppKit draws its real traffic lights over this reserved area.
-                if (_usesMacosChrome)
-                  const SizedBox(
-                    key: Key('desktop-native-chrome-slot'),
-                    height: 44,
+                if (!settings) heading,
+                if (update != null) _DesktopHeaderWidth(child: update),
+                Expanded(
+                  child: _buildBody(
+                    showPageHeader: false,
+                    settingsOverviewHeader: settings ? heading : null,
+                    settingsDetailRefresh: settings
+                        ? _ShellRefresh(
+                            statusStore: widget.statusStore,
+                            tooltip:
+                                '${strings.refresh}  ${_shortcutLabel('R')}',
+                            desktop: true,
+                            onRefresh: _refresh,
+                          )
+                        : null,
                   ),
-                if (_usesWindowsChrome)
-                  const DragToMoveArea(child: SizedBox(height: 28)),
-                Expanded(child: _buildNavigation(strings, labeled)),
+                ),
               ],
             ),
           ),
-        ),
-        VerticalDivider(width: 1, color: DesktopCard.borderOf(context)),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!settings) heading,
-              if (update != null) _DesktopHeaderWidth(child: update),
-              Expanded(
-                child: _buildBody(
-                  showPageHeader: false,
-                  settingsOverviewHeader: settings ? heading : null,
-                  settingsDetailRefresh: settings
-                      ? _ShellRefresh(
-                          statusStore: widget.statusStore,
-                          tooltip: '${strings.refresh}  ${_shortcutLabel('R')}',
-                          desktop: true,
-                          onRefresh: _refresh,
-                        )
-                      : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -415,17 +420,17 @@ class _P2WlanShellState extends State<P2WlanShell> {
     final theme = Theme.of(context);
     final rooms = _section == P2WlanSection.interconnect;
     final settings = _section == P2WlanSection.settings;
-    return Padding(
+    final header = Padding(
       padding: EdgeInsets.only(
         // Keep right-hand Windows controls clear. The narrow macOS rail is
         // smaller than the traffic lights, so its content must clear them too.
         top: _usesWindowsChrome
-            ? AppTokens.desktopToolbarHeight
+            ? 0
             : compactRail && _usesMacosChrome
             ? 44
             : shortWindow
-            ? AppTokens.space12
-            : AppTokens.space24,
+            ? AppTokens.space8
+            : AppTokens.space16,
       ),
       child: _DesktopHeaderWidth(
         child: LayoutBuilder(
@@ -435,9 +440,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
             final diagnosing = _section == P2WlanSection.troubleshooting;
             final headingStyle = theme.textTheme.headlineSmall!.copyWith(
               color: colors.textPrimary,
-              fontSize: shortWindow || compact
-                  ? 22
-                  : AppTokens.desktopTitleSize,
+              fontSize: shortWindow || compact ? 20 : 22,
               fontWeight: FontWeight.w600,
             );
             final heading = Semantics(
@@ -482,7 +485,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
                 gap;
             return ConstrainedBox(
               key: const Key('desktop-page-heading'),
-              constraints: const BoxConstraints(minHeight: 44),
+              constraints: const BoxConstraints(minHeight: 36),
               child: Row(
                 children: [
                   if (diagnosing) ...[
@@ -548,6 +551,23 @@ class _P2WlanShellState extends State<P2WlanShell> {
           },
         ),
       ),
+    );
+    if (!_usesWindowsChrome) return header;
+    // The caption bar area itself is the drag surface. Previously only the
+    // page heading below the 48px inset was draggable, which made the hit area
+    // appear shifted downward at high DPI (Issue #279).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const DragToMoveArea(
+          child: SizedBox(
+            key: Key('desktop-windows-drag-top'),
+            height: AppTokens.desktopToolbarHeight,
+            width: double.infinity,
+          ),
+        ),
+        header,
+      ],
     );
   }
 
@@ -665,7 +685,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onOpenTroubleshooting: () => _select(P2WlanSection.troubleshooting),
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
-        onOpenRoomDevice: _openRoomDevice,
+        onOpenRoomDevice: _openRoomDeviceFromHome,
         onReauthenticate: widget.onReauthenticate,
       ),
       P2WlanSection.devices => NodesPage(
@@ -674,9 +694,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
         statusStore: widget.statusStore,
         showHeader: showPageHeader,
         capabilities: widget.capabilities,
-        initialPeerId: _pendingPeerId,
-        onInitialPeerOpened: _consumePendingPeer,
-        onPeerDetailsClosed: _handlePeerDetailsClosed,
         onInspectorCloseChanged: (close) => _closeDeviceInspector = close,
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
@@ -732,15 +749,31 @@ class _P2WlanShellState extends State<P2WlanShell> {
         showHeader: showPageHeader,
         desktopOverviewHeader: settingsOverviewHeader,
         desktopDetailAction: settingsDetailRefresh,
+        desktopDetailDragSurface: _usesWindowsChrome
+            ? const DragToMoveArea(
+                child: SizedBox(
+                  key: Key('desktop-windows-drag-top'),
+                  height: AppTokens.desktopToolbarHeight,
+                  width: double.infinity,
+                ),
+              )
+            : null,
         desktopDetailTopInset: _usesWindowsChrome
-            ? AppTokens.desktopToolbarHeight
+            ? AppTokens.space16
             : AppTokens.space20,
       ),
     };
+    // Settings preserves its state across sessionRevision changes: it reloads
+    // account-bound drafts and invalidates in-flight saves itself in
+    // didUpdateWidget/_syncAccountSession, so an own Account & Connection or
+    // Diagnostics URL save does not discard other category drafts or reset the
+    // open mobile category route.
     final identity = (
       _section,
       widget.statusStore,
-      widget.statusStore.sessionRevision,
+      _section == P2WlanSection.settings
+          ? null
+          : widget.statusStore.sessionRevision,
     );
     return SizedBox.expand(
       // Navigation feedback stays in the bars. Swap live content in place:
@@ -770,10 +803,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
 
   void _doSelect(P2WlanSection section) {
     setState(() {
-      if (section != P2WlanSection.devices) {
-        _pendingPeerId = null;
-        _peerDetailsReturnSection = null;
-      }
       _section = section;
       if (section != P2WlanSection.interconnect) {
         _roomsSampledAt = null;
@@ -786,14 +815,49 @@ class _P2WlanShellState extends State<P2WlanShell> {
     });
   }
 
-  void _openPeerFromHome(PeerSnapshot peer) {
-    if (!mounted) return;
-    setState(() {
-      _pendingPeerId = peer.nodeId;
-      _peerDetailsReturnSection = P2WlanSection.home;
-      _section = P2WlanSection.devices;
-      _lastPrimarySection = P2WlanSection.devices;
-    });
+  void _openPeerFromHome(PeerSnapshot peer) => _openHomeDetail(
+    NetworkOverview.read(widget.statusStore).peers
+        .where((item) => item.isPrimary && item.peer.nodeId == peer.nodeId)
+        .firstOrNull,
+  );
+
+  void _openRoomDeviceFromHome(String roomId, String deviceId) =>
+      _openHomeDetail(
+        NetworkOverview.read(widget.statusStore).peers
+            .where(
+              (item) =>
+                  !item.isPrimary &&
+                  item.roomId == roomId &&
+                  item.peer.nodeId == deviceId,
+            )
+            .firstOrNull,
+      );
+
+  Future<void> _openHomeDetail(NetworkPeerSnapshot? selection) async {
+    if (!mounted || _section != P2WlanSection.home || _homeDetailOpen) return;
+    if (selection == null) {
+      showAppNotice(
+        context,
+        content: Text(AppStringsScope.of(context).deviceUnavailableBody),
+      );
+      return;
+    }
+    _homeDetailOpen = true;
+    try {
+      final capabilities =
+          widget.capabilities ?? PlatformCapabilities.current();
+      await showNetworkPeerDetails(
+        context,
+        settingsStore: widget.settingsStore,
+        statusStore: widget.statusStore,
+        selection: selection,
+        mobile:
+            !capabilities.canUseSystemTray ||
+            MediaQuery.sizeOf(context).width < 600,
+      );
+    } finally {
+      _homeDetailOpen = false;
+    }
   }
 
   void _openRoom(String roomId) {
@@ -844,26 +908,6 @@ class _P2WlanShellState extends State<P2WlanShell> {
       if (!mounted || discard != true) return;
     }
     onReauthenticate();
-  }
-
-  void _consumePendingPeer() {
-    if (!mounted || _pendingPeerId == null) return;
-    setState(() => _pendingPeerId = null);
-  }
-
-  void _handlePeerDetailsClosed() {
-    final returnSection = _peerDetailsReturnSection;
-    if (!mounted || returnSection == null) return;
-
-    // A detail dialog/route blocks the underlying shell, but keep this guard
-    // so a future non-modal surface cannot unexpectedly change the section
-    // after the user has navigated elsewhere.
-    if (_section != P2WlanSection.devices) {
-      _peerDetailsReturnSection = null;
-      return;
-    }
-    _peerDetailsReturnSection = null;
-    _doSelect(returnSection);
   }
 
   void _handleSystemBack() {
@@ -961,9 +1005,12 @@ class _P2WlanShellState extends State<P2WlanShell> {
 bool get _isDesktopShell =>
     !kIsWeb && AppTokens.isDesktopPlatform(defaultTargetPlatform);
 
-bool get _usesMacosChrome => !kIsWeb && Platform.isMacOS;
+bool _usesMacosChromeFor(PlatformCapabilities? capabilities) =>
+    !kIsWeb && (capabilities?.platform ?? Platform.operatingSystem) == 'macos';
 
-bool get _usesWindowsChrome => !kIsWeb && Platform.isWindows;
+bool _usesWindowsChromeFor(PlatformCapabilities? capabilities) =>
+    !kIsWeb &&
+    (capabilities?.platform ?? Platform.operatingSystem) == 'windows';
 
 class _DesktopHeaderWidth extends StatelessWidget {
   const _DesktopHeaderWidth({required this.child});
@@ -1129,7 +1176,7 @@ class _ShellRefresh extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: statusStore,
+    listenable: statusStore.refreshActivity,
     builder: (context, _) {
       final colors = P2WlanColors.of(context);
       final refreshing = forRooms
@@ -1160,6 +1207,7 @@ class _ShellRefresh extends StatelessWidget {
               duration: AppMotion.feedbackDurationOf(context),
               switchInCurve: AppMotion.revealCurve,
               switchOutCurve: AppMotion.collapseCurve,
+              layoutBuilder: AppMotion.iconLayout,
               transitionBuilder: AppMotion.iconTransition,
               child: refreshing
                   ? SizedBox.square(

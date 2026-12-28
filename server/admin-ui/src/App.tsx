@@ -12,6 +12,7 @@ import { DevicesPage } from './features/devices/DevicesPage'
 import { NetworksPage } from './features/networks/NetworksPage'
 import { RelationshipsPage } from './features/relationships/RelationshipsPage'
 import { SystemPage } from './features/system/SystemPage'
+import { AuditLogPage } from './features/audit/AuditLogPage'
 const ConnectionWorkspace = lazy(() => import('./features/connections/ConnectionWorkspace').then((module) => ({ default: module.ConnectionWorkspace })))
 
 function RelationshipAlias() {
@@ -32,6 +33,7 @@ function AuthenticatedApp({ onLogout }: { onLogout: () => void }) {
       <Route path="networks" element={<NetworksPage />} />
       <Route path="health" element={<ConnectionWorkspace />} />
       <Route path="system" element={<SystemPage />} />
+      <Route path="audit" element={<AuditLogPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Route>
   </Routes></BrowserRouter>

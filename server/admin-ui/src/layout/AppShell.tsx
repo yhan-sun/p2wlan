@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { P2WlanBrandIcon } from '../shared/P2WlanBrandIcon'
+import { DualLoopRibbon } from '../shared/DualLoopRibbon'
 import { ChevronRight, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
@@ -10,6 +11,7 @@ import { IconButton } from '../components/ui/console'
 import { getLocale, tr } from '../i18n'
 import { useAutoRefresh } from '../refresh'
 import { useOverlay } from '../useOverlay'
+import { MotionIconSlot } from '../shared/MotionIconSlot'
 import { ConsoleNavIcon, type ConsoleNavIconName } from '../shared/ConsoleNavIcon'
 
 const navGroups: { label: string; items: { to: string; end?: boolean; icon: ConsoleNavIconName; label: string }[] }[] = [
@@ -24,6 +26,7 @@ const navGroups: { label: string; items: { to: string; end?: boolean; icon: Cons
   ] },
   { label: '运维', items: [
     { to: '/connections', icon: 'diagnostics', label: '连接排障' },
+    { to: '/audit', icon: 'audit', label: '操作日志' },
     { to: '/system', icon: 'runtime', label: '运行状态' },
   ] },
 ]
@@ -35,6 +38,7 @@ function pageMeta(pathname: string): { title: string; eyebrow: string } {
   if (pathname === '/connections' || pathname === '/health') return { title: '连接排障', eyebrow: 'OPERATIONS' }
   if (pathname === '/devices') return { title: '设备', eyebrow: 'DEVICES' }
   if (pathname === '/networks') return { title: '网络与房间', eyebrow: 'NETWORK' }
+  if (pathname === '/audit') return { title: '管理员操作日志', eyebrow: 'OPERATIONS' }
   if (pathname === '/system') return { title: '运行状态', eyebrow: 'OPERATIONS' }
   return { title: '概览', eyebrow: 'OVERVIEW' }
 }
@@ -96,8 +100,8 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
       <div className="sidebar-brand-row">
-        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><P2WlanBrandIcon /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
-        <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
+        <Link to="/" className="brand-lockup" aria-label="P2WLAN Control"><div className="brand-symbol"><P2WlanBrandIcon size={26} /></div><div><strong>P2WLAN</strong>{' '}<span>Control</span></div></Link>
+        <IconButton className="sidebar-collapse" label={tr(sidebarCollapsed ? '展开导航' : '收起导航')} icon={<MotionIconSlot active={sidebarCollapsed ? 'open' : 'close'} icons={{ open: <PanelLeftOpen size={16} />, close: <PanelLeftClose size={16} /> }} />} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} />
         <button ref={navClose} type="button" className="icon-button-v2 sidebar-mobile-close" aria-label={tr('关闭导航')} onClick={closeNavigation}><X size={18} /></button>
       </div>
       <nav className="sidebar-nav" aria-label={tr('主导航')}>{navGroups.map((group) => <div className="nav-group" key={group.label}><span className="nav-group-label">{tr(group.label)}</span>{group.items.map((item) => <NavLink key={item.to} to={item.to} end={item.end} title={sidebarCollapsed ? tr(item.label) : undefined} aria-label={tr(item.label)} onClick={(event) => {
@@ -116,7 +120,7 @@ export function Shell({ onLogout }: { onLogout: () => void }) {
       </div>
     </aside>
     <div className="app-main" inert={mobileOpen}>
-      <header className="topbar-v2"><button ref={navTrigger} type="button" className="icon-button-v2 topbar-mobile-menu" aria-label={tr('打开导航')} aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={18} /></button><div className="topbar-location"><span>P2WLAN Control</span><ChevronRight size={14} aria-hidden /><strong>{tr(meta.title)}</strong></div><div className="topbar-spacer" /><span className="topbar-readonly"><ShieldCheck size={15} aria-hidden />{tr('只读模式')}</span><IconButton label={tr('刷新数据')} disabled={refreshing} icon={<RefreshCw size={17} className={refreshing ? 'spin' : ''} />} onClick={refresh} /></header>
+      <header className="topbar-v2"><button ref={navTrigger} type="button" className="icon-button-v2 topbar-mobile-menu" aria-label={tr('打开导航')} aria-expanded={mobileOpen} aria-controls="primary-navigation" onClick={() => setMobileOpen(true)}><Menu size={18} /></button><div className="topbar-location"><span className="ui29d-topbar-ribbon" aria-hidden="true"><DualLoopRibbon compact /></span><span>P2WLAN Control</span><ChevronRight size={14} aria-hidden /><strong>{tr(meta.title)}</strong></div><div className="topbar-spacer" /><span className="topbar-readonly"><ShieldCheck size={15} aria-hidden />{tr('只读模式')}</span><IconButton label={tr('刷新数据')} disabled={refreshing} icon={<RefreshCw size={17} className={refreshing ? 'spin' : ''} />} onClick={refresh} /></header>
       <main ref={main} id="main-content" className="page-content" aria-labelledby="console-page-title" tabIndex={-1}><h1 id="console-page-title" className="sr-only">{tr(meta.title)}</h1><div className="route-view" key={location.pathname}><AsyncView><Outlet /></AsyncView></div></main>
     </div>
   </div>

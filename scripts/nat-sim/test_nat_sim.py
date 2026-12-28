@@ -2298,6 +2298,71 @@ class TransientClassifierTests(unittest.TestCase):
         self.assertFalse(verdict["retryable"])
         self.assertEqual(verdict["reason"], "barrier_timeout")
 
+    def test_legacy_harness_barrier_timeout_keeps_structured_classification(self):
+        records = self._ready_records()
+        for record in records:
+            record["business_validation_started"] = False
+        records[-1].update(
+            {
+                "state": "STATUS_READY",
+                "result": "barrier_timeout",
+                "relay_peer_confirmed_a": True,
+                "relay_peer_confirmed_b": False,
+                "reason_code": "relay_peer_confirmation_timeout",
+            }
+        )
+        evidence = {
+            "schema_version": 1,
+            "executed": False,
+            "result": "fail",
+            "decision": {
+                "result": "fail",
+                "reason_code": "harness:relay_peer_confirmation_timeout",
+            },
+            "collector_observations": {"available": False, "reference": None},
+            "collector_public_observations": None,
+            "nat_terminal": None,
+        }
+        verdict = TRANSIENT.classify_attempt(
+            "ROUND 1: FAIL reason_code=relay_peer_confirmation_timeout stage=barrier",
+            evidence,
+            1,
+            profile="relay-blackhole",
+            readiness=records,
+            business_started=False,
+        )
+        self.assertFalse(verdict["retryable"])
+        self.assertEqual(verdict["reason"], "barrier_timeout")
+        self.assertEqual(
+            verdict["signature"]["evidence_reason"],
+            "harness:relay_peer_confirmation_timeout",
+        )
+        self.assertEqual(verdict["signature"]["readiness_stage"], "barrier")
+        self.assertEqual(verdict["signature"]["readiness_result"], "barrier_timeout")
+
+    def test_legacy_harness_unknown_reason_remains_unknown(self):
+        evidence = {
+            "schema_version": 1,
+            "executed": False,
+            "result": "fail",
+            "decision": {
+                "result": "fail",
+                "reason_code": "harness:not_a_known_reason",
+            },
+            "collector_observations": {"available": False, "reference": None},
+            "collector_public_observations": None,
+            "nat_terminal": None,
+        }
+        verdict = TRANSIENT.classify_attempt(
+            "",
+            evidence,
+            1,
+            profile="relay-blackhole",
+            business_started=False,
+        )
+        self.assertFalse(verdict["retryable"])
+        self.assertEqual(verdict["reason"], "unknown_failure_reason")
+
     def test_barrier_http_and_task_failures_remain_observable(self):
         cases = (
             ("http_failure", "readiness_http_failure", {"http_status_a": 503, "reason_code": "status_unavailable"}),

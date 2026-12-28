@@ -266,6 +266,17 @@ impl PreparedPhysicalPublication {
                 *rejected = Reason::ResponseEncryptionMismatch;
                 return Ok(None);
             }
+            // Route-time retention may defer only an epoch-preparation lock
+            // contention. The actual held encryption epoch must still prove
+            // the same current owner/generation/lifecycle, online/not-Closed
+            // connection and virtual_ip target, and active membership before
+            // any Full observation is armed or retained. Contended
+            // connections/membership or any state drift rejects here.
+            if let Some(reason) = read.original_peer_current_rejection(peers, source.encrypted_at())
+            {
+                *rejected = reason;
+                return Ok(None);
+            }
             if !read.original_room_matches_permit(packet.room_authorization.as_ref()) {
                 *rejected = Reason::RoomPermitMismatch;
                 return Ok(None);

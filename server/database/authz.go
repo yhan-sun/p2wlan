@@ -145,7 +145,19 @@ var ErrDeviceSigningKeyMismatch = errors.New("device signing key mismatch")
 // CreateDeviceCredential creates a new device credential and returns the credential
 // record along with the raw token. The token is only returned once; only its hash is stored.
 func (db *DB) CreateDeviceCredential(deviceID string, ttlSec int64) (*DeviceCredential, string, error) {
-	return createDeviceCredential(db, deviceID, ttlSec)
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, "", err
+	}
+	defer tx.Rollback()
+	credential, token, err := createDeviceCredential(tx, deviceID, ttlSec)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "", err
+	}
+	return credential, token, nil
 }
 
 // CreateDeviceCredentialForSigningKey issues a credential after the caller verifies the
@@ -183,7 +195,24 @@ func (db *DB) CreateDeviceCredentialForSigningKey(deviceID, userID, signingKey s
 
 func createDeviceCredential(writer interface {
 	Exec(string, ...any) (sql.Result, error)
+	QueryRow(string, ...any) *sql.Row
 }, deviceID string, ttlSec int64) (*DeviceCredential, string, error) {
+	// Fence credential enrollment against an account disable/ban transaction:
+	// with the single-writer SQLite serialization, either this transaction
+	// commits first and SetAccountStatus revokes the new row, or disable wins
+	// first and this active-account check rejects enrollment.
+	var accountStatus string
+	err := writer.QueryRow(`SELECT u.status FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?`, deviceID).
+		Scan(&accountStatus)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrInvalidDeviceCredential
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("read credential enrollment account: %w", err)
+	}
+	if accountStatus != UserStatusActive {
+		return nil, "", ErrInvalidDeviceCredential
+	}
 	rawBytes := make([]byte, 32)
 	if _, err := rand.Read(rawBytes); err != nil {
 		return nil, "", fmt.Errorf("generate credential token: %w", err)

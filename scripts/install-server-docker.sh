@@ -38,6 +38,10 @@ source.add_argument('--source', help='verified SERVER-SOURCE.json bundle directo
 source.add_argument('--version', help='fixed server-vX.Y.Z release; downloads its image digest manifest')
 source.add_argument('--image', help='released image pinned as registry/repository@sha256:DIGEST')
 source.add_argument('--manifest', help='local checksum-verified SERVER-IMAGE.json from a fixed release bundle')
+parser.add_argument('--image-mirror', action='append', default=[], metavar='REGISTRY/REPOSITORY',
+                    help='try this repository first, preserving the independently selected digest; repeatable')
+parser.add_argument('--offline-image', action='store_true',
+                    help='use an already loaded exact server image digest; do not pull the server image')
 source.add_argument('--local-image', help='local sha256:IMAGE_ID; isolated --dev-localhost tests only')
 interaction = parser.add_mutually_exclusive_group()
 interaction.add_argument('--interactive', action='store_true')
@@ -491,6 +495,63 @@ def web_port_conflicts(ports, project):
             conflicts[port] = foreign
     return conflicts
 
+def host_nginx_port_conflicts(project):
+    """Host nginx can share its own sockets, never a foreign listener."""
+    conflicts = web_port_conflicts([80, 443], project)
+    for port, containers in tuple(conflicts.items()):
+        if containers or not shutil.which('ss'):
+            continue
+        try:
+            listeners = run(['ss', '-H', '-ltnp', f'sport = :{port}'])
+            lines = [line for line in listeners.splitlines() if line.strip()]
+            owners = [re.findall(r'\("([^"]+)",pid=\d+', line) for line in lines]
+            if owners and all(names and all(name == 'nginx' for name in names) for names in owners):
+                # Explicit ownership is required on every occupied socket.
+                del conflicts[port]
+        except InstallError:
+            pass  # Unknown ownership fails closed.
+    return conflicts
+
+def check_host_nginx_ports(terminal, plan, project, *, existing, directory):
+    while True:
+        conflicts = host_nginx_port_conflicts(project)
+        if not conflicts:
+            return
+        descriptions = [f'TCP {port}：' + listener_owner(port, owners)[0]
+                        for port, owners in conflicts.items()]
+        message = '宿主机 nginx 无法使用 80/443：' + '；'.join(descriptions)
+        # For an existing managed site, don't remove its config implicitly.
+        can_switch = not (existing and (nginx_site_path(directory).exists()
+                                        or nginx_site_path(directory).is_symlink()))
+        if not terminal:
+            fail(message + '。请保留其他服务；改用 --edge-mode builtin --http-port 8080 --https-port 8443，或复用现有 HTTPS 代理。')
+        terminal.write(message + '\n不会自动停止其他服务。\n')
+        if can_switch:
+            terminal.write('  1) 使用内置 nginx 容器并选择其他网页端口\n  2) 手动处理后重新检查\n  q) 取消\n')
+            answer = choice(terminal, '处理宿主机端口冲突', '1', ('1', '2'))
+        else:
+            terminal.write('已有 P2WLAN nginx 站点，保留站点；请手动释放冲突端口后重新检查。\n')
+            answer = choice(terminal, '处理宿主机端口冲突', '2', ('2',))
+        if answer == '1':
+            if plan['tls_mode'] == 'auto' and 80 in conflicts and existing:
+                terminal.write('现有自动续期仍需要 TCP 80，请先解决续期入口，避免证书过期。\n')
+                continue
+            if plan['tls_mode'] == 'auto' and 80 in conflicts:
+                terminal.write('自动申请 HTTP-01 仍需 TCP 80；更换端口后请选择已有证书或自签名。\n')
+                method = choice(terminal, '更换证书方式', '2', ('1', '2'))
+                plan['tls_mode'] = 'files' if method == '1' else 'selfsigned'
+                plan['tls_domain'] = plan_relay_host(plan)
+                if method == '1':
+                    plan['tls_cert'] = ask(terminal, '证书链路径', '', tls_path)
+                    plan['tls_key'] = ask(terminal, '私钥路径', '', tls_path)
+            plan['edge_mode'] = 'builtin'
+            plan['panel_domain'] = ''
+            edit_web_ports(terminal, plan, conflicts)
+            terminal.write(f"将使用内置 nginx：HTTP {plan['http_port']} / HTTPS {plan['https_port']}\n")
+            if choice(terminal, '确认改用内置 nginx（1 继续，0 退出）', '1', ('1', '0')) == '0':
+                fail('installation cancelled')
+            return
+
 def service_port_conflicts(targets, project):
     """Return occupied published ports for (port, host bind IP) targets."""
     ports = {port for port, _ in targets}
@@ -862,6 +923,8 @@ def rewrite_existing_ports(config, settings, *, advertised_host, old_control, ol
     relay_updates = {
         'RELAY_BIND': bind_with_port(relay_values['RELAY_BIND'], new_relay),
     }
+    if relay_values.get('RELAY_UDP_BIND', '').strip():
+        relay_updates['RELAY_UDP_BIND'] = bind_with_port(relay_values['RELAY_UDP_BIND'], new_relay)
     if 'RELAY_REVOCATION_FEED_URL' in relay_values:
         relay_updates['RELAY_REVOCATION_FEED_URL'] = url_with_port(
             relay_values['RELAY_REVOCATION_FEED_URL'], new_control)
@@ -1744,22 +1807,73 @@ def validate_reference(image, local=False):
     if not re.fullmatch(pattern, image or '') or '//' in image:
         fail('image must be pinned to an immutable SHA-256 digest')
 
+def mirror_reference(repository, original):
+    if (not re.fullmatch(r'[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/[a-z0-9][a-z0-9._/-]*', repository)
+            or '//' in repository or repository.endswith('/') or any(
+                part in ('.', '..') for part in repository.split('/'))):
+        fail('image mirror must be a registry/repository without scheme, tag or digest')
+    return repository + '@' + original.rsplit('@', 1)[1]
+
+
+def select_released_image(image, expected):
+    candidates = list(dict.fromkeys([mirror_reference(repo, image) for repo in args.image_mirror] + [image]))
+    for ref in candidates:
+        try:
+            if not args.offline_image:
+                run_logged(['docker', 'pull', ref], '拉取服务端镜像', timeout=600 if ref == image else 180)
+            metadata = json.loads(run(['docker', 'image', 'inspect', ref, '--format', '{{json .}}']))
+            labels = metadata.get('Config', {}).get('Labels') or {}
+            version = labels.get('org.opencontainers.image.version', '')
+            commit = labels.get('org.opencontainers.image.revision', '')
+            if (ref not in metadata.get('RepoDigests', [])
+                    or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', version)
+                    or not re.fullmatch(r'[a-f0-9]{40}', commit)
+                    or (expected and (version != expected['version'] or commit != expected['source_sha']))):
+                fail('image identity does not match the selected digest and release labels')
+            return ref, metadata
+        except (InstallError, ValueError):
+            if ref == candidates[-1]:
+                raise
+            print('Image mirror unavailable or identity mismatch; trying next fixed-digest source.', file=sys.stderr)
+    fail('no verified server image available')
+
+
 def manifest(path, requested=None):
-    checksum = path.with_name(path.name + '.sha256').read_text().strip()
+    try:
+        checksum = path.with_name(path.name + '.sha256').read_text().strip()
+    except (OSError, UnicodeError):
+        fail('image manifest checksum mismatch')
     match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-IMAGE.json', checksum)
     if not match or hashlib.sha256(path.read_bytes()).hexdigest() != match[1].lower():
         fail('image manifest checksum mismatch')
-    data = json.loads(path.read_text())
-    if data.get('schema_version') != 1 or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', data.get('version', '')):
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                fail('server image manifest contains duplicate keys')
+            result[key] = value
+        return result
+    try:
+        data = json.loads(path.read_text(), object_pairs_hook=unique_object)
+    except (OSError, UnicodeError, ValueError):
+        fail('invalid server image manifest')
+    if not isinstance(data, dict) or data.get('schema_version') != 1 or not re.fullmatch(r'server-v[A-Za-z0-9._-]+', data.get('version', '')):
         fail('invalid server image manifest version')
     if requested and data['version'] != requested:
         fail('image manifest does not match requested version')
     if not re.fullmatch(r'[a-f0-9]{40}', data.get('source_sha', '')):
         fail('image manifest requires an exact source SHA')
-    validate_reference(data.get('image'))
+    image_reference = data.get('image')
+    validate_reference(image_reference)
+    if data.get('digest') != image_reference.split('@', 1)[1]:
+        fail('image manifest digest does not match image reference')
+    if data.get('platforms') != ['linux/amd64', 'linux/arm64']:
+        fail('image manifest platforms are invalid')
     return data
 
-SOURCE_REQUIRED = {'server/Dockerfile', 'server/go.mod', 'server/go.sum', 'scripts/install-server-docker.sh',
+SOURCE_REQUIRED = {'server/Dockerfile', 'server/.dockerignore', 'server/go.mod', 'server/go.sum',
+                   'server/admin-ui/package.json', 'server/admin-ui/package-lock.json',
+                   'scripts/install-server-docker.sh',
                    'deploy/selfhost/compose.production.yml', 'deploy/selfhost/compose.build.yml'}
 SOURCE_METADATA = {'SERVER-SOURCE.json', 'SERVER-SOURCE.json.sha256'}
 
@@ -1826,7 +1940,11 @@ def verified_source(raw, resources, *, copy=True, exact=False):
     root = root.resolve()
     metadata_bytes, metadata_hash, _ = source_read(root, 'SERVER-SOURCE.json', 1024 * 1024, capture=True)
     checksum, _, _ = source_read(root, 'SERVER-SOURCE.json.sha256', 1024, capture=True)
-    match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', checksum.decode().strip())
+    try:
+        checksum_text = checksum.decode().strip()
+    except UnicodeError:
+        fail('source manifest checksum mismatch')
+    match = re.fullmatch(r'([a-fA-F0-9]{64}) [ *]SERVER-SOURCE.json', checksum_text)
     if not match or metadata_hash != match[1].lower():
         fail('source manifest checksum mismatch')
     def unique_object(pairs):
@@ -1936,6 +2054,15 @@ def install(resources):
         fail('--local-image is restricted to --dev-localhost tests')
     if args.dev_localhost and (args.tls_cert or args.tls_key):
         fail('choose supplied TLS files or --dev-localhost')
+    if len(args.image_mirror) > 4:
+        fail('at most four image mirrors are supported')
+    for repo in args.image_mirror:
+        mirror_reference(repo, 'placeholder@sha256:' + '0' * 64)
+    if args.image_mirror or args.offline_image:
+        if args.source or args.local_image:
+            fail('image mirror/offline-image requires a released image digest')
+        if args.offline_image and not (args.image or args.manifest):
+            fail('--offline-image requires a local --manifest or explicit --image digest')
     if args.image:
         validate_reference(args.image)
     if args.local_image:
@@ -2053,6 +2180,8 @@ def install(resources):
         args.version = prompt(terminal, '固定服务端版本（server-vX.Y.Z）')
         if not re.fullmatch(r'server-v[A-Za-z0-9._-]+', args.version):
             fail('version must be a fixed server-vX.Y.Z tag')
+    if source_bundle and (args.image_mirror or args.offline_image):
+        fail('image mirror/offline-image does not apply to local source builds')
     if not (source_bundle or args.version or args.image or args.local_image):
         fail('provide --source, --version or --image, or use --interactive')
     # Fetch metadata into an ephemeral directory so the complete plan can be
@@ -2124,8 +2253,9 @@ def install(resources):
         plan['edge_mode'] = args.edge_mode
     if plan['dev']:
         plan['edge_mode'] = 'external'
-    if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
-        fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
+    if (existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin'
+            and (nginx_site_path(directory).exists() or nginx_site_path(directory).is_symlink())):
+        fail('host nginx still owns 80/443; preserve its configured site or explicitly remove it before switching')
     if args.panel_domain:
         if plan['edge_mode'] != 'nginx':
             fail('--panel-domain requires --edge-mode nginx')
@@ -2202,8 +2332,9 @@ def install(resources):
         plan['publish_host'] = bind_address(plan['publish_host'] or ('127.0.0.1' if plan['dev'] else '0.0.0.0'), plan['dev'])
         if not plan['dev'] and plan['tls_mode'] not in ('auto', 'selfsigned'):
             plan['tls_cert'], plan['tls_key'] = tls_path(plan['tls_cert'] or ''), tls_path(plan['tls_key'] or '')
-    if existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin':
-        fail('host nginx still owns 80/443; stop nginx or keep the nginx/external HTTPS entry')
+    if (existing and saved_edge_mode == 'nginx' and plan['edge_mode'] == 'builtin'
+            and (nginx_site_path(directory).exists() or nginx_site_path(directory).is_symlink())):
+        fail('host nginx still owns 80/443; preserve its configured site or explicitly remove it before switching')
     if plan['dev'] or plan['edge_mode'] != 'nginx':
         plan['panel_domain'] = ''
     if plan['control_port'] == plan['relay_port']:
@@ -2270,6 +2401,11 @@ def install(resources):
     if '--wait' not in help_text or '--wait-timeout' not in help_text:
         fail('upgrade Docker Compose: up --wait and --wait-timeout are required')
     project = 'p2wlan-' + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
+    if nginx_enabled:
+        check_host_nginx_ports(terminal, plan, project, existing=existing, directory=directory)
+        if plan['edge_mode'] == 'builtin':
+            nginx_enabled, edge_enabled = False, True
+            panel = plan['tls_domain'] or plan_relay_host(plan)
     if nginx_enabled:
         resolve_nginx_site_conflict(terminal, panel, nginx_site_path(directory))
         if not existing and plan['tls_mode'] == 'auto' and plan['tls_domain'] and plan['tls_domain'] != panel:
@@ -2345,10 +2481,13 @@ def install(resources):
                     print('  ✔ 复核已构建的镜像身份')
                 image = build_image
             elif not args.local_image:
-                try:
-                    run_logged(['docker', 'pull', image], '拉取服务端镜像', timeout=600)
-                except InstallError:
-                    fail('image pull failed; check registry access/network and docker login if the image is private')
+                if args.image_mirror or args.offline_image:
+                    image, metadata = select_released_image(image, expected)
+                else:
+                    try:
+                        run_logged(['docker', 'pull', image], '拉取服务端镜像', timeout=600)
+                    except InstallError:
+                        fail('image pull failed; check registry access/network and docker login if the image is private')
             if metadata is None:
                 metadata = json.loads(run(['docker', 'image', 'inspect', image, '--format', '{{json .}}']))
             labels = metadata.get('Config', {}).get('Labels') or {}
@@ -2371,6 +2510,8 @@ def install(resources):
                     fail('image identity does not match the release manifest')
             common = ['docker', 'run', '--rm', '--network', 'none', '--read-only', '--cap-drop', 'ALL',
                       '--security-opt', 'no-new-privileges=true']
+            if args.offline_image:
+                common += ['--pull', 'never']
             if not args.local_image:
                 for component in ('control', 'relay'):
                     identity = run(common + ['--entrypoint', f'/usr/local/bin/p2wlan-{component}', image, '--version'])
@@ -2522,6 +2663,8 @@ def install(resources):
                     bind_renewal_hooks(directory, args.tls_domain, hooks)
             if edge_enabled and not args.no_start:
                 resolve_web_ports(None, plan, project)
+            if nginx_enabled:
+                check_host_nginx_ports(None, plan, project, existing=existing, directory=directory)
             mutated = ()
             if ports_changed:
                 advertised_host, _ = endpoint_parts(plan['endpoint'], plan['dev'])

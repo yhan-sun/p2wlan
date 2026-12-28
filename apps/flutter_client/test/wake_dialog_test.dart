@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/core/api/wake_api.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_dialog.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_strings.dart';
+
+import 'ui06b_screenshot_helper.dart';
 
 const _agentA = WakeAgent('agent-a', 'Agent A');
 const _agentB = WakeAgent('agent-b', 'Agent B');
@@ -96,6 +99,7 @@ Future<void> _open(
 Future<void> _close(WidgetTester tester) => tester.pumpWidget(const SizedBox());
 
 void main() {
+  setUpAll(prepareUi06bScreenshotFonts);
   for (final zh in [false, true]) {
     final strings = WakeStrings(zh);
     for (final status in [
@@ -240,4 +244,158 @@ void main() {
     expect(find.text(_strings.error('auth_expired')), findsOneWidget);
     await _close(tester);
   });
+
+  testWidgets('cancel agent selection leaves ready state without submission', (
+    tester,
+  ) async {
+    final settings = _Settings();
+    addTearDown(settings.dispose);
+    final api = _Api(_status(agents: [_agentA, _agentB]));
+    await _open(tester, settings, api);
+    await tester.tap(find.text(_strings.confirm));
+    await tester.pumpAndSettle();
+    expect(find.text(_strings.submitting), findsNothing);
+    await tester.tap(find.text(_strings.cancel));
+    await tester.pumpAndSettle();
+    expect(api.sentTo, isEmpty);
+    expect(
+      find.text(_strings.availability(WakeAvailability.ready)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, _strings.confirm),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await _close(tester);
+  });
+
+  testWidgets(
+    'large text narrow dialog keeps actions and duplicate agent names distinguishable',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 568));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final settings = _Settings();
+      addTearDown(settings.dispose);
+      const agents = [
+        WakeAgent('first-device-id', 'Shared workstation'),
+        WakeAgent('second-device-id', 'Shared workstation'),
+      ];
+      final api = _Api(_status(agents: agents));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: const TextScaler.linear(2),
+              disableAnimations: true,
+            ),
+            child: child!,
+          ),
+          home: WakeDialog(
+            settingsStore: settings,
+            strings: _strings,
+            target: _target,
+            api: api,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text(_strings.confirm));
+      await tester.pumpAndSettle();
+      expect(find.text(agents.first.id), findsOneWidget);
+      expect(find.text(agents.last.id), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text(agents.last.id));
+      await tester.tap(find.text(agents.last.id));
+      await tester.pumpAndSettle();
+      expect(api.sentTo, [agents.last.id]);
+      final refresh = tester.widget<OutlinedButton>(
+        find.widgetWithText(OutlinedButton, _strings.refresh),
+      );
+      expect(refresh.onPressed, isNull);
+      expect(tester.takeException(), isNull);
+      await _close(tester);
+    },
+  );
+  testWidgets('failed job keeps one refresh recovery without resubmitting', (
+    tester,
+  ) async {
+    final settings = _Settings();
+    addTearDown(settings.dispose);
+    final api = _Api(_status(agents: [_agentA]))
+      ..result = const WakeJob('job', WakeJobState.failed, 'send_failed');
+    await _open(tester, settings, api);
+    await tester.tap(find.text(_strings.confirm));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+    expect(api.sentTo.length, 1);
+    expect(find.text(_strings.error('send_failed')), findsOneWidget);
+    final refresh = find.widgetWithText(OutlinedButton, _strings.refresh);
+    expect(refresh, findsOneWidget);
+    expect(tester.widget<OutlinedButton>(refresh).onPressed, isNotNull);
+    final calls = api.statusCalls;
+    api.current = _status(agents: [_agentA]);
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(api.statusCalls, greaterThan(calls));
+    expect(api.sentTo.length, 1, reason: 'refresh must not resubmit wake');
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets(
+    'UI06B wake error dialog focuses inside, cancels on Escape, and captures synthetic screenshot',
+    (tester) async {
+      tester.view.physicalSize = const Size(640, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final settings = _Settings();
+      addTearDown(settings.dispose);
+      final api = _Api(_status(agents: [_agentA]))
+        ..result = const WakeJob('job', WakeJobState.failed, 'send_failed');
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: TextButton(
+                  onPressed: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => WakeDialog(
+                      settingsStore: settings,
+                      strings: _strings,
+                      target: _target,
+                      api: api,
+                    ),
+                  ),
+                  child: const Text('Open wake dialog'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open wake dialog'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(_strings.confirm));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      final dialog = find.byType(AlertDialog);
+      expect(dialog, findsOneWidget);
+      expect(find.text(_strings.error('send_failed')), findsOneWidget);
+      expect(FocusScope.of(tester.element(dialog)).hasFocus, isTrue);
+      await saveUi06bScreenshot(tester, 'error-dialog-wake-failed');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(api.sentTo.length, 1, reason: 'Escape must not resubmit wake');
+      expect(tester.takeException(), isNull);
+      await _close(tester);
+    },
+  );
 }

@@ -22,7 +22,59 @@ enum NetworkDisplayState {
 class NetworkOverview {
   NetworkOverview._(this.scopes);
 
+  static final Expando<({Object key, NetworkOverview value})> _cache = Expando(
+    'network-overview',
+  );
+
+  static String _roomSignature(ParallelRooms rooms) {
+    final buffer = StringBuffer();
+    for (final entry in rooms.sessions.values) {
+      buffer
+        ..write(entry.plan.room.id)
+        ..write('|')
+        ..write(entry.plan.room.name)
+        ..write('|')
+        ..write(entry.plan.profileId)
+        ..write('|')
+        ..write(entry.plan.room.cidr)
+        ..write('|')
+        ..write(entry.revision)
+        ..write('|')
+        ..write(entry.phase)
+        ..write('|')
+        ..write(identityHashCode(entry.snapshot))
+        ..write('|')
+        ..write(entry.message)
+        ..write('|')
+        ..write(accountSessionKey(entry.plan.settings))
+        ..write(';');
+    }
+    return buffer.toString();
+  }
+
   factory NetworkOverview.read(StatusStore store) {
+    final key = (
+      store.sessionRevision,
+      store.snapshot,
+      store.healthReachable,
+      store.snapshotStale,
+      store.statusSnapshotTimedOut,
+      store.primaryNetworkId,
+      store.primaryStartingNetworkId,
+      store.peerTrafficRevision,
+      store.peerTransferSampleAt,
+      store.peerTransferIntervalStartAt,
+      store.settingsStore.settings,
+      _roomSignature(store.parallelRooms),
+    );
+    final cached = _cache[store];
+    if (cached != null && cached.key == key) return cached.value;
+    final overview = _build(store);
+    _cache[store] = (key: key, value: overview);
+    return overview;
+  }
+
+  static NetworkOverview _build(StatusStore store) {
     final settings = store.settingsStore.settings;
     final primary = store.snapshot;
     final primaryStale =
@@ -44,7 +96,16 @@ class NetworkOverview {
               (_roomState(entry) == NetworkDisplayState.running ||
                   _roomState(entry) == NetworkDisplayState.attention),
         );
-    final primaryState = store.daemonStarting
+    final startingNetwork = store.primaryStartingNetworkId;
+    final primaryIdentity = primary == null && startingNetwork != null
+        ? startingNetwork
+        : store.primaryNetworkId;
+    // A discovered runtime is authoritative even if a different start attempt
+    // is waiting for admission or settling. An intent must not relabel it.
+    final primaryStarting =
+        startingNetwork != null &&
+        (primary == null || primary.networkId == startingNetwork);
+    final primaryState = primaryStarting
         ? NetworkDisplayState.starting
         : primaryStale
         ? NetworkDisplayState.stale
@@ -60,9 +121,7 @@ class NetworkOverview {
         if (!preferParallelDuplicate)
           NetworkScopeSnapshot(
             id: primaryScopeId,
-            roomId: isRoomNetwork(store.primaryNetworkId)
-                ? store.primaryNetworkId
-                : null,
+            roomId: isRoomNetwork(primaryIdentity) ? primaryIdentity : null,
             name: null,
             profileId: null,
             ownerRevision: store.sessionRevision,

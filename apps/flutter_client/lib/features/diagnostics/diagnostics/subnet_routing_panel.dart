@@ -89,7 +89,7 @@ class _SubnetRoutingPanelState extends State<SubnetRoutingPanel> {
       ),
       SubnetRoutingState.waiting => (
         s.subnetWaiting,
-        s.subnetWaitingDetail,
+        _waitingDetail(s, route),
         StatusTone.neutral,
       ),
       SubnetRoutingState.active => (
@@ -99,18 +99,19 @@ class _SubnetRoutingPanelState extends State<SubnetRoutingPanel> {
             : s.subnetClientDetail(redactSensitive(gateway!.displayName)),
         StatusTone.good,
       ),
+      SubnetRoutingState.unavailable => (
+        s.subnetUnavailable,
+        _unavailableDetail(s, route, gateway),
+        StatusTone.warn,
+      ),
       SubnetRoutingState.conflict => (
         s.routeConflict,
-        switch (route.reason) {
-          'local_conflict' => s.subnetLocalConflictDetail,
-          'vpn_conflict' => s.subnetVpnConflictDetail,
-          _ => s.subnetConflictDetail,
-        },
+        _conflictDetail(s, route),
         StatusTone.warn,
       ),
       SubnetRoutingState.stale => (
         s.stale,
-        s.subnetStaleDetail,
+        _staleDetail(s, route),
         StatusTone.warn,
       ),
       SubnetRoutingState.offline => (
@@ -120,7 +121,7 @@ class _SubnetRoutingPanelState extends State<SubnetRoutingPanel> {
       ),
       SubnetRoutingState.permissionError => (
         s.subnetPermission,
-        s.subnetPermissionDetail,
+        _permissionDetail(s, route),
         StatusTone.bad,
       ),
     };
@@ -159,6 +160,64 @@ class _SubnetRoutingPanelState extends State<SubnetRoutingPanel> {
     );
   }
 
+  String _waitingDetail(AppStrings s, SubnetRoutingSnapshot route) {
+    if (route.reason == 'device_session_required') {
+      return s.subnetSessionWaitingDetail;
+    }
+    if (route.isGateway) return s.subnetGatewayWaitingDetail;
+    return s.subnetWaitingDetail;
+  }
+
+  String _unavailableDetail(
+    AppStrings s,
+    SubnetRoutingSnapshot route,
+    PeerSnapshot? gateway,
+  ) {
+    if (route.isGateway) return s.subnetGatewayUnavailableDetail;
+    if (gateway == null || gateway.nodeId == widget.snapshot.nodeId) {
+      return s.subnetUnavailableUnknownDetail;
+    }
+    return s.subnetUnavailableOnlineDetail(
+      redactSensitive(gateway.displayName),
+    );
+  }
+
+  String _conflictDetail(AppStrings s, SubnetRoutingSnapshot route) {
+    return switch (route.reason) {
+      'local_conflict' => s.subnetLocalConflictDetail,
+      'vpn_conflict' => s.subnetVpnConflictDetail,
+      'invalid_gateway' => s.subnetInvalidGatewayDetail,
+      'invalid_prefix' ||
+      'subnet_invalid_prefix' => s.subnetInvalidPrefixDetail,
+      'subnet_conflict' => s.subnetAccountConflictDetail,
+      _ => s.subnetConflictDetail,
+    };
+  }
+
+  String _staleDetail(AppStrings s, SubnetRoutingSnapshot route) {
+    return switch (route.reason) {
+      'subnet_insecure_control' => s.subnetHttpsDetail,
+      'subnet_invalid_prefix' => s.subnetInvalidPrefixDetail,
+      'subnet_unsupported' => s.subnetServerUnsupportedDetail,
+      'subnet_invalid_catalog' => s.subnetInvalidCatalogDetail,
+      'subnet_lan_not_connected' ||
+      'subnet_invalid_interface' => s.subnetLanInterfaceDetail,
+      _ => s.subnetStaleDetail,
+    };
+  }
+
+  String _permissionDetail(AppStrings s, SubnetRoutingSnapshot route) {
+    return switch (route.reason) {
+      'subnet_insecure_control' => s.subnetHttpsDetail,
+      'subnet_forbidden' => s.subnetForbiddenDetail,
+      'subnet_invalid_session' ||
+      'device_session_required' => s.subnetSessionInvalidDetail,
+      'subnet_lan_not_connected' ||
+      'subnet_invalid_interface' => s.subnetLanInterfaceDetail,
+      _ => s.subnetPermissionDetail,
+    };
+  }
+
   SubnetRoutingState _status(
     DiagnosticsSnapshot snapshot,
     SubnetRoutingSnapshot route,
@@ -166,6 +225,15 @@ class _SubnetRoutingPanelState extends State<SubnetRoutingPanel> {
   ) {
     if (widget.stale || !snapshot.hasFreshPeerSnapshot) {
       return SubnetRoutingState.stale;
+    }
+    if (route.state == SubnetRoutingState.unavailable) {
+      if (!route.isGateway &&
+          gateway != null &&
+          gateway.nodeId != snapshot.nodeId &&
+          !gateway.online) {
+        return SubnetRoutingState.offline;
+      }
+      return SubnetRoutingState.unavailable;
     }
     if (route.state != SubnetRoutingState.active) return route.state;
     if (_expired ||

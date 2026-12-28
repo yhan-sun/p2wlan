@@ -329,7 +329,7 @@ async fn pending_feedback_wakes_on_handover_without_claiming_direct() {
             "5.6.7.8:5001".parse().unwrap(),
         ))
         .await;
-    let mut wait = Box::pin(manager.wait_for_direct_commit_or_timeout(
+    let mut wait = std::pin::pin!(manager.wait_for_direct_commit_or_timeout(
         "peer-handover",
         manager.direct_commit_seq_sync("peer-handover"),
         Duration::from_secs(1),

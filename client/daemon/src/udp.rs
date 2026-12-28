@@ -40,9 +40,11 @@ use crate::transport::{
 
 mod compact;
 mod firewall;
+mod fresh_publication;
 mod negotiated_socket;
 mod negotiated_worker;
 mod probe_budget;
+mod probe_publication;
 pub(crate) use probe_budget::OutboundProbeSweepStop;
 use probe_budget::{
     default_global_outbound_probe_budget, default_global_relay_backoff_heartbeat_budget,
@@ -56,6 +58,7 @@ use probe_budget::{
     OUTBOUND_PROBE_PERSISTENT_PER_PEER, OUTBOUND_PROBE_PERSISTENT_PER_PEER_SOCKET,
     OUTBOUND_PROBE_PERSISTENT_WINDOW,
 };
+use probe_publication::ProbePublicationFence;
 include!("udp/state.rs");
 
 #[cfg(test)]
@@ -281,6 +284,9 @@ pub struct UdpTransport {
     /// live watch value after decryption so a packet queued by a withdrawn
     /// transport cannot be attributed to a replacement socket.
     inbound_publication_owner: Arc<AtomicU64>,
+    /// Publication owner + generation bound to this concrete transport when
+    /// created by a fenced worker. Clones carry the same immutable identity.
+    probe_publication_fence: Option<ProbePublicationFence>,
     /// Bounded per-peer newest-wins ingress for authenticated endpoint
     /// observations.  The daemon-side consumer owns the only receive loop;
     /// UDP readers submit synchronously and never wait on a worker queue.

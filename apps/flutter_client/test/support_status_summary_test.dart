@@ -363,6 +363,51 @@ void main() {
     },
   );
 
+  test('relay certificate refusal and candidate raw errors stay out of support summary', () {
+    final encoded = buildSupportStatusSummary(
+      source: 'live',
+      snapshot: {
+        'version': '0.1.166',
+        'relay_connected': false,
+        'relay_servers': ['https://relay.example:443'],
+        'relay_selection': {
+          'selected_region': null,
+          'selected_endpoint': '203.0.113.10:443',
+          'last_error': 'relay 203.0.113.10:443 TLS certificate rejected: token=SUPER_SECRET',
+          'last_error_code': 'tls_error',
+          'candidates': [
+            {
+              'region': 'cn-east',
+              'endpoint': '203.0.113.10:443',
+              'error': 'invalid peer certificate: UnknownIssuer token=SUPER_SECRET -----BEGIN PRIVATE KEY-----SECRETKEY-----END PRIVATE KEY-----',
+              'error_code': 'tls_error',
+              'outcome': 'failed',
+            },
+          ],
+        },
+        'peers': [
+          {
+            'node_id': 'relay-peer',
+            'active_path': 'relay',
+            'direct': {
+              'last_error': 'Bearer SUPER_SECRET',
+              'last_error_code': 'direct_probe_failed',
+            },
+            'relay': {
+              'last_error': 'private certificate detail',
+              'last_error_code': 'relay_transport_failed',
+            },
+          },
+        ],
+      },
+    );
+    expect(encoded, isNot(contains('SUPER_SECRET')));
+    expect(encoded, isNot(contains('SECRETKEY')));
+    expect(encoded, isNot(contains('certificate')));
+    expect(encoded, isNot(contains('203.0.113.10')));
+    expect(encoded, isNot(contains('relay.example')));
+  });
+
   test('daemon-stale live captures are marked stale and build observations labeled', () {
     final safe = jsonDecode(
       buildSupportStatusSummary(

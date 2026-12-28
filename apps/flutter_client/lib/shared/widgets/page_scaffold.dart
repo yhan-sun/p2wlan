@@ -41,7 +41,9 @@ class PageScaffold extends StatelessWidget {
               : isNarrow
               ? AppTokens.space16
               : AppTokens.space24;
-          final verticalPadding = isNarrow
+          final verticalPadding = desktop
+              ? 14.0
+              : isNarrow
               ? AppTokens.space16
               : AppTokens.space20;
 
@@ -72,7 +74,7 @@ class PageScaffold extends StatelessWidget {
                           actions: actions,
                           toolbar: toolbar,
                         ),
-                        const SizedBox(height: AppTokens.space16),
+                        const SizedBox(height: AppTokens.space12),
                       ] else if (toolbar != null || actions.isNotEmpty) ...[
                         Wrap(
                           spacing: AppTokens.space8,

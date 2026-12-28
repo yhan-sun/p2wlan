@@ -32,7 +32,26 @@ class RemoteDeploymentTests(unittest.TestCase):
             tools = remote / 'bin'
             tools.mkdir()
             for key, body in [('sudo', b'#!/bin/sh\nexec "$@"\n'), ('p2wlan-server', manager),
-                              ('curl', b'#!/bin/sh\nprintf "%s\\n" "$6" >> "$URLS"\ncp "$ASSETS/$5" "$5"\n')]:
+                              ('curl', b'''#!/bin/bash
+set -eu
+output=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in -o) output=$2; shift 2;; https://*) url=$1; shift;; *) shift;; esac
+done
+printf '%s\\n' "$url" >> "$URLS"
+case "$url" in
+  *.sha256) cp "$ASSETS/${url##*/}" "$output";;
+  *)
+    if [ -f "$output" ]; then
+      tail -c +2 "$ASSETS/${url##*/}" >> "$output"
+    else
+      head -c 1 "$ASSETS/${url##*/}" > "$output"
+      exit 18
+    fi
+    ;;
+esac
+''')]:
                 (tools / key).write_bytes(body)
                 (tools / key).chmod(0o755)
             log, urls = remote / 'calls', remote / 'urls'
@@ -62,4 +81,4 @@ class RemoteDeploymentTests(unittest.TestCase):
                             expected.extend(['start --service relay', 'check --service relay'])
                         self.assertEqual(log.read_text().splitlines(), [prefix + call for call in expected])
                         url = f'https://github.com/owner/fork/releases/download/{version}/{name}'
-                        self.assertEqual(urls.read_text().splitlines(), [url, url + '.sha256'] if mode == 'fetch' else [])
+                        self.assertEqual(urls.read_text().splitlines(), [url + '.sha256', url, url] if mode == 'fetch' else [])

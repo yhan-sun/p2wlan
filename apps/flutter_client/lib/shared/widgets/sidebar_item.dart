@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../../app/app_tokens.dart';
 import '../../app/p2wlan_colors.dart';
+import '../layout/ui29_b_visual.dart';
+import 'p2wlan_brand.dart';
 import 'app_motion.dart';
 import 'desktop_icon.dart';
 
@@ -11,8 +13,8 @@ import 'desktop_icon.dart';
 class SidebarHoverIntent extends ValueNotifier<bool> {
   SidebarHoverIntent() : super(false);
 
-  static const _enterDelay = Duration(milliseconds: 60);
-  static const _exitDelay = Duration(milliseconds: 36);
+  static const _enterDelay = AppTokens.durationHoverEnter;
+  static const _exitDelay = AppTokens.durationHoverExit;
 
   Timer? _pending;
   bool _inside = false;
@@ -49,7 +51,7 @@ class SidebarItem extends StatefulWidget {
     this.desktopIcon,
   });
 
-  static const tooltipDelay = Duration(milliseconds: 500);
+  static const tooltipDelay = AppTokens.durationTooltipWait;
 
   final IconData icon;
   final String label;
@@ -110,31 +112,34 @@ class _SidebarItemState extends State<SidebarItem> {
     final theme = Theme.of(context);
     final colors = P2WlanColors.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(13) > 17;
-    final foreground = widget.selected
-        ? theme.colorScheme.primary
+    final accent = Ui29BVisual.accent(context);
+    final dark = theme.brightness == Brightness.dark;
+    // Selected rows get one quiet flat tint and an accented icon only.
+    // Unselected rows are transparent; hover/press/focus are added states.
+    final foreground = widget.selected ? accent : colors.textSecondary;
+    final textColor = widget.selected
+        ? colors.textPrimary
         : colors.textSecondary;
-    final radius = BorderRadius.circular(AppTokens.radiusMd);
+    final radius = BorderRadius.circular(AppTokens.radiusSm);
+    // Rest uses the exact sidebar surface (visually transparent, flat) so the
+    // animated hover/selection transition never interpolates through black.
     final background = widget.selected
-        ? colors.selectedSurface
+        ? accent.withValues(alpha: dark ? .14 : .09)
         : _hover.value
         ? colors.hoverSurface
-        // Both sidebar variants paint this same base below the row. Keeping
-        // the endpoints opaque avoids lerping RGB through transparent black.
         : colors.surfaceMuted;
     final fill = _pressed
         ? Color.alphaBlend(foreground.withValues(alpha: .12), background)
-        : widget.selected && _hover.value
-        ? Color.alphaBlend(foreground.withValues(alpha: .05), background)
         : background;
     final row = AnimatedContainer(
-      duration: AppMotion.feedbackDurationOf(context),
+      duration: AppMotion.durationOf(context),
       curve: AppMotion.curve,
       decoration: BoxDecoration(
         color: fill,
         borderRadius: radius,
-        border: Border.all(
-          color: _focused ? theme.colorScheme.primary : Colors.transparent,
-        ),
+        border: _focused
+            ? Border.all(color: theme.colorScheme.primary, width: 2)
+            : null,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -148,94 +153,53 @@ class _SidebarItemState extends State<SidebarItem> {
           onHighlightChanged: (value) => setState(() => _pressed = value),
           onTap: widget.onTap,
           child: ExcludeSemantics(
-            child: Stack(
-              alignment: AlignmentDirectional.centerStart,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: AppTokens.isDesktopPlatform(theme.platform)
-                        ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
-                        : AppTokens.minTouchTarget,
-                  ),
-                  child: widget.iconOnly
-                      ? Center(child: _icon(foreground, AppTokens.iconMd))
-                      : Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            AppTokens.space10,
-                            AppTokens.space4,
-                            AppTokens.space10,
-                            AppTokens.space4,
-                          ),
-                          child: Row(
-                            children: [
-                              _icon(foreground, AppTokens.iconSm),
-                              const SizedBox(width: AppTokens.space10),
-                              Expanded(
-                                child: AnimatedDefaultTextStyle(
-                                  duration: AppMotion.feedbackDurationOf(
-                                    context,
-                                  ),
-                                  curve: AppMotion.curve,
-                                  style:
-                                      (theme.textTheme.labelLarge ??
-                                              const TextStyle())
-                                          .copyWith(
-                                            color: foreground,
-                                            fontSize: widget.desktopIcon == null
-                                                ? null
-                                                : 13,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                  child: Text(
-                                    widget.label,
-                                    maxLines: largeText ? null : 1,
-                                    overflow: largeText
-                                        ? TextOverflow.clip
-                                        : TextOverflow.ellipsis,
-                                  ),
-                                ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: AppTokens.isDesktopPlatform(theme.platform)
+                    ? AppTokens.desktopNavHeight - 2 * AppTokens.borderWidth
+                    : AppTokens.minTouchTarget,
+              ),
+              child: widget.iconOnly
+                  ? Center(child: _icon(foreground, AppTokens.iconMd))
+                  : Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        AppTokens.space10,
+                        AppTokens.space4,
+                        AppTokens.space10,
+                        AppTokens.space4,
+                      ),
+                      child: Row(
+                        children: [
+                          _icon(foreground, AppTokens.iconSm),
+                          const SizedBox(width: AppTokens.space10),
+                          Expanded(
+                            child: AnimatedDefaultTextStyle(
+                              duration: AppMotion.feedbackDurationOf(context),
+                              curve: AppMotion.curve,
+                              style:
+                                  (theme.textTheme.labelLarge ??
+                                          const TextStyle())
+                                      .copyWith(
+                                        color: textColor,
+                                        fontSize: widget.desktopIcon == null
+                                            ? null
+                                            : 13,
+                                        fontWeight: widget.selected
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                      ),
+                              child: Text(
+                                widget.label,
+                                maxLines: largeText ? null : 1,
+                                overflow: largeText
+                                    ? TextOverflow.clip
+                                    : TextOverflow.ellipsis,
                               ),
-                              if (widget.shortcut != null &&
-                                  MediaQuery.textScalerOf(context).scale(11) <=
-                                      14)
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(
-                                    start: 4,
-                                  ),
-                                  child: Text(
-                                    widget.shortcut!,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: widget.selected
-                                          ? foreground
-                                          : colors.textMuted,
-                                      fontFeatures:
-                                          AppTokens.tabularFontFeatures,
-                                    ),
-                                  ),
-                                ),
-                            ],
+                            ),
                           ),
-                        ),
-                ),
-                PositionedDirectional(
-                  start: 2,
-                  top: 9,
-                  bottom: 9,
-                  child: IgnorePointer(
-                    child: AnimatedContainer(
-                      duration: AppMotion.feedbackDurationOf(context),
-                      curve: AppMotion.curve,
-                      width: 2,
-                      decoration: BoxDecoration(
-                        color: widget.selected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.primary.withValues(alpha: 0),
-                        borderRadius: BorderRadius.circular(2),
+                        ],
                       ),
                     ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),
@@ -270,9 +234,5 @@ class SidebarBrandMark extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => DesktopIcon(
-    'infinity',
-    size: size,
-    color: Theme.of(context).colorScheme.primary,
-  );
+  Widget build(BuildContext context) => P2WlanBrandMark(size: size);
 }

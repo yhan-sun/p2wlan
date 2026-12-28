@@ -14,6 +14,7 @@ class _RemoteOnlyHero extends StatelessWidget {
     final strings = AppStringsScope.of(context);
     final theme = Theme.of(context);
     return _HeroSurface(
+      visual: _ConnectionVisual.stale,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -114,47 +115,43 @@ class _NetworkHero extends StatelessWidget {
           _ => false,
         };
 
+    final colors = P2WlanColors.of(context);
+    final statusColor = status == _NetworkStatus.healthy
+        ? colors.successText
+        : status == _NetworkStatus.unavailable
+        ? colors.dangerText
+        : status == _NetworkStatus.degraded || status == _NetworkStatus.stale
+        ? colors.warningText
+        : theme.colorScheme.onSurfaceVariant;
     final header = hasSnapshot
-        ? Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AppTokens.space16,
-            runSpacing: AppTokens.space8,
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    status == _NetworkStatus.healthy
-                        ? Icons.check_circle_outline_rounded
-                        : Icons.info_outline_rounded,
-                    size: 20,
-                    color: status == _NetworkStatus.healthy
-                        ? P2WlanColors.of(context).successText
-                        : P2WlanColors.of(context).warningText,
+              _ConnectionMark(
+                tone: _networkStatusTone(status),
+                color: statusColor,
+                transitioning: startupPending,
+              ),
+              const SizedBox(width: AppTokens.space8),
+              Flexible(
+                child: Text(
+                  status == _NetworkStatus.healthy
+                      ? strings.homeLocalNetworkConnected
+                      : status == _NetworkStatus.stale
+                      ? strings.homeLastKnownConnection
+                      : _networkStatusLabel(
+                          strings,
+                          status,
+                          canControlLocalDaemon,
+                        ),
+                  key: const Key('home-connection-heading'),
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    height: 1.35,
                   ),
-                  const SizedBox(width: AppTokens.space8),
-                  Flexible(
-                    child: Text(
-                      status == _NetworkStatus.healthy
-                          ? strings.homeLocalNetworkConnected
-                          : status == _NetworkStatus.stale
-                          ? strings.homeLastKnownConnection
-                          : _networkStatusLabel(
-                              strings,
-                              status,
-                              canControlLocalDaemon,
-                            ),
-                      key: const Key('home-connection-heading'),
-                      style: TextStyle(
-                        color: theme.colorScheme.onSurface,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.35,
-                      ),
-                    ),
-                  ),
-                ],
+                ),
               ),
             ],
           )
@@ -162,15 +159,15 @@ class _NetworkHero extends StatelessWidget {
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: AppTokens.space12,
-            runSpacing: AppTokens.space10,
+            runSpacing: AppTokens.space8,
             children: [
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.hub_outlined,
-                    size: 19,
-                    color: theme.colorScheme.onSurfaceVariant,
+                  _ConnectionMark(
+                    tone: _networkStatusTone(status),
+                    color: statusColor,
+                    transitioning: startupPending,
                   ),
                   const SizedBox(width: AppTokens.space8),
                   Flexible(
@@ -203,7 +200,8 @@ class _NetworkHero extends StatelessWidget {
         status == _NetworkStatus.stopped && canControlLocalDaemon;
     final showRoomGuide = showStartGuide && onOpenRooms != null;
 
-    final infoBlock = Column(
+    final longVirtualIp = hasSnapshot && snapshot!.virtualIp.trim().length > 15;
+    final ipBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (hasSnapshot) ...[
@@ -216,17 +214,11 @@ class _NetworkHero extends StatelessWidget {
                 virtualIp: snapshot!.virtualIp,
                 stale: status == _NetworkStatus.stale,
               ),
-              if (status != _NetworkStatus.stale &&
-                  snapshot!.natProfile != null)
-                _InlineNat(snapshot: snapshot!),
             ],
           ),
           if (status == _NetworkStatus.stale) ...[
             const SizedBox(height: AppTokens.space6),
             const _StaleNote(),
-          ] else ...[
-            const SizedBox(height: AppTokens.space4),
-            _HomeMetrics(counts: counts),
           ],
         ] else ...[
           Text(
@@ -278,18 +270,37 @@ class _NetworkHero extends StatelessWidget {
         _showPersonalStart(statusStore) &&
         (snapshot != null || issueBanner != null);
 
+    final visual = startupPending
+        ? _ConnectionVisual.connecting
+        : status == _NetworkStatus.healthy && hasSnapshot
+        ? _ConnectionVisual.connected
+        : status == _NetworkStatus.stale
+        ? _ConnectionVisual.stale
+        : status == _NetworkStatus.degraded
+        ? _ConnectionVisual.attention
+        : status == _NetworkStatus.unavailable
+        ? _ConnectionVisual.error
+        : _ConnectionVisual.offline;
     return _HeroSurface(
-      emphasized: !hasSnapshot,
-      child: Column(
+      visual: visual,
+      preferStacked: longVirtualIp,
+      top: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
+          const SizedBox(height: AppTokens.space4),
+          ipBlock,
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           if (issueBanner != null) ...[
-            const SizedBox(height: AppTokens.space8),
             issueBanner!,
+            const SizedBox(height: AppTokens.space8),
           ],
-          const SizedBox(height: AppTokens.space8),
-          infoBlock,
+          if (hasSnapshot && status != _NetworkStatus.stale)
+            _HomeMetrics(counts: counts),
           if (showStop)
             Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -325,38 +336,100 @@ class _NetworkHero extends StatelessWidget {
 /// The primary Home surface: quiet elevation, product color, and generous
 /// spacing without the heavy default Material Card treatment.
 class _HeroSurface extends StatelessWidget {
-  const _HeroSurface({required this.child, this.emphasized = false});
+  const _HeroSurface({
+    required this.child,
+    this.top,
+    this.visual = _ConnectionVisual.connected,
+    this.preferStacked = false,
+  });
 
   final Widget child;
-  final bool emphasized;
+  final Widget? top;
+  final _ConnectionVisual visual;
+  final bool preferStacked;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = P2WlanColors.of(context);
     return Container(
-      decoration: BoxDecoration(
-        color: colors.surface,
-        gradient: emphasized
-            ? LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [colors.surface, colors.selectedSurface],
-              )
-            : null,
-        borderRadius: BorderRadius.circular(AppTokens.radiusLg),
-        border: Border.all(
-          color: emphasized
-              ? theme.colorScheme.primary.withValues(alpha: 0.18)
-              : colors.border,
-        ),
-        boxShadow: theme.brightness == Brightness.dark
-            ? const []
-            : AppTokens.shadowBorder,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppTokens.space16),
-        child: child,
+      key: const ValueKey('home-hero-card'),
+      decoration: const BoxDecoration(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+          final width = constraints.maxWidth;
+          final showInlineRibbon = width >= 600 && scale <= 1.35;
+          final ribbonWidth = showInlineRibbon
+              ? (width * .24).clamp(132.0, 180.0).toDouble()
+              : 0.0;
+          // Compact normal phones keep the ring beside the status/IP block;
+          // large text, long values, or narrow width fall back to a band.
+          final sideBySide =
+              !showInlineRibbon &&
+              top != null &&
+              !preferStacked &&
+              scale <= 1.35 &&
+              width >= 340;
+          final sideRibbonWidth = width < 380 ? 120.0 : 128.0;
+          final compactRibbonWidth = width < 300 ? 120.0 : 128.0;
+          final content = top == null
+              ? child
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    top!,
+                    const SizedBox(height: AppTokens.space8),
+                    child,
+                  ],
+                );
+          Widget ring(double ringWidth) => SizedBox(
+            width: ringWidth,
+            height: ringWidth * 205 / 450,
+            child: _ConnectionRibbon(visual: visual, compact: true),
+          );
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppTokens.space8),
+            child: showInlineRibbon
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: content),
+                      const SizedBox(width: AppTokens.space12),
+                      ring(ribbonWidth),
+                    ],
+                  )
+                : sideBySide
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(child: top!),
+                          const SizedBox(width: AppTokens.space8),
+                          ring(sideRibbonWidth),
+                        ],
+                      ),
+                      const SizedBox(height: AppTokens.space8),
+                      child,
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: ring(compactRibbonWidth),
+                      ),
+                      const SizedBox(height: AppTokens.space8),
+                      if (top != null) ...[
+                        top!,
+                        const SizedBox(height: AppTokens.space8),
+                      ],
+                      child,
+                    ],
+                  ),
+          );
+        },
       ),
     );
   }
@@ -470,6 +543,7 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
                       duration: AppMotion.feedbackDurationOf(context),
                       switchInCurve: AppMotion.revealCurve,
                       switchOutCurve: AppMotion.collapseCurve,
+                      layoutBuilder: AppMotion.iconLayout,
                       transitionBuilder: AppMotion.iconTransition,
                       child: Icon(
                         _copied ? Icons.check_rounded : Icons.copy_rounded,
@@ -507,20 +581,27 @@ class _VirtualIpBlockState extends State<_VirtualIpBlock> {
 
   Future<void> _copy() async {
     final revision = ++_copyRevision;
+    final scope = AppNoticeScope.ownerOf(context);
     try {
       await Clipboard.setData(ClipboardData(text: widget.virtualIp));
     } on PlatformException {
       if (!mounted || revision != _copyRevision) return;
+      if (scope != null && AppNoticeScope.ownerOf(context) != scope) return;
       _resetCopy?.cancel();
       setState(() => _copied = false);
       final strings = AppStringsScope.of(context);
-      showAppNotice(context, content: Text(strings.copyFailedRetry));
+      showAppNotice(
+        context,
+        scope: scope,
+        content: Text(strings.copyFailedRetry),
+      );
       return;
     }
     if (!mounted || revision != _copyRevision) return;
+    if (scope != null && AppNoticeScope.ownerOf(context) != scope) return;
     _resetCopy?.cancel();
     setState(() => _copied = true);
-    _resetCopy = Timer(const Duration(milliseconds: 1600), () {
+    _resetCopy = Timer(AppTokens.durationCopyFeedback, () {
       if (mounted) setState(() => _copied = false);
     });
   }

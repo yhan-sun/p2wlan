@@ -282,7 +282,7 @@ void main() {
         ),
       ),
     );
-    expect(find.text('Checking: default local connection'), findsOneWidget);
+    expect(find.text('Scope: default local connection'), findsOneWidget);
     expect(find.byKey(const Key('diagnostics-open-rooms')), findsNothing);
     final roomSummary = find.byKey(
       const Key('diagnostics-room-connections-toggle'),

@@ -58,7 +58,9 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
       if (pendingLogin.current !== request) return
       if (request.signal.aborted) setError('验证超时，请检查网络连接后重试。')
       else if (reason instanceof ApiError && reason.status === 401) setError(account ? '管理员账号或密码不正确。' : '管理员令牌无效。')
+      else if (reason instanceof ApiError && reason.status === 403) setError('当前账号没有管理控制台权限，请联系管理员。')
       else if (reason instanceof ApiError && reason.status === 429) setError('登录尝试过于频繁，请稍后重试。')
+      else if (reason instanceof ApiError) setError('无法完成登录，请稍后重试。')
       else if (reason instanceof TypeError) setError('无法连接到控制面，请检查网络连接后重试。')
       else setError(reason instanceof Error ? reason.message : '无法连接到控制面。')
     } finally {
@@ -72,13 +74,14 @@ export function LoginPage({ onSuccess }: { onSuccess: () => void }) {
 
   return <main className="login-page-v2">
     <section className="login-form-side">
-      <form className="login-card-v2" onSubmit={submit} aria-busy={submitting}>
+      <form className="login-card-v2" onSubmit={submit} aria-busy={submitting || method === 'loading'}>
         <div className="login-card-toolbar">
           <div className="login-brand"><div className="brand-symbol"><P2WlanBrandIcon /></div><strong>P2WLAN <span>Control</span></strong></div>
           <div className="login-language-row"><div className="login-appearance-controls"><ThemeSwitch /><LanguageSwitch /></div></div>
         </div>
         <h1>{tr("登录控制台")}</h1>
         <p className="login-purpose">{tr('查看控制面状态与网络资源。')}</p>
+        {method === 'loading' && <p className="login-loading" role="status" aria-live="polite"><span className="spinner" aria-hidden="true" />{tr('正在检查登录方式…')}</p>}
         {account && <><label htmlFor="admin-username">{tr('管理员账号')}</label>
           <div className="input-with-icon"><UserRound size={16} /><input id="admin-username" autoComplete="username" required autoFocus maxLength={64}
             readOnly={submitting} value={username} onChange={event => setUsername(event.target.value)} /></div></>}

@@ -61,8 +61,9 @@ async fn exercise(mode: u8) {
     // Queue the real generation writer first. Polling send first would give
     // the fair mutex's reserved turn to an unpolled future, deadlocking this
     // test driver rather than exercising the generation fence.
-    let mut advance =
-        Box::pin(peers.advance_network_generation("prepared buffer is not generation authority"));
+    let mut advance = std::pin::pin!(
+        peers.advance_network_generation("prepared buffer is not generation authority")
+    );
     if mode == 2 {
         assert!(matches!(
             futures_util::poll!(advance.as_mut()),

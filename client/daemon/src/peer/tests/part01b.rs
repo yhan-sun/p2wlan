@@ -399,6 +399,47 @@ async fn diagnostics_classifies_relay_without_reporting_direct() {
     assert!(!peer.is_overlay_direct);
 }
 
+#[test]
+fn selected_candidate_pair_local_endpoint_survives_late_probe_updates() {
+    let remote: SocketAddr = "198.51.100.1:17048".parse().unwrap();
+    let committed_local: SocketAddr = "0.0.0.0:61830".parse().unwrap();
+    let alternate_local: SocketAddr = "0.0.0.0:56719".parse().unwrap();
+    let mut pair = CandidatePair::new_with_source(remote, 0, CandidatePairSource::PeerReflexive);
+
+    pair.record_success(Some(Duration::from_millis(5)), true, Some(committed_local));
+    assert_eq!(pair.state, CandidatePairState::Selected);
+    assert_eq!(pair.local_endpoint, Some(committed_local));
+
+    // A late matched punch ACK from an alternate local socket must not
+    // rewrite the committed Selected pair's return identity. Only the
+    // authoritative encrypted Direct commit may replace a Selected local.
+    pair.record_probing(Some(alternate_local));
+    assert_eq!(pair.local_endpoint, Some(committed_local));
+    pair.record_success(Some(Duration::from_millis(5)), false, Some(alternate_local));
+    assert_eq!(pair.state, CandidatePairState::Selected);
+    assert_eq!(pair.local_endpoint, Some(committed_local));
+    assert!(!pair.nominate(Some(alternate_local)));
+    assert_eq!(pair.local_endpoint, Some(committed_local));
+}
+
+#[test]
+fn probing_candidate_pair_can_learn_local_endpoint_and_selected_commit_can_replace_it() {
+    let remote: SocketAddr = "198.51.100.1:17048".parse().unwrap();
+    let first_local: SocketAddr = "0.0.0.0:61830".parse().unwrap();
+    let next_local: SocketAddr = "0.0.0.0:56719".parse().unwrap();
+    let mut pair = CandidatePair::new_with_source(remote, 0, CandidatePairSource::PeerReflexive);
+
+    pair.record_probing(Some(first_local));
+    assert_eq!(pair.local_endpoint, Some(first_local));
+    pair.record_success(Some(Duration::from_millis(5)), true, Some(first_local));
+
+    // Authoritative encrypted confirmation is allowed to replace the
+    // selected pair's local endpoint together with its Direct commit.
+    pair.record_authoritative_success(Duration::from_millis(7), true, Some(next_local));
+    assert_eq!(pair.state, CandidatePairState::Selected);
+    assert_eq!(pair.local_endpoint, Some(next_local));
+}
+
 #[tokio::test]
 async fn selected_peer_reflexive_pair_is_reported_first() {
     let manager = PeerManager::new(test_config());

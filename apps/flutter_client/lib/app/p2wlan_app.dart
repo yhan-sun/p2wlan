@@ -8,10 +8,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../app/app_localization.dart';
 import '../app/desktop_tray_controller.dart';
 import '../app/desktop_window_status_controller.dart';
 import '../app/app_strings.dart';
 import '../app/app_theme.dart';
+import '../app/app_tokens.dart';
 import '../app/p2wlan_colors.dart';
 import '../core/api/diagnostics_api.dart';
 import '../core/capabilities/platform_capabilities.dart';
@@ -128,6 +130,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         widget.trafficHistoryStore ?? TrafficHistoryStore(persistent: false);
     _statusStore.addListener(_recordTraffic);
     _statusStore.addListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.addListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.addListener(_recordTraffic);
     _statusStore.parallelRooms.addListener(_maybePrepareClientUpdate);
     _settingsStore.addListener(_recordTraffic);
@@ -347,14 +350,19 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final result = _automaticUpdateResult;
     final update = result?.update;
     if (update == null) return;
-    final opened = await _updateService.openRelease(update);
+    final noticeContext =
+        _navigatorKey.currentState?.overlay?.context ?? context;
+    final noticeScope = AppNoticeScope.ownerOf(noticeContext);
+    final openResult = await _updateService.openReleaseOnce(update);
     if (!mounted) return;
-    if (opened) {
+    if (openResult == UpdateReleaseOpenResult.opened) {
       _dismissAutomaticUpdate();
       return;
     }
+    if (openResult == UpdateReleaseOpenResult.alreadyOpening) return;
     showAppNotice(
-      _navigatorKey.currentState?.overlay?.context ?? context,
+      _navigatorKey.currentState?.overlay?.context ?? noticeContext,
+      scope: noticeScope,
       content: Text(
         AppStrings.fromCode(_settingsStore.settings.languageCode)
             .updateOpenFailed,
@@ -483,6 +491,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     _desktopWindowStatusController?.dispose();
     _statusStore.removeListener(_recordTraffic);
     _statusStore.removeListener(_maybePrepareClientUpdate);
+    _statusStore.speedTestActivity.removeListener(_maybePrepareClientUpdate);
     _statusStore.parallelRooms.removeListener(_recordTraffic);
     _statusStore.parallelRooms.removeListener(_maybePrepareClientUpdate);
     _settingsStore.removeListener(_recordTraffic);
@@ -512,8 +521,17 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
           navigatorKey: _navigatorKey,
           title: p2wlanAppName,
           debugShowCheckedModeBanner: false,
-          theme: AppTheme.lightTheme,
-          darkTheme: AppTheme.darkTheme,
+          locale: appLocaleForLanguageCode(settings.languageCode),
+          supportedLocales: appSupportedLocales,
+          localizationsDelegates: appLocalizationsDelegates,
+          theme: AppTheme.lightThemeFor(
+            settings.languageCode,
+            operatingSystem: _capabilities.platform,
+          ),
+          darkTheme: AppTheme.darkThemeFor(
+            settings.languageCode,
+            operatingSystem: _capabilities.platform,
+          ),
           themeMode: themeMode,
           themeAnimationDuration: AppMotion.navigationDurationOf(context),
           themeAnimationCurve: AppMotion.curve,
@@ -537,9 +555,12 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                       ),
                     ],
                   );
-            return ClientUpdatePreparationScope(
-              preparation: _updatePreparation,
-              child: AppStringsScope(strings: strings, child: frame),
+            return AppNoticeScope(
+              owner: accountSessionKey(settings),
+              child: ClientUpdatePreparationScope(
+                preparation: _updatePreparation,
+                child: AppStringsScope(strings: strings, child: frame),
+              ),
             );
           },
           home: AppStringsScope(
@@ -619,7 +640,7 @@ class _BootScreen extends StatelessWidget {
               top: 0,
               left: 0,
               right: WindowsWindowControls.width,
-              height: 56,
+              height: AppTokens.desktopToolbarHeight,
               child: DragToMoveArea(child: SizedBox.expand()),
             ),
           Center(

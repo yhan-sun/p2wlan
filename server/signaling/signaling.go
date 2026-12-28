@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,8 +37,9 @@ const (
 )
 
 var (
-	ErrHubClosed       = errors.New("signaling hub is closed")
-	ErrConnectionLimit = errors.New("signaling connection limit exceeded")
+	ErrHubClosed            = errors.New("signaling hub is closed")
+	ErrConnectionLimit      = errors.New("signaling connection limit exceeded")
+	ErrSessionNotAuthorized = errors.New("device session is no longer authorized")
 )
 
 type serverMessage struct {
@@ -75,6 +77,7 @@ type Client struct {
 	stopOnce        sync.Once
 	nodeID          string
 	networkID       string
+	credentialID    string
 	registrationSeq int64
 	roomRosterWake  bool
 	expiresAt       time.Time
@@ -86,16 +89,96 @@ type Client struct {
 
 type TelemetryHandler func(reportingDeviceID, networkID string, registrationSeq int64, payload []byte) (interface{}, error)
 
+// RegistrationAuthorizer is called under the Hub's per-device session fence
+// after the WebSocket upgrade and immediately before Hub registration. It may
+// perform a local database/account check; it must not perform network I/O.
+type RegistrationAuthorizer func(deviceID, credentialID string) error
+
+const sessionFenceStripeCount = 64
+
 // Hub keeps at most one live WebSocket per device. It intentionally contains
 // no signal payloads; those remain durable in the database.
 type Hub struct {
-	mu               sync.RWMutex
-	clients          map[string]*Client
-	telemetryHandler TelemetryHandler
-	maxConnections   int
-	activeClients    int
-	closed           bool
-	connections      sync.WaitGroup
+	mu                     sync.RWMutex
+	clients                map[string]*Client
+	telemetryHandler       TelemetryHandler
+	registrationAuthorizer RegistrationAuthorizer
+	maxConnections         int
+	activeClients          int
+	closed                 bool
+	connections            sync.WaitGroup
+	// sessionFences serialize final WebSocket registration authorization with
+	// committed account revocation callbacks. Lock order is always
+	// sessionFence -> h.mu; no network I/O is performed while holding a fence.
+	sessionFences [sessionFenceStripeCount]sync.Mutex
+}
+
+func (h *Hub) sessionFence(deviceID string) *sync.Mutex {
+	hasher := fnv.New32a()
+	_, _ = hasher.Write([]byte(deviceID))
+	return &h.sessionFences[int(hasher.Sum32())%len(h.sessionFences)]
+}
+
+func (h *Hub) SetRegistrationAuthorizer(authorizer RegistrationAuthorizer) {
+	h.mu.Lock()
+	h.registrationAuthorizer = authorizer
+	h.mu.Unlock()
+}
+
+func (h *Hub) currentRegistrationAuthorizer() RegistrationAuthorizer {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.registrationAuthorizer
+}
+
+// registerAuthorized fences final account/credential validation with revocation
+// callbacks. If revocation committed before validation, validation rejects the
+// socket without touching any current client. If it commits afterwards, its
+// credential-matched DisconnectRevoked callback observes this registration.
+func (h *Hub) registerAuthorized(client *Client) (*Client, error) {
+	fence := h.sessionFence(client.nodeID)
+	fence.Lock()
+	defer fence.Unlock()
+	if authorizer := h.currentRegistrationAuthorizer(); authorizer != nil {
+		if err := authorizer(client.nodeID, client.credentialID); err != nil {
+			return nil, ErrSessionNotAuthorized
+		}
+	}
+	return h.register(client)
+}
+
+// DisconnectRevoked closes the current client only when it still holds one of
+// the credentials revoked by the committed status transition. This prevents a
+// delayed disable callback from disconnecting a newer session created after a
+// restore. It holds the session fence without network I/O; the writer closes
+// the connection asynchronously.
+func (h *Hub) DisconnectRevoked(nodeID string, credentialIDs []string) {
+	if nodeID == "" || len(credentialIDs) == 0 {
+		return
+	}
+	revoked := make(map[string]struct{}, len(credentialIDs))
+	for _, id := range credentialIDs {
+		if id != "" {
+			revoked[id] = struct{}{}
+		}
+	}
+	if len(revoked) == 0 {
+		return
+	}
+	fence := h.sessionFence(nodeID)
+	fence.Lock()
+	defer fence.Unlock()
+	h.mu.RLock()
+	client := h.clients[nodeID]
+	h.mu.RUnlock()
+	if client == nil {
+		return
+	}
+	if _, matches := revoked[client.credentialID]; !matches {
+		return
+	}
+	client.stop()
+	client.requestClose(websocket.ClosePolicyViolation, "device authorization changed")
 }
 
 func (h *Hub) SetTelemetryHandler(handler TelemetryHandler) {
@@ -279,11 +362,12 @@ func ServeWS(hub *Hub, guards ...UpgradeGuard) http.HandlerFunc {
 			writerDone:      make(chan struct{}),
 			nodeID:          claims.DeviceID,
 			networkID:       claims.NetworkID,
+			credentialID:    claims.CredentialID,
 			registrationSeq: regSeq,
 			roomRosterWake:  supportsRoomRosterWake(r),
 			expiresAt:       time.Unix(claims.ExpiresAt, 0),
 		}
-		previous, err := hub.register(client)
+		previous, err := hub.registerAuthorized(client)
 		// Registration session fencing only needs to cover validation through
 		// hub registration.  Keeping it during readPump would deadlock the next
 		// daemon registration behind a long-lived socket.
@@ -292,9 +376,15 @@ func ServeWS(hub *Hub, guards ...UpgradeGuard) http.HandlerFunc {
 			releaseGuard = nil
 		}
 		if err != nil {
+			closeCode := websocket.CloseTryAgainLater
+			closeText := err.Error()
+			if errors.Is(err, ErrSessionNotAuthorized) {
+				closeCode = websocket.ClosePolicyViolation
+				closeText = "device authorization changed"
+			}
 			_ = conn.WriteControl(
 				websocket.CloseMessage,
-				websocket.FormatCloseMessage(websocket.CloseTryAgainLater, err.Error()),
+				websocket.FormatCloseMessage(closeCode, closeText),
 				time.Now().Add(writeWait),
 			)
 			_ = conn.Close()
