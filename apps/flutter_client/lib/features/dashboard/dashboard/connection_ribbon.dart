@@ -403,23 +403,42 @@ class _ConnectionHeroSurface extends StatelessWidget {
               ),
             );
           }
+          // Narrow / large-text fallback: never give the decorative ribbon a
+          // row of its own and never stack the single action above it. Keep
+          // one compact action/decoration row so the first device section
+          // stays in the initial viewport; normal windows keep the inline
+          // layout above unchanged.
           return Padding(
             padding: const EdgeInsets.fromLTRB(19, 14, 12, 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                child,
-                if (trailing != null) ...[
-                  const SizedBox(height: AppTokens.space8),
-                  Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: trailing!,
+            child: trailing != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      child,
+                      const SizedBox(height: AppTokens.space8),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          ring,
+                          const SizedBox(width: AppTokens.space12),
+                          Expanded(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: trailing!,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(child: child),
+                      const SizedBox(width: AppTokens.space12),
+                      ring,
+                    ],
                   ),
-                ],
-                const SizedBox(height: AppTokens.space8),
-                Align(alignment: AlignmentDirectional.centerEnd, child: ring),
-              ],
-            ),
           );
         },
       ),

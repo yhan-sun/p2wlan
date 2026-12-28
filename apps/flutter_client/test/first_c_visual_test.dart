@@ -22,12 +22,14 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 import 'package:p2wlan_flutter_client/core/traffic/traffic_history_store.dart';
 import 'package:p2wlan_flutter_client/features/dashboard/first_hover.dart';
+import 'package:p2wlan_flutter_client/features/dashboard/first_design_copy.dart';
 import 'package:p2wlan_flutter_client/core/presentation/network_overview.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/traffic_history_scope.dart';
 
 const _rootKey = ValueKey('first-c-shell-root');
 final _dir = Platform.environment['P2WLAN_FIRST_C_DIR']?.trim();
 final _polishDir = Platform.environment['P2WLAN_POLISH_C_DIR']?.trim();
+final _detailDir = Platform.environment['P2WLAN_DETAIL_C_DIR']?.trim();
 final _desktop = PlatformCapabilities.fromPlatform('macos');
 
 DiagnosticsSnapshot _snapshot({
@@ -413,6 +415,7 @@ Future<Uint8List> _png(WidgetTester tester) async {
 
 final _manifest = <Map<String, Object?>>[];
 final _polishManifest = <Map<String, Object?>>[];
+final _detailManifest = <Map<String, Object?>>[];
 
 Future<void> _save(
   WidgetTester tester,
@@ -1302,10 +1305,487 @@ void _firstDesignTests() {
   });
 }
 
+Future<void> _detailCaptureTests(WidgetTester tester) async {
+  _detailManifest.clear();
+  Object? rectOf(WidgetTester tester, Finder finder) {
+    if (finder.evaluate().isEmpty) return null;
+    final r = tester.getRect(finder.first);
+    return {
+      'left': r.left,
+      'top': r.top,
+      'right': r.right,
+      'bottom': r.bottom,
+      'width': r.width,
+      'height': r.height,
+    };
+  }
+
+  Future<void> capture({
+    required String name,
+    required String kind,
+    required bool dark,
+    required String language,
+    required Size size,
+    double textScale = 1,
+    bool longNames = false,
+    String platform = 'macos',
+  }) async {
+    final snapshot = switch (kind) {
+      'zero' => _snapshot(zero: true, longNames: longNames),
+      'long' => _snapshot(longNames: true),
+      'off' => null,
+      _ => _snapshot(longNames: longNames),
+    };
+    final fixture = await _fixture(
+      tester,
+      language: language,
+      snapshot: snapshot,
+      reachable: kind != 'off',
+      longDeviceName: longNames,
+    );
+    addTearDown(fixture.dispose);
+    await _pump(
+      tester,
+      fixture,
+      dark: dark,
+      language: language,
+      size: size,
+      textScale: textScale,
+      platform: platform,
+    );
+    if (kind == 'diag') {
+      final sidebar = find.byKey(const Key('desktop-sidebar-status'));
+      if (sidebar.evaluate().isNotEmpty) {
+        await tester.tap(sidebar);
+      } else {
+        await tester.tap(find.byKey(const Key('shell-desktop-diagnostics')));
+      }
+      await tester.pumpAndSettle();
+    }
+    expect(tester.takeException(), isNull, reason: name);
+    await _save(
+      tester,
+      name,
+      scene: 'detail-c $kind home/diagnostics production P2WlanShell route',
+      dark: dark,
+      language: language,
+      size: size,
+      platform: platform,
+      textScale: textScale,
+      state: kind,
+      root: _detailDir,
+      manifest: _detailManifest,
+    );
+    final entry = _detailManifest.last;
+    final metrics = <String, Object?>{};
+    for (final key in const [
+      'home-connection-card',
+      'home-offline-connection-card',
+      'home-current-network-title',
+      'home-connection-heading',
+      'home-device-name',
+      'home-virtual-ip',
+      'dashboard-stop-button',
+      'home-connection-ribbon',
+      'home-device-summary-title',
+      'home-device-empty',
+      'home-traffic-card',
+      'home-activity-pending',
+      'home-device-section-title',
+    ]) {
+      final value = rectOf(tester, find.byKey(Key(key)));
+      if (value != null) metrics[key] = value;
+    }
+    final row = rectOf(
+      tester,
+      find.byWidgetPredicate(
+        (widget) =>
+            widget.key != null &&
+            widget.key.toString().contains('home-device-row-'),
+      ),
+    );
+    if (row != null) metrics['home-device-row-first'] = row;
+    metrics['viewport_width'] = size.width;
+    metrics['viewport_height'] = size.height;
+    metrics['text_scale'] = textScale;
+    entry['metrics'] = metrics;
+    _restore();
+  }
+
+  await capture(
+    name: '01_680x500_zh_light_200.png',
+    kind: 'home',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+    textScale: 2,
+  );
+  await capture(
+    name: '01_680x500_zh_dark_200.png',
+    kind: 'home',
+    dark: true,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+    textScale: 2,
+  );
+  await capture(
+    name: '01_680x500_en_light_200_long.png',
+    kind: 'long',
+    dark: false,
+    language: 'en',
+    size: const Size(680, 500),
+    textScale: 2,
+    longNames: true,
+  );
+  await capture(
+    name: '01_680x500_zh_light.png',
+    kind: 'home',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+  );
+  await capture(
+    name: '01_866x575_zh_light_200.png',
+    kind: 'home',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(866, 575),
+    textScale: 2,
+  );
+  await capture(
+    name: '01_866x575_en_dark_long.png',
+    kind: 'long',
+    dark: true,
+    language: 'en',
+    size: const Size(866, 575),
+    longNames: true,
+  );
+  await capture(
+    name: '01_1080x752_zh_light.png',
+    kind: 'home',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(1080, 752),
+  );
+  await capture(
+    name: '01_1080x752_zh_dark.png',
+    kind: 'home',
+    dark: true,
+    language: 'zh-Hans',
+    size: const Size(1080, 752),
+  );
+  await capture(
+    name: '24_680x500_zh_light_200.png',
+    kind: 'zero',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+    textScale: 2,
+  );
+  await capture(
+    name: '24_1080x752_zh_light.png',
+    kind: 'zero',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(1080, 752),
+  );
+  await capture(
+    name: '29_680x500_zh_light_200.png',
+    kind: 'off',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+    textScale: 2,
+  );
+  await capture(
+    name: '29_1080x752_zh_light.png',
+    kind: 'off',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(1080, 752),
+  );
+  await capture(
+    name: '14_680x500_zh_light_200.png',
+    kind: 'diag',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(680, 500),
+    textScale: 2,
+  );
+  await capture(
+    name: '01_390x844_zh_light_mobile.png',
+    kind: 'home',
+    dark: false,
+    language: 'zh-Hans',
+    size: const Size(390, 844),
+    platform: 'android',
+  );
+  await capture(
+    name: '01_390x844_en_dark_200_mobile.png',
+    kind: 'home',
+    dark: true,
+    language: 'en',
+    size: const Size(390, 844),
+    textScale: 2,
+    platform: 'android',
+  );
+  await tester.runAsync(() async {
+    final file = File('${_detailDir!}${Platform.pathSeparator}manifest.json');
+    await file.writeAsString(
+      const JsonEncoder.withIndent('  ').convert({
+        'generated_for': 'P2WLAN-First-20261228 detail/C evidence; synthetic fixtures only; production Flutter routes',
+        'images': _detailManifest,
+      }),
+      flush: true,
+    );
+  });
+}
+
+void _detailHomeTests() {
+  Rect rectOf(WidgetTester tester, String key) =>
+      tester.getRect(find.byKey(Key(key)));
+
+  Finder firstDeviceRow() => find.byWidgetPredicate(
+    (widget) =>
+        widget.key != null &&
+        widget.key.toString().contains('home-device-row-'),
+  );
+
+  testWidgets(
+    'detail home narrow 200 percent shares ribbon/action row and keeps first device',
+    (tester) async {
+      for (final item in const [
+        (size: Size(680, 500), language: 'zh-Hans', dark: false, long: false),
+        (size: Size(680, 500), language: 'zh-Hans', dark: true, long: false),
+        (size: Size(866, 575), language: 'zh-Hans', dark: false, long: false),
+        (size: Size(680, 500), language: 'en', dark: false, long: true),
+      ]) {
+        final fixture = await _fixture(
+          tester,
+          language: item.language,
+          snapshot: _snapshot(longNames: item.long),
+          longDeviceName: item.long,
+        );
+        addTearDown(fixture.dispose);
+        await _pump(
+          tester,
+          fixture,
+          dark: item.dark,
+          language: item.language,
+          size: item.size,
+          textScale: 2,
+        );
+        expect(tester.takeException(), isNull, reason: '$item');
+        final hero = rectOf(tester, 'home-connection-card');
+        final ring = rectOf(tester, 'home-connection-ribbon');
+        final stop = rectOf(tester, 'dashboard-stop-button');
+        final devTitle = rectOf(tester, 'home-device-summary-title');
+        expect(stop.height, greaterThanOrEqualTo(44));
+        expect(stop.width, greaterThanOrEqualTo(64));
+        expect(ring.width, inInclusiveRange(120, 150));
+        expect(ring.width / ring.height, closeTo(450 / 205, .02));
+        expect(ring.overlaps(stop), isFalse);
+        expect(
+          (ring.center.dy - stop.center.dy).abs(),
+          lessThanOrEqualTo(2),
+          reason: 'ribbon must share the action row instead of its own row',
+        );
+        expect(ring.left, greaterThanOrEqualTo(hero.left));
+        expect(ring.right, lessThanOrEqualTo(hero.right));
+        expect(stop.left, greaterThanOrEqualTo(hero.left));
+        expect(stop.right, lessThanOrEqualTo(hero.right));
+        for (final key in const [
+          'home-current-network-title',
+          'home-connection-heading',
+          'home-device-name',
+          'home-virtual-ip',
+        ]) {
+          final rect = rectOf(tester, key);
+          expect(rect.overlaps(ring), isFalse, reason: '$key vs ring');
+          expect(rect.overlaps(stop), isFalse, reason: '$key vs stop');
+          expect(rect.left, greaterThanOrEqualTo(hero.left));
+          expect(rect.right, lessThanOrEqualTo(hero.right));
+        }
+        if (item.long) {
+          expect(hero.height, lessThan(280));
+          expect(devTitle.bottom, lessThan(item.size.height));
+        } else {
+          expect(hero.height, lessThan(200));
+          expect(devTitle.bottom, lessThan(item.size.height - 50));
+          final row = tester.getRect(firstDeviceRow().first);
+          expect(row.top, lessThan(item.size.height - 24));
+        }
+        _restore();
+      }
+
+      // Normal windows keep the original inline ring and compact card height.
+      final normal = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        snapshot: _snapshot(),
+      );
+      addTearDown(normal.dispose);
+      await _pump(
+        tester,
+        normal,
+        dark: false,
+        language: 'zh-Hans',
+        size: const Size(1080, 752),
+      );
+      expect(tester.takeException(), isNull);
+      final hero = rectOf(tester, 'home-connection-card');
+      final ring = rectOf(tester, 'home-connection-ribbon');
+      final stop = rectOf(tester, 'dashboard-stop-button');
+      expect(hero.height, inInclusiveRange(84, 92));
+      expect(ring.width, closeTo(132, 2));
+      expect((ring.center.dy - stop.center.dy).abs(), lessThanOrEqualTo(2));
+      _restore();
+    },
+  );
+
+  testWidgets(
+    'detail home zero, collecting samples and stopped have no duplicate hints',
+    (tester) async {
+      Future<void> expectZero({
+        required Size size,
+        required double scale,
+      }) async {
+        final zero = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: _snapshot(zero: true),
+        );
+        addTearDown(zero.dispose);
+        await _pump(
+          tester,
+          zero,
+          dark: false,
+          language: 'zh-Hans',
+          size: size,
+          textScale: scale,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home-device-empty'))).data,
+          '暂无其他设备在线',
+        );
+        expect(
+          find.text(firstCopy(AppStrings.fromCode('zh'), 'emptyDevicesBody')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('home-view-all-devices')), findsOneWidget);
+        expect(
+          find.byKey(const Key('home-device-summary-detail')),
+          findsNothing,
+        );
+        expect(find.text('等待速率样本'), findsOneWidget);
+        expect(find.byKey(const Key('home-activity-pending')), findsOneWidget);
+        expect(find.byKey(const Key('home-activity-plot')), findsNothing);
+        expect(find.textContaining('上传 0 B'), findsOneWidget);
+        expect(find.textContaining('下载 0 B'), findsOneWidget);
+        expect(find.text('启动主网络后查看设备'), findsNothing);
+        expect(find.text('本机网络已停止'), findsNothing);
+        expect(
+          find.byKey(const Key('home-offline-connection-card')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('home-offline-troubleshooting')),
+          findsNothing,
+        );
+        _restore();
+      }
+
+      await expectZero(size: const Size(1080, 752), scale: 1);
+      await expectZero(size: const Size(680, 500), scale: 2);
+
+      // Connected peers with a snapshot but no rate samples: collecting, not
+      // the zero-peer waiting copy and not the stopped placeholder.
+      final collecting = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        snapshot: _snapshot(),
+      );
+      addTearDown(collecting.dispose);
+      await _pump(
+        tester,
+        collecting,
+        dark: false,
+        language: 'zh-Hans',
+        size: const Size(1080, 752),
+      );
+      expect(tester.takeException(), isNull);
+      final pending = tester.widget<Text>(
+        find.byKey(const Key('home-activity-pending')),
+      );
+      expect(pending.data, isNotNull);
+      expect(pending.data, isNot('等待速率样本'));
+      expect(find.text('等待速率样本'), findsNothing);
+      expect(find.text('暂无其他设备在线'), findsNothing);
+      expect(find.byKey(const Key('home-activity-plot')), findsNothing);
+      expect(firstDeviceRow(), findsWidgets);
+      _restore();
+
+      for (final item in const [
+        (size: Size(1080, 752), scale: 1.0),
+        (size: Size(680, 500), scale: 2.0),
+      ]) {
+        final stopped = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: null,
+          reachable: false,
+        );
+        addTearDown(stopped.dispose);
+        await _pump(
+          tester,
+          stopped,
+          dark: false,
+          language: 'zh-Hans',
+          size: item.size,
+          textScale: item.scale,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const Key('home-offline-connection-card')),
+          findsOneWidget,
+        );
+        expect(find.text('本机网络已停止'), findsOneWidget);
+        expect(find.text('启动主网络'), findsOneWidget);
+        expect(find.text('启动主网络后查看设备'), findsOneWidget);
+        expect(
+          find.text(firstCopy(AppStrings.fromCode('zh'), 'stoppedDevicesBody')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('home-stopped-open-settings')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('home-traffic-card')), findsNothing);
+        expect(find.byKey(const Key('home-activity-pending')), findsNothing);
+        expect(find.text('等待速率样本'), findsNothing);
+        expect(find.text('暂无其他设备在线'), findsNothing);
+        expect(
+          find.byKey(const Key('home-offline-troubleshooting')),
+          findsNothing,
+        );
+        expect(find.byKey(const Key('dashboard-stop-button')), findsNothing);
+        _restore();
+      }
+    },
+  );
+}
+
 void main() {
   setUpAll(_loadFonts);
   _firstDesignTests();
   _polishInteractionTests();
+  _detailHomeTests();
+  if (_detailDir != null && _detailDir!.isNotEmpty) {
+    testWidgets('capture detail-c home before/after matrix', (tester) async {
+      await _detailCaptureTests(tester);
+    });
+  }
   if (_polishDir != null && _polishDir!.isNotEmpty) {
     testWidgets('capture polish-c aligned and hover screenshots', (
       tester,

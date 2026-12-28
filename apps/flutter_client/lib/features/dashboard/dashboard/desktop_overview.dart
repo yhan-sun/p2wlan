@@ -1563,6 +1563,7 @@ class _DesktopGhostDanger extends StatelessWidget {
         child: SizedBox(
           height: AppTokens.minTouchTarget,
           child: Center(
+            widthFactor: 1,
             child: TextButton.icon(
               onPressed: onPressed,
               style: ButtonStyle(
