@@ -175,9 +175,50 @@ class _Runtime implements RoomRuntime {
   void close() {}
 }
 
+class _IsolatedDaemonController extends DaemonController {
+  _IsolatedDaemonController() : super(diagnosticsApi: DiagnosticsApi());
+
+  int stopCalls = 0;
+
+  @override
+  Future<DaemonCommandResult> start(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+  }) async =>
+      const DaemonCommandResult(ok: true, message: 'isolated fixture start');
+
+  @override
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async =>
+      const DaemonCommandResult(ok: true, message: 'isolated fixture start');
+
+  @override
+  Future<DaemonCommandResult> stop(String diagnosticsUrl) async {
+    stopCalls++;
+    return const DaemonCommandResult(
+      ok: true,
+      message: 'isolated fixture stop',
+      graceful: true,
+    );
+  }
+}
+
 class _Store extends StatusStore {
-  _Store({required super.settingsStore, required super.parallelRooms})
-    : super(diagnosticsApi: DiagnosticsApi(), enableEventPolling: false);
+  _Store({
+    required super.settingsStore,
+    required super.parallelRooms,
+    required this.isolatedDaemon,
+  }) : super(
+         diagnosticsApi: DiagnosticsApi(),
+         daemonController: isolatedDaemon,
+         enableEventPolling: false,
+       );
+
+  final _IsolatedDaemonController isolatedDaemon;
   DiagnosticsSnapshot? primary;
   var personalStarts = 0;
 
@@ -294,7 +335,11 @@ Future<_Harness> _harness({
     supported: true,
     refreshInterval: Duration.zero,
   );
-  final store = _Store(settingsStore: settings, parallelRooms: manager);
+  final store = _Store(
+    settingsStore: settings,
+    parallelRooms: manager,
+    isolatedDaemon: _IsolatedDaemonController(),
+  );
   for (var index = 1; index <= rooms; index++) {
     expect(
       (await manager.connect(_room(index, name: nameFor?.call(index)))).ok,
@@ -2541,5 +2586,6 @@ void main() {
       isEmpty,
       reason: 'old account parallel room peers must not cross session cache',
     );
+    expect(harness.store.isolatedDaemon.stopCalls, 1);
   });
 }
