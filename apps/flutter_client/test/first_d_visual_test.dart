@@ -117,7 +117,10 @@ Future<void> _loadFonts() async {
     await register(family, cjk);
   }
   if (_outDir() != null ||
-      Platform.environment['P2WLAN_POLISH_D_DIR']?.trim().isNotEmpty == true) {
+      Platform.environment['P2WLAN_POLISH_D_DIR']?.trim().isNotEmpty == true ||
+      Platform.environment['P2WLAN_DETAIL_D_DIR']?.trim().isNotEmpty == true ||
+      Platform.environment['P2WLAN_DETAIL_IDENTITY_DIR']?.trim().isNotEmpty ==
+          true) {
     final fullCjk = [
       File('/System/Library/Fonts/Supplemental/Arial Unicode.ttf'),
       File('/System/Library/Fonts/Supplemental/AppleGothic.ttf'),
@@ -156,7 +159,9 @@ class _VisualDiagnostics extends DiagnosticsApi {
 }
 
 class _VisualDaemon extends DaemonController {
-  _VisualDaemon(DiagnosticsApi api) : super(diagnosticsApi: api);
+  _VisualDaemon(DiagnosticsApi api, {this.localIdentity = false})
+    : super(diagnosticsApi: api);
+  final bool localIdentity;
   @override
   String get clientLogPath => '~/Library/Logs/P2WLAN/p2wlan-client.log';
   @override
@@ -178,7 +183,14 @@ class _VisualDaemon extends DaemonController {
       const DaemonCommandResult(ok: true, message: 'fixture', graceful: true);
   @override
   Future<Map<String, String>?> roomDeviceIdentity(AppSettings settings) async =>
-      null;
+      localIdentity
+      ? {
+          'node_id': 'local-room-node',
+          'public_key': 'local-public-key',
+          'device_name': 'MacBook Air',
+          'platform': 'macos',
+        }
+      : null;
 }
 
 class _VisualSettingsStore extends SettingsStore {
@@ -192,20 +204,26 @@ class _VisualSettingsStore extends SettingsStore {
 }
 
 class _VisualStatus extends StatusStore {
-  _VisualStatus(SettingsStore settings, this.snapshotValue)
-    : super(
-        settingsStore: settings,
-        diagnosticsApi: _VisualDiagnostics(snapshotValue),
-        daemonController: _VisualDaemon(_VisualDiagnostics(snapshotValue)),
-        parallelRooms: ParallelRooms(
-          readSettings: () => settings.settings,
-          runtimeFactory: (_) => throw UnimplementedError('fixture'),
-          supported: false,
-          refreshInterval: Duration.zero,
-        ),
-        enableEventPolling: false,
-        enableFreshnessTimer: false,
-      );
+  _VisualStatus(
+    SettingsStore settings,
+    this.snapshotValue, {
+    bool localIdentity = false,
+  }) : super(
+         settingsStore: settings,
+         diagnosticsApi: _VisualDiagnostics(snapshotValue),
+         daemonController: _VisualDaemon(
+           _VisualDiagnostics(snapshotValue),
+           localIdentity: localIdentity,
+         ),
+         parallelRooms: ParallelRooms(
+           readSettings: () => settings.settings,
+           runtimeFactory: (_) => throw UnimplementedError('fixture'),
+           supported: false,
+           refreshInterval: Duration.zero,
+         ),
+         enableEventPolling: false,
+         enableFreshnessTimer: false,
+       );
   final DiagnosticsSnapshot snapshotValue;
   @override
   DiagnosticsSnapshot? get snapshot => snapshotValue;
@@ -325,12 +343,32 @@ Map<String, dynamic> _roomJson(
   'owner_device_ips': ['10.21.4.2'],
 };
 
-Map<String, dynamic> _defaultRoster(Map<String, dynamic> room) {
+Map<String, dynamic> _defaultRoster(
+  Map<String, dynamic> room, {
+  bool localIdentity = false,
+  bool localNodeIdMatch = false,
+  String? localVirtualIp,
+}) {
   final owner = room['owner_id'] as String;
+  final omitLocalIp = localVirtualIp == '';
+  final localIp = localVirtualIp ?? '10.21.4.3';
   return {
     'room': room,
     'device_approval_required': false,
-    'device_access': [],
+    'device_access': localIdentity
+        ? [
+            {
+              'id': 'access-local',
+              'device_id': 'device-local',
+              'user_id': 'current-user',
+              'public_key': 'local-public-key',
+              'device_name': 'MacBook Air',
+              'platform': 'macos',
+              'state': 'allowed',
+              'revision': 1,
+            },
+          ]
+        : [],
     'members': [
       {'user_id': 'current-user', 'role': 'owner', 'username': '林澈'},
       {'user_id': 'member-2', 'role': 'admin', 'username': '周岚'},
@@ -340,9 +378,10 @@ Map<String, dynamic> _defaultRoster(Map<String, dynamic> room) {
     'devices': [
       {
         'id': 'device-local',
+        if (localNodeIdMatch) 'node_id': 'local-room-node',
         'user_id': 'current-user',
         'device_name': 'MacBook Air',
-        'virtual_ip': '10.21.4.3',
+        if (!omitLocalIp) 'virtual_ip': localIp,
         'online': true,
       },
       {
@@ -463,10 +502,16 @@ DiagnosticsSnapshot _personalSnapshot({bool healthy = true}) {
   return DiagnosticsSnapshot.fromJson(raw);
 }
 
-DiagnosticsSnapshot _roomSnapshot() => DiagnosticsSnapshot.fromJson({
+DiagnosticsSnapshot _roomSnapshot({
+  bool dataPlane = false,
+  String? nodeId,
+  String? virtualIp,
+  String? dataPlaneLocalIp,
+  String? dataPlaneAuthState,
+}) => DiagnosticsSnapshot.fromJson({
   'network_id': _ownerRoomId,
-  'node_id': 'local-room-node',
-  'virtual_ip': '10.21.4.3',
+  'node_id': nodeId ?? 'local-room-node',
+  'virtual_ip': virtualIp ?? '10.21.4.3',
   'revision': 8,
   'captured_revision': 8,
   'health': {'status': 'healthy', 'control_connected': true},
@@ -490,6 +535,25 @@ DiagnosticsSnapshot _roomSnapshot() => DiagnosticsSnapshot.fromJson({
       'direct': {'latency_ms': 18, 'last_success_age_ms': 0},
     },
   ],
+  if (dataPlane)
+    'room_dataplane': {
+      'authorization_state': dataPlaneAuthState ?? 'valid',
+      'local_ip': dataPlaneLocalIp ?? '10.21.4.3',
+      'lease_remaining_ms': 300000,
+      'peers': [
+        {
+          'node_id': 'device-mini',
+          'virtual_ip': '10.21.4.2',
+          'rx_delivered_packets': 0,
+        },
+        {
+          'node_id': 'device-studio',
+          'virtual_ip': '10.21.4.5',
+          'rx_delivered_packets': 3,
+          'last_rx_age_ms': 0,
+        },
+      ],
+    },
 });
 
 class _Fixture {
@@ -510,6 +574,14 @@ Future<_Fixture> _fixture(
   required String language,
   required String kind,
   String themeMode = 'light',
+  bool localIdentity = false,
+  bool dataPlane = false,
+  bool localNodeIdMatch = false,
+  String? localVirtualIp,
+  String? snapshotNodeId,
+  String? snapshotVirtualIp,
+  String? dataPlaneLocalIp,
+  String? dataPlaneAuthState,
 }) async {
   final result = await tester.runAsync(() async {
     final dir = Directory.systemTemp.createTempSync('p2wlan-first-d-');
@@ -580,7 +652,13 @@ Future<_Fixture> _fixture(
       rooms[_homeRoomId]!['name'] = '家庭网络-多设备远程访问与长期联机测试超长名称-2026-12-28';
     }
     final rosters = <String, Map<String, dynamic>>{
-      for (final entry in rooms.entries) entry.key: _defaultRoster(entry.value),
+      for (final entry in rooms.entries)
+        entry.key: _defaultRoster(
+          entry.value,
+          localIdentity: localIdentity,
+          localNodeIdMatch: localNodeIdMatch,
+          localVirtualIp: localVirtualIp,
+        ),
     };
     final connectedRoom = kind == 'rooms' || kind == 'rooms-long';
     final failList = kind == 'rooms-error';
@@ -613,7 +691,16 @@ Future<_Fixture> _fixture(
     }
     final status = _VisualStatus(
       settings,
-      connectedRoom ? _roomSnapshot() : _personalSnapshot(),
+      connectedRoom
+          ? _roomSnapshot(
+              dataPlane: dataPlane,
+              nodeId: snapshotNodeId,
+              virtualIp: snapshotVirtualIp,
+              dataPlaneLocalIp: dataPlaneLocalIp,
+              dataPlaneAuthState: dataPlaneAuthState,
+            )
+          : _personalSnapshot(),
+      localIdentity: localIdentity,
     );
     return _Fixture(dir, settings, status, backend);
   });
@@ -1895,6 +1982,375 @@ Future<void> _capturePolishExtras(WidgetTester tester) async {
   }
 }
 
+Future<void> _captureDetailRooms(WidgetTester tester) async {
+  final dir = Platform.environment['P2WLAN_DETAIL_D_DIR']?.trim();
+  if (dir == null || dir.isEmpty) return;
+  final localIdentity = Platform.environment['P2WLAN_DETAIL_D_LOCAL'] != '0';
+  final prefix = Platform.environment['P2WLAN_DETAIL_D_PREFIX']?.trim() ?? '';
+  final withDataPlane =
+      Platform.environment['P2WLAN_DETAIL_D_DATAPLANE'] == '1';
+  _captureDirOverride = dir;
+  _manifest.clear();
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  debugDisableShadows = false;
+  try {
+    Future<void> captureDesktop(
+      WidgetTester tester,
+      String theme,
+      String language,
+      Size size, {
+      double textScale = 1,
+      String suffix = '',
+      bool dataPlane = false,
+    }) async {
+      final dark = theme == 'dark';
+      final fixture = await _fixture(
+        tester,
+        language: language,
+        kind: 'rooms',
+        themeMode: theme,
+        localIdentity: localIdentity,
+        dataPlane: dataPlane,
+      );
+      if (size.width < 800) {
+        await _setView(tester, size);
+        HttpOverrides.global = _FakeOverrides(fixture.backend);
+        await tester.pumpWidget(
+          _host(
+            fixture,
+            dark: dark,
+            language: language,
+            logicalSize: size,
+            textScale: textScale,
+            child: RoomsPage(
+              settingsStore: fixture.settings,
+              statusStore: fixture.status,
+              capabilities: PlatformCapabilities.fromPlatform('macos'),
+              initialRoomId: _ownerRoomId,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pumpAndSettle();
+      } else {
+        await _pumpShell(
+          tester,
+          fixture,
+          dark: dark,
+          language: language,
+          logicalSize: size,
+          pixelRatio: 2,
+          textScale: textScale,
+        );
+        await _tapSidebar(tester, 'sidebar-interconnect');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        final back = find.byKey(const Key('rooms-detail-back'));
+        if (back.evaluate().isNotEmpty) {
+          await tester.tap(back);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pumpAndSettle();
+        }
+        await _enterOwnerRoom(tester);
+      }
+      await _capture(
+        tester,
+        '${prefix}09-room-detail-$theme-$language-'
+        '${size.width.toInt()}x${size.height.toInt()}'
+        '${textScale == 2 ? '-text200' : ''}$suffix',
+        logicalSize: size,
+        pixelRatio: 2,
+        textScale: textScale,
+        scene:
+            'room detail devices local identity $localIdentity'
+            '${dataPlane || withDataPlane ? ' dataplane' : ''}',
+        theme: theme,
+        language: language,
+        data:
+            'synthetic 4 members + 3 devices; local identity '
+            '${localIdentity ? 'confirmed' : 'unavailable'}',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      fixture.dispose();
+    }
+
+    for (final theme in ['light', 'dark']) {
+      await captureDesktop(tester, theme, 'zh-Hans', const Size(1080, 752));
+      await captureDesktop(tester, theme, 'zh-Hans', const Size(866, 575));
+      await captureDesktop(
+        tester,
+        theme,
+        'zh-Hans',
+        const Size(680, 500),
+        textScale: 2,
+      );
+      await captureDesktop(tester, theme, 'en', const Size(1080, 752));
+      await captureDesktop(tester, theme, 'ja', const Size(1080, 752));
+      if (withDataPlane) {
+        await captureDesktop(
+          tester,
+          theme,
+          'zh-Hans',
+          const Size(1080, 752),
+          suffix: '-dataplane',
+          dataPlane: true,
+        );
+      }
+      // Mobile compatibility.
+      final mobile = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        kind: 'rooms',
+        themeMode: theme,
+        localIdentity: localIdentity,
+        dataPlane: withDataPlane,
+      );
+      await _setView(tester, const Size(390, 844));
+      HttpOverrides.global = _FakeOverrides(mobile.backend);
+      await tester.pumpWidget(
+        _host(
+          mobile,
+          dark: theme == 'dark',
+          language: 'zh-Hans',
+          logicalSize: const Size(390, 844),
+          operatingSystem: 'android',
+          child: RoomsPage(
+            settingsStore: mobile.settings,
+            statusStore: mobile.status,
+            capabilities: PlatformCapabilities.fromPlatform('android'),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const ValueKey('room-card-$_ownerRoomId'));
+      if (card.evaluate().isNotEmpty) {
+        await tester.ensureVisible(card);
+        await tester.pumpAndSettle();
+        await tester.tap(card);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        await tester.pumpAndSettle();
+      }
+      await _capture(
+        tester,
+        '${prefix}09-room-detail-$theme-zh-390x844-mobile',
+        logicalSize: const Size(390, 844),
+        pixelRatio: 2,
+        scene: 'room detail devices mobile',
+        theme: theme,
+        language: 'zh-Hans',
+        data:
+            'synthetic 4 members + 3 devices; local identity '
+            '${localIdentity ? 'confirmed' : 'unavailable'}',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      mobile.dispose();
+    }
+    final root = Directory(dir)..createSync(recursive: true);
+    await tester.runAsync(() async {
+      final file = File('${root.path}${Platform.pathSeparator}manifest.json');
+      await file.writeAsString(
+        const JsonEncoder.withIndent('  ').convert({
+          'group': 'D detail',
+          'task': 'P2WLAN detail rooms',
+          'harness': 'test/first_d_visual_test.dart',
+          'local_identity': localIdentity,
+          'dataplane': withDataPlane,
+          'cases': _manifest,
+        }),
+        flush: true,
+      );
+    });
+  } finally {
+    debugDisableShadows = true;
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
+Future<void> _captureDetailIdentityEvidence(WidgetTester tester) async {
+  final dir = Platform.environment['P2WLAN_DETAIL_IDENTITY_DIR']?.trim();
+  if (dir == null || dir.isEmpty) return;
+  _captureDirOverride = dir;
+  _manifest.clear();
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  debugDisableShadows = false;
+  try {
+    final scenarios = [
+      (
+        name: 'normal-auth-success',
+        localNodeIdMatch: true,
+        localVirtualIp: null,
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: null,
+        details: true,
+      ),
+      (
+        name: 'normal-access-only',
+        localNodeIdMatch: false,
+        localVirtualIp: null,
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: null,
+        details: true,
+      ),
+      (
+        name: 'local-address-mismatch',
+        localNodeIdMatch: false,
+        localVirtualIp: '10.21.4.9',
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: null,
+        details: true,
+      ),
+      (
+        name: 'local-address-missing',
+        localNodeIdMatch: false,
+        localVirtualIp: '',
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: null,
+        details: false,
+      ),
+      (
+        name: 'stale-identity-new-snapshot',
+        localNodeIdMatch: false,
+        localVirtualIp: null,
+        snapshotNodeId: 'local-room-node-v2',
+        snapshotVirtualIp: '10.21.4.20',
+        dataPlaneLocalIp: '10.21.4.20',
+        dataPlaneAuthState: null,
+        details: true,
+      ),
+      (
+        name: 'new-snapshot-local-ip-pending',
+        localNodeIdMatch: false,
+        localVirtualIp: null,
+        snapshotNodeId: 'local-room-node-v2',
+        snapshotVirtualIp: '10.21.4.20',
+        dataPlaneLocalIp: '10.21.4.21',
+        dataPlaneAuthState: null,
+        details: false,
+      ),
+      (
+        name: 'blocking-missing',
+        localNodeIdMatch: false,
+        localVirtualIp: null,
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: 'missing',
+        details: false,
+      ),
+      (
+        name: 'blocking-expired',
+        localNodeIdMatch: false,
+        localVirtualIp: null,
+        snapshotNodeId: null,
+        snapshotVirtualIp: null,
+        dataPlaneLocalIp: null,
+        dataPlaneAuthState: 'expired',
+        details: true,
+      ),
+    ];
+    for (final theme in ['light', 'dark']) {
+      for (final scenario in scenarios) {
+        final dark = theme == 'dark';
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          kind: 'rooms',
+          themeMode: theme,
+          localIdentity: true,
+          dataPlane: true,
+          localNodeIdMatch: scenario.localNodeIdMatch,
+          localVirtualIp: scenario.localVirtualIp,
+          snapshotNodeId: scenario.snapshotNodeId,
+          snapshotVirtualIp: scenario.snapshotVirtualIp,
+          dataPlaneLocalIp: scenario.dataPlaneLocalIp,
+          dataPlaneAuthState: scenario.dataPlaneAuthState,
+        );
+        await _pumpShell(
+          tester,
+          fixture,
+          dark: dark,
+          language: 'zh-Hans',
+          logicalSize: const Size(1080, 752),
+          pixelRatio: 2,
+        );
+        await _tapSidebar(tester, 'sidebar-interconnect');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        final back = find.byKey(const Key('rooms-detail-back'));
+        if (back.evaluate().isNotEmpty) {
+          await tester.tap(back);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pumpAndSettle();
+        }
+        await _enterOwnerRoom(tester);
+        await _capture(
+          tester,
+          '$theme-${scenario.name}-1080x752',
+          logicalSize: const Size(1080, 752),
+          pixelRatio: 2,
+          scene: 'room detail identity scenario ${scenario.name}',
+          theme: theme,
+          language: 'zh-Hans',
+          data: 'synthetic 4 members + 3 devices; local identity conflicts',
+        );
+        if (scenario.details) {
+          await tester.tap(
+            find.byKey(const ValueKey('room-device-device-local')),
+          );
+          await tester.pumpAndSettle();
+          await _capture(
+            tester,
+            '$theme-${scenario.name}-1080x752-details',
+            logicalSize: const Size(1080, 752),
+            pixelRatio: 2,
+            scene: 'room device details ${scenario.name}',
+            theme: theme,
+            language: 'zh-Hans',
+            data: 'synthetic local device details; authoritative data label',
+          );
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        fixture.dispose();
+      }
+    }
+    final root = Directory(dir)..createSync(recursive: true);
+    await tester.runAsync(() async {
+      final file = File('${root.path}${Platform.pathSeparator}manifest.json');
+      await file.writeAsString(
+        const JsonEncoder.withIndent('  ').convert({
+          'group': 'D detail identity review',
+          'task': 'P2WLAN detail identity',
+          'harness': 'test/first_d_visual_test.dart',
+          'cases': _manifest,
+        }),
+        flush: true,
+      );
+    });
+  } finally {
+    debugDisableShadows = true;
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
 String hoverTheme = 'light';
 
 Future<void> _expectDClickableRowsHover(WidgetTester tester) async {
@@ -2104,5 +2560,302 @@ void main() {
         flush: true,
       );
     });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'D detail rooms keep local identity, authoritative data status and semantics',
+    (tester) async {
+      final previousHttp = HttpOverrides.current;
+      addTearDown(() => HttpOverrides.global = previousHttp);
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      Future<_Fixture> openRoom({
+        required bool localIdentity,
+        required bool dataPlane,
+        bool localNodeIdMatch = false,
+        String? localVirtualIp,
+        String? snapshotNodeId,
+        String? snapshotVirtualIp,
+        String? dataPlaneLocalIp,
+        String? dataPlaneAuthState,
+      }) async {
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          kind: 'rooms',
+          localIdentity: localIdentity,
+          dataPlane: dataPlane,
+          localNodeIdMatch: localNodeIdMatch,
+          localVirtualIp: localVirtualIp,
+          snapshotNodeId: snapshotNodeId,
+          snapshotVirtualIp: snapshotVirtualIp,
+          dataPlaneLocalIp: dataPlaneLocalIp,
+          dataPlaneAuthState: dataPlaneAuthState,
+        );
+        await _pumpShell(
+          tester,
+          fixture,
+          dark: false,
+          language: 'zh-Hans',
+          logicalSize: const Size(1080, 752),
+          pixelRatio: 1,
+        );
+        await _tapSidebar(tester, 'sidebar-interconnect');
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pumpAndSettle();
+        final back = find.byKey(const Key('rooms-detail-back'));
+        if (back.evaluate().isNotEmpty) {
+          await tester.tap(back);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.pumpAndSettle();
+        }
+        await _enterOwnerRoom(tester);
+        return fixture;
+      }
+
+      Finder row(String id) => find.byKey(ValueKey('room-device-$id'));
+      Finder rowText(String id, String text) =>
+          find.descendant(of: row(id), matching: find.text(text));
+      String rowLabel(String id) => tester
+          .getSemantics(
+            find
+                .descendant(of: row(id), matching: find.byType(Semantics))
+                .first,
+          )
+          .label;
+      Future<void> expectLocalDetails(String expectedDataLabel) async {
+        await tester.tap(row('device-local'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('房间数据：$expectedDataLabel'), findsOneWidget);
+        expect(find.textContaining('MacBook Air'), findsWidgets);
+        expect(find.byTooltip('管理设备'), findsWidgets);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }
+
+      final summary = find.byKey(const ValueKey('room-data-status-summary'));
+
+      // 1. Confirmed local identity, snapshot without room_dataplane:
+      // local row keeps 本机 and no remote discovery/RTT placeholder; one
+      // shared status; never claims local authorization success.
+      var fixture = await openRoom(localIdentity: true, dataPlane: false);
+      expect(rowText('device-local', '等待发现'), findsNothing);
+      expect(rowText('device-local', '未测得'), findsNothing);
+      expect(rowText('device-local', '（本机）'), findsNothing);
+      expect(rowText('device-local', '本机'), findsOneWidget);
+      expect(
+        find.descendant(of: row('device-local'), matching: find.text('延迟')),
+        findsNothing,
+      );
+      expect(rowText('device-local', '数据状态未验证'), findsNothing);
+      expect(rowText('device-mini', '数据状态未验证'), findsNothing);
+      expect(summary, findsOneWidget);
+      expect(
+        find.descendant(of: summary, matching: find.text('数据状态未验证')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('· 1 台设备'), findsNothing);
+      expect(find.textContaining('0 台设备'), findsNothing);
+      expect(find.text('设备与连接 · 3'), findsOneWidget);
+      expect(find.byTooltip('管理设备'), findsNWidgets(3));
+      final semantics = tester.ensureSemantics();
+      try {
+        final localSemantics = rowLabel('device-local');
+        expect(localSemantics, contains('MacBook Air'));
+        expect(localSemantics, contains('本机'));
+        expect(localSemantics, contains('数据状态未验证'));
+        expect(localSemantics, isNot(contains('房间授权有效')));
+        final remoteSemantics = rowLabel('device-mini');
+        expect(remoteSemantics, contains('周岚'));
+        expect(remoteSemantics, contains('成员'));
+        expect(remoteSemantics, contains('数据状态未验证'));
+      } finally {
+        semantics.dispose();
+      }
+      await expectLocalDetails('数据状态未验证');
+      fixture.dispose();
+
+      // 2. Confirmed local identity by access public key only, valid
+      // data-plane snapshot: authoritative roomDeviceDataLabel stays
+      // conservative (roster id != snapshot node id); UI must not derive
+      // 房间授权有效 from identity. Remote per-device states are preserved.
+      fixture = await openRoom(localIdentity: true, dataPlane: true);
+      expect(summary, findsNothing);
+      expect(find.text('房间授权有效'), findsNothing);
+      expect(rowText('device-local', '成员授权待同步'), findsOneWidget);
+      expect(rowText('device-local', '尚未验证收包'), findsNothing);
+      expect(rowText('device-local', '近期已收房间数据'), findsNothing);
+      expect(rowText('device-local', '本机'), findsOneWidget);
+      expect(
+        find.descendant(of: row('device-local'), matching: find.text('延迟')),
+        findsNothing,
+      );
+      expect(rowText('device-mini', '尚未验证收包'), findsOneWidget);
+      expect(rowText('device-studio', '近期已收房间数据'), findsOneWidget);
+      final dataSemantics = tester.ensureSemantics();
+      try {
+        expect(rowLabel('device-local'), contains('成员授权待同步'));
+        expect(rowLabel('device-local'), isNot(contains('房间授权有效')));
+        expect(rowLabel('device-mini'), contains('尚未验证收包'));
+      } finally {
+        dataSemantics.dispose();
+      }
+      await expectLocalDetails('成员授权待同步');
+      fixture.dispose();
+
+      // 3. Normal authoritative success: roster node id + virtual IP match
+      // the daemon snapshot and data plane is valid; roomDeviceDataLabel
+      // itself returns 房间授权有效 (UI does not synthesize it).
+      fixture = await openRoom(
+        localIdentity: true,
+        dataPlane: true,
+        localNodeIdMatch: true,
+      );
+      expect(summary, findsNothing);
+      expect(rowText('device-local', '房间授权有效'), findsOneWidget);
+      expect(rowText('device-mini', '尚未验证收包'), findsOneWidget);
+      expect(rowText('device-studio', '近期已收房间数据'), findsOneWidget);
+      final okSemantics = tester.ensureSemantics();
+      try {
+        expect(rowLabel('device-local'), contains('房间授权有效'));
+      } finally {
+        okSemantics.dispose();
+      }
+      await expectLocalDetails('房间授权有效');
+      fixture.dispose();
+
+      // 4. Local row address differs from snapshot.local IP: identity only
+      // controls display/RTT, data status stays conservative.
+      fixture = await openRoom(
+        localIdentity: true,
+        dataPlane: true,
+        localVirtualIp: '10.21.4.9',
+      );
+      expect(rowText('device-local', '10.21.4.9'), findsOneWidget);
+      expect(rowText('device-local', '本机'), findsOneWidget);
+      expect(find.byKey(const ValueKey('room-device-10.21.4.3')), findsNothing);
+      expect(find.textContaining('MacBook Air'), findsOneWidget);
+      expect(rowText('device-local', '成员授权待同步'), findsOneWidget);
+      expect(find.text('房间授权有效'), findsNothing);
+      expect(rowText('device-local', '未测得'), findsNothing);
+      await expectLocalDetails('成员授权待同步');
+      fixture.dispose();
+
+      // 5. Local row address missing: still identified via access for display,
+      // but never marked authorized and no crash/empty IP handling.
+      fixture = await openRoom(
+        localIdentity: true,
+        dataPlane: true,
+        localVirtualIp: '',
+      );
+      expect(rowText('device-local', '待分配'), findsOneWidget);
+      expect(rowText('device-local', '本机'), findsOneWidget);
+      expect(find.byKey(const ValueKey('room-device-10.21.4.3')), findsNothing);
+      expect(find.textContaining('MacBook Air'), findsOneWidget);
+      expect(rowText('device-local', '成员授权待同步'), findsOneWidget);
+      expect(find.text('房间授权有效'), findsNothing);
+      await expectLocalDetails('成员授权待同步');
+      fixture.dispose();
+
+      // 6. Old cached identity + new snapshot: new snapshot node/local IP does
+      // not match the old roster row; remain conservative (no success).
+      fixture = await openRoom(
+        localIdentity: true,
+        dataPlane: true,
+        snapshotNodeId: 'local-room-node-v2',
+        snapshotVirtualIp: '10.21.4.20',
+        dataPlaneLocalIp: '10.21.4.20',
+      );
+      expect(rowText('device-local', '本机'), findsOneWidget);
+      expect(rowText('device-local', '成员授权待同步'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('room-device-10.21.4.20')),
+        findsNothing,
+      );
+      expect(find.textContaining('MacBook Air'), findsOneWidget);
+      expect(find.text('房间授权有效'), findsNothing);
+      await expectLocalDetails('成员授权待同步');
+      fixture.dispose();
+
+      // 7. New snapshot with internally mismatched data-plane local IP:
+      // authoritative 本机地址待同步, not success.
+      fixture = await openRoom(
+        localIdentity: true,
+        dataPlane: true,
+        snapshotNodeId: 'local-room-node-v2',
+        snapshotVirtualIp: '10.21.4.20',
+        dataPlaneLocalIp: '10.21.4.21',
+      );
+      expect(rowText('device-local', '本机地址待同步'), findsOneWidget);
+      expect(find.text('房间授权有效'), findsNothing);
+      await expectLocalDetails('本机地址待同步');
+      fixture.dispose();
+
+      // 8. Blocking data-plane states (missing/expired) take precedence; local
+      // row still avoids RTT placeholder and never claims success.
+      for (final entry in const [
+        ('missing', '等待房间授权'),
+        ('expired', '房间授权已过期'),
+      ]) {
+        fixture = await openRoom(
+          localIdentity: true,
+          dataPlane: true,
+          dataPlaneAuthState: entry.$1,
+        );
+        expect(rowText('device-local', entry.$2), findsOneWidget);
+        expect(find.text('房间授权有效'), findsNothing);
+        expect(rowText('device-local', '本机'), findsOneWidget);
+        expect(
+          find.descendant(of: row('device-local'), matching: find.text('延迟')),
+          findsNothing,
+        );
+        expect(rowText('device-mini', entry.$2), findsOneWidget);
+        await expectLocalDetails(entry.$2);
+        fixture.dispose();
+      }
+
+      // 9. Identity unavailable: never guess local by name/IP; keep remote
+      // unknown (waiting discovery / RTT not measured) and the shared status.
+      fixture = await openRoom(localIdentity: false, dataPlane: false);
+      expect(rowText('device-local', '等待发现'), findsOneWidget);
+      expect(rowText('device-local', '未测得'), findsOneWidget);
+      expect(summary, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      fixture.dispose();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets('capture D detail identity evidence', (tester) async {
+    final dir = Platform.environment['P2WLAN_DETAIL_IDENTITY_DIR']?.trim();
+    if (dir == null || dir.isEmpty) return;
+    final previousHttp = HttpOverrides.current;
+    addTearDown(() => HttpOverrides.global = previousHttp);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(
+      () => {
+        debugDefaultTargetPlatformOverride = null,
+        _captureDirOverride = null,
+      },
+    );
+    await _captureDetailIdentityEvidence(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('capture D detail rooms evidence', (tester) async {
+    final dir = Platform.environment['P2WLAN_DETAIL_D_DIR']?.trim();
+    if (dir == null || dir.isEmpty) return;
+    final previousHttp = HttpOverrides.current;
+    addTearDown(() => HttpOverrides.global = previousHttp);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(
+      () => {
+        debugDefaultTargetPlatformOverride = null,
+        _captureDirOverride = null,
+      },
+    );
+    await _captureDetailRooms(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }

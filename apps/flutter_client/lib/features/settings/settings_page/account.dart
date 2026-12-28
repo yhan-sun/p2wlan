@@ -19,25 +19,33 @@ class _AccountSection extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
-      builder: (dialog) => AlertDialog(
-        title: Text(strings.signOut),
-        content: Text(strings.signOutImpact),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialog, false),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            key: const Key('settings-confirm-sign-out'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialog).colorScheme.error,
-              foregroundColor: Theme.of(dialog).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.pop(dialog, true),
-            child: Text(strings.signOut),
-          ),
-        ],
+      builder: (dialogContext) => AnimatedBuilder(
+        animation: state.widget.settingsStore,
+        builder: (context, _) {
+          final dialogStrings = AppStrings.fromCode(
+            state.widget.settingsStore.settings.languageCode,
+          );
+          return AlertDialog(
+            title: Text(dialogStrings.signOut),
+            content: Text(dialogStrings.signOutImpact),
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(dialogStrings.cancel),
+              ),
+              FilledButton(
+                key: const Key('settings-confirm-sign-out'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(dialogStrings.signOut),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (confirmed == true &&

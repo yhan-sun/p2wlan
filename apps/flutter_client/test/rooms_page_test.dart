@@ -1632,12 +1632,27 @@ void main() {
     final path = within(
       find.text(AppStrings.fromCode('zh-Hans').p2pDirectLabel),
     );
-    final data = within(find.text('数据状态未验证'));
+    final summary = find.byKey(const ValueKey('room-data-status-summary'));
+    expect(summary, findsOneWidget);
+    expect(
+      find.descendant(of: summary, matching: find.text('数据状态未验证')),
+      findsOneWidget,
+    );
+    expect(within(find.text('数据状态未验证')), findsNothing);
+    final semantics = tester.ensureSemantics();
+    try {
+      final rowSemantics = tester.getSemantics(
+        find.descendant(of: row, matching: find.byType(Semantics)).first,
+      );
+      expect(rowSemantics.label, contains('数据状态未验证'));
+      expect(rowSemantics.label, contains('成员'));
+    } finally {
+      semantics.dispose();
+    }
     expect(tester.getTopLeft(name).dy, lessThan(tester.getTopLeft(ip).dy));
     expect(tester.getTopLeft(status).dy, lessThan(tester.getTopLeft(ip).dy));
     expect(tester.getTopLeft(ip).dy, lessThan(tester.getTopLeft(path).dy));
-    expect(tester.getTopLeft(data).dy, greaterThan(tester.getTopLeft(path).dy));
-    expect(DefaultTextStyle.of(tester.element(data)).style.fontSize, 12);
+    expect(tester.getTopLeft(summary).dy, lessThan(tester.getTopLeft(name).dy));
     expect(within(find.byTooltip('复制 IP')), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

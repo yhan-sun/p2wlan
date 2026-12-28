@@ -713,6 +713,15 @@ class RoomsPageState extends State<RoomsPage> {
       ? _s("状态待更新")
       : _strings.runtimeText(roomDeviceDataLabel(device, snapshot));
 
+  /// Snapshot-level room data status. When present it is shown once next to
+  /// the section heading instead of repeating the same line under every row.
+  String? _sharedDeviceDataLabel(DiagnosticsSnapshot? snapshot) {
+    if (snapshot == null) return null;
+    if (_snapshotStale(snapshot)) return _s("状态待更新");
+    if (snapshot.roomDataPlane == null) return _s("数据状态未验证");
+    return null;
+  }
+
   Future<bool> _copyText(String value, {String? success}) async {
     final isCurrent = _sessionGuard();
     final owner = _noticeOwner;
@@ -1769,7 +1778,8 @@ class RoomsPageState extends State<RoomsPage> {
         !devices.any(
           (d) =>
               roomDeviceNodeId(d) == snapshot.nodeId ||
-              d['virtual_ip'] == snapshot.virtualIp,
+              d['virtual_ip'] == snapshot.virtualIp ||
+              _isLocalDevice(roster.room, d),
         )) {
       devices.insert(0, {
         'node_id': snapshot.nodeId,
@@ -1797,7 +1807,8 @@ class RoomsPageState extends State<RoomsPage> {
           );
     }
 
-    final prioritizedUsers = MediaQuery.sizeOf(context).width < 700
+    final desktop = _isDesktop(context);
+    final prioritizedUsers = !desktop && MediaQuery.sizeOf(context).width < 700
         ? [
             ...users.where((user) => !onlyLocalDevices(user)),
             ...users.where(onlyLocalDevices),
@@ -1808,6 +1819,11 @@ class RoomsPageState extends State<RoomsPage> {
       ...prioritizedUsers.where(hasDevices),
       ...prioritizedUsers.where((user) => !hasDevices(user)),
     ];
+    final desktopDevices = [
+      for (final user in desktop ? users : orderedUsers)
+        ...devicesByUser[user]!,
+    ];
+    final sharedDataLabel = _sharedDeviceDataLabel(snapshot);
     final palette = P2WlanColors.of(context);
     return _roomSection(
       LayoutBuilder(
@@ -1818,9 +1834,50 @@ class RoomsPageState extends State<RoomsPage> {
               padding: _isDesktop(context)
                   ? const EdgeInsets.all(AppTokens.space12)
                   : const EdgeInsets.fromLTRB(18, 18, 18, 14),
-              child: Text(
-                _s("设备与连接 · {0}", [devices.length]),
-                style: Theme.of(context).textTheme.titleMedium,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _s("设备与连接 · {0}", [devices.length]),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  if (sharedDataLabel != null) ...[
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Semantics(
+                        key: const ValueKey('room-data-status-summary'),
+                        label: sharedDataLabel,
+                        child: Tooltip(
+                          message: sharedDataLabel,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.info_outline_rounded,
+                                size: 14,
+                                color: palette.textSecondary,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  sharedDataLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: palette.textSecondary,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
             if (constraints.maxWidth >= 748 * _roomColumnScale(context) &&
@@ -1856,48 +1913,62 @@ class RoomsPageState extends State<RoomsPage> {
                       ?.copyWith(color: palette.textSecondary),
                 ),
               ),
-            for (final user in orderedUsers) ...[
-              Container(
-                padding: _isDesktop(context)
-                    ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
-                    : const EdgeInsets.fromLTRB(18, 16, 18, 8),
-                child: DefaultTextStyle.merge(
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: palette.textSecondary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  child: MediaQuery.textScalerOf(context).scale(14) < 20
-                      ? Text(
-                          _s("{0} · {1} · {2} 台设备", [
-                            user.isEmpty ? _s("成员信息同步中") : _memberLabel(user),
-                            user == roster.room.ownerId ? _s("房主") : _s("成员"),
-                            devicesByUser[user]!.length,
-                          ]),
-                        )
-                      : Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            Text(
-                              user.isEmpty ? _s("成员信息同步中") : _memberLabel(user),
-                            ),
-                            Text(
-                              user == roster.room.ownerId ? _s("房主") : _s("成员"),
-                            ),
-                            Text(_s("{0} 台设备", [devicesByUser[user]!.length])),
-                          ],
-                        ),
-                ),
-              ),
-              for (final device in devicesByUser[user]!)
+            if (desktop)
+              for (final device in desktopDevices)
                 _deviceCard(
                   roster.room,
                   device,
                   snapshot,
                   peers,
                   withinList: true,
+                )
+            else
+              for (final user in orderedUsers) ...[
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 8),
+                  child: DefaultTextStyle.merge(
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: palette.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    child: MediaQuery.textScalerOf(context).scale(14) < 20
+                        ? Text(
+                            _s("{0} · {1} · {2} 台设备", [
+                              user.isEmpty ? _s("成员信息同步中") : _memberLabel(user),
+                              user == roster.room.ownerId ? _s("房主") : _s("成员"),
+                              devicesByUser[user]!.length,
+                            ]),
+                          )
+                        : Wrap(
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                user.isEmpty
+                                    ? _s("成员信息同步中")
+                                    : _memberLabel(user),
+                              ),
+                              Text(
+                                user == roster.room.ownerId
+                                    ? _s("房主")
+                                    : _s("成员"),
+                              ),
+                              Text(
+                                _s("{0} 台设备", [devicesByUser[user]!.length]),
+                              ),
+                            ],
+                          ),
+                  ),
                 ),
-            ],
+                for (final device in devicesByUser[user]!)
+                  _deviceCard(
+                    roster.room,
+                    device,
+                    snapshot,
+                    peers,
+                    withinList: true,
+                  ),
+              ],
           ],
         ),
       ),
@@ -2369,14 +2440,18 @@ class RoomsPageState extends State<RoomsPage> {
               : null,
         );
     final dataLabel = _deviceDataLabel(device, snapshot);
+    final sharedDataLabel = _sharedDeviceDataLabel(snapshot);
     final dataWidget = Text(dataLabel);
+    final rowSemantics = [
+      _s("查看设备 {0}", [device['device_name'] ?? _s("设备")]),
+      if (local) _s("本机") else identity,
+      dataLabel,
+    ].join(' · ');
     final content = _RoomActionSurface(
       key: ValueKey(
         'room-device-${device['id'] ?? device['public_key'] ?? ip}',
       ),
-      label: interactive
-          ? _s("查看设备 {0}", [device['device_name'] ?? _s("设备")])
-          : null,
+      label: interactive ? rowSemantics : null,
       onTap: interactive ? () => _showRoomDeviceDetails(room, device) : null,
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -2390,7 +2465,7 @@ class RoomsPageState extends State<RoomsPage> {
             final wide =
                 constraints.maxWidth >= 720 * columnScale && !largeText;
             final name = Text(
-              '${device['device_name'] ?? _s("设备")}${local ? _s("（本机）") : ''}',
+              device['device_name'] ?? _s("设备"),
               style: Theme.of(context).textTheme.titleSmall
                   ?.copyWith(fontWeight: FontWeight.w600),
             );
@@ -2428,34 +2503,36 @@ class RoomsPageState extends State<RoomsPage> {
                   const Icon(Icons.chevron_right_rounded, size: 18),
               ],
             );
-            final quality = Wrap(
-              spacing: 12,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                pathWidget,
-                Tooltip(
-                  message: _s("端到端实测延迟"),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+            final quality = local
+                ? pathWidget
+                : Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(
-                        _s("延迟"),
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: P2WlanColors.of(context).textSecondary,
+                      pathWidget,
+                      Tooltip(
+                        message: _s("端到端实测延迟"),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _s("延迟"),
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: P2WlanColors.of(context)
+                                        .textSecondary,
+                                  ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(child: latencyWidget),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 6),
-                      Flexible(child: latencyWidget),
                     ],
-                  ),
-                ),
-              ],
-            );
+                  );
             final dataHint =
-                (peerPathWidget != null
-                    ? staleSnapshot
-                    : dataLabel == pathLabel)
+                dataLabel == pathLabel || dataLabel == sharedDataLabel
                 ? null
                 : Padding(
                     padding: const EdgeInsets.only(top: 6),

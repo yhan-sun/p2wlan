@@ -44,6 +44,65 @@ void main() {
       expect(en.troubleshooting, 'Troubleshooting');
     });
 
+    test('diagnostics copy uses natural Chinese service terms', () {
+      final zh = AppStrings.fromCode('zh-Hans');
+      final zhHant = AppStrings.fromCode('zh-Hant');
+      expect(zh.clientLogFileLabel, '客户端启动日志');
+      expect(zh.daemonLogFileLabel, '本地服务日志');
+      expect(zh.recentDaemonLogs, '最近本地服务日志');
+      expect(zhHant.clientLogFileLabel, '用戶端啟動日誌');
+      expect(zhHant.daemonLogFileLabel, '本機服務日誌');
+      expect(zhHant.recentDaemonLogs, '最近本機服務日誌');
+      expect(zh.restartRequiredDetail, contains('本地服务'));
+      expect(zhHant.restartRequiredDetail, contains('本機服務'));
+      expect(zh.localServiceSubtitle, contains('本地服务'));
+      expect(zhHant.localServiceSubtitle, contains('本機服務'));
+
+      // Technical identifiers, protocols, paths and raw diagnostic values stay.
+      expect(zh.diagnosticsUrlHelper, contains('p2wlan-daemon'));
+      expect(zh.daemonControlText, contains('p2wlan-daemon'));
+      expect(zh.onboardingDaemonSubtitle, contains('p2wlan-daemon'));
+      expect(zh.daemonBinaryLoadFailed, contains('p2wlan-daemon'));
+      expect(zh.daemonWintunDllMissing, contains('p2wlan-daemon.exe'));
+      expect(zh.permActionWintunMissing(), contains('wintun.dll'));
+      expect(zh.permActionWintunMissing(), contains('P2WLAN_WINTUN_DLL'));
+      expect(zh.daemonStartupTimeout, contains('Control HTTPS/WSS'));
+      expect(zh.daemonStartupTimeout, contains('CA'));
+      expect(zhHant.daemonStartupTimeout, contains('Control HTTPS/WSS'));
+      expect(zhHant.daemonStartupTimeout, contains('CA'));
+      const rawPath = '~/.local/state/p2wlan/logs/p2wlan-daemon.log';
+      expect(zh.diagnosticsLogFileMissing(rawPath), contains(rawPath));
+      expect(zhHant.diagnosticsLogFileMissing(rawPath), contains(rawPath));
+      expect(
+        zh.diagnosticsLogFileMissing(rawPath),
+        isNot(contains('daemon 日志')),
+      );
+      expect(
+        zhHant.diagnosticsLogFileMissing(rawPath),
+        isNot(contains('daemon 日誌')),
+      );
+    });
+
+    test('Chinese tables contain no mixed generic Client/daemon terms', () {
+      final mixed = RegExp(r'\b(?:Client|client|daemon|Daemon)\b');
+      for (final language in const [
+        AppLanguage.simplifiedChinese,
+        AppLanguage.traditionalChinese,
+      ]) {
+        final table = AppStrings.localeTables[language]!;
+        for (final entry in table.entries) {
+          final withoutExecutable = entry.value
+              .replaceAll('p2wlan-daemon.exe', '')
+              .replaceAll('p2wlan-daemon', '');
+          expect(
+            mixed.hasMatch(withoutExecutable),
+            isFalse,
+            reason: '${language.code}:${entry.key} => ${entry.value}',
+          );
+        }
+      }
+    });
+
     test('diagnostics scope caption describes scope, not active checking', () {
       final en = AppStrings.fromCode('en');
       final zh = AppStrings.fromCode('zh-Hans');

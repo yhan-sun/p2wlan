@@ -1,5 +1,19 @@
 part of '../nodes_page.dart';
 
+/// Speed-test completion is distinct from an incomplete capture. The shared
+/// live-sample string can read as a failure; keep the completed-result wording
+/// explicit in every supported language.
+String _speedTestNoLiveSamplesText(AppStrings strings) =>
+    switch (strings.appLanguage) {
+      AppLanguage.simplifiedChinese => '本次测速已完成；实时采样曲线未在此处保留，上方显示最终均速。',
+      AppLanguage.traditionalChinese => '本次測速已完成；即時採樣曲線未在此處保留，上方顯示最終均速。',
+      AppLanguage.english => 'This test is complete. Its live sample trace is not kept here; the final averages are shown above.',
+      AppLanguage.japanese =>
+        'このテストは完了しています。リアルタイムのサンプル曲線はここに保持されていないため、上の最終平均を表示しています。',
+      AppLanguage.korean =>
+        '테스트가 완료되었습니다. 실시간 샘플 곡선은 여기에 보관되지 않아 위의 최종 평균을 표시합니다.',
+    };
+
 /// High-contrast disabled treatment for the speed-test start action.
 ///
 /// The action stays disabled (`onPressed: null`) while a run is pending; this
@@ -270,6 +284,14 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     _dialogFocus.requestFocus();
   }
 
+  /// Close always dismisses the route. Cancel additionally aborts the
+  /// in-flight run owned by this dialog; closing a completed or failed result
+  /// must never clear that stored result.
+  void _closeDialog() {
+    if (_runningForPeer) widget.statusStore.cancelSpeedTest();
+    Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_desktopDialog) return _buildDesktopDialog(context);
@@ -296,6 +318,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
 
     final frame = _MobileSpeedTestDialogFrame(
       strings: strings,
+      onClose: _closeDialog,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -458,7 +481,6 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
     final downloadColor = scheme.primary;
     final uploadColor = colors.probing;
     final horizontal = width < 560 ? AppTokens.space16 : 24.0;
-    void close() => Navigator.of(context).pop();
 
     final dialog = Dialog(
       key: const Key('node-speedtest-dialog'),
@@ -554,7 +576,7 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                     ),
                     IconButton(
                       tooltip: strings.close,
-                      onPressed: close,
+                      onPressed: _closeDialog,
                       visualDensity: VisualDensity.compact,
                       padding: EdgeInsets.zero,
                       constraints: const BoxConstraints.tightFor(
@@ -626,7 +648,9 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                                     ),
                                     child: _DesktopSpeedNotice(
                                       icon: Icons.info_outline_rounded,
-                                      message: strings.speedTestNoLiveSamples,
+                                      message: _speedTestNoLiveSamplesText(
+                                        strings,
+                                      ),
                                       color: colors.textSecondary,
                                     ),
                                   )
@@ -704,10 +728,14 @@ class _SpeedTestDialogState extends State<_SpeedTestDialog> {
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       TextButton(
-                        key: const Key('node-speedtest-cancel'),
-                        onPressed: close,
+                        key: Key(
+                          active
+                              ? 'node-speedtest-cancel'
+                              : 'node-speedtest-close',
+                        ),
+                        onPressed: _closeDialog,
                         style: deviceSoftButtonStyle(context),
-                        child: Text(strings.cancel),
+                        child: Text(active ? strings.cancel : strings.close),
                       ),
                       const SizedBox(width: 12),
                       FilledButton.icon(

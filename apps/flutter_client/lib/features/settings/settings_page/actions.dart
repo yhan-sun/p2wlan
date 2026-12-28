@@ -536,19 +536,27 @@ extension _SettingsPageActions on _SettingsPageState {
     final confirmed = await showDialog<bool>(
       context: context,
       animationStyle: AppMotion.dialogStyleOf(context),
-      builder: (context) => AlertDialog(
-        title: Text(strings.uploadLogsTitle),
-        content: Text(strings.uploadLogsBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: Text(strings.cancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: Text(strings.uploadLogsConfirm),
-          ),
-        ],
+      builder: (dialogContext) => AnimatedBuilder(
+        animation: widget.settingsStore,
+        builder: (context, _) {
+          final dialogStrings = AppStrings.fromCode(
+            widget.settingsStore.settings.languageCode,
+          );
+          return AlertDialog(
+            title: Text(dialogStrings.uploadLogsTitle),
+            content: Text(dialogStrings.uploadLogsBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(dialogStrings.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(dialogStrings.uploadLogsConfirm),
+              ),
+            ],
+          );
+        },
       ),
     );
     if (confirmed != true || !mounted) return;
@@ -604,8 +612,14 @@ extension _SettingsPageActions on _SettingsPageState {
         omittedRoomProfileIds: bundle.omittedRoomProfileIds,
       );
       if (uploadOwnerCurrent()) {
+        final successStrings = AppStrings.fromCode(
+          widget.settingsStore.settings.languageCode,
+        );
         _showSnackBar(
-          strings.logsUploadedWithInstances(result.uploadId, result.instances),
+          successStrings.logsUploadedWithInstances(
+            result.uploadId,
+            result.instances,
+          ),
         );
       }
     } catch (error) {

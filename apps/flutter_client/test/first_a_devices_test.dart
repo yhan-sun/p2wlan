@@ -30,9 +30,36 @@ class _FirstAStatus extends StatusStore {
 
   final DiagnosticsSnapshot value;
   SpeedTestResult? result;
+  bool running = false;
+  int runId = 0;
+  int cancelCalls = 0;
 
   @override
   DiagnosticsSnapshot? get snapshot => value;
+  @override
+  bool get speedTestRunning => running;
+  @override
+  int get speedTestRunId => runId;
+  @override
+  Duration get speedTestElapsed => Duration.zero;
+  @override
+  bool speedTestMatches(PeerSnapshot peer) =>
+      running && peer.nodeId == 'peer-mac-mini';
+  @override
+  Future<void> runSpeedTest(PeerSnapshot peer) async {
+    runId += 1;
+    running = true;
+    notifyListeners();
+  }
+
+  @override
+  void cancelSpeedTest() {
+    cancelCalls += 1;
+    running = false;
+    runId += 1;
+    notifyListeners();
+  }
+
   @override
   bool get healthReachable => true;
   @override
@@ -48,7 +75,8 @@ class _FirstAStatus extends StatusStore {
   @override
   Future<void> refresh({bool silent = false}) async {}
   @override
-  SpeedTestResult? speedTestResultFor(PeerSnapshot peer) => result;
+  SpeedTestResult? speedTestResultFor(PeerSnapshot peer) =>
+      running ? null : result;
   @override
   String? speedTestErrorFor(PeerSnapshot peer) => null;
 }
@@ -351,7 +379,8 @@ void main() {
     await tester.tap(action);
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('node-speedtest-dialog')), findsOneWidget);
-    expect(find.byKey(const Key('node-speedtest-cancel')), findsOneWidget);
+    expect(find.byKey(const Key('node-speedtest-close')), findsOneWidget);
+    expect(find.byKey(const Key('node-speedtest-cancel')), findsNothing);
     expect(find.byKey(const Key('node-speedtest-start')), findsOneWidget);
     expect(find.byType(DualRingRibbon), findsNothing);
     expect(tester.takeException(), isNull);
@@ -507,4 +536,128 @@ void main() {
     expect(find.byKey(const Key('nodes-advanced-toggle')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'detail A: completed speed summary groups TCP pair and explicit transfer directions',
+    (tester) async {
+      final fixture = await _fixture(
+        tester,
+        zero: false,
+        result: SpeedTestResult.fromJson({
+          'peer_virtual_ip': '10.20.0.2',
+          'duration_ms': 10000,
+          'download_mbps': 93.7,
+          'upload_mbps': 82.3,
+          'download_bytes': 117125000,
+          'upload_bytes': 102875000,
+          'download_connect_ms': 13,
+          'upload_connect_ms': 19,
+          'wall_elapsed_ms': 10321,
+          'receive_loss': {'expected_packets': 400, 'missing_packets': 1},
+        }),
+      );
+      addTearDown(fixture.dispose);
+      await _pump(tester, fixture, size: const Size(1080, 752));
+      await tester.tap(find.byKey(const Key('node-row-peer-mac-mini')));
+      await tester.pumpAndSettle();
+      final speed = find.byKey(
+        const Key('node-detail-speedtest-peer-mac-mini'),
+      );
+      await tester.ensureVisible(speed);
+      await tester.pumpAndSettle();
+      await tester.tap(speed);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('node-speedtest-group-connection')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('node-speedtest-group-transfer')),
+        findsOneWidget,
+      );
+      final tcpDownload = find.byKey(
+        const Key('node-speedtest-metric-tcp-download'),
+      );
+      final tcpUpload = find.byKey(
+        const Key('node-speedtest-metric-tcp-upload'),
+      );
+      expect(tcpDownload, findsOneWidget);
+      expect(tcpUpload, findsOneWidget);
+      expect(
+        tester.getRect(tcpDownload).center.dy,
+        closeTo(tester.getRect(tcpUpload).center.dy, 1),
+      );
+      expect(
+        tester.getRect(tcpDownload).left,
+        lessThan(tester.getRect(tcpUpload).left),
+      );
+      final uploadBytes = find.byKey(
+        const Key('node-speedtest-metric-upload-bytes'),
+      );
+      final downloadBytes = find.byKey(
+        const Key('node-speedtest-metric-download-bytes'),
+      );
+      expect(uploadBytes, findsOneWidget);
+      expect(downloadBytes, findsOneWidget);
+      expect(
+        tester.getRect(uploadBytes).center.dy,
+        closeTo(tester.getRect(downloadBytes).center.dy, 1),
+      );
+      expect(
+        tester.getRect(uploadBytes).left,
+        lessThan(tester.getRect(downloadBytes).left),
+      );
+      expect(find.text('传输数据'), findsOneWidget);
+      expect(find.text('上行'), findsOneWidget);
+      expect(find.text('下行'), findsOneWidget);
+      expect(find.text('98.1 MB'), findsOneWidget);
+      expect(find.text('111.7 MB'), findsOneWidget);
+      expect(find.textContaining('111.7 MB / 98.1 MB'), findsNothing);
+      expect(find.text('本次测速已完成；实时采样曲线未在此处保留，上方显示最终均速。'), findsOneWidget);
+      expect(find.textContaining('没有采到实时数据'), findsNothing);
+      expect(find.byKey(const Key('node-speedtest-close')), findsOneWidget);
+      expect(find.byKey(const Key('node-speedtest-cancel')), findsNothing);
+      expect(find.widgetWithText(TextButton, '关闭'), findsOneWidget);
+      expect(fixture.status.cancelCalls, 0);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(find.byKey(const Key('node-speedtest-close')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('node-speedtest-dialog')), findsNothing);
+      expect(fixture.status.cancelCalls, 0);
+    },
+  );
+
+  testWidgets(
+    'detail A: running speed test shows Cancel and aborts before closing',
+    (tester) async {
+      final fixture = await _fixture(tester, zero: false);
+      addTearDown(fixture.dispose);
+      await _pump(tester, fixture, size: const Size(1080, 752));
+      await tester.tap(find.byKey(const Key('node-row-peer-mac-mini')));
+      await tester.pumpAndSettle();
+      final speed = find.byKey(
+        const Key('node-detail-speedtest-peer-mac-mini'),
+      );
+      await tester.ensureVisible(speed);
+      await tester.pumpAndSettle();
+      await tester.tap(speed);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('node-speedtest-start')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('node-speedtest-start')));
+      await tester.pump();
+      await tester.pump();
+      expect(fixture.status.running, isTrue);
+      expect(find.byKey(const Key('node-speedtest-cancel')), findsOneWidget);
+      expect(find.byKey(const Key('node-speedtest-close')), findsNothing);
+      expect(find.widgetWithText(TextButton, '取消'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('node-speedtest-cancel')));
+      await tester.pumpAndSettle();
+      expect(fixture.status.cancelCalls, 1);
+      expect(fixture.status.running, isFalse);
+      expect(find.byKey(const Key('node-speedtest-dialog')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
