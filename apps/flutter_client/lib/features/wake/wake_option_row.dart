@@ -47,13 +47,11 @@ class _WakeOptionRowState extends State<WakeOptionRow> {
   @override
   void initState() {
     super.initState();
-    FocusManager.instance.addListener(_syncPrimaryFocus);
     _rowFocusNode.addListener(_syncPrimaryFocus);
   }
 
   @override
   void dispose() {
-    FocusManager.instance.removeListener(_syncPrimaryFocus);
     _rowFocusNode.removeListener(_syncPrimaryFocus);
     _rowFocusNode.dispose();
     super.dispose();

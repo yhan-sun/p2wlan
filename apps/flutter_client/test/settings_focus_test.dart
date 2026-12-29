@@ -720,4 +720,36 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+  _desktopTest(
+    'Wide desktop field column matches select width and text start',
+    (tester) async {
+      await _pumpSettings(tester, size: const Size(1280, 800));
+      await _openCategory(tester, 'general');
+      final strings = AppStrings.fromCode(_language);
+      final device = _field(strings.deviceName);
+      final language = find.byKey(const ValueKey('settings-language-select'));
+      final languageButton = find.descendant(
+        of: language,
+        matching: find.byType(OutlinedButton),
+      );
+      final deviceEditable = find
+          .descendant(of: device, matching: find.byType(EditableText))
+          .first;
+      final selectLabel = find.descendant(
+        of: language,
+        matching: find.text(strings.languageLabel(_language)),
+      );
+      final deviceRect = tester.getRect(device);
+      final languageRect = tester.getRect(languageButton);
+      expect(deviceRect.left, closeTo(languageRect.left, 1));
+      expect(deviceRect.right, closeTo(languageRect.right, 1));
+      expect(
+        tester.getRect(deviceEditable).left,
+        closeTo(tester.getRect(selectLabel).left, 1),
+      );
+      expect(tester.widget<TextField>(device).textAlign, TextAlign.start);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

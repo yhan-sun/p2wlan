@@ -917,6 +917,22 @@ void main() {
       localRow = tester.widget<InkWell>(localRowFinder);
       expect(localRow.focusColor, colors.selectedSurface);
       expect(localRow.focusNode!.hasPrimaryFocus, isTrue);
+      // Parent row primary -> child edit button: only the child keeps focus
+      // feedback; the row listener must react without a global FocusManager
+      // subscription.
+      Focus.of(tester.element(editIcon)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, edit), isTrue);
+      localRow = tester.widget<InkWell>(localRowFinder);
+      expect(localRow.focusNode!.hasPrimaryFocus, isFalse);
+      expect(localRow.focusColor, Colors.transparent);
+      // Child -> parent transition restores the row's own focus fill.
+      localRow.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<InkWell>(localRowFinder).focusColor,
+        colors.selectedSurface,
+      );
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(
@@ -946,6 +962,11 @@ void main() {
       expect(_focusWithin(tester, wake), isTrue);
       expect(peerInk.focusNode!.hasPrimaryFocus, isFalse);
       expect(_animatedBorderColor(tester, peerRow), Colors.transparent);
+      // Child -> parent transition restores only the row's own ring.
+      peerInk.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(peerInk.focusNode!.hasPrimaryFocus, isTrue);
+      expect(_animatedBorderColor(tester, peerRow), colors.focus);
       expect(tester.takeException(), isNull);
     },
   );
