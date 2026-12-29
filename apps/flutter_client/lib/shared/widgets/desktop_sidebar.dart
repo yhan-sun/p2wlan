@@ -11,6 +11,7 @@ import '../layout/ui29_b_visual.dart';
 import 'desktop_icon.dart';
 import 'app_hover.dart';
 import 'sidebar_item.dart';
+import 'sidebar_nav_list.dart';
 import 'status_badge.dart';
 
 /// Expanded desktop side navigation from the first design draft: brand at the
@@ -43,6 +44,7 @@ class DesktopSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = Ui29BVisual.accent(context);
     return Container(
       key: const Key('desktop-sidebar-surface'),
       width: width,
@@ -53,32 +55,27 @@ class DesktopSidebar extends StatelessWidget {
           children: [
             _SidebarBrandHeader(strings: strings, topPadding: brandTopPadding),
             Expanded(
-              child: ListView(
+              child: SidebarNavList(
+                listKey: const ValueKey('sidebar-nav-list'),
+                groups: P2WlanSection.sidebarGroups,
+                selected: selected,
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppTokens.desktopSidebarPadding,
                 ),
-                children: [
-                  for (final (index, group)
-                      in P2WlanSection.sidebarGroups.indexed) ...[
-                    if (index > 0)
-                      const SizedBox(height: AppTokens.desktopSidebarGroupGap),
-                    for (final section in group)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppTokens.desktopSidebarNavGap,
-                        ),
-                        child: SidebarItem(
-                          key: ValueKey('sidebar-${section.name}'),
-                          icon: section.icon,
-                          desktopIcon: section.desktopIcon,
-                          label: strings.sectionLabel(section.name),
-                          selected: selected == section,
-                          shortcut: shortcuts[section],
-                          onTap: () => onSelect(section),
-                        ),
-                      ),
-                  ],
-                ],
+                itemGap: AppTokens.desktopSidebarNavGap,
+                groupGap: AppTokens.desktopSidebarGroupGap,
+                highlightColor: SidebarItem.selectedBackgroundColor(accent),
+                highlightRadius: AppTokens.designHoverRadius,
+                itemBuilder: (context, section) => SidebarItem(
+                  key: ValueKey('sidebar-${section.name}'),
+                  icon: section.icon,
+                  desktopIcon: section.desktopIcon,
+                  label: strings.sectionLabel(section.name),
+                  selected: selected == section,
+                  showSelectionBackground: false,
+                  shortcut: shortcuts[section],
+                  onTap: () => onSelect(section),
+                ),
               ),
             ),
             _SidebarFooter(

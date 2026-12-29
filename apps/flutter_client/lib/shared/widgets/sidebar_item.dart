@@ -48,6 +48,7 @@ class SidebarItem extends StatefulWidget {
     required this.selected,
     required this.onTap,
     this.iconOnly = false,
+    this.showSelectionBackground = true,
     this.shortcut,
     this.desktopIcon,
   });
@@ -59,10 +60,20 @@ class SidebarItem extends StatefulWidget {
   static Color hoverTint(P2WlanColors colors, {required bool dark}) =>
       colors.hoverSurface.withValues(alpha: dark ? .12 : .55);
 
+  /// Shared selected-row wash. Navigation hosts paint this once as a sliding
+  /// highlight and opt out of each row's own fill.
+  static Color selectedBackgroundColor(Color accent) =>
+      accent.withValues(alpha: .11);
+
   final IconData icon;
   final String label;
   final bool selected;
   final bool iconOnly;
+
+  /// When false the parent navigation list paints the shared selection
+  /// highlight, so this row keeps its own surfaces transparent (including on
+  /// hover) to avoid a second fill or a hover color change.
+  final bool showSelectionBackground;
   final String? shortcut;
   final String? desktopIcon;
   final VoidCallback onTap;
@@ -116,7 +127,10 @@ class _SidebarItemState extends State<SidebarItem> {
     final textColor = widget.selected ? accent : colors.textSecondary;
     final radius = BorderRadius.circular(AppTokens.designHoverRadius);
     final hoverTint = SidebarItem.hoverTint(colors, dark: dark);
-    final selectedBackground = accent.withValues(alpha: .11);
+    final selectedBackground = SidebarItem.selectedBackgroundColor(accent);
+    final ownSelectedFill = widget.showSelectionBackground
+        ? selectedBackground
+        : Colors.transparent;
     final row = AppHoverSurface(
       onTap: widget.onTap,
       onFocusChange: _onFocusChanged,
@@ -125,11 +139,10 @@ class _SidebarItemState extends State<SidebarItem> {
       restColor: hoverTint.withValues(alpha: 0),
       hoverColor: hoverTint,
       selected: widget.selected,
-      selectedColor: selectedBackground,
-      selectedHoverColor: Color.alphaBlend(
-        hoverTint.withValues(alpha: dark ? .24 : .38),
-        selectedBackground,
-      ),
+      selectedColor: ownSelectedFill,
+      // Hovering a selected row must not mix a second wash into the shared
+      // selection surface: the pixels stay identical before/during/after.
+      selectedHoverColor: ownSelectedFill,
       focusRingWidth: 1.5,
       child: ExcludeSemantics(
         child: ConstrainedBox(

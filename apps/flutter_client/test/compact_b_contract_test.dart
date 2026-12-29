@@ -21,6 +21,7 @@ import 'package:p2wlan_flutter_client/shared/layout/ui29_b_visual.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/sidebar_item.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/sidebar_nav_list.dart';
 
 class _StaticStatus extends StatusStore {
   _StaticStatus(SettingsStore settings, this._value, {DateTime? sampledAt})
@@ -235,16 +236,18 @@ void main() {
         return container.decoration! as BoxDecoration;
       }
 
+      final navList = tester.renderObject<SidebarNavListRenderBox>(
+        find.byKey(const ValueKey('sidebar-nav-list')),
+      );
       final selected = rowSurface('sidebar-home');
       expect(selected.gradient, isNull);
       expect(selected.boxShadow, isNull);
       expect(selected.border, isNull);
-      expect(selected.color!.a, greaterThan(0));
-      expect(selected.color!.a, lessThan(.2));
-      expect(
-        selected.borderRadius,
-        BorderRadius.circular(AppTokens.designHoverRadius),
-      );
+      expect(selected.color!.a, 0);
+      expect(navList.highlightColor.a, greaterThan(0));
+      expect(navList.highlightColor.a, lessThan(.2));
+      expect(navList.highlightRadius, AppTokens.designHoverRadius);
+      expect(navList.highlightRect, navList.itemRect(0));
       final rest = rowSurface('sidebar-devices');
       expect(rest.gradient, isNull);
       expect(rest.boxShadow, isNull);

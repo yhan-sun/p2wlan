@@ -24,6 +24,7 @@ import 'package:p2wlan_flutter_client/shared/layout/ui29_b_visual.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_hover.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/p2wlan_brand.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/sidebar_nav_list.dart';
 
 class _FirstStatus extends StatusStore {
   _FirstStatus(SettingsStore settings, {this.value, this.reachable = true})
@@ -274,6 +275,9 @@ void main() {
         return box.decoration! as BoxDecoration;
       }
 
+      final navList = tester.renderObject<SidebarNavListRenderBox>(
+        find.byKey(const ValueKey('sidebar-nav-list')),
+      );
       final activeDecoration = rowBox(selectedRow);
       expect(
         activeDecoration.borderRadius,
@@ -281,8 +285,10 @@ void main() {
       );
       expect(activeDecoration.border, isNull);
       expect(activeDecoration.boxShadow, isNull);
-      final activeFill = activeDecoration.color!;
-      expect(activeFill.a, closeTo(.11, .02));
+      expect(activeDecoration.color!.a, 0);
+      expect(navList.highlightRadius, AppTokens.designHoverRadius);
+      expect(navList.highlightColor.a, closeTo(.11, .02));
+      expect(navList.highlightRect, navList.itemRect(0));
       expect(rowBox(restRow).color!.a, 0);
       final activeIcon = tester.widget<DesktopIcon>(
         find.descendant(of: selectedRow, matching: find.byType(DesktopIcon)),
