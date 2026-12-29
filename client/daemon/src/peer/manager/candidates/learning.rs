@@ -1,4 +1,191 @@
+/// Snapshot of the configured and currently valid resolved infrastructure
+/// endpoints. Acquire once per candidate traversal so membership checks never
+/// take a lock per candidate.
+pub(crate) struct ReservedInfrastructureView<'a> {
+    configured: &'a HashSet<SocketAddr>,
+    resolved: std::sync::RwLockReadGuard<'a, ResolvedInfrastructureEndpoints>,
+    current_generation: u64,
+}
+
+impl ReservedInfrastructureView<'_> {
+    pub(crate) fn contains(&self, endpoint: SocketAddr) -> bool {
+        self.configured.contains(&endpoint)
+            || (self.resolved.generation == self.current_generation
+                && self.resolved.endpoints.contains(&endpoint))
+    }
+
+    fn any(&self) -> bool {
+        !self.configured.is_empty()
+            || (self.resolved.generation == self.current_generation
+                && !self.resolved.endpoints.is_empty())
+    }
+
+    fn purge_key(&self) -> (u64, u64) {
+        if self.resolved.generation == self.current_generation {
+            (self.current_generation, self.resolved.sequence)
+        } else {
+            (self.current_generation, 0)
+        }
+    }
+}
+
 impl PeerManager {
+    pub(crate) fn reserved_infrastructure_view(&self) -> ReservedInfrastructureView<'_> {
+        let resolved = self
+            .resolved_infrastructure_endpoints
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        ReservedInfrastructureView {
+            configured: &self.configured_infrastructure_endpoints,
+            resolved,
+            current_generation: self.current_network_generation_sync(),
+        }
+    }
+
+    /// Capture the local generation and a request sequence before starting an
+    /// asynchronous STUN/observer resolution. Commit uses this ticket to
+    /// recheck the generation under the snapshot lock and reject both
+    /// stale-generation and same-generation out-of-order results.
+    pub(crate) fn begin_resolved_infrastructure_resolution(
+        &self,
+    ) -> InfrastructureResolutionTicket {
+        InfrastructureResolutionTicket {
+            generation: self.current_network_generation_sync(),
+            sequence: self
+                .infrastructure_resolution_sequence
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .saturating_add(1),
+        }
+    }
+
+    /// Commit one complete STUN+UDP-observer resolution, never a partial
+    /// source list. Rechecks the generation under the snapshot lock so an old
+    /// DNS answer cannot label itself with a newer generation, and enforces
+    /// request order so a slow older answer cannot overwrite a newer one.
+    pub(crate) async fn commit_resolved_infrastructure_endpoints(
+        &self,
+        ticket: InfrastructureResolutionTicket,
+        endpoints: &[SocketAddr],
+    ) -> bool {
+        let accepted = {
+            let mut resolved = self
+                .resolved_infrastructure_endpoints
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let current_generation = self.current_network_generation_sync();
+            if ticket.generation != current_generation
+                || resolved.generation != current_generation
+                || ticket.sequence <= resolved.sequence
+            {
+                false
+            } else {
+                resolved.generation = ticket.generation;
+                resolved.sequence = ticket.sequence;
+                resolved.endpoints = endpoints.iter().copied().collect();
+                true
+            }
+        };
+        if accepted {
+            self.purge_reserved_infrastructure_candidates_everywhere()
+                .await;
+        }
+        accepted
+    }
+
+    /// Clear the resolved snapshot when the local generation advances. The
+    /// next accepted resolution must be started after this point with a new
+    /// ticket; old-generation endpoints are never promoted by relabeling.
+    pub(crate) fn invalidate_resolved_infrastructure_endpoints(&self, generation: u64) {
+        let mut resolved = self
+            .resolved_infrastructure_endpoints
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if resolved.generation != generation {
+            resolved.generation = generation;
+            resolved.sequence = 0;
+            resolved.endpoints.clear();
+        }
+    }
+
+    /// Whether a complete resolution has been committed for this exact
+    /// generation. Sequence 0 is the default/invalidated state.
+    pub(crate) fn has_current_resolved_infrastructure_endpoints(&self, generation: u64) -> bool {
+        let resolved = self
+            .resolved_infrastructure_endpoints
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.current_network_generation_sync() == generation
+            && resolved.generation == generation
+            && resolved.sequence != 0
+            && !resolved.endpoints.is_empty()
+    }
+
+    /// Local STUN/observer/firewall-probe endpoints are measurement
+    /// infrastructure, never remote peer candidates. This check is synchronous
+    /// and uses only precomputed literal endpoints plus the generation-fenced
+    /// resolved snapshot; it never performs DNS on a packet/send hot path.
+    pub(crate) fn is_reserved_infrastructure_endpoint(&self, endpoint: SocketAddr) -> bool {
+        self.reserved_infrastructure_view().contains(endpoint)
+    }
+
+    /// Drop previously learned/promoted candidates that point at local
+    /// measurement infrastructure so an already-polluted session recovers
+    /// without restart. Unknown candidate formats are preserved rather than
+    /// misclassified as infrastructure. The reserved view is acquired once;
+    /// clearing an active endpoint also retires the Direct path through the
+    /// typed path transition so state and Direct caches stay consistent.
+    pub(crate) fn purge_reserved_infrastructure_candidates(&self, conn: &mut PeerConnection) {
+        let view = self.reserved_infrastructure_view();
+        conn.reserved_infrastructure_purge_key = Some(view.purge_key());
+        if !view.any() {
+            return;
+        }
+        conn.candidates.retain(|candidate| {
+            candidate
+                .parse::<SocketAddr>()
+                .map_or(true, |endpoint| !view.contains(endpoint))
+        });
+        conn.candidate_sources.retain(|candidate, _| {
+            candidate
+                .parse::<SocketAddr>()
+                .map_or(true, |endpoint| !view.contains(endpoint))
+        });
+        conn.candidate_pairs
+            .retain(|pair| !view.contains(pair.remote_endpoint));
+        let endpoint_was_reserved = conn
+            .endpoint
+            .is_some_and(|endpoint| view.contains(endpoint));
+        if endpoint_was_reserved {
+            let local_generation = self.current_network_generation_sync();
+            if let Some(peer_session_generation) =
+                self.peer_session_generation_any_sync(&conn.node_id)
+            {
+                conn.mark_remote_transport_handover(
+                    local_generation,
+                    peer_session_generation,
+                    "reserved_infrastructure_endpoint",
+                );
+            } else {
+                conn.endpoint = None;
+            }
+        }
+    }
+
+    fn ensure_reserved_infrastructure_purged(&self, conn: &mut PeerConnection) {
+        let key = self.reserved_infrastructure_view().purge_key();
+        if conn.reserved_infrastructure_purge_key == Some(key) {
+            return;
+        }
+        self.purge_reserved_infrastructure_candidates(conn);
+    }
+
+    async fn purge_reserved_infrastructure_candidates_everywhere(&self) {
+        let (_epoch_guard, mut conns) = self.lock_epoch_and_connections_write().await;
+        for conn in conns.values_mut() {
+            self.purge_reserved_infrastructure_candidates(conn);
+        }
+    }
+
     /// Learn an endpoint from an authenticated Probe v2 packet.
     ///
     /// Unlike legacy endpoint learning, this may accept a peer-reflexive source
@@ -85,6 +272,11 @@ impl PeerManager {
         let Some(conn) = conns.get_mut(node_id) else {
             return false;
         };
+        if self.is_reserved_infrastructure_endpoint(endpoint) {
+            self.purge_reserved_infrastructure_candidates(conn);
+            return false;
+        }
+        self.ensure_reserved_infrastructure_purged(conn);
 
         if let Some(previous_endpoint) = conn.endpoint {
             let previous_endpoint_text = previous_endpoint.to_string();
@@ -190,11 +382,19 @@ impl PeerManager {
         node_id: &str,
         endpoint: SocketAddr,
     ) -> bool {
+        if self.is_reserved_infrastructure_endpoint(endpoint) {
+            return false;
+        }
         let generation = self.current_network_generation().await;
         let mut conns = self.connections.write().await;
         let Some(conn) = conns.get_mut(node_id) else {
             return false;
         };
+        if self.is_reserved_infrastructure_endpoint(endpoint) {
+            self.purge_reserved_infrastructure_candidates(conn);
+            return false;
+        }
+        self.ensure_reserved_infrastructure_purged(conn);
 
         if let Some(previous_endpoint) = conn.endpoint {
             let previous_endpoint_text = previous_endpoint.to_string();
@@ -226,6 +426,9 @@ impl PeerManager {
     /// prove that a candidate address is visible; the direct path is confirmed
     /// only after an encrypted WireGuard packet decrypts successfully.
     pub async fn learn_endpoint_from_addr(&self, endpoint: SocketAddr) -> Option<String> {
+        if self.is_reserved_infrastructure_endpoint(endpoint) {
+            return None;
+        }
         let generation = self.current_network_generation().await;
         let mut conns = self.connections.write().await;
 
@@ -240,6 +443,7 @@ impl PeerManager {
                 conn.endpoint == Some(endpoint) && conn.is_current_remote_endpoint(endpoint);
 
             if matches_candidate || matches_current {
+                self.ensure_reserved_infrastructure_purged(conn);
                 let selected_endpoint = conn
                     .selected_direct_endpoint_for_consent(generation)
                     .or(conn.endpoint);

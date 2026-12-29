@@ -207,11 +207,13 @@ impl PeerManager {
         if !offered.current(conn, self.current_network_generation_sync()) {
             return None;
         }
+        let reserved = self.reserved_infrastructure_view();
         let mut addresses: Vec<_> = conn
             .signaled_candidates
             .iter()
             .filter_map(|s| s.parse().ok())
             .filter(|endpoint| is_negotiated_source(conn.candidate_source_for_endpoint(*endpoint)))
+            .filter(|endpoint| !reserved.contains(*endpoint))
             .map(|endpoint| {
                 let cost = if conn.is_on_link_host_candidate(endpoint) {
                     1

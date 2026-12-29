@@ -357,26 +357,25 @@ impl Daemon {
         // (field evidence: fresh_mapping acceptance round with two
         // stun.l.google.com resolution timeouts pushing the event loop 2s
         // after peer join was already polled).
-        let (mut stun_servers, udp_observers) = if direct_workers_enabled {
-            let (resolved_stun, resolved_observers) = tokio::join!(
-                parse_stun_servers(&self.config.network.stun_servers, stun_timeout),
-                async {
-                    if self.config.network.udp_observers.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        parse_stun_servers(&self.config.network.udp_observers, stun_timeout).await
-                    }
-                },
-            );
-            (resolved_stun?, resolved_observers?)
+        let infrastructure_ticket = if direct_workers_enabled {
+            Some(self.peers.begin_resolved_infrastructure_resolution())
+        } else {
+            None
+        };
+        let (stun_servers, udp_observers) = if direct_workers_enabled {
+            match crate::resolve_stun_and_observer_sources(
+                &self.config.network.stun_servers,
+                &self.config.network.udp_observers,
+                stun_timeout,
+            )
+            .await
+            {
+                Ok((stun, observers)) => (stun, observers),
+                Err(error) => return Err(error),
+            }
         } else {
             (Vec::new(), Vec::new())
         };
-        for observer in &udp_observers {
-            if !stun_servers.contains(observer) {
-                stun_servers.push(*observer);
-            }
-        }
         if stun_servers.is_empty() {
             info!("STUN/UDP-observer candidate gathering is disabled");
         } else if udp_observers.is_empty() {
@@ -384,8 +383,21 @@ impl Daemon {
         } else {
             info!("Using STUN/UDP observer endpoints: stun_and_observers={stun_servers:?} observers={udp_observers:?}");
         }
-        *self.runtime_stun_servers.write().await = stun_servers.clone();
+        let published = if let Some(ticket) = infrastructure_ticket {
+            self.peers
+                .commit_resolved_infrastructure_endpoints(ticket, &stun_servers)
+                .await
+        } else {
+            true
+        };
         *self.runtime_stun_timeout.write().await = stun_timeout;
+        if published {
+            *self.runtime_stun_servers.write().await = stun_servers.clone();
+        } else {
+            warn!(
+                "Discarding STUN/observer resolution completed after the network generation changed during startup"
+            );
+        }
         let configured_keepalive = Duration::from_secs(self.config.network.keepalive_interval_secs);
         let keepalive_interval = if configured_keepalive.is_zero() {
             Duration::ZERO

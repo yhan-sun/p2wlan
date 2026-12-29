@@ -218,36 +218,6 @@ where
         let network_hint_before_instance = ctx
             .android_network_change_observed
             .load(std::sync::atomic::Ordering::Acquire);
-        if had_live_udp_instance {
-            let (resolved_stun, resolved_observers) = tokio::join!(
-                parse_stun_servers(&ctx.stun_server_specs, ctx.stun_timeout),
-                async {
-                    if ctx.udp_observer_specs.is_empty() {
-                        Ok(Vec::new())
-                    } else {
-                        parse_stun_servers(&ctx.udp_observer_specs, ctx.stun_timeout).await
-                    }
-                },
-            );
-            match (resolved_stun, resolved_observers) {
-                (Ok(mut stun), Ok(observers)) => {
-                    for observer in observers {
-                        if !stun.contains(&observer) {
-                            stun.push(observer);
-                        }
-                    }
-                    instance_ctx.stun_servers = stun.clone();
-                    *ctx.runtime_stun_servers.write().await = stun;
-                    info!(
-                        count = instance_ctx.stun_servers.len(),
-                        "Re-resolved STUN/observer endpoints after UDP transport change"
-                    );
-                }
-                (Err(error), _) | (_, Err(error)) => warn!(
-                    "Failed to re-resolve STUN/observer endpoints after network change; retaining the last resolved set: {error}"
-                ),
-            }
-        }
 
         let (result, instance_runtime) = match bind(ctx.udp_bind, ctx.peers.clone()).await {
             Ok(mut binding) => {
@@ -279,6 +249,42 @@ where
                         .peers
                         .advance_network_generation("udp_transport_rebind")
                         .await;
+                    // Resolve under a ticket captured after the generation
+                    // advance. Reusing the pre-rebind resolution here would
+                    // relabel an old DNS answer with the new generation.
+                    let ticket = ctx.peers.begin_resolved_infrastructure_resolution();
+                    match crate::resolve_stun_and_observer_sources(
+                        &ctx.stun_server_specs,
+                        &ctx.udp_observer_specs,
+                        ctx.stun_timeout,
+                    )
+                    .await
+                    {
+                        Ok((stun, _observers)) => {
+                            if ctx
+                                .peers
+                                .commit_resolved_infrastructure_endpoints(ticket, &stun)
+                                .await
+                            {
+                                instance_ctx.stun_servers = stun.clone();
+                                *ctx.runtime_stun_servers.write().await = stun;
+                                info!(
+                                    generation,
+                                    count = instance_ctx.stun_servers.len(),
+                                    "Re-resolved STUN/observer endpoints after UDP transport change"
+                                );
+                            } else {
+                                warn!(
+                                    generation,
+                                    "Discarding STUN/observer resolution completed after another network generation changed during rebind"
+                                );
+                            }
+                        }
+                        Err(error) => warn!(
+                            generation,
+                            "Failed to re-resolve STUN/observer endpoints after network change; retaining the last resolved set: {error}"
+                        ),
+                    }
                     info!(
                         generation,
                         "UDP transport rebound; invalidated the previous Direct socket generation before publishing replacement"

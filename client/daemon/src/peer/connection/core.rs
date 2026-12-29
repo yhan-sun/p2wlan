@@ -244,6 +244,10 @@ pub struct PeerConnection {
     last_candidates_expires_at_ms: Option<u64>,
     /// Local-only source metadata keyed by candidate endpoint string.
     pub candidate_sources: HashMap<String, CandidatePairSource>,
+    /// Reserved-infrastructure snapshot revision already purged from this
+    /// connection. Avoids walking every candidate on every packet while still
+    /// cleaning newly polluted connections after a resolution change.
+    pub(crate) reserved_infrastructure_purge_key: Option<(u64, u64)>,
     /// Direct UDP path health.
     pub direct_health: PathHealth,
     transport_loss: Option<TransportPathLoss>,
@@ -670,6 +674,7 @@ impl PeerConnection {
             local_interface_networks: Vec::new(),
             last_candidates_expires_at_ms: None,
             candidate_sources: HashMap::new(),
+            reserved_infrastructure_purge_key: None,
             direct_health: PathHealth::default(),
             transport_loss: None,
             fec_direct_delay: None,
@@ -721,6 +726,7 @@ impl PeerConnection {
             conn.remote_candidate_epoch = 0;
             conn.last_candidates_expires_at_ms = None;
             conn.candidate_sources.clear();
+            conn.reserved_infrastructure_purge_key = None;
             conn.relay_server = None;
             conn.direct_health = PathHealth::default();
             conn.relay_health = PathHealth::default();

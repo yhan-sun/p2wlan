@@ -464,6 +464,26 @@ type AuthenticatedProbeVerifyGateSlot =
 type RelayProbeSnapshotTestGateSlot =
     Arc<std::sync::Mutex<Option<(String, Arc<RelayProbeSnapshotTestGate>)>>>;
 
+/// Resolved STUN/UDP-observer endpoints for one network generation. The
+/// generation fence invalidates the snapshot when the local network changes;
+/// the daemon publishes a fresh resolution for the new generation.
+#[derive(Debug, Default)]
+struct ResolvedInfrastructureEndpoints {
+    generation: u64,
+    /// Highest resolution request sequence committed for this generation.
+    sequence: u64,
+    endpoints: HashSet<SocketAddr>,
+}
+
+/// Ticket captured before an asynchronous STUN/observer resolution starts.
+/// A commit is accepted only if the local network generation is still the one
+/// captured here and no newer resolution request has already committed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct InfrastructureResolutionTicket {
+    pub(crate) generation: u64,
+    pub(crate) sequence: u64,
+}
+
 /// Manages all peer connections.
 pub struct PeerManager {
     tcp_listener: std::sync::Mutex<Option<Arc<tcp_direct::Publication>>>,
@@ -776,6 +796,16 @@ pub struct PeerManager {
     outbound_loss_default: Arc<tokio::sync::Mutex<OutboundLossCounters>>,
     /// Immutable result of validating the local policy at owner creation.
     peer_trust_validated: bool,
+    /// Literal STUN/observer and firewall-probe endpoints from configuration.
+    /// Computed once at construction so candidate learning never parses config
+    /// strings or performs DNS in the hot path.
+    configured_infrastructure_endpoints: HashSet<SocketAddr>,
+    /// Hostname-resolved STUN/observer endpoints published by the daemon. The
+    /// snapshot is valid only for the current network generation.
+    resolved_infrastructure_endpoints: std::sync::RwLock<ResolvedInfrastructureEndpoints>,
+    /// Monotonic request sequence assigned before asynchronous resolutions so
+    /// an older answer completing late cannot overwrite a newer one.
+    infrastructure_resolution_sequence: std::sync::atomic::AtomicU64,
     /// Configuration.
     config: Config,
     mss_clamped_count: std::sync::atomic::AtomicU64,

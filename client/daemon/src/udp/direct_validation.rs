@@ -892,6 +892,12 @@ impl UdpTransport {
         &self,
         observation: PeerReflexiveObservation,
     ) -> DirectValidationAdmission {
+        if self
+            .peers
+            .is_reserved_infrastructure_endpoint(observation.observed_endpoint)
+        {
+            return DirectValidationAdmission::Inactive;
+        }
         // Endpoint-aware admission below still suppresses ordinary alternate
         // candidates for a Direct peer.  Keep this ingress open so a matched
         // LAN probe ACK can request a make-before-break validation while the

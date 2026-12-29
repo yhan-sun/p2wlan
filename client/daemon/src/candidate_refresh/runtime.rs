@@ -171,28 +171,16 @@ struct VolatileCandidatePublish {
 /// an empty list when the network/DNS is not ready yet; the refresh worker
 /// retries the original configured specs on later periodic ticks so a
 /// temporarily empty STUN list does not permanently freeze Direct discovery.
+#[cfg(test)]
 async fn resolve_stun_sources(
     stun_server_specs: &[String],
     udp_observer_specs: &[String],
     stun_timeout: Duration,
 ) -> Vec<SocketAddr> {
-    let (resolved_stun, resolved_observers) = tokio::join!(
-        crate::parse_stun_servers(stun_server_specs, stun_timeout),
-        async {
-            if udp_observer_specs.is_empty() {
-                Ok(Vec::new())
-            } else {
-                crate::parse_stun_servers(udp_observer_specs, stun_timeout).await
-            }
-        },
-    );
-    let mut resolved = resolved_stun.unwrap_or_default();
-    for observer in resolved_observers.unwrap_or_default() {
-        if !resolved.contains(&observer) {
-            resolved.push(observer);
-        }
-    }
-    resolved
+    crate::resolve_stun_and_observer_sources(stun_server_specs, udp_observer_specs, stun_timeout)
+        .await
+        .map(|(resolved, _)| resolved)
+        .unwrap_or_default()
 }
 
 /// Commit an empty-source recovery only while holding the authoritative
@@ -204,6 +192,7 @@ async fn commit_recovered_stun_sources(
     expected_owner: u64,
     expected_generation: u64,
     current_identity: impl Fn() -> (u64, u64),
+    allow_replace_nonempty: bool,
 ) -> Option<Vec<SocketAddr>> {
     if recovered.is_empty() {
         return None;
@@ -212,10 +201,11 @@ async fn commit_recovered_stun_sources(
     if current_identity() != (expected_owner, expected_generation) {
         return None;
     }
-    // The shared runtime list is authoritative. If another current writer
-    // populated it while our resolver was awaiting, retain that newer set
-    // instead of replacing it with this older parse.
-    if !runtime_servers.is_empty() {
+    // The shared runtime list is authoritative only while the peer snapshot
+    // for this generation is current. If no valid snapshot exists for this
+    // generation (for example after a generation advance), a fresh resolution
+    // must replace the old list; reusing it would relabel an old answer.
+    if !runtime_servers.is_empty() && !allow_replace_nonempty {
         return Some(runtime_servers.clone());
     }
     *runtime_servers = recovered.clone();
@@ -380,34 +370,60 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
         if stun_servers.is_empty() {
             let publication_owner = udp.inbound_publication_owner();
             let network_generation = peers.current_network_generation_sync();
-            let recovered =
-                resolve_stun_sources(&stun_server_specs, &udp_observer_specs, stun_timeout).await;
-            // Acquire the shared write authority before rechecking identity.
-            // Waiting for this lock can itself span a network generation or
-            // publication owner change; a stale parse must never overwrite the
-            // new owner's authoritative STUN set.
-            let committed = commit_recovered_stun_sources(
-                &runtime_stun_servers,
-                recovered,
-                publication_owner,
-                network_generation,
-                || {
-                    (
-                        udp.inbound_publication_owner(),
-                        peers.current_network_generation_sync(),
+            let snapshot_current =
+                peers.has_current_resolved_infrastructure_endpoints(network_generation);
+            if snapshot_current {
+                let existing = runtime_stun_servers.read().await.clone();
+                if !existing.is_empty() {
+                    stun_servers = existing;
+                }
+            } else {
+                let infrastructure_ticket =
+                    peers.begin_resolved_infrastructure_resolution();
+                let recovered = crate::resolve_stun_and_observer_sources(
+                    &stun_server_specs,
+                    &udp_observer_specs,
+                    stun_timeout,
+                )
+                .await;
+                if let Ok((recovered, _observers)) = recovered {
+                    // Acquire the shared write authority before rechecking
+                    // identity. Waiting for this lock can itself span a
+                    // network generation or publication owner change; a stale
+                    // parse must never overwrite the new owner's set.
+                    let committed = commit_recovered_stun_sources(
+                        &runtime_stun_servers,
+                        recovered,
+                        publication_owner,
+                        network_generation,
+                        || {
+                            (
+                                udp.inbound_publication_owner(),
+                                peers.current_network_generation_sync(),
+                            )
+                        },
+                        true,
                     )
-                },
-            )
-            .await;
-            if let Some(committed) = committed {
-                stun_servers = committed;
-                debug!(
-                    target: "p2wlan_daemon::candidate_refresh",
-                    event = "stun_sources_recovered",
-                    count = stun_servers.len(),
-                    network_generation,
-                    "Recovered/retained current STUN/observer sources inside candidate refresh"
-                );
+                    .await;
+                    if let Some(committed) = committed {
+                        if peers
+                            .commit_resolved_infrastructure_endpoints(
+                                infrastructure_ticket,
+                                &committed,
+                            )
+                            .await
+                        {
+                            stun_servers = committed;
+                            debug!(
+                                target: "p2wlan_daemon::candidate_refresh",
+                                event = "stun_sources_recovered",
+                                count = stun_servers.len(),
+                                network_generation,
+                                "Recovered current STUN/observer sources inside candidate refresh"
+                            );
+                        }
+                    }
+                }
             }
         }
 
@@ -670,6 +686,37 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                 continue;
             }
         };
+        let current_generation = peers.current_network_generation_sync();
+        if !peers.has_current_resolved_infrastructure_endpoints(current_generation) {
+            // A candidate-refresh commit may advance the local generation.
+            // Start a fresh resolution for that generation with a ticket
+            // captured before the await; never relabel the pre-commit list.
+            let infrastructure_ticket = peers.begin_resolved_infrastructure_resolution();
+            match crate::resolve_stun_and_observer_sources(
+                &stun_server_specs,
+                &udp_observer_specs,
+                stun_timeout,
+            )
+            .await
+            {
+                Ok((resolved, _observers)) => {
+                    if peers
+                        .commit_resolved_infrastructure_endpoints(infrastructure_ticket, &resolved)
+                        .await
+                    {
+                        stun_servers = resolved.clone();
+                        *runtime_stun_servers.write().await = resolved;
+                    }
+                }
+                Err(error) => {
+                    debug!(
+                        target: "p2wlan_daemon::candidate_refresh",
+                        error = %error,
+                        "Failed to resolve STUN/observer sources after generation change"
+                    );
+                }
+            }
+        }
         udp.apply_candidate_report_socket_pool_policy(&report);
         let nat_publication = commit.nat_publication;
         let profile_changed = commit.profile_changed;
@@ -1185,6 +1232,7 @@ mod refresh_stun_recovery_tests {
                             generation_task.load(Ordering::Acquire),
                         )
                     },
+                    false,
                 )
                 .await
             });
@@ -1210,9 +1258,14 @@ mod refresh_stun_recovery_tests {
         let held = runtime.write().await;
         let runtime_task = runtime.clone();
         let task = tokio::spawn(async move {
-            commit_recovered_stun_sources(&runtime_task, vec![addr("127.0.0.1:3478")], 7, 3, || {
-                (7, 3)
-            })
+            commit_recovered_stun_sources(
+                &runtime_task,
+                vec![addr("127.0.0.1:3478")],
+                7,
+                3,
+                || (7, 3),
+                false,
+            )
             .await
         });
         tokio::task::yield_now().await;
@@ -1229,8 +1282,15 @@ mod refresh_stun_recovery_tests {
     async fn current_authoritative_runtime_stun_set_is_not_overwritten() {
         let runtime = Arc::new(RwLock::new(vec![addr("127.0.0.1:3479")]));
         let committed =
-            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
-                .await;
+            commit_recovered_stun_sources(
+                &runtime,
+                vec![addr("127.0.0.1:3478")],
+                7,
+                3,
+                || (7, 3),
+                false,
+            )
+            .await;
         assert_eq!(committed, Some(vec![addr("127.0.0.1:3479")]));
         assert_eq!(
             *runtime.read().await,
@@ -1240,11 +1300,34 @@ mod refresh_stun_recovery_tests {
     }
 
     #[tokio::test]
+    async fn stale_runtime_stun_set_is_replaced_for_new_generation() {
+        let runtime = Arc::new(RwLock::new(vec![addr("127.0.0.1:3479")]));
+        let committed = commit_recovered_stun_sources(
+            &runtime,
+            vec![addr("127.0.0.1:3478")],
+            7,
+            4,
+            || (7, 4),
+            true,
+        )
+        .await;
+        assert_eq!(committed, Some(vec![addr("127.0.0.1:3478")]));
+        assert_eq!(*runtime.read().await, vec![addr("127.0.0.1:3478")]);
+    }
+
+    #[tokio::test]
     async fn matching_empty_authority_commits_recovered_sources() {
         let runtime = Arc::new(RwLock::new(Vec::new()));
         let committed =
-            commit_recovered_stun_sources(&runtime, vec![addr("127.0.0.1:3478")], 7, 3, || (7, 3))
-                .await;
+            commit_recovered_stun_sources(
+                &runtime,
+                vec![addr("127.0.0.1:3478")],
+                7,
+                3,
+                || (7, 3),
+                false,
+            )
+            .await;
         assert_eq!(committed, Some(vec![addr("127.0.0.1:3478")]));
         assert_eq!(*runtime.read().await, vec![addr("127.0.0.1:3478")]);
     }
