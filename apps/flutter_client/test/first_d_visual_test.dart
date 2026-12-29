@@ -2508,6 +2508,235 @@ Future<void> _expectDClickableRowsHover(WidgetTester tester) async {
   }
 }
 
+void _focusDescendant(WidgetTester tester, Finder target) {
+  final inner = find
+      .descendant(
+        of: target,
+        matching: find.byWidgetPredicate((w) => w is Text || w is Icon),
+      )
+      .first;
+  Focus.of(tester.element(inner)).requestFocus();
+}
+
+Future<void> _captureFocusRooms(WidgetTester tester) async {
+  final dir = Platform.environment['P2WLAN_FOCUS_D_ROOMS_DIR']?.trim();
+  if (dir == null || dir.isEmpty) return;
+  _captureDirOverride = dir;
+  _manifest.clear();
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  debugDisableShadows = false;
+  try {
+    for (final theme in ['light', 'dark']) {
+      final dark = theme == 'dark';
+      final fixture = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        kind: 'rooms',
+        themeMode: theme,
+      );
+      await _pumpShell(
+        tester,
+        fixture,
+        dark: dark,
+        language: 'zh-Hans',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+      );
+      await _tapSidebar(tester, 'sidebar-interconnect');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      if (find
+          .byKey(const ValueKey('room-card-$_ownerRoomId'))
+          .evaluate()
+          .isNotEmpty) {
+        await _enterOwnerRoom(tester);
+      }
+      // Device row management button focus, then menu open.
+      final deviceManage = find.byTooltip('管理设备').first;
+      await tester.ensureVisible(deviceManage);
+      await tester.pumpAndSettle();
+      _focusDescendant(tester, deviceManage);
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-device-manage-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room device management button keyboard focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic owner room + 3 devices',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-device-manage-open-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room device management menu open focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic owner room + 3 devices',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // Member row management button focus and menu open.
+      await _selectRoomTab(tester, 'members');
+      final memberMenu = find.byType(PopupMenuButton<bool>).first;
+      await tester.ensureVisible(memberMenu);
+      await tester.pumpAndSettle();
+      _focusDescendant(tester, memberMenu);
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-member-menu-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room member row action keyboard focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic 4 room members',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-member-menu-open-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room member menu open focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic 4 room members',
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      fixture.dispose();
+
+      // Create room dialog on member fixture: first field, password, eye, error.
+      final memberFixture = await _fixture(
+        tester,
+        language: 'zh-Hans',
+        kind: 'rooms-member',
+        themeMode: theme,
+      );
+      await _pumpShell(
+        tester,
+        memberFixture,
+        dark: dark,
+        language: 'zh-Hans',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+      );
+      await _tapSidebar(tester, 'sidebar-interconnect');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('创建房间').first);
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-create-name-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room create dialog first input focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic create room form',
+      );
+      final nameField = find.byKey(const ValueKey('房间名称'));
+      await tester.enterText(nameField, '测试房间');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final passwordField = find.byKey(const ValueKey('房间密码'));
+      await tester.enterText(passwordField, 'secret123');
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-create-password-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room create dialog password focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic create room form',
+      );
+      var foundEye = false;
+      for (var i = 0; i < 4 && !foundEye; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final primary = FocusManager.instance.primaryFocus?.context;
+        if (primary?.findAncestorWidgetOfExactType<IconButton>() != null) {
+          foundEye = true;
+        }
+      }
+      expect(foundEye, isTrue);
+      await _capture(
+        tester,
+        'room-create-password-eye-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room create dialog password visibility focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic create room form',
+      );
+      await tester.enterText(nameField, '');
+      await tester.tap(passwordField, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: passwordField,
+                matching: find.byType(EditableText),
+              ),
+            )
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      await _capture(
+        tester,
+        'room-create-error-focus-$theme-866x575',
+        logicalSize: const Size(866, 575),
+        pixelRatio: 2,
+        scene: 'room create dialog validation error focus',
+        theme: theme,
+        language: 'zh-Hans',
+        data: 'synthetic create room form',
+      );
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      memberFixture.dispose();
+    }
+    final root = Directory(dir)..createSync(recursive: true);
+    await tester.runAsync(() async {
+      final file = File('${root.path}${Platform.pathSeparator}manifest.json');
+      await file.writeAsString(
+        const JsonEncoder.withIndent('  ').convert({
+          'group': 'D focus rooms',
+          'harness': 'test/first_d_visual_test.dart',
+          'cases': _manifest,
+        }),
+        flush: true,
+      );
+    });
+  } finally {
+    debugDisableShadows = true;
+    _captureDirOverride = null;
+  }
+}
+
 void main() {
   setUpAll(_loadFonts);
 
@@ -2857,5 +3086,15 @@ void main() {
       },
     );
     await _captureDetailRooms(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('capture D focus rooms evidence', (tester) async {
+    final dir = Platform.environment['P2WLAN_FOCUS_D_ROOMS_DIR']?.trim();
+    if (dir == null || dir.isEmpty) return;
+    final previousHttp = HttpOverrides.current;
+    addTearDown(() => HttpOverrides.global = previousHttp);
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await _captureFocusRooms(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 }
