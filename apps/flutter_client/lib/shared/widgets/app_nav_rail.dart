@@ -11,6 +11,7 @@ import '../layout/ui29_b_visual.dart';
 import 'app_hover.dart';
 import 'desktop_icon.dart';
 import 'sidebar_item.dart';
+import 'sidebar_nav_list.dart';
 import 'status_badge.dart';
 
 /// Compact desktop and medium non-desktop navigation.
@@ -48,6 +49,7 @@ class AppNavRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final accent = Ui29BVisual.accent(context);
     return Container(
       key: const Key('app-nav-rail-surface'),
       width: iconOnly ? compactWidth : expandedWidth,
@@ -58,35 +60,31 @@ class AppNavRail extends StatelessWidget {
           children: [
             _RailBrand(strings: strings, iconOnly: iconOnly),
             Expanded(
-              child: ListView(
+              child: SidebarNavList(
+                listKey: const ValueKey('rail-nav-list'),
+                groups: P2WlanSection.sidebarGroups,
+                selected: selected,
                 padding: const EdgeInsets.fromLTRB(
                   AppTokens.space8,
                   0,
                   AppTokens.space8,
                   AppTokens.space8,
                 ),
-                children: [
-                  for (final (index, group)
-                      in P2WlanSection.sidebarGroups.indexed) ...[
-                    if (index > 0) const SizedBox(height: AppTokens.space8),
-                    for (final section in group)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: AppTokens.space2,
-                        ),
-                        child: SidebarItem(
-                          key: ValueKey(section),
-                          icon: section.icon,
-                          desktopIcon: section.desktopIcon,
-                          shortcut: shortcuts[section],
-                          iconOnly: iconOnly,
-                          selected: selected == section,
-                          label: strings.sectionLabel(section.name),
-                          onTap: () => onSelect(section),
-                        ),
-                      ),
-                  ],
-                ],
+                itemGap: AppTokens.space2,
+                groupGap: AppTokens.space8,
+                highlightColor: SidebarItem.selectedBackgroundColor(accent),
+                highlightRadius: AppTokens.designHoverRadius,
+                itemBuilder: (context, section) => SidebarItem(
+                  key: ValueKey(section),
+                  icon: section.icon,
+                  desktopIcon: section.desktopIcon,
+                  shortcut: shortcuts[section],
+                  iconOnly: iconOnly,
+                  selected: selected == section,
+                  showSelectionBackground: false,
+                  label: strings.sectionLabel(section.name),
+                  onTap: () => onSelect(section),
+                ),
               ),
             ),
             if (iconOnly)
