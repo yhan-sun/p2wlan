@@ -1,4 +1,58 @@
+#[cfg(test)]
+pub(crate) struct StartupRouteTestGate {
+    pub(crate) reached: Arc<tokio::sync::Notify>,
+    pub(crate) release: Arc<tokio::sync::Notify>,
+}
+
 impl Daemon {
+    #[cfg(test)]
+    pub(crate) fn install_startup_route_test_gate(&mut self) -> Arc<StartupRouteTestGate> {
+        let gate = Arc::new(StartupRouteTestGate {
+            reached: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        });
+        self.startup_route_test_gate = Some(Arc::clone(&gate));
+        gate
+    }
+
+    async fn rollback_failed_startup(&mut self) {
+        self.request_shutdown();
+        if let Some(udp) = self.udp_transport.read().await.clone() {
+            udp.detach_all_dynamic_punch_sockets("startup_rollback")
+                .await;
+        }
+        self.udp_transport_publication.clear_current().await;
+        self.task_manager.shutdown_all(Duration::from_secs(1)).await;
+        if let Some(capture) = &self.resource_capture {
+            capture.capture().finish();
+        }
+        self.route_manager.cleanup();
+    }
+
+    async fn rollback_startup_if_shutdown_requested(&mut self) -> bool {
+        if !*self.shutdown_rx.borrow() {
+            return false;
+        }
+        info!("Shutdown requested during startup; rolling back partially started runtime");
+        self.rollback_failed_startup().await;
+        true
+    }
+
+    /// Consume the instance-local startup test gate (if installed) before the
+    /// slow route work. An unrelated Daemon in a parallel test has no gate
+    /// and cannot steal this instance's synchronization point.
+    #[cfg(test)]
+    async fn wait_at_startup_route_test_gate(&mut self) {
+        let gate = self.startup_route_test_gate.take();
+        if let Some(gate) = gate {
+            gate.reached.notify_one();
+            gate.release.notified().await;
+        }
+    }
+
+    #[cfg(not(test))]
+    async fn wait_at_startup_route_test_gate(&mut self) {}
+
     /// Run the daemon main loop.
     pub async fn run(&mut self) -> Result<()> {
         self.config
@@ -212,6 +266,76 @@ impl Daemon {
             self.route_manager.set_interface(tun.name().to_string());
         }
 
+        // Bind the diagnostics endpoint right after the TUN is up and before
+        // the route/firewall work below. Windows route installation can block
+        // for 15+ seconds (native route probe plus the PowerShell firewall
+        // call), while the desktop GUI waits only a short health budget. A
+        // reachable endpoint lets the GUI observe a converging data plane
+        // instead of declaring the runtime absent. Every error path after this
+        // point rolls the started tasks and routes back before returning.
+        if self.config.diagnostics.enabled {
+            let diagnostics_bind = self.config.diagnostics.bind.clone();
+            info!("[diagnostics] starting on {diagnostics_bind}");
+            #[cfg(target_os = "android")]
+            let runtime_incarnation = self.android_runtime_incarnation;
+            #[cfg(not(target_os = "android"))]
+            let runtime_incarnation = None;
+            let diagnostics_context = DiagnosticsContext::new(
+                self.config.clone(),
+                self.peers.clone(),
+                self.udp_transport.clone(),
+                self.candidate_snapshot.clone(),
+                self.nat_profile.clone(),
+                self.gateway_mapping_diagnostics.clone(),
+                self.relay_transport.clone(),
+                self.relay_selection.clone(),
+                self.health.clone(),
+                self.task_manager.clone(),
+                self.route_manager.clone(),
+                self.shutdown_tx.clone(),
+                self.timeline.clone(),
+                self.status_events.clone(),
+                self.config.diagnostics.log_path.clone(),
+                self.config.diagnostics.auth_token.clone(),
+                runtime_incarnation,
+            )
+            .with_startup_permission_evidence(tun.is_some())
+            .with_room_authorization(self.control.room_authorization().await)
+            .with_resource_capture(self.resource_capture.clone())
+            .with_wake_status(self.control.wake_status())
+            .with_subnet_status(subnet.as_ref().map(|subnet| subnet.status.clone()))
+            .with_startup_readiness(self.startup_ready.clone());
+            let shutdown_rx = self.shutdown_rx.clone();
+            let (diagnostics_ready_tx, diagnostics_ready_rx) = tokio::sync::oneshot::channel();
+            self.task_manager
+                .spawn("diagnostics", false, async move {
+                    if let Err(err) = run_diagnostics_server_with_retry_ready(
+                        diagnostics_bind,
+                        diagnostics_context,
+                        shutdown_rx,
+                        Some(diagnostics_ready_tx),
+                    )
+                    .await
+                    {
+                        warn!("Diagnostics endpoint stopped: {err}");
+                    }
+                })
+                .await;
+            let diagnostics_ready =
+                tokio::time::timeout(Duration::from_secs(5), diagnostics_ready_rx).await;
+            if !matches!(diagnostics_ready, Ok(Ok(()))) {
+                error!("[diagnostics] bind failed during startup");
+                self.rollback_failed_startup().await;
+                return Err(DaemonError::Network(
+                    "diagnostics bind failed during startup".to_string(),
+                ));
+            }
+        }
+        self.wait_at_startup_route_test_gate().await;
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
+        }
+
         // Detect ambient proxy / TUN-capture environments before any STUN
         // or relay traffic.  A proxied egress makes the observed public
         // endpoint meaningless and explains UdpBlocked profiles on an
@@ -224,15 +348,22 @@ impl Daemon {
             .map(|tun| vec![tun.name().to_string()])
             .unwrap_or_default();
         let detection_excluded_interfaces = excluded_interfaces.clone();
-        let proxy_env = tokio::task::spawn_blocking(move || {
+        let proxy_env = match tokio::task::spawn_blocking(move || {
             crate::netenv::detect_proxy_environment(&detection_excluded_interfaces)
         })
         .await
-        .map_err(|error| {
-            DaemonError::Network(format!(
-                "network environment detection task failed: {error}"
-            ))
-        })?;
+        {
+            Ok(proxy_env) => proxy_env,
+            Err(error) => {
+                self.rollback_failed_startup().await;
+                return Err(DaemonError::Network(format!(
+                    "network environment detection task failed: {error}"
+                )));
+            }
+        };
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
+        }
         if proxy_env.intercepted() {
             warn!(
                 "Network egress appears intercepted: verdict={} env_proxy_count={} system_proxy={:?} default_route_interface={:?} public_route_interfaces={:?} capture_interface={:?} physical_bypass_interface={:?}",
@@ -260,14 +391,18 @@ impl Daemon {
         );
         if let Err(error) = self.route_manager.add_cidr_route(&cidr) {
             error!("[route] install failed for {cidr}: {error}");
-            self.route_manager.cleanup();
+            self.rollback_failed_startup().await;
             return Err(DaemonError::Network(format!(
                 "route install failed: {error}"
             )));
         }
         info!("[route] installed {cidr}");
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
+        }
 
         let Some(outbound_rx) = self.outbound_rx.take() else {
+            self.rollback_failed_startup().await;
             return Err(DaemonError::Network(
                 "outbound packet receiver already attached".to_string(),
             ));
@@ -342,12 +477,16 @@ impl Daemon {
                 .await;
         }
 
-        let udp_bind = self.config.network.udp_bind.parse().map_err(|e| {
-            DaemonError::Config(format!(
-                "invalid network.udp_bind '{}': {e}",
-                self.config.network.udp_bind
-            ))
-        })?;
+        let udp_bind = match self.config.network.udp_bind.parse::<std::net::SocketAddr>() {
+            Ok(bind) => bind,
+            Err(error) => {
+                self.rollback_failed_startup().await;
+                return Err(DaemonError::Config(format!(
+                    "invalid network.udp_bind '{}': {error}",
+                    self.config.network.udp_bind
+                )));
+            }
+        };
         let udp_advertise = self.config.network.udp_advertise.clone();
         let stun_timeout = Duration::from_millis(self.config.network.stun_timeout_ms);
         // Resolve both STUN source lists concurrently.  A failing resolver
@@ -371,7 +510,10 @@ impl Daemon {
             .await
             {
                 Ok((stun, observers)) => (stun, observers),
-                Err(error) => return Err(error),
+                Err(error) => {
+                    self.rollback_failed_startup().await;
+                    return Err(error);
+                }
             }
         } else {
             (Vec::new(), Vec::new())
@@ -397,6 +539,9 @@ impl Daemon {
             warn!(
                 "Discarding STUN/observer resolution completed after the network generation changed during startup"
             );
+        }
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
         }
         let configured_keepalive = Duration::from_secs(self.config.network.keepalive_interval_secs);
         let keepalive_interval = if configured_keepalive.is_zero() {
@@ -512,79 +657,24 @@ impl Daemon {
                 ),
             )
             .await;
-        if self.config.diagnostics.enabled {
-            let diagnostics_bind = self.config.diagnostics.bind.clone();
-            info!("[diagnostics] starting on {diagnostics_bind}");
-            #[cfg(target_os = "android")]
-            let runtime_incarnation = self.android_runtime_incarnation;
-            #[cfg(not(target_os = "android"))]
-            let runtime_incarnation = None;
-            let diagnostics_context = DiagnosticsContext::new(
-                self.config.clone(),
-                self.peers.clone(),
-                self.udp_transport.clone(),
-                self.candidate_snapshot.clone(),
-                self.nat_profile.clone(),
-                self.gateway_mapping_diagnostics.clone(),
-                self.relay_transport.clone(),
-                self.relay_selection.clone(),
-                self.health.clone(),
-                self.task_manager.clone(),
-                self.route_manager.clone(),
-                self.shutdown_tx.clone(),
-                self.timeline.clone(),
-                self.status_events.clone(),
-                self.config.diagnostics.log_path.clone(),
-                self.config.diagnostics.auth_token.clone(),
-                runtime_incarnation,
-            )
-            .with_startup_permission_evidence(tun.is_some())
-            .with_room_authorization(self.control.room_authorization().await)
-            .with_resource_capture(self.resource_capture.clone())
-            .with_wake_status(self.control.wake_status())
-            .with_subnet_status(subnet.as_ref().map(|subnet| subnet.status.clone()));
-            let shutdown_rx = self.shutdown_rx.clone();
-            let (diagnostics_ready_tx, diagnostics_ready_rx) = tokio::sync::oneshot::channel();
+        if self.config.diagnostics.enabled && tun.is_some() {
+            let speed_test_virtual_ip = self.config.network.virtual_ip.clone();
+            let speed_test_shutdown_rx = self.shutdown_rx.clone();
             self.task_manager
-                .spawn("diagnostics", false, async move {
-                    if let Err(err) = run_diagnostics_server_with_retry_ready(
-                        diagnostics_bind,
-                        diagnostics_context,
-                        shutdown_rx,
-                        Some(diagnostics_ready_tx),
+                .spawn("speed-test", false, async move {
+                    if let Err(err) = run_speedtest_server_with_retry(
+                        speed_test_virtual_ip,
+                        speed_test_shutdown_rx,
                     )
                     .await
                     {
-                        warn!("Diagnostics endpoint stopped: {err}");
+                        warn!("Speed-test endpoint stopped: {err}");
                     }
                 })
                 .await;
-            let diagnostics_ready =
-                tokio::time::timeout(Duration::from_secs(5), diagnostics_ready_rx).await;
-            if !matches!(diagnostics_ready, Ok(Ok(()))) {
-                error!("[diagnostics] bind failed during startup");
-                self.task_manager.shutdown_all(Duration::from_secs(1)).await;
-                return Err(DaemonError::Network(
-                    "diagnostics bind failed during startup".to_string(),
-                ));
-            }
-
-            if tun.is_some() {
-                let speed_test_virtual_ip = self.config.network.virtual_ip.clone();
-                let speed_test_shutdown_rx = self.shutdown_rx.clone();
-                self.task_manager
-                    .spawn("speed-test", false, async move {
-                        if let Err(err) = run_speedtest_server_with_retry(
-                            speed_test_virtual_ip,
-                            speed_test_shutdown_rx,
-                        )
-                        .await
-                        {
-                            warn!("Speed-test endpoint stopped: {err}");
-                        }
-                    })
-                    .await;
-            }
+        }
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
         }
         #[cfg(target_env = "ohos")]
         let (tun_worker_ready_tx, tun_worker_ready_rx) = tokio::sync::oneshot::channel();
@@ -592,14 +682,19 @@ impl Daemon {
         let tun_worker_ready_tx = Some(tun_worker_ready_tx);
         #[cfg(not(target_env = "ohos"))]
         let tun_worker_ready_tx = None;
-        self.spawn_dataplane_tasks(
-            tun,
-            network_inbound_rx,
-            os_capture_setup,
-            tun_worker_ready_tx,
-            subnet,
-        )
-        .await?;
+        if let Err(error) = self
+            .spawn_dataplane_tasks(
+                tun,
+                network_inbound_rx,
+                os_capture_setup,
+                tun_worker_ready_tx,
+                subnet,
+            )
+            .await
+        {
+            self.rollback_failed_startup().await;
+            return Err(error);
+        }
 
         #[cfg(target_env = "ohos")]
         if !matches!(
@@ -747,6 +842,9 @@ impl Daemon {
             ready
         };
 
+        if self.rollback_startup_if_shutdown_requested().await {
+            return Ok(());
+        }
         // Signal leasing is gated until this point so an offer/answer cannot
         // be held by the server while startup is still constructing the
         // daemon's control-event consumer.  Mark the edge immediately before
@@ -763,6 +861,8 @@ impl Daemon {
             info!("HarmonyOS daemon startup completed; TUN worker and core tasks are ready");
         }
 
+        self.startup_ready
+            .store(true, std::sync::atomic::Ordering::Release);
         info!("[startup] ready");
         self.run_control_event_loop(&mut relay_started, network_inbound_tx.clone())
             .await;

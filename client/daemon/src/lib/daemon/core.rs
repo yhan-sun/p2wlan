@@ -55,6 +55,12 @@ pub struct Daemon {
     responder_post_answer_test_gate: ResponderPostAnswerTestGateSlot,
     #[cfg(test)]
     candidate_postprocess_test_gate: CandidatePostprocessTestGateSlot,
+    /// Instance-local synchronization point for startup ordering tests.
+    #[cfg(test)]
+    startup_route_test_gate: Option<Arc<StartupRouteTestGate>>,
+    /// Published to the diagnostics context so control/mutation endpoints that
+    /// depend on completed startup are rejected before the ready edge.
+    startup_ready: Arc<std::sync::atomic::AtomicBool>,
     /// Local UDP candidate endpoints advertised in signaling messages.
     local_candidates: Arc<RwLock<Vec<String>>>,
     /// Local-only source metadata keyed by candidate endpoint string.
@@ -314,6 +320,9 @@ impl Daemon {
             responder_post_answer_test_gate: Arc::new(std::sync::Mutex::new(None)),
             #[cfg(test)]
             candidate_postprocess_test_gate: Arc::new(std::sync::Mutex::new(None)),
+            #[cfg(test)]
+            startup_route_test_gate: None,
+            startup_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             local_candidates: Arc::new(RwLock::new(Vec::new())),
             local_candidate_sources: Arc::new(RwLock::new(HashMap::new())),
             local_network_identity: Arc::new(RwLock::new(Vec::new())),

@@ -557,6 +557,10 @@ pub struct DiagnosticsContext {
     /// Native bridge/runtime identity when the daemon is embedded by Android.
     /// Desktop daemons leave this absent and continue using PID/uptime.
     pub(crate) runtime_incarnation: Option<u64>,
+    /// Shared startup-ready edge. The endpoint is intentionally bound before
+    /// route/dataplane setup finishes, so state-changing requests that require
+    /// a ready runtime are rejected until this flips true.
+    startup_ready: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl DiagnosticsContext {
@@ -608,6 +612,19 @@ impl DiagnosticsContext {
         self
     }
 
+    pub(crate) fn with_startup_readiness(
+        mut self,
+        startup_ready: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        self.startup_ready = startup_ready;
+        self
+    }
+
+    pub(crate) fn is_startup_ready(&self) -> bool {
+        self.startup_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         config: Arc<Config>,
@@ -652,6 +669,7 @@ impl DiagnosticsContext {
             log_path,
             auth_token,
             runtime_incarnation,
+            startup_ready: Arc::new(std::sync::atomic::AtomicBool::new(true)),
         }
     }
 }
