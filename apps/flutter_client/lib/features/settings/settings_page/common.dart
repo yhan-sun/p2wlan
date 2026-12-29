@@ -615,7 +615,7 @@ class _SettingsField extends StatelessWidget {
       onSubmitted: onSubmitted,
       onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       style: TextStyle(fontSize: desktop ? 13 : 14, color: colors.textPrimary),
-      textAlign: desktop ? TextAlign.end : TextAlign.start,
+      textAlign: TextAlign.start,
       decoration: InputDecoration(
         labelText: desktop ? null : label,
         floatingLabelBehavior: FloatingLabelBehavior.always,
