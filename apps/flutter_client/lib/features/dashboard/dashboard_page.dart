@@ -43,6 +43,7 @@ import '../rooms/room_strings.dart';
 import 'first_hover.dart';
 
 part 'dashboard/actions.dart';
+part 'dashboard/live_ribbon.dart';
 part 'dashboard/activity.dart';
 part 'dashboard/components.dart';
 part 'dashboard/connection_ribbon.dart';
