@@ -497,6 +497,10 @@ class AppStrings {
   String get closeBehavior => _t('closeBehavior');
   String get closeBehaviorHelper => _t('closeBehaviorHelper');
   String get closeBehaviorKeepRunning => _t('closeBehaviorKeepRunning');
+  String get closeBehaviorReleaseUi => _t('closeBehaviorReleaseUi');
+  String get closeBehaviorReleaseUiHelper => _t('closeBehaviorReleaseUiHelper');
+  String get liteTrayReleaseBlockedNotice => _t('liteTrayReleaseBlockedNotice');
+  String get liteTrayReleaseFailedNotice => _t('liteTrayReleaseFailedNotice');
   String get credentialSectionTitle => _t('credentialSectionTitle');
   String get credentialSaved => _t('credentialSaved');
   String get credentialNotSaved => _t('credentialNotSaved');

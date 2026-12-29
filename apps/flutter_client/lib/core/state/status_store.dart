@@ -232,6 +232,8 @@ class StatusStore extends ChangeNotifier {
   _PrimaryStartWitness? _primaryStartWitness;
 
   int get sessionRevision => _refreshGeneration;
+  bool get sessionChanging => _sessionChanging;
+  bool get accountRequiresRestart => _accountRequiresRestart;
   bool get primaryConfigurationPending => _primaryConfigurationPending;
   DiagnosticsSnapshot? get snapshot => _snapshot;
   bool get healthReachable => _healthReachable;

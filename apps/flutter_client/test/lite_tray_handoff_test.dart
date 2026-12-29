@@ -1,0 +1,532 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:p2wlan_flutter_client/app/desktop_tray_controller.dart';
+import 'package:p2wlan_flutter_client/app/lite_tray_handoff.dart';
+import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
+import 'package:p2wlan_flutter_client/core/daemon/daemon_controller.dart';
+import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
+import 'package:p2wlan_flutter_client/core/security/secure_token_repository.dart';
+import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
+import 'package:p2wlan_flutter_client/core/state/status_store.dart';
+
+import 'ui_c_review_helpers.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'release-ui close behavior is preserved by model and settings store',
+    () {
+      expect(normalizeCloseBehavior('release-ui'), 'release-ui');
+      final settings = AppSettings(closeBehavior: 'release-ui');
+      expect(settings.closeBehavior, 'release-ui');
+      expect(
+        AppSettings.fromJson(settings.toJson()).closeBehavior,
+        'release-ui',
+      );
+      expect(defaultCloseBehavior, 'keep-running');
+      expect(normalizeCloseBehavior('invalid'), 'keep-running');
+    },
+  );
+
+  test(
+    'close action keeps default hide and stop-and-quit and gates release-ui',
+    () {
+      expect(
+        DesktopTrayController.closeActionForPlatform(
+          'keep-running',
+          isMacOS: true,
+        ),
+        'hide',
+      );
+      expect(
+        DesktopTrayController.closeActionForPlatform(
+          'stop-and-quit',
+          isMacOS: true,
+        ),
+        'quit',
+      );
+      expect(
+        DesktopTrayController.closeActionForPlatform(
+          'release-ui',
+          isMacOS: true,
+        ),
+        'release-ui',
+      );
+      expect(
+        DesktopTrayController.closeActionForPlatform(
+          'release-ui',
+          isMacOS: false,
+        ),
+        'hide',
+      );
+    },
+  );
+
+  test('handoff state reports every blocking reason', () {
+    const cases = <LiteTrayHandoffState, LiteTrayHandoffBlocker>{
+      LiteTrayHandoffState(handoffInProgress: true):
+          LiteTrayHandoffBlocker.handoffInProgress,
+      LiteTrayHandoffState(trayMenu: true): LiteTrayHandoffBlocker.trayMenu,
+      LiteTrayHandoffState(notReady: true): LiteTrayHandoffBlocker.notReady,
+      LiteTrayHandoffState(sessionTransition: true):
+          LiteTrayHandoffBlocker.sessionTransition,
+      LiteTrayHandoffState(permissionOrDaemon: true):
+          LiteTrayHandoffBlocker.permissionOrDaemon,
+      LiteTrayHandoffState(activeRoom: true): LiteTrayHandoffBlocker.activeRoom,
+      LiteTrayHandoffState(roomInvitation: true):
+          LiteTrayHandoffBlocker.roomInvitation,
+      LiteTrayHandoffState(speedTest: true): LiteTrayHandoffBlocker.speedTest,
+      LiteTrayHandoffState(update: true): LiteTrayHandoffBlocker.update,
+      LiteTrayHandoffState(statusUncertain: true):
+          LiteTrayHandoffBlocker.statusUncertain,
+      LiteTrayHandoffState(unsavedSettings: true):
+          LiteTrayHandoffBlocker.unsavedSettings,
+      LiteTrayHandoffState(settingsBusy: true):
+          LiteTrayHandoffBlocker.settingsBusy,
+      LiteTrayHandoffState(dialogOpen: true): LiteTrayHandoffBlocker.dialogOpen,
+    };
+    for (final entry in cases.entries) {
+      expect(entry.key.blocker(), entry.value);
+    }
+    expect(const LiteTrayHandoffState().blocker(), isNull);
+  });
+
+  test(
+    'DesktopLiteTrayHandoff sends no arguments and maps native results',
+    () async {
+      const channel = MethodChannel(liteTrayChannelName);
+      final calls = <MethodCall>[];
+      var result = true;
+      Object? error;
+      final binding = TestWidgetsFlutterBinding.instance;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        final failure = error;
+        if (failure != null) throw failure;
+        return result;
+      });
+      addTearDown(
+        () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      const handoff = DesktopLiteTrayHandoff();
+      expect(await handoff.handoff(), LiteTrayHandoffResult.accepted);
+      expect(calls.single.method, 'handoff');
+      expect(calls.single.arguments, isNull);
+      result = false;
+      expect(await handoff.handoff(), LiteTrayHandoffResult.rejected);
+      error = PlatformException(code: 'handoff_helper_missing');
+      expect(await handoff.handoff(), LiteTrayHandoffResult.failed);
+      error = MissingPluginException('missing');
+      expect(await handoff.handoff(), LiteTrayHandoffResult.failed);
+
+      const missing = DesktopLiteTrayHandoff(
+        channel: MethodChannel('p2wlan/lite_tray_test_missing'),
+      );
+      expect(await missing.handoff(), LiteTrayHandoffResult.failed);
+    },
+  );
+
+  test('DesktopLiteTrayHandoff fails closed on timeout', () async {
+    const channel = MethodChannel('p2wlan/lite_tray_test_timeout');
+    final pending = Completer<bool>();
+    final binding = TestWidgetsFlutterBinding.instance;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) {
+      return pending.future;
+    });
+    addTearDown(() async {
+      pending.complete(false);
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+    const handoff = DesktopLiteTrayHandoff(
+      channel: channel,
+      timeout: Duration(milliseconds: 30),
+    );
+    expect(await handoff.handoff(), LiteTrayHandoffResult.failed);
+  });
+
+  test('accepted handoff destroys the Flutter tray, flushes, and exits UI without stopping network', () async {
+    final h = await _Harness.create();
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.liteCalls, hasLength(1));
+    expect(h.liteCalls.single.method, 'handoff');
+    expect(h.liteCalls.single.arguments, isNull);
+    expect(h.calls, contains('tray_manager.destroy'));
+    expect(h.calls, contains('window_manager.setPreventClose'));
+    expect(h.calls, contains('window_manager.destroy'));
+    expect(h.calls, contains('beforeReleaseUi'));
+    expect(h.calls.last, 'exit');
+    expect(
+      h.calls.indexOf('tray_manager.destroy'),
+      lessThan(h.calls.indexOf('window_manager.destroy')),
+    );
+    expect(
+      h.calls.indexOf('window_manager.destroy'),
+      lessThan(h.calls.indexOf('exit')),
+    );
+    expect(h.calls, isNot(contains('beforeQuit')));
+    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    expect(h.calls, isNot(contains('window_manager.close')));
+    expect(h.daemon.stops, 0);
+    expect(h.daemon.starts, 0);
+  });
+
+  test('rejected handoff hides and reports without destroying UI or stopping network', () async {
+    final h = await _Harness.create(handoff: (call) async => false);
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.calls, isNot(contains('tray_manager.destroy')));
+    expect(h.calls, isNot(contains('window_manager.destroy')));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.calls, isNot(contains('beforeReleaseUi')));
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
+    expect(h.daemon.stops, 0);
+  });
+
+  test('native error hides and reports; a later close can retry', () async {
+    var reject = true;
+    final h = await _Harness.create(
+      handoff: (call) async {
+        if (reject) {
+          throw PlatformException(code: 'handoff_helper_missing');
+        }
+        return true;
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.failed]);
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.daemon.stops, 0);
+    h.clear();
+    reject = false;
+    await h.controller.releaseUiForTesting();
+    expect(h.calls, contains('exit'));
+    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+  });
+
+  test('unsafe state never calls handoff and conservatively hides', () async {
+    final h = await _Harness.create(
+      handoffState: () => const LiteTrayHandoffState(unsavedSettings: true),
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.liteCalls, isEmpty);
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.calls, isNot(contains('tray_manager.destroy')));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.daemon.stops, 0);
+  });
+
+  for (final entry in <String, LiteTrayHandoffState>{
+    'active room': const LiteTrayHandoffState(activeRoom: true),
+    'speed test': const LiteTrayHandoffState(speedTest: true),
+    'update': const LiteTrayHandoffState(update: true),
+    'permission operation': const LiteTrayHandoffState(
+      permissionOrDaemon: true,
+    ),
+    'session transition': const LiteTrayHandoffState(sessionTransition: true),
+    'open dialog': const LiteTrayHandoffState(dialogOpen: true),
+    'room invitation': const LiteTrayHandoffState(roomInvitation: true),
+    'status uncertain': const LiteTrayHandoffState(statusUncertain: true),
+    'settings busy': const LiteTrayHandoffState(settingsBusy: true),
+  }.entries) {
+    test('${entry.key} blocks handoff before invoking channel', () async {
+      final h = await _Harness.create(handoffState: () => entry.value);
+      await h.controller.initialize();
+      h.clear();
+      await h.controller.releaseUiForTesting();
+      expect(h.liteCalls, isEmpty);
+      expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+      expect(h.calls, contains('p2wlan/macos_window.hide'));
+      expect(h.calls, isNot(contains('exit')));
+      expect(h.daemon.stops, 0);
+    });
+  }
+
+  test('work started during handoff aborts exit and restores the Flutter tray flow', () async {
+    var checks = 0;
+    final h = await _Harness.create(
+      handoff: (call) async => true,
+      handoffState: () {
+        checks += 1;
+        return LiteTrayHandoffState(speedTest: checks > 1);
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(checks, greaterThanOrEqualTo(2));
+    expect(h.liteCalls, hasLength(1));
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+    expect(h.calls, isNot(contains('tray_manager.destroy')));
+    expect(h.calls, isNot(contains('window_manager.destroy')));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.daemon.stops, 0);
+  });
+
+  test('concurrent close attempts share one single-flight handoff', () async {
+    final pending = Completer<bool>();
+    final h = await _Harness.create(handoff: (call) => pending.future);
+    await h.controller.initialize();
+    h.clear();
+    final first = h.controller.releaseUiForTesting();
+    final second = h.controller.releaseUiForTesting();
+    await Future<void>.delayed(Duration.zero);
+    expect(h.liteCalls, hasLength(1));
+    pending.complete(true);
+    await Future.wait([first, second]);
+    expect(h.calls.where((c) => c == 'exit'), hasLength(1));
+    expect(h.calls.where((c) => c == 'tray_manager.destroy'), hasLength(1));
+    expect(h.daemon.stops, 0);
+  });
+
+  test('tray destroy failure still exits the UI safely', () async {
+    final h = await _Harness.create(destroyThrows: true);
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.calls, contains('tray_manager.destroy'));
+    expect(h.calls, contains('exit'));
+    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    expect(h.daemon.stops, 0);
+  });
+
+  test('flush failure is bounded and does not block UI exit', () async {
+    final h = await _Harness.create(
+      beforeReleaseUi: () async {
+        throw StateError('flush failed');
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.calls, contains('exit'));
+    expect(h.daemon.stops, 0);
+  });
+
+  test('exit failure is reported without stopping network', () async {
+    final h = await _Harness.create(
+      exitUiProcess: () async {
+        throw StateError('exit failed');
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.exitFailed]);
+    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    expect(h.daemon.stops, 0);
+  });
+
+  test('unreachable daemon status blocks handoff conservatively', () async {
+    final h = await _Harness.create(health: false);
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.liteCalls, isEmpty);
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.daemon.stops, 0);
+  });
+
+  test(
+    'window close uses release-ui and ignores duplicate close while in flight',
+    () async {
+      final pending = Completer<bool>();
+      final h = await _Harness.create(handoff: (call) => pending.future);
+      await h.controller.initialize();
+      h.clear();
+      h.controller.onWindowClose();
+      h.controller.onWindowClose();
+      await Future<void>.delayed(Duration.zero);
+      expect(h.liteCalls, hasLength(1));
+      pending.complete(false);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(h.calls, contains('p2wlan/macos_window.hide'));
+      expect(h.calls, isNot(contains('exit')));
+      expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
+      expect(h.daemon.stops, 0);
+    },
+  );
+}
+
+class _Harness {
+  _Harness._({
+    required this.controller,
+    required this.calls,
+    required this.liteCalls,
+    required this.daemon,
+    required this.fallbackReasons,
+  });
+
+  final DesktopTrayController controller;
+  final List<String> calls;
+  final List<MethodCall> liteCalls;
+  final _CountingDaemonController daemon;
+  final List<LiteTrayHandoffFallbackReason> fallbackReasons;
+
+  void clear() {
+    calls.clear();
+    liteCalls.clear();
+    fallbackReasons.clear();
+  }
+
+  static Future<_Harness> create({
+    String closeBehavior = 'release-ui',
+    bool health = true,
+    Future<Object?> Function(MethodCall call)? handoff,
+    LiteTrayHandoffState Function()? handoffState,
+    Future<void> Function()? beforeReleaseUi,
+    Future<void> Function()? exitUiProcess,
+    bool destroyThrows = false,
+  }) async {
+    const liteChannel = MethodChannel(liteTrayChannelName);
+    const windowChannel = MethodChannel('window_manager');
+    const trayChannel = MethodChannel('tray_manager');
+    const macWindowChannel = MethodChannel('p2wlan/macos_window');
+    final binding = TestWidgetsFlutterBinding.instance;
+    final calls = <String>[];
+    final liteCalls = <MethodCall>[];
+    final fallbackReasons = <LiteTrayHandoffFallbackReason>[];
+    for (final name in [
+      'window_manager',
+      'tray_manager',
+      'p2wlan/macos_window',
+    ]) {
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        MethodChannel(name),
+        (call) async {
+          calls.add('$name.${call.method}');
+          if (name == 'window_manager' && call.method == 'isMinimized') {
+            return false;
+          }
+          if (name == 'tray_manager' &&
+              call.method == 'destroy' &&
+              destroyThrows) {
+            throw PlatformException(code: 'destroy_failed');
+          }
+          return true;
+        },
+      );
+    }
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(liteChannel, (
+      call,
+    ) async {
+      liteCalls.add(call);
+      if (handoff != null) return handoff(call);
+      return true;
+    });
+    addTearDown(() {
+      for (final channel in [
+        windowChannel,
+        trayChannel,
+        macWindowChannel,
+        liteChannel,
+      ]) {
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+
+    final store = _FixedSettingsStore(
+      AppSettings(closeBehavior: closeBehavior),
+    );
+    final api = ReviewDiagnosticsApi(
+      health: health,
+      snapshot: health ? await loadReviewSnapshot() : null,
+    );
+    final daemon = _CountingDaemonController(api);
+    final statusStore = StatusStore(
+      settingsStore: store,
+      diagnosticsApi: api,
+      daemonController: daemon,
+    );
+    await statusStore.refresh();
+    final controller = DesktopTrayController(
+      settingsStore: store,
+      statusStore: statusStore,
+      beforeQuit: () async => calls.add('beforeQuit'),
+      beforeReleaseUi:
+          beforeReleaseUi ??
+          () async {
+            calls.add('beforeReleaseUi');
+          },
+      handoffState: handoffState,
+      liteTrayHandoff: const DesktopLiteTrayHandoff(channel: liteChannel),
+      onHandoffFallback: (reason) {
+        fallbackReasons.add(reason);
+        calls.add('fallback.${reason.name}');
+      },
+      exitUiProcess:
+          exitUiProcess ??
+          () async {
+            calls.add('exit');
+          },
+    );
+    addTearDown(controller.dispose);
+    addTearDown(statusStore.dispose);
+    addTearDown(store.dispose);
+    return _Harness._(
+      controller: controller,
+      calls: calls,
+      liteCalls: liteCalls,
+      daemon: daemon,
+      fallbackReasons: fallbackReasons,
+    );
+  }
+}
+
+class _FixedSettingsStore extends SettingsStore {
+  _FixedSettingsStore(this.value)
+    : super(tokenRepository: InMemorySecureTokenRepository());
+
+  final AppSettings value;
+
+  @override
+  AppSettings get settings => value;
+
+  @override
+  Future<void> load() async {}
+}
+
+class _CountingDaemonController extends DaemonController {
+  _CountingDaemonController(DiagnosticsApi api) : super(diagnosticsApi: api);
+
+  int stops = 0;
+  int starts = 0;
+
+  @override
+  Future<DaemonCommandResult> stop(String diagnosticsUrl) async {
+    stops += 1;
+    return const DaemonCommandResult(ok: true, message: 'fake stopped');
+  }
+
+  @override
+  Future<DaemonCommandResult> startIfStopped(
+    AppSettings settings, {
+    int? vpnSettingsRevision,
+    bool interactive = true,
+    bool Function()? launchAllowed,
+  }) async {
+    starts += 1;
+    return const DaemonCommandResult(ok: true, message: 'fake started');
+  }
+}

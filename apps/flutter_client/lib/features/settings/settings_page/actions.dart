@@ -503,22 +503,27 @@ extension _SettingsPageActions on _SettingsPageState {
   Future<void> _openUpdateRelease(UpdateCheckResult result) async {
     final update = result.update;
     if (update == null) return;
-    final accountSession = accountSessionKey(widget.settingsStore.settings);
-    final noticeScope = AppNoticeScope.ownerOf(context);
-    final openResult = await _updateService.openReleaseOnce(update);
-    if (openResult != UpdateReleaseOpenResult.failed) return;
-    if (!mounted ||
-        accountSessionKey(widget.settingsStore.settings) != accountSession) {
-      return;
+    _setBusySource('open-update', true);
+    try {
+      final accountSession = accountSessionKey(widget.settingsStore.settings);
+      final noticeScope = AppNoticeScope.ownerOf(context);
+      final openResult = await _updateService.openReleaseOnce(update);
+      if (openResult != UpdateReleaseOpenResult.failed) return;
+      if (!mounted ||
+          accountSessionKey(widget.settingsStore.settings) != accountSession) {
+        return;
+      }
+      final strings = AppStrings.fromCode(
+        widget.settingsStore.settings.languageCode,
+      );
+      showAppNotice(
+        context,
+        scope: noticeScope,
+        content: Text(strings.updateOpenFailed),
+      );
+    } finally {
+      _setBusySource('open-update', false);
     }
-    final strings = AppStrings.fromCode(
-      widget.settingsStore.settings.languageCode,
-    );
-    showAppNotice(
-      context,
-      scope: noticeScope,
-      content: Text(strings.updateOpenFailed),
-    );
   }
 
   Future<void> _uploadCurrentSessionLogs() async {

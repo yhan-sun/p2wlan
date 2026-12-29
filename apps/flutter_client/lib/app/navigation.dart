@@ -54,6 +54,9 @@ class P2WlanShell extends StatefulWidget {
     this.updateResult,
     this.onOpenUpdate,
     this.onDismissUpdate,
+    this.onSettingsDirtyChanged,
+    this.onSettingsOperationBusyChanged,
+    this.onPageOperationBusyChanged,
   });
 
   final SettingsStore settingsStore;
@@ -70,6 +73,9 @@ class P2WlanShell extends StatefulWidget {
   final UpdateCheckResult? updateResult;
   final VoidCallback? onOpenUpdate;
   final VoidCallback? onDismissUpdate;
+  final ValueChanged<bool>? onSettingsDirtyChanged;
+  final ValueChanged<bool>? onSettingsOperationBusyChanged;
+  final void Function(String source, bool busy)? onPageOperationBusyChanged;
 
   @override
   State<P2WlanShell> createState() => _P2WlanShellState();
@@ -104,6 +110,13 @@ class _P2WlanShellState extends State<P2WlanShell> {
   /// category. Set by the SettingsPage via [onDirtyChanged]; when true,
   /// navigating away from Settings prompts a discard confirmation.
   var _settingsDirty = false;
+
+  void _updateSettingsDirty(bool dirty) {
+    if (_settingsDirty == dirty) return;
+    _settingsDirty = dirty;
+    widget.onSettingsDirtyChanged?.call(dirty);
+  }
+
   late final SettingsPageController _settingsController;
 
   @override
@@ -145,6 +158,14 @@ class _P2WlanShellState extends State<P2WlanShell> {
   void dispose() {
     widget.settingsStore.removeListener(_handleSettingsChanged);
     widget.statusStore.removeListener(_handleSessionChanged);
+    if (_settingsDirty) {
+      _settingsDirty = false;
+      widget.onSettingsDirtyChanged?.call(false);
+    }
+    widget.onSettingsOperationBusyChanged?.call(false);
+    for (final source in ['rooms', 'devices', 'diagnostics']) {
+      widget.onPageOperationBusyChanged?.call(source, false);
+    }
     _pageTitleController.dispose();
     super.dispose();
   }
@@ -270,7 +291,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
       _roomsSampledAt = null;
       // The mounted Settings page owns its draft state across its own session
       // transition; receive its onDirtyChanged callback instead of clearing it.
-      if (_section != P2WlanSection.settings) _settingsDirty = false;
+      if (_section != P2WlanSection.settings) _updateSettingsDirty(false);
     });
   }
 
@@ -982,6 +1003,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
         onOpenRoomDevice: _openRoomDevice,
+        onOperationBusyChanged: (busy) =>
+            widget.onPageOperationBusyChanged?.call('devices', busy),
       ),
       P2WlanSection.troubleshooting => DiagnosticsPage(
         settingsStore: widget.settingsStore,
@@ -994,6 +1017,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onOpenRooms: () => _select(P2WlanSection.interconnect),
         onOpenRoom: _openRoom,
         onOpenHome: () => _select(P2WlanSection.home),
+        onOperationBusyChanged: (busy) =>
+            widget.onPageOperationBusyChanged?.call('diagnostics', busy),
       ),
       P2WlanSection.interconnect => RoomsPage(
         key: roomsKey,
@@ -1026,6 +1051,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         showHeader: showPageHeader,
         showOverviewActions: !_isDesktopShell,
         onHeaderActionsChanged: _handleRoomsHeaderActions,
+        onBusyChanged: (busy) =>
+            widget.onPageOperationBusyChanged?.call('rooms', busy),
       ),
       P2WlanSection.settings => SettingsPage(
         settingsStore: widget.settingsStore,
@@ -1037,7 +1064,8 @@ class _P2WlanShellState extends State<P2WlanShell> {
         onReauthenticate: widget.onReauthenticate == null
             ? null
             : _requestReauthentication,
-        onDirtyChanged: (dirty) => _settingsDirty = dirty,
+        onDirtyChanged: _updateSettingsDirty,
+        onOperationBusyChanged: widget.onSettingsOperationBusyChanged,
         updateService: widget.updateService,
         showHeader: showPageHeader,
         desktopOverviewHeader: settingsOverviewHeader,
@@ -1257,7 +1285,7 @@ class _P2WlanShellState extends State<P2WlanShell> {
             ),
             onPressed: () {
               Navigator.of(context).pop();
-              _settingsDirty = false;
+              _updateSettingsDirty(false);
               _doSelect(targetSection);
             },
             child: Text(strings.discardChanges),

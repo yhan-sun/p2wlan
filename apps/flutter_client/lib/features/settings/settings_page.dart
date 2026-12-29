@@ -174,6 +174,7 @@ class SettingsPage extends StatefulWidget {
     this.onOpenTroubleshooting,
     this.onReauthenticate,
     this.onDirtyChanged,
+    this.onOperationBusyChanged,
     this.controller,
     this.startupRegistration,
     this.showHeader = true,
@@ -210,6 +211,10 @@ class SettingsPage extends StatefulWidget {
   /// (any category has unsaved drafts). The shell uses this to guard against
   /// silently losing settings when the user navigates away.
   final ValueChanged<bool>? onDirtyChanged;
+
+  /// Notifies the host as in-flight settings operations start or finish, so a
+  /// lite-tray handoff can conservatively wait or fall back to hide.
+  final ValueChanged<bool>? onOperationBusyChanged;
 
   final SettingsPageController? controller;
 
@@ -296,6 +301,8 @@ class _SettingsPageState extends State<SettingsPage> {
   var _showTokenField = false;
   var _uploadingLogs = false;
   var _checkingForUpdates = false;
+  final _busySources = <String>{};
+  var _lastNotifiedBusy = false;
   UpdateCheckResult? _updateCheckResult;
   String? _immediateSaved;
   (String, Future<void> Function())? _failedPreference;
@@ -336,7 +343,32 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!mounted) return;
     setState(fn);
     _notifyDirty();
+    _notifyBusy();
     _detailViewNotifier.value += 1;
+  }
+
+  void _setBusySource(String source, bool busy) {
+    if (!mounted) return;
+    final changed = busy
+        ? _busySources.add(source)
+        : _busySources.remove(source);
+    if (changed) _notifyBusy();
+  }
+
+  bool get _operationBusy =>
+      _busySources.isNotEmpty ||
+      _saving ||
+      _checkingForUpdates ||
+      _uploadingLogs ||
+      _nativeBuildInfoLoading ||
+      _vpnEngineStatusLoading ||
+      _reloadingDrafts;
+
+  void _notifyBusy() {
+    final busy = _operationBusy;
+    if (busy == _lastNotifiedBusy) return;
+    _lastNotifiedBusy = busy;
+    widget.onOperationBusyChanged?.call(busy);
   }
 
   void _rememberAccountProfile(AccountProfile profile) {
@@ -560,6 +592,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _lastNotifiedDirty = dirty;
       widget.onDirtyChanged?.call(dirty);
     }
+    _notifyBusy();
   }
 
   /// True when any visible category has unsaved drafts (excludes immediate-save
@@ -577,6 +610,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    if (_lastNotifiedBusy) {
+      _lastNotifiedBusy = false;
+      widget.onOperationBusyChanged?.call(false);
+    }
     widget.controller?._detach(_handleBackRequest);
     widget.settingsStore.removeListener(_onSettingsChanged);
     widget.statusStore.removeListener(_onStatusChanged);

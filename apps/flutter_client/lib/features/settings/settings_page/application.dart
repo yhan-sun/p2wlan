@@ -17,6 +17,14 @@ class _ApplicationSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final saving = state._saving;
+    final releaseUiSupported = state._capabilities.canReleaseUiToLiteTray;
+    final closeBehavior = normalizeCloseBehavior(state._closeBehavior);
+    final showReleaseUiHelper =
+        releaseUiSupported && closeBehavior == 'release-ui';
+    final closeBehaviorValue =
+        releaseUiSupported || closeBehavior != 'release-ui'
+        ? closeBehavior
+        : defaultCloseBehavior;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -25,6 +33,8 @@ class _ApplicationSection extends StatelessWidget {
             _StartupRegistrationPreference(
               registration: state._startupRegistration,
               strings: strings,
+              onBusyChanged: (busy) =>
+                  state._setBusySource('startup-registration', busy),
             ),
             if (!_usesDesktopSettings(context))
               const SizedBox(height: AppTokens.space16),
@@ -33,22 +43,31 @@ class _ApplicationSection extends StatelessWidget {
             _PersonalStartupPreference(
               store: state.widget.settingsStore,
               strings: strings,
+              onBusyChanged: (busy) =>
+                  state._setBusySource('startup-network', busy),
             ),
           if (state._capabilities.canUseSystemTray)
             _PreferenceRow(
               showDivider: false,
               label: strings.closeBehavior,
-              subtitle: strings.closeBehaviorHelper,
+              subtitle: showReleaseUiHelper
+                  ? strings.closeBehaviorReleaseUiHelper
+                  : strings.closeBehaviorHelper,
               trailing: AppSelect<String>(
                 width: _settingsControlWidth,
                 key: const ValueKey('settings-close-behavior-select'),
                 menuTitle: strings.closeBehavior,
-                value: state._closeBehavior,
+                value: closeBehaviorValue,
                 options: [
                   AppSelectOption(
                     value: 'keep-running',
                     label: strings.closeBehaviorKeepRunning,
                   ),
+                  if (releaseUiSupported)
+                    AppSelectOption(
+                      value: 'release-ui',
+                      label: strings.closeBehaviorReleaseUi,
+                    ),
                   AppSelectOption(
                     value: 'stop-and-quit',
                     label: strings.closeBehaviorStopAndQuit,
@@ -66,6 +85,7 @@ class _ApplicationSection extends StatelessWidget {
           _WakeTargetPreference(
             store: state.widget.settingsStore,
             strings: strings,
+            onBusyChanged: (busy) => state._setBusySource('wake-target', busy),
           ),
       ],
     );
@@ -76,10 +96,12 @@ class _PersonalStartupPreference extends StatefulWidget {
   const _PersonalStartupPreference({
     required this.store,
     required this.strings,
+    this.onBusyChanged,
   });
 
   final SettingsStore store;
   final AppStrings strings;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<_PersonalStartupPreference> createState() =>
@@ -97,13 +119,21 @@ class _PersonalStartupPreferenceState
       _pendingValue = enabled;
       _saveFailed = false;
     });
+    widget.onBusyChanged?.call(true);
     try {
       await widget.store.updateAutoStartPersonalNetwork(enabled);
     } on Object {
       if (mounted) setState(() => _saveFailed = true);
     } finally {
       if (mounted) setState(() => _pendingValue = null);
+      widget.onBusyChanged?.call(false);
     }
+  }
+
+  @override
+  void dispose() {
+    widget.onBusyChanged?.call(false);
+    super.dispose();
   }
 
   @override
@@ -167,10 +197,12 @@ class _StartupRegistrationPreference extends StatefulWidget {
   const _StartupRegistrationPreference({
     required this.registration,
     required this.strings,
+    this.onBusyChanged,
   });
 
   final StartupRegistration registration;
   final AppStrings strings;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<_StartupRegistrationPreference> createState() =>
@@ -190,6 +222,7 @@ class _StartupRegistrationPreferenceState
   }
 
   Future<void> _load() async {
+    widget.onBusyChanged?.call(true);
     try {
       final enabled = await widget.registration.isEnabled();
       if (!mounted) return;
@@ -203,7 +236,15 @@ class _StartupRegistrationPreferenceState
         _loading = false;
         _error = _StartupPreferenceFailure.read;
       });
+    } finally {
+      widget.onBusyChanged?.call(false);
     }
+  }
+
+  @override
+  void dispose() {
+    widget.onBusyChanged?.call(false);
+    super.dispose();
   }
 
   Future<void> _setEnabled(bool enabled) async {
@@ -211,6 +252,7 @@ class _StartupRegistrationPreferenceState
       _loading = true;
       _error = null;
     });
+    widget.onBusyChanged?.call(true);
     try {
       await widget.registration.setEnabled(enabled);
       final confirmed = await widget.registration.isEnabled();
@@ -228,6 +270,8 @@ class _StartupRegistrationPreferenceState
         _loading = false;
         _error = _StartupPreferenceFailure.update;
       });
+    } finally {
+      widget.onBusyChanged?.call(false);
     }
   }
 
@@ -291,10 +335,15 @@ String _startupUpdateError(AppStrings strings) =>
     strings.settingsLaunchAtLoginUpdateError;
 
 class _WakeTargetPreference extends StatefulWidget {
-  const _WakeTargetPreference({required this.store, required this.strings});
+  const _WakeTargetPreference({
+    required this.store,
+    required this.strings,
+    this.onBusyChanged,
+  });
 
   final SettingsStore store;
   final AppStrings strings;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<_WakeTargetPreference> createState() => _WakeTargetPreferenceState();
@@ -303,8 +352,15 @@ class _WakeTargetPreference extends StatefulWidget {
 class _WakeTargetPreferenceState extends State<_WakeTargetPreference> {
   bool _saving = false;
 
+  @override
+  void dispose() {
+    widget.onBusyChanged?.call(false);
+    super.dispose();
+  }
+
   Future<void> _save(bool value) async {
     setState(() => _saving = true);
+    widget.onBusyChanged?.call(true);
     final strings = widget.strings;
     final store = widget.store;
     final owner = accountSessionKey(store.settings);
@@ -331,6 +387,7 @@ class _WakeTargetPreferenceState extends State<_WakeTargetPreference> {
       );
     } finally {
       if (mounted) setState(() => _saving = false);
+      widget.onBusyChanged?.call(false);
     }
   }
 

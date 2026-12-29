@@ -866,7 +866,9 @@ String normalizeControlServer(String value) {
 
 String normalizeCloseBehavior(String value) {
   final normalized = value.trim();
-  if (normalized == 'keep-running' || normalized == 'stop-and-quit') {
+  if (normalized == 'keep-running' ||
+      normalized == 'stop-and-quit' ||
+      normalized == 'release-ui') {
     return normalized;
   }
   return defaultCloseBehavior;

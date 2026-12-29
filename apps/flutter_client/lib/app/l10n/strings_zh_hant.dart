@@ -396,6 +396,11 @@ const Map<String, String> appStringsZhHant = {
   'closeBehavior': '關閉視窗行為',
   'closeBehaviorHelper': '關閉主視窗後，P2WLAN 是否繼續保持背景執行。',
   'closeBehaviorKeepRunning': '繼續在背景執行',
+  'closeBehaviorReleaseUi': '釋放介面到輕量托盤',
+  'closeBehaviorReleaseUiHelper':
+      '關閉此視窗並退出介面，由輕量選單列助手保持網路與工作階段執行。點擊選單列圖示可重新開啟介面。',
+  'liteTrayReleaseBlockedNotice': '目前有未儲存的設定或正在進行的操作，無法釋放介面。視窗已隱藏，網路繼續執行。',
+  'liteTrayReleaseFailedNotice': '輕量選單列未能接管介面。視窗已隱藏，網路繼續執行。',
   'credentialSectionTitle': '驗證憑證',
   'credentialSaved': '已安全儲存',
   'credentialNotSaved': '未儲存憑證',

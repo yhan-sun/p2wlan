@@ -401,6 +401,12 @@ const Map<String, String> appStringsKo = {
   'closeBehavior': '창 닫기 동작',
   'closeBehaviorHelper': '주 창을 닫은 후에도 P2WLAN이 백그라운드에서 계속 실행될지 여부입니다.',
   'closeBehaviorKeepRunning': '백그라운드에서 계속 실행',
+  'closeBehaviorReleaseUi': 'UI를 라이트 트레이로 해제',
+  'closeBehaviorReleaseUiHelper': '이 창을 닫고 UI를 종료하면 라이트 메뉴 막대 도우미가 네트워크와 세션을 계속 유지합니다. 메뉴 막대 아이콘을 클릭하면 UI를 다시 엽니다.',
+  'liteTrayReleaseBlockedNotice':
+      '저장되지 않은 설정이나 진행 중인 작업이 있어 UI를 해제할 수 없습니다. 창을 숨겼으며 네트워크는 계속 실행됩니다.',
+  'liteTrayReleaseFailedNotice':
+      '라이트 메뉴 막대가 UI를 인계하지 못했습니다. 창을 숨겼으며 네트워크는 계속 실행됩니다.',
   'credentialSectionTitle': '인증',
   'credentialSaved': '안전하게 저장됨',
   'credentialNotSaved': '저장된 자격 증명 없음',

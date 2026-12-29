@@ -6,6 +6,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
   SettingsStore get _actionSettingsStore;
   StatusStore get _actionStatusStore;
   ControlApi get _controlApi;
+  ValueChanged<bool>? get onPeerOperationBusyChanged;
   void _peerRemoved(String nodeId);
 
   String? _copiedKey;
@@ -73,6 +74,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
       return;
     }
     setState(() => _busyPeerId = peer.nodeId);
+    onPeerOperationBusyChanged?.call(true);
     try {
       final savedName = await _controlApi.renameDevice(
         controlServer: settings.controlServer,
@@ -89,6 +91,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
     } finally {
       if (mounted && _busyPeerId == peer.nodeId) {
         setState(() => _busyPeerId = null);
+        onPeerOperationBusyChanged?.call(false);
       }
     }
   }
@@ -136,6 +139,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
       return false;
     }
     setState(() => _busyPeerId = peer.nodeId);
+    onPeerOperationBusyChanged?.call(true);
     try {
       await _controlApi.deleteDevice(
         controlServer: settings.controlServer,
@@ -155,6 +159,7 @@ mixin _PeerActions<T extends StatefulWidget> on State<T> {
     } finally {
       if (mounted && _busyPeerId == peer.nodeId) {
         setState(() => _busyPeerId = null);
+        onPeerOperationBusyChanged?.call(false);
       }
     }
   }
