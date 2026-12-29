@@ -155,7 +155,8 @@ void _registerUi06Tests() {
       });
       await tester.pump();
 
-      // Explicit refresh with an identical snapshot does not rebuild the page.
+      // Explicit refresh with identical counters still produces measured
+      // traffic intervals; only the chart section needs those updates.
       final rebuilds = <String, int>{};
       debugOnRebuildDirtyWidget = (element, builtOnce) {
         final name = element.widget.runtimeType.toString();
@@ -169,7 +170,11 @@ void _registerUi06Tests() {
         await tester.pump();
       }
       debugOnRebuildDirtyWidget = null;
-      expect(rebuilds['_NetworkActivity'], isNull);
+      expect(
+        rebuilds['_NetworkActivity'],
+        3,
+        reason: 'each measured traffic interval refreshes the chart',
+      );
       expect(rebuilds['_DesktopOnlineDevices'], isNull);
       expect(rebuilds['DashboardPage'], isNull);
     },
