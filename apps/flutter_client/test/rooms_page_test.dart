@@ -4477,6 +4477,134 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets(
+    'room input dialog disables controls and drops field focus while saving',
+    (tester) async {
+      final pending = Completer<FriendRoom>();
+      final api = await pump(tester, empty: true);
+      api.pendingCreate = pending;
+      await tester.tap(find.text('创建房间'));
+      await tester.pumpAndSettle();
+      final name = find.byKey(const ValueKey('房间名称'));
+      final password = find.byKey(const ValueKey('房间密码'));
+      await tester.enterText(name, '保存中的房间');
+      await tester.enterText(password, 'password123');
+      await tester.tap(find.text('确认'));
+      await tester.pump();
+      final nameInput = find.descendant(
+        of: name,
+        matching: find.byType(TextField),
+      );
+      final passwordInput = find.descendant(
+        of: password,
+        matching: find.byType(TextField),
+      );
+      expect(tester.widget<TextField>(nameInput).enabled, isFalse);
+      expect(tester.widget<TextField>(passwordInput).enabled, isFalse);
+      expect(tester.widget<TextField>(nameInput).focusNode!.hasFocus, isFalse);
+      expect(
+        tester.widget<TextField>(passwordInput).focusNode!.hasFocus,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, '正在保存…'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '取消'))
+            .onPressed,
+        isNull,
+      );
+      final close = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byIcon(Icons.close_rounded),
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(of: close, matching: find.byType(IconButton)),
+            )
+            .onPressed,
+        isNull,
+      );
+      for (var i = 0; i < 4; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      final focusContext = FocusManager.instance.primaryFocus?.context;
+      expect(
+        focusContext?.findAncestorWidgetOfExactType<FilledButton>(),
+        isNull,
+      );
+      expect(focusContext?.findAncestorWidgetOfExactType<TextButton>(), isNull);
+      expect(focusContext?.findAncestorWidgetOfExactType<TextField>(), isNull);
+      pending.complete(FriendRoom.fromJson(_room('owner')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'room input dialog advances Next and returns focus to the first invalid field',
+    (tester) async {
+      final api = await pump(tester, empty: true);
+      await tester.tap(find.text('创建房间'));
+      await tester.pumpAndSettle();
+      Finder input(String key) => find.descendant(
+        of: find.byKey(ValueKey(key)),
+        matching: find.byType(TextField),
+      );
+      final name = input('房间名称');
+      final password = input('房间密码');
+      expect(tester.widget<TextField>(name).focusNode!.hasFocus, isTrue);
+      await tester.enterText(name, '一起玩');
+      await tester.testTextInput.receiveAction(TextInputAction.next);
+      await tester.pump();
+      expect(tester.widget<TextField>(password).focusNode!.hasFocus, isTrue);
+      await tester.enterText(password, 'password123');
+      // Shift-Tab returns to the previous field without moving the text.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(tester.widget<TextField>(name).focusNode!.hasFocus, isTrue);
+      // A mouse click on the visibility child keeps the password editable.
+      await tester.tap(password, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      await tester.tap(find.byTooltip('显示房间密码'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(password).obscureText, isFalse);
+      expect(
+        tester.widget<TextField>(password).controller!.text,
+        'password123',
+      );
+      // Validation keeps the error inline and returns focus to the target.
+      await tester.enterText(name, '');
+      await tester.tap(password, kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      expect(tester.widget<TextField>(password).focusNode!.hasFocus, isTrue);
+      await tester.tap(find.text('确认'));
+      await tester.pumpAndSettle();
+      expect(find.text('请输入 1–64 个字符的名称'), findsOneWidget);
+      expect(tester.widget<TextField>(name).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<TextField>(password).focusNode!.hasFocus, isFalse);
+      expect(api.calls.where((call) => call.startsWith('create:')), isEmpty);
+      // The focused invalid field keeps its single red focus border.
+      await tester.enterText(name, '一起玩');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(tester.widget<TextField>(password).focusNode!.hasFocus, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(api.calls, contains('create:一起玩:password123'));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 bool _roomFocusWithin(WidgetTester tester, Finder scope) {

@@ -128,6 +128,10 @@ class AppHoverSurface extends StatefulWidget {
 
 class _AppHoverSurfaceState extends State<AppHoverSurface> {
   late final FocusNode _managedFocus = FocusNode(debugLabel: 'AppHoverSurface');
+  // Container inserts/removes its foreground wrapper when the focus ring
+  // toggles; keep the interactive subtree (and any nested focus node/state)
+  // alive across that structural change.
+  final Key _contentKey = GlobalKey(debugLabel: 'AppHoverSurface content');
   FocusNode? _listeningFocus;
   bool _hovered = false;
   bool _pressed = false;
@@ -163,7 +167,10 @@ class _AppHoverSurfaceState extends State<AppHoverSurface> {
   }
 
   void _handleFocusChanged() {
-    final focused = _focusNode.hasFocus;
+    // hasFocus is also true for a focused descendant. This surface paints
+    // its own ring, so only its own primary focus may own that visible
+    // feedback; nested buttons keep their independent keyboard focus.
+    final focused = _focusNode.hasPrimaryFocus;
     if (focused == _focused) return;
     setState(() => _focused = focused);
     widget.onFocusChange?.call(focused);
@@ -211,33 +218,36 @@ class _AppHoverSurfaceState extends State<AppHoverSurface> {
                   ),
                 )
               : null,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              focusNode: _focusNode,
-              canRequestFocus: widget.canRequestFocus && widget.enabled,
-              autofocus: widget.autofocus,
-              onTap: widget.enabled ? widget.onTap : null,
-              onHover: (inside) {
-                if (inside == _hovered) return;
-                setState(() => _hovered = inside);
-                widget.onHoverChanged?.call(inside && widget.enabled);
-              },
-              onHighlightChanged: (pressed) {
-                if (pressed == _pressed) return;
-                setState(() => _pressed = pressed);
-              },
-              mouseCursor: widget.enabled
-                  ? widget.mouseCursor
-                  : SystemMouseCursors.basic,
-              borderRadius: radius,
-              customBorder: RoundedRectangleBorder(borderRadius: radius),
-              overlayColor: const WidgetStatePropertyAll(Colors.transparent),
-              splashFactory: widget.splashFactory,
-              highlightColor: Colors.transparent,
-              hoverColor: Colors.transparent,
-              focusColor: Colors.transparent,
-              child: child,
+          child: KeyedSubtree(
+            key: _contentKey,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                focusNode: _focusNode,
+                canRequestFocus: widget.canRequestFocus && widget.enabled,
+                autofocus: widget.autofocus,
+                onTap: widget.enabled ? widget.onTap : null,
+                onHover: (inside) {
+                  if (inside == _hovered) return;
+                  setState(() => _hovered = inside);
+                  widget.onHoverChanged?.call(inside && widget.enabled);
+                },
+                onHighlightChanged: (pressed) {
+                  if (pressed == _pressed) return;
+                  setState(() => _pressed = pressed);
+                },
+                mouseCursor: widget.enabled
+                    ? widget.mouseCursor
+                    : SystemMouseCursors.basic,
+                borderRadius: radius,
+                customBorder: RoundedRectangleBorder(borderRadius: radius),
+                overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+                splashFactory: widget.splashFactory,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
+                focusColor: Colors.transparent,
+                child: child,
+              ),
             ),
           ),
         );

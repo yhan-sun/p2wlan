@@ -344,8 +344,32 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
 
   void _onHoverChange() => setState(() {});
   var _rowFocused = false;
+  var _rowHasFocus = false;
   Timer? _copyFeedback;
   String? _copiedAddress;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode.addListener(_handleRowFocusChange);
+    _rowFocused = _focusNode.hasPrimaryFocus;
+    _rowHasFocus = _focusNode.hasFocus;
+  }
+
+  void _handleRowFocusChange() {
+    final focused = _focusNode.hasPrimaryFocus;
+    final hasFocus = _focusNode.hasFocus;
+    if (focused == _rowFocused &&
+        hasFocus == _rowHasFocus &&
+        !(!hasFocus && _pointerFocus)) {
+      return;
+    }
+    setState(() {
+      _rowFocused = focused;
+      _rowHasFocus = hasFocus;
+      if (!hasFocus) _pointerFocus = false;
+    });
+  }
 
   @override
   void didUpdateWidget(covariant DesktopDeviceRow oldWidget) {
@@ -362,6 +386,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   void dispose() {
     _copyFeedback?.cancel();
     _hover.dispose();
+    _focusNode.removeListener(_handleRowFocusChange);
     _focusNode.dispose();
     super.dispose();
   }
@@ -567,14 +592,6 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             child: InkWell(
               key: widget.rowKey,
               focusNode: _focusNode,
-              onFocusChange: (value) {
-                if (value != _rowFocused || (!value && _pointerFocus)) {
-                  setState(() {
-                    _rowFocused = value;
-                    if (!value) _pointerFocus = false;
-                  });
-                }
-              },
               onTapDown: (_) => _pointerTap = true,
               mouseCursor: widget.onOpen == null
                   ? SystemMouseCursors.basic
@@ -582,8 +599,11 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               onTap: widget.onOpen == null
                   ? null
                   : () {
-                      _pointerFocus = _pointerTap;
+                      final pointerFocus = _pointerTap;
                       _pointerTap = false;
+                      if (_pointerFocus != pointerFocus) {
+                        setState(() => _pointerFocus = pointerFocus);
+                      }
                       _focusNode.requestFocus();
                       widget.onOpen!();
                     },
@@ -608,7 +628,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
                       focused: _rowFocused && !_pointerFocus,
                       showActions:
                           _hover.value ||
-                          (_rowFocused && !_pointerFocus) ||
+                          (_rowHasFocus && !_pointerFocus) ||
                           _menuOpen,
                       useSharedPathIndicator: widget.useSharedPathIndicator,
                       compactDirectory: widget.compactDirectory,
@@ -660,18 +680,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             if (_surfaceHovered) setState(() => _surfaceHovered = false);
             if (widget.catalog) _hover.update(false);
           },
-          child: widget.catalog
-              ? Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onFocusChange: (value) {
-                    if (value != _rowFocused) {
-                      setState(() => _rowFocused = value);
-                    }
-                  },
-                  child: row,
-                )
-              : row,
+          child: row,
         );
         return CallbackShortcuts(
           bindings: {
@@ -713,7 +722,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
     final peer = item.peer;
     final theme = Theme.of(context);
     final metricStyle = _metricStyle(theme, colors);
-    final highlight = selected && !_focusNode.hasFocus;
+    final highlight = selected && !_focusNode.hasPrimaryFocus;
     final active = highlight || focused || hovered;
     return AnimatedContainer(
       duration: _rowMotionDuration(context),
@@ -725,10 +734,20 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
             ? _rowHoverWash(context, colors)
             : _rowHoverWash(context, colors).withValues(alpha: 0),
         borderRadius: active ? BorderRadius.circular(_rowRadius) : null,
-        border: focused
-            ? Border.all(color: colors.focus, width: 1.5)
-            : Border(bottom: BorderSide(color: colors.divider)),
+        border: Border.all(
+          color: focused ? colors.focus : Colors.transparent,
+          width: focused ? 1.5 : 0,
+        ),
       ),
+      // Keep a non-null foreground decoration (empty while focused) so the
+      // interactive subtree and nested focus nodes stay mounted. The
+      // unfocused divider lives here so the focus ring can tween a uniform
+      // border + borderRadius without a non-uniform border assertion.
+      foregroundDecoration: focused
+          ? const BoxDecoration()
+          : BoxDecoration(
+              border: Border(bottom: BorderSide(color: colors.divider)),
+            ),
       padding: const EdgeInsets.symmetric(
         horizontal: AppTokens.space8,
         vertical: AppTokens.space4,

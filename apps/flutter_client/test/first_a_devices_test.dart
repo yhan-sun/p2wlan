@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:p2wlan_flutter_client/app/app_strings.dart';
 import 'package:p2wlan_flutter_client/app/app_theme.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/api/diagnostics_api.dart';
 import 'package:p2wlan_flutter_client/core/api/wake_api.dart';
 import 'package:p2wlan_flutter_client/core/capabilities/platform_capabilities.dart';
@@ -18,6 +20,7 @@ import 'package:p2wlan_flutter_client/features/nodes/nodes_page.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_dialog.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_device_row.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 
 class _FirstAStatus extends StatusStore {
   _FirstAStatus(SettingsStore settings, this.value)
@@ -206,41 +209,106 @@ Future<_FirstAFixture> _fixture(
   return value!;
 }
 
-Widget _host(_FirstAFixture fixture, {bool disableAnimations = false}) =>
-    MaterialApp(
-      theme: AppTheme.lightThemeFor('zh-Hans', operatingSystem: 'macos'),
-      home: Builder(
-        builder: (context) => MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            size: const Size(1280, 900),
-            disableAnimations: disableAnimations,
-          ),
-          child: AppStringsScope(
-            strings: AppStrings.fromCode('zh-Hans'),
-            child: Scaffold(
-              body: NodesPage(
-                settingsStore: fixture.settings,
-                statusStore: fixture.status,
-                capabilities: PlatformCapabilities.fromPlatform('macos'),
-              ),
-            ),
+Widget _host(
+  _FirstAFixture fixture, {
+  bool disableAnimations = false,
+  Size size = const Size(1280, 900),
+  double textScale = 1,
+  String platform = 'macos',
+}) => MaterialApp(
+  theme: AppTheme.lightThemeFor(
+    'zh-Hans',
+    operatingSystem: platform == 'android' ? 'android' : 'macos',
+  ),
+  home: Builder(
+    builder: (context) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        size: size,
+        textScaler: TextScaler.linear(textScale),
+        disableAnimations: disableAnimations,
+      ),
+      child: AppStringsScope(
+        strings: AppStrings.fromCode('zh-Hans'),
+        child: Scaffold(
+          body: NodesPage(
+            settingsStore: fixture.settings,
+            statusStore: fixture.status,
+            capabilities: PlatformCapabilities.fromPlatform(platform),
           ),
         ),
       ),
-    );
+    ),
+  ),
+);
 
 Future<void> _pump(
   WidgetTester tester,
   _FirstAFixture fixture, {
   Size size = const Size(1280, 900),
   bool disableAnimations = false,
+  double textScale = 1,
+  String platform = 'macos',
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(_host(fixture, disableAnimations: disableAnimations));
+  await tester.pumpWidget(
+    _host(
+      fixture,
+      disableAnimations: disableAnimations,
+      size: size,
+      textScale: textScale,
+      platform: platform,
+    ),
+  );
   await tester.pumpAndSettle();
+}
+
+bool _focusWithin(WidgetTester tester, Finder ancestor) {
+  final focused = FocusManager.instance.primaryFocus;
+  if (focused == null) return false;
+  final context = focused.context;
+  if (context == null) return false;
+  return find
+      .descendant(
+        of: ancestor,
+        matching: find.byElementPredicate((e) => e == context),
+      )
+      .evaluate()
+      .isNotEmpty;
+}
+
+Color? _animatedBorderColor(WidgetTester tester, Finder row) {
+  for (final box in tester.widgetList<AnimatedContainer>(
+    find.ancestor(of: row, matching: find.byType(AnimatedContainer)),
+  )) {
+    final decoration = box.decoration;
+    if (decoration is BoxDecoration &&
+        decoration.borderRadius == BorderRadius.circular(8)) {
+      final border = decoration.border;
+      if (border is Border) return border.top.color;
+    }
+  }
+  return null;
+}
+
+Finder _searchFocusBorder(WidgetTester tester, Finder search) {
+  final colors = P2WlanColors.of(tester.element(search));
+  final stack = find.ancestor(of: search, matching: find.byType(Stack)).first;
+  return find.descendant(
+    of: stack,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is DecoratedBox &&
+          widget.decoration is BoxDecoration &&
+          (widget.decoration as BoxDecoration).border is Border &&
+          ((widget.decoration as BoxDecoration).border! as Border).top.color ==
+              colors.focus &&
+          (widget.decoration as BoxDecoration).borderRadius ==
+              BorderRadius.circular(9),
+    ),
+  );
 }
 
 class _FirstAWakeApi implements WakeApi {
@@ -657,6 +725,296 @@ void main() {
       expect(fixture.status.cancelCalls, 1);
       expect(fixture.status.running, isFalse);
       expect(find.byKey(const Key('node-speedtest-dialog')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: toolbar keeps one focus paint, stable text start, Tab and reverse',
+    (tester) async {
+      final fixture = await _fixture(tester, zero: false);
+      addTearDown(fixture.dispose);
+      await _pump(tester, fixture, size: const Size(866, 575));
+      final colors = P2WlanColors.of(tester.element(find.byType(NodesPage)));
+      final search = find.byKey(const Key('nodes-search-field'));
+      final searchField = tester.widget<TextField>(search);
+      final searchEditable = find
+          .descendant(of: search, matching: find.byType(EditableText))
+          .first;
+      final startBeforeFocus = tester.getRect(searchEditable);
+      searchField.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(searchField.focusNode!.hasFocus, isTrue);
+      expect(tester.getRect(searchEditable), startBeforeFocus);
+      expect(_searchFocusBorder(tester, search), findsOneWidget);
+
+      // Typing keeps the text start fixed; the clear child owns focus alone
+      // and the parent field ring disappears instead of stacking with it.
+      await tester.enterText(search, 'mac');
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(searchEditable).left, startBeforeFocus.left);
+      final clear = find.byKey(const Key('nodes-search-clear'));
+      Focus.of(
+        tester.element(find.descendant(of: clear, matching: find.byType(Icon))),
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      expect(searchField.focusNode!.hasFocus, isFalse);
+      expect(_focusWithin(tester, clear), isTrue);
+      expect(_searchFocusBorder(tester, search), findsNothing);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+
+      // Filter button keeps its text start and uses the theme's single 2px
+      // focus side instead of an extra wrapper border.
+      final filter = find.byKey(const Key('nodes-filter-online'));
+      final filterText = find.descendant(
+        of: filter,
+        matching: find.byType(Text),
+      );
+      final filterStart = tester.getRect(filterText);
+      Focus.of(tester.element(filterText)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, filter), isTrue);
+      expect(tester.getRect(filterText), filterStart);
+      final filterButton = tester.widget<TextButton>(filter);
+      final filterTheme = Theme.of(tester.element(filter));
+      final focusedStates = {WidgetState.focused};
+      final filterSide =
+          filterButton.style?.side?.resolve(focusedStates) ??
+          filterTheme.textButtonTheme.style?.side?.resolve(focusedStates);
+      expect(filterSide?.width, 2);
+      expect(filterSide?.color, colors.focus);
+
+      // Sort trigger paints exactly one focus pill, suppresses the duplicate
+      // InkWell overlay, and never moves its label start.
+      final sort = find.byKey(const Key('nodes-sort-button'));
+      final sortLabel = find.descendant(of: sort, matching: find.byType(Text));
+      final sortStart = tester.getRect(sortLabel);
+      Focus.of(tester.element(sortLabel)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, sort), isTrue);
+      expect(tester.getRect(sortLabel), sortStart);
+      expect(Theme.of(tester.element(sort)).focusColor, Colors.transparent);
+      final focusedInks = tester
+          .widgetList<Ink>(
+            find.descendant(of: sort, matching: find.byType(Ink)),
+          )
+          .where((ink) {
+            final decoration = ink.decoration;
+            return decoration is BoxDecoration &&
+                decoration.color == colors.selectedSurface &&
+                decoration.border == null;
+          });
+      expect(focusedInks, hasLength(1));
+
+      // Forward and reverse Tab keep independent targets and restore search.
+      searchField.focusNode!.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(
+        FocusManager.instance.primaryFocus,
+        isNot(same(searchField.focusNode)),
+      );
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, same(searchField.focusNode));
+      expect(_searchFocusBorder(tester, search), findsOneWidget);
+
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(_searchFocusBorder(tester, search), findsNothing);
+
+      // Mouse click still focuses the editable field exactly once.
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      expect(searchField.focusNode!.hasFocus, isTrue);
+      expect(_searchFocusBorder(tester, search), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: local edit dialog error stays one focus target with aligned field start',
+    (tester) async {
+      final fixture = await _fixture(tester, zero: false);
+      addTearDown(fixture.dispose);
+      await _pump(tester, fixture, size: const Size(866, 575));
+      await tester.tap(find.byKey(const Key('nodes-edit-local')));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      final fields = find.descendant(
+        of: dialog,
+        matching: find.byType(TextField),
+      );
+      expect(fields, findsNWidgets(2));
+      final nameEditable = find.descendant(
+        of: fields.at(0),
+        matching: find.byType(EditableText),
+      );
+      final ipEditable = find.descendant(
+        of: fields.at(1),
+        matching: find.byType(EditableText),
+      );
+      final nameStart = tester.getRect(nameEditable).left;
+      final ipStart = tester.getRect(ipEditable).left;
+      expect(nameStart, ipStart);
+      final ipFocus = tester.widget<EditableText>(ipEditable).focusNode;
+      ipFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(ipEditable).left, ipStart);
+      await tester.enterText(fields.at(0), '   ');
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      final nameFocus = tester.widget<EditableText>(nameEditable).focusNode;
+      nameFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.text('设备名称不能为空'), findsOneWidget);
+      expect(tester.getRect(nameEditable).left, nameStart);
+      final focusedDecorators = tester
+          .widgetList<InputDecorator>(
+            find.descendant(of: dialog, matching: find.byType(InputDecorator)),
+          )
+          .where((decorator) => decorator.isFocused)
+          .length;
+      expect(focusedDecorators, 1);
+      expect(nameFocus.hasPrimaryFocus, isTrue);
+      expect(ipFocus.hasPrimaryFocus, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: mobile local row and peer row keep child buttons independently focused',
+    (tester) async {
+      final fixture = await _fixture(tester, zero: false);
+      addTearDown(fixture.dispose);
+      await _pump(
+        tester,
+        fixture,
+        size: const Size(390, 844),
+        platform: 'android',
+      );
+      final colors = P2WlanColors.of(tester.element(find.byType(NodesPage)));
+      final localRowFinder = find.byKey(const Key('nodes-local-row'));
+      expect(localRowFinder, findsOneWidget);
+      final edit = find.byKey(const Key('nodes-edit-local'));
+      final editIcon = find.descendant(
+        of: edit,
+        matching: find.byType(DesktopIcon),
+      );
+      Focus.of(tester.element(editIcon)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, edit), isTrue);
+      var localRow = tester.widget<InkWell>(localRowFinder);
+      expect(localRow.focusColor, Colors.transparent);
+      localRow.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      localRow = tester.widget<InkWell>(localRowFinder);
+      expect(localRow.focusColor, colors.selectedSurface);
+      expect(localRow.focusNode!.hasPrimaryFocus, isTrue);
+      // Parent row primary -> child edit button: only the child keeps focus
+      // feedback; the row listener must react without a global FocusManager
+      // subscription.
+      Focus.of(tester.element(editIcon)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, edit), isTrue);
+      localRow = tester.widget<InkWell>(localRowFinder);
+      expect(localRow.focusNode!.hasPrimaryFocus, isFalse);
+      expect(localRow.focusColor, Colors.transparent);
+      // Child -> parent transition restores the row's own focus fill.
+      localRow.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<InkWell>(localRowFinder).focusColor,
+        colors.selectedSurface,
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<InkWell>(localRowFinder).focusColor,
+        Colors.transparent,
+      );
+
+      final peerRow = find.byKey(const Key('node-row-peer-mac-mini'));
+      await tester.ensureVisible(peerRow);
+      await tester.pumpAndSettle();
+      final peerInk = tester.widget<InkWell>(peerRow);
+      peerInk.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, peerRow), isTrue);
+      expect(_animatedBorderColor(tester, peerRow), colors.focus);
+      final wake = find.descendant(
+        of: peerRow,
+        matching: find.byType(IconButton),
+      );
+      expect(wake, findsOneWidget);
+      final wakeIcon = find.descendant(
+        of: wake,
+        matching: find.byType(DesktopIcon),
+      );
+      Focus.of(tester.element(wakeIcon)).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, wake), isTrue);
+      expect(peerInk.focusNode!.hasPrimaryFocus, isFalse);
+      expect(_animatedBorderColor(tester, peerRow), Colors.transparent);
+      // Child -> parent transition restores only the row's own ring.
+      peerInk.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(peerInk.focusNode!.hasPrimaryFocus, isTrue);
+      expect(_animatedBorderColor(tester, peerRow), colors.focus);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: 680x500 200% keeps focused toolbar and local edit error usable',
+    (tester) async {
+      final fixture = await _fixture(tester, zero: false);
+      addTearDown(fixture.dispose);
+      await _pump(tester, fixture, size: const Size(680, 500), textScale: 2);
+      final search = find.byKey(const Key('nodes-search-field'));
+      final searchField = tester.widget<TextField>(search);
+      searchField.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(searchField.focusNode!.hasFocus, isTrue);
+      expect(_searchFocusBorder(tester, search), findsOneWidget);
+      final filter = find.byKey(const Key('nodes-filter-online'));
+      Focus.of(
+        tester.element(
+          find.descendant(of: filter, matching: find.byType(Text)),
+        ),
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, filter), isTrue);
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.byKey(const Key('nodes-edit-local')));
+      await tester.tap(find.byKey(const Key('nodes-edit-local')));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      final fields = find.descendant(
+        of: dialog,
+        matching: find.byType(TextField),
+      );
+      expect(fields, findsNWidgets(2));
+      await tester.enterText(fields.at(0), '   ');
+      await tester.ensureVisible(find.widgetWithText(FilledButton, '保存'));
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+      final nameEditable = find.descendant(
+        of: fields.at(0),
+        matching: find.byType(EditableText),
+      );
+      final start = tester.getRect(nameEditable).left;
+      tester.widget<EditableText>(nameEditable).focusNode.requestFocus();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(nameEditable).left, start);
+      expect(find.text('设备名称不能为空'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

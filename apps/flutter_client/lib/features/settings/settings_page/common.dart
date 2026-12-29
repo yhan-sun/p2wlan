@@ -615,7 +615,7 @@ class _SettingsField extends StatelessWidget {
       onSubmitted: onSubmitted,
       onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
       style: TextStyle(fontSize: desktop ? 13 : 14, color: colors.textPrimary),
-      textAlign: desktop ? TextAlign.end : TextAlign.start,
+      textAlign: TextAlign.start,
       decoration: InputDecoration(
         labelText: desktop ? null : label,
         floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -630,7 +630,7 @@ class _SettingsField extends StatelessWidget {
             ? const BoxConstraints(minHeight: 33)
             : const BoxConstraints(minHeight: 48),
         contentPadding: desktop
-            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 8)
+            ? const EdgeInsets.symmetric(horizontal: 13, vertical: 8)
             : null,
         border: desktop ? InputBorder.none : null,
         enabledBorder: desktop ? InputBorder.none : null,
@@ -674,6 +674,7 @@ class _SettingsField extends StatelessWidget {
             showDivider: false,
           )
         : field;
+    if (desktop) return trailingOrInline;
     return Align(
       alignment: AlignmentDirectional.centerStart,
       child: ConstrainedBox(

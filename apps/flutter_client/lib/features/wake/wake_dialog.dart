@@ -440,23 +440,33 @@ class _WakeDialogState extends State<WakeDialog> {
           Builder(
             builder: (context) => OutlinedButton(
               onPressed: _busy || _deadline != null ? null : _load,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: colors.textPrimary,
-                backgroundColor: colors.surfaceMuted,
-                side: BorderSide.none,
-                minimumSize: const Size(0, 36),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 8,
-                ),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.compact,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                textStyle: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
-              ),
+              style:
+                  OutlinedButton.styleFrom(
+                    foregroundColor: colors.textPrimary,
+                    backgroundColor: colors.surfaceMuted,
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    textStyle: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
+                  ).copyWith(
+                    // Keep the soft borderless resting surface while restoring the
+                    // keyboard-only focus ring that BorderSide.none overrode.
+                    side: WidgetStateProperty.resolveWith(
+                      (states) =>
+                          states.contains(WidgetState.focused) &&
+                              !states.contains(WidgetState.disabled)
+                          ? BorderSide(color: colors.focus, width: 2)
+                          : BorderSide.none,
+                    ),
+                  ),
               child: Text(_s.refresh),
             ),
           ),

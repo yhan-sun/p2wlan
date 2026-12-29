@@ -34,8 +34,28 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
     vsync: this,
     duration: _dHoverFadeDuration,
   );
+  FocusNode? _managedFocusNode;
   var _focused = false;
   var _pressed = false;
+
+  FocusNode get _surfaceFocusNode =>
+      widget.focusNode ??
+      (_managedFocusNode ??= FocusNode(canRequestFocus: widget.onTap != null));
+
+  @override
+  void initState() {
+    super.initState();
+    _surfaceFocusNode.canRequestFocus = widget.onTap != null;
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsTapSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode ||
+        oldWidget.onTap != widget.onTap) {
+      _surfaceFocusNode.canRequestFocus = widget.onTap != null;
+    }
+  }
 
   void _setHover(bool inside) {
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -53,6 +73,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
 
   @override
   void dispose() {
+    _managedFocusNode?.dispose();
     _hover.dispose();
     super.dispose();
   }
@@ -72,7 +93,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
       animation: _hover,
       child: InkWell(
         key: widget.interactionKey,
-        focusNode: widget.focusNode,
+        focusNode: _surfaceFocusNode,
         excludeFromSemantics: true,
         canRequestFocus: widget.onTap != null,
         onTap: widget.onTap,
@@ -80,7 +101,10 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
         onHighlightChanged: widget.onTap == null
             ? null
             : (value) => setState(() => _pressed = value),
-        onFocusChange: (value) => setState(() => _focused = value),
+        onFocusChange: (value) {
+          final focused = value && _surfaceFocusNode.hasPrimaryFocus;
+          if (_focused != focused) setState(() => _focused = focused);
+        },
         mouseCursor: widget.onTap == null
             ? MouseCursor.defer
             : SystemMouseCursors.click,

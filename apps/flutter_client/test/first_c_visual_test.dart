@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -30,6 +31,7 @@ const _rootKey = ValueKey('first-c-shell-root');
 final _dir = Platform.environment['P2WLAN_FIRST_C_DIR']?.trim();
 final _polishDir = Platform.environment['P2WLAN_POLISH_C_DIR']?.trim();
 final _detailDir = Platform.environment['P2WLAN_DETAIL_C_DIR']?.trim();
+final _focusDir = Platform.environment['P2WLAN_FOCUS_C_DIR']?.trim();
 final _desktop = PlatformCapabilities.fromPlatform('macos');
 
 DiagnosticsSnapshot _snapshot({
@@ -416,6 +418,7 @@ Future<Uint8List> _png(WidgetTester tester) async {
 final _manifest = <Map<String, Object?>>[];
 final _polishManifest = <Map<String, Object?>>[];
 final _detailManifest = <Map<String, Object?>>[];
+final _focusManifest = <Map<String, Object?>>[];
 
 Future<void> _save(
   WidgetTester tester,
@@ -1776,11 +1779,563 @@ void _detailHomeTests() {
   );
 }
 
+bool _rowHasFocusBorder(WidgetTester tester, Finder row) {
+  for (final element
+      in find
+          .descendant(of: row, matching: find.byType(AnimatedContainer))
+          .evaluate()) {
+    final widget = element.widget as AnimatedContainer;
+    final decoration = widget.decoration;
+    if (decoration is BoxDecoration && decoration.border is Border) {
+      final border = decoration.border! as Border;
+      if (border.top.style != BorderStyle.none &&
+          border.top.width > 0 &&
+          border.top.color.a > 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+FocusNode _nestedFocusNode(WidgetTester tester, Finder target) {
+  final nestedFocus = find
+      .descendant(of: target, matching: find.byType(Focus))
+      .first;
+  final inner = find
+      .descendant(of: nestedFocus, matching: find.byType(MouseRegion))
+      .first;
+  final node = Focus.of(tester.element(inner));
+  expect(node.canRequestFocus, isTrue, reason: 'focusable nested target');
+  return node;
+}
+
+Future<void> _focusCaptureTests(WidgetTester tester) async {
+  _focusManifest.clear();
+  for (final dark in [false, true]) {
+    final label = dark ? 'dark' : 'light';
+    final fixture = await _fixture(
+      tester,
+      language: 'zh-Hans',
+      snapshot: _snapshot(),
+    );
+    addTearDown(fixture.dispose);
+    await _pump(
+      tester,
+      fixture,
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+    );
+    final rowFinder = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget.key != null &&
+              widget.key.toString().contains('home-device-row-'),
+        )
+        .first;
+    final rowInk = tester.widget<InkWell>(rowFinder);
+    rowInk.focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(rowInk.focusNode!.hasPrimaryFocus, isTrue);
+    await _save(
+      tester,
+      'home_row_focus_866x575_$label.png',
+      scene: 'Home device row primary focus (actual keyboard focus)',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+      platform: 'macos',
+      textScale: 1,
+      state: 'home_row_primary_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    _focusManifest.last['focus'] = {
+      'target': 'home-device-row',
+      'primary': true,
+      'row_focus_border': _rowHasFocusBorder(tester, rowFinder),
+    };
+
+    final copyFinder = find.byKey(const Key('node-quick-copy-peer-macmini'));
+    expect(copyFinder, findsOneWidget);
+    final copyNode = _nestedFocusNode(tester, copyFinder);
+    copyNode.requestFocus();
+    await tester.pumpAndSettle();
+    expect(copyNode.hasPrimaryFocus, isTrue);
+    expect(rowInk.focusNode!.hasPrimaryFocus, isFalse);
+    expect(rowInk.focusNode!.hasFocus, isTrue);
+    await _save(
+      tester,
+      'home_row_child_focus_866x575_$label.png',
+      scene: 'Home device row nested copy button primary focus',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+      platform: 'macos',
+      textScale: 1,
+      state: 'home_row_child_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    final rowBorderWithChild = _rowHasFocusBorder(tester, rowFinder);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final rowBorderAfterBlur = _rowHasFocusBorder(tester, rowFinder);
+    _focusManifest.last['focus'] = {
+      'target': 'node-quick-copy-peer-macmini',
+      'primary': true,
+      'row_focus_border': rowBorderWithChild,
+      'child_visible': copyFinder.evaluate().isNotEmpty,
+      'row_focus_border_after_blur': rowBorderAfterBlur,
+    };
+    _restore();
+
+    final sidebarFixture = await _fixture(
+      tester,
+      language: 'zh-Hans',
+      snapshot: _snapshot(),
+    );
+    addTearDown(sidebarFixture.dispose);
+    await _pump(
+      tester,
+      sidebarFixture,
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+    );
+    final sidebarItem = find.byKey(const ValueKey('sidebar-home'));
+    final sidebarInk = find
+        .descendant(of: sidebarItem, matching: find.byType(InkWell))
+        .first;
+    final sidebarNode = tester.widget<InkWell>(sidebarInk).focusNode!;
+    sidebarNode.requestFocus();
+    await tester.pumpAndSettle();
+    expect(sidebarNode.hasPrimaryFocus, isTrue);
+    await _save(
+      tester,
+      'sidebar_home_focus_866x575_$label.png',
+      scene: 'Selected sidebar home item primary focus',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+      platform: 'macos',
+      textScale: 1,
+      state: 'sidebar_home_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    _focusManifest.last['focus'] = {'target': 'sidebar-home', 'primary': true};
+    _restore();
+
+    final diagFixture = await _fixture(
+      tester,
+      language: 'zh-Hans',
+      snapshot: _snapshot(),
+    );
+    addTearDown(diagFixture.dispose);
+    await _pump(
+      tester,
+      diagFixture,
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+    );
+    await tester.tap(find.byKey(const Key('shell-desktop-diagnostics')));
+    await tester.pumpAndSettle();
+    final advanced = find.byKey(const Key('diagnostics-advanced'));
+    await tester.ensureVisible(advanced);
+    await tester.pumpAndSettle();
+    final advancedInk = find
+        .descendant(of: advanced, matching: find.byType(InkWell))
+        .first;
+    final advancedNode = tester.widget<InkWell>(advancedInk).focusNode!;
+    advancedNode.requestFocus();
+    await tester.pumpAndSettle();
+    expect(advancedNode.hasPrimaryFocus, isTrue);
+    await _save(
+      tester,
+      'diagnostics_advanced_focus_866x575_$label.png',
+      scene: 'Diagnostics advanced disclosure row primary focus',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(866, 575),
+      platform: 'macos',
+      textScale: 1,
+      state: 'diagnostics_advanced_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    _focusManifest.last['focus'] = {
+      'target': 'diagnostics-advanced',
+      'primary': true,
+    };
+    _restore();
+  }
+  for (final dark in [false, true]) {
+    final label = dark ? 'dark' : 'light';
+    final fixture = await _fixture(
+      tester,
+      language: 'zh-Hans',
+      snapshot: _snapshot(),
+    );
+    addTearDown(fixture.dispose);
+    await _pump(
+      tester,
+      fixture,
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(680, 500),
+      textScale: 2,
+    );
+    final rowFinder = find
+        .byWidgetPredicate(
+          (widget) =>
+              widget.key != null &&
+              widget.key.toString().contains('home-device-row-'),
+        )
+        .first;
+    await tester.ensureVisible(rowFinder);
+    await tester.pumpAndSettle();
+    final rowInk = tester.widget<InkWell>(rowFinder);
+    rowInk.focusNode!.requestFocus();
+    await tester.pumpAndSettle();
+    expect(rowInk.focusNode!.hasPrimaryFocus, isTrue);
+    await _save(
+      tester,
+      'narrow_680x500_zh_200_row_focus_$label.png',
+      scene: 'Home device row primary focus at 680x500 200 percent',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(680, 500),
+      platform: 'macos',
+      textScale: 2,
+      state: 'narrow_home_row_primary_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    _focusManifest.last['focus'] = {
+      'target': 'home-device-row',
+      'primary': true,
+      'row_focus_border': _rowHasFocusBorder(tester, rowFinder),
+    };
+    final copyFinder = find.byKey(const Key('node-quick-copy-peer-macmini'));
+    expect(copyFinder, findsOneWidget);
+    await tester.ensureVisible(copyFinder);
+    await tester.pumpAndSettle();
+    final copyNode = _nestedFocusNode(tester, copyFinder);
+    copyNode.requestFocus();
+    await tester.pumpAndSettle();
+    expect(copyNode.hasPrimaryFocus, isTrue);
+    expect(rowInk.focusNode!.hasPrimaryFocus, isFalse);
+    final rowBorderWithChild = _rowHasFocusBorder(tester, rowFinder);
+    await _save(
+      tester,
+      'narrow_680x500_zh_200_child_focus_$label.png',
+      scene: 'Home device row nested copy focus at 680x500 200 percent',
+      dark: dark,
+      language: 'zh-Hans',
+      size: const Size(680, 500),
+      platform: 'macos',
+      textScale: 2,
+      state: 'narrow_home_row_child_focus',
+      root: _focusDir,
+      manifest: _focusManifest,
+    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    _focusManifest.last['focus'] = {
+      'target': 'node-quick-copy-peer-macmini',
+      'primary': true,
+      'row_focus_border': rowBorderWithChild,
+      'child_visible': true,
+      'row_focus_border_after_blur': _rowHasFocusBorder(tester, rowFinder),
+    };
+    _restore();
+  }
+  await tester.runAsync(() async {
+    final file = File('${_focusDir!}${Platform.pathSeparator}manifest.json');
+    await file.writeAsString(
+      const JsonEncoder.withIndent('  ').convert({
+        'generated_for': 'P2WLAN-Focus-20261229 C evidence; synthetic fixtures only; production Flutter routes',
+        'images': _focusManifest,
+      }),
+      flush: true,
+    );
+  });
+}
+
+void _focusTests() {
+  Finder firstHomeRow() => find
+      .byWidgetPredicate(
+        (widget) =>
+            widget.key != null &&
+            widget.key.toString().contains('home-device-row-'),
+      )
+      .first;
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'focus C home row Tab reverse child focus and blur clear ring dark=$dark',
+      (tester) async {
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: _snapshot(),
+        );
+        addTearDown(fixture.dispose);
+        await _pump(
+          tester,
+          fixture,
+          dark: dark,
+          language: 'zh-Hans',
+          size: const Size(866, 575),
+        );
+        final row = firstHomeRow();
+        final rowFocus = tester.widget<InkWell>(row).focusNode!;
+        rowFocus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isTrue);
+
+        // Tab moves into the row's nested action; the parent ring clears and
+        // the quick action stays mounted rather than disappearing mid-focus.
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final nested = FocusManager.instance.primaryFocus;
+        expect(nested, isNotNull);
+        expect(identical(nested, rowFocus), isFalse);
+        expect(rowFocus.hasPrimaryFocus, isFalse);
+        expect(rowFocus.hasFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        final copy = find.byKey(const Key('node-quick-copy-peer-macmini'));
+        expect(copy, findsOneWidget);
+
+        // Reverse Tab returns to the row with exactly one parent ring.
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isTrue);
+
+        // Direct copy focus keeps the row selected/visible but owns the only
+        // visible focus feedback.
+        final copyNode = _nestedFocusNode(tester, copy);
+        copyNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(copyNode.hasPrimaryFocus, isTrue);
+        expect(rowFocus.hasPrimaryFocus, isFalse);
+        expect(rowFocus.hasFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        expect(copy, findsOneWidget);
+
+        // Blur must not leave the parent ring behind, including after the
+        // parent -> child transition.
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasFocus, isFalse);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+
+        // Menu child focus follows the same single-ring contract.
+        rowFocus.requestFocus();
+        await tester.pumpAndSettle();
+        final menu = find.byKey(const Key('node-actions-peer-macmini'));
+        final menuNode = _nestedFocusNode(tester, menu);
+        menuNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(menuNode.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        expect(tester.takeException(), isNull);
+        _restore();
+      },
+    );
+
+    testWidgets(
+      'focus C home row nested focus survives 680x500 200 percent dark=$dark',
+      (tester) async {
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: _snapshot(),
+        );
+        addTearDown(fixture.dispose);
+        await _pump(
+          tester,
+          fixture,
+          dark: dark,
+          language: 'zh-Hans',
+          size: const Size(680, 500),
+          textScale: 2,
+        );
+        final row = firstHomeRow();
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        final rowFocus = tester.widget<InkWell>(row).focusNode!;
+        rowFocus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isTrue);
+        final copy = find.byKey(const Key('node-quick-copy-peer-macmini'));
+        expect(copy, findsOneWidget);
+        await tester.ensureVisible(copy);
+        await tester.pumpAndSettle();
+        final copyNode = _nestedFocusNode(tester, copy);
+        copyNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(copyNode.hasPrimaryFocus, isTrue);
+        expect(rowFocus.hasPrimaryFocus, isFalse);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasFocus, isFalse);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        expect(tester.takeException(), isNull);
+        _restore();
+      },
+    );
+
+    testWidgets(
+      'focus C home abnormal error state keeps nested focus single dark=$dark',
+      (tester) async {
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: _snapshot(abnormal: true),
+        );
+        addTearDown(fixture.dispose);
+        await _pump(
+          tester,
+          fixture,
+          dark: dark,
+          language: 'zh-Hans',
+          size: const Size(866, 575),
+        );
+        final row = firstHomeRow();
+        final rowFocus = tester.widget<InkWell>(row).focusNode!;
+        rowFocus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(rowFocus.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isTrue);
+        final copy = find.byKey(const Key('node-quick-copy-peer-macmini'));
+        final copyNode = _nestedFocusNode(tester, copy);
+        copyNode.requestFocus();
+        await tester.pumpAndSettle();
+        expect(copyNode.hasPrimaryFocus, isTrue);
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        expect(_rowHasFocusBorder(tester, row), isFalse);
+        expect(tester.takeException(), isNull);
+        _restore();
+      },
+    );
+  }
+
+  testWidgets(
+    'focus C sidebar selected semantics and diagnostics row stay single-ring',
+    (tester) async {
+      final handle = tester.ensureSemantics();
+      try {
+        final fixture = await _fixture(
+          tester,
+          language: 'zh-Hans',
+          snapshot: _snapshot(),
+        );
+        addTearDown(fixture.dispose);
+        await _pump(
+          tester,
+          fixture,
+          dark: false,
+          language: 'zh-Hans',
+          size: const Size(866, 575),
+        );
+        final sidebar = find.byKey(const ValueKey('sidebar-home'));
+        final sidebarInk = find
+            .descendant(of: sidebar, matching: find.byType(InkWell))
+            .first;
+        final sidebarFocus = tester.widget<InkWell>(sidebarInk).focusNode!;
+        final initial = tester
+            .getSemantics(find.bySemanticsLabel('首页'))
+            .getSemanticsData();
+        expect(initial.flagsCollection.isSelected, Tristate.isTrue);
+        expect(initial.flagsCollection.isButton, isTrue);
+        sidebarFocus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(sidebarFocus.hasPrimaryFocus, isTrue);
+        final sidebarContainer = find
+            .descendant(of: sidebar, matching: find.byType(Container))
+            .first;
+        expect(
+          tester.widget<Container>(sidebarContainer).foregroundDecoration,
+          isNotNull,
+        );
+        final focused = tester
+            .getSemantics(find.bySemanticsLabel('首页'))
+            .getSemanticsData();
+        expect(focused.flagsCollection.isSelected, Tristate.isTrue);
+        sidebarFocus.unfocus();
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<Container>(sidebarContainer).foregroundDecoration,
+          isNull,
+        );
+        final blurred = tester
+            .getSemantics(find.bySemanticsLabel('首页'))
+            .getSemanticsData();
+        expect(blurred.flagsCollection.isSelected, Tristate.isTrue);
+
+        await tester.tap(find.byKey(const Key('shell-desktop-diagnostics')));
+        await tester.pumpAndSettle();
+        final advanced = find.byKey(const Key('diagnostics-advanced'));
+        await tester.ensureVisible(advanced);
+        await tester.pumpAndSettle();
+        final advancedInk = find
+            .descendant(of: advanced, matching: find.byType(InkWell))
+            .first;
+        final advancedFocus = tester.widget<InkWell>(advancedInk).focusNode!;
+        final theme = Theme.of(tester.element(advanced));
+        bool hasRowRing() => find
+            .descendant(of: advanced, matching: find.byType(DecoratedBox))
+            .evaluate()
+            .any((element) {
+              final decoration = (element.widget as DecoratedBox).decoration;
+              if (decoration is! BoxDecoration) return false;
+              final border = decoration.border;
+              return border is Border &&
+                  border.top.width > 0 &&
+                  border.top.color == theme.colorScheme.primary;
+            });
+        expect(hasRowRing(), isFalse);
+        advancedFocus.requestFocus();
+        await tester.pumpAndSettle();
+        expect(advancedFocus.hasPrimaryFocus, isTrue);
+        expect(hasRowRing(), isTrue);
+        advancedFocus.unfocus();
+        await tester.pumpAndSettle();
+        expect(hasRowRing(), isFalse);
+        expect(tester.takeException(), isNull);
+        _restore();
+      } finally {
+        handle.dispose();
+      }
+    },
+  );
+}
+
 void main() {
   setUpAll(_loadFonts);
   _firstDesignTests();
   _polishInteractionTests();
   _detailHomeTests();
+  _focusTests();
+  if (_focusDir != null && _focusDir!.isNotEmpty) {
+    testWidgets('capture focus-c actual-focused home/sidebar/diagnostics', (
+      tester,
+    ) async {
+      await _focusCaptureTests(tester);
+    });
+  }
   if (_detailDir != null && _detailDir!.isNotEmpty) {
     testWidgets('capture detail-c home before/after matrix', (tester) async {
       await _detailCaptureTests(tester);

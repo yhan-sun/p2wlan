@@ -529,7 +529,7 @@ class _MenuButton<T> extends StatelessWidget {
                 builder: (context) {
                   // Put the decoration on the same Material as the trigger's
                   // InkWell. A painted child covers its hover/press/focus ink.
-                  final focused = desktop && Focus.of(context).hasFocus;
+                  final focused = desktop && Focus.of(context).hasPrimaryFocus;
                   return Ink(
                     decoration: focused
                         ? BoxDecoration(
@@ -580,11 +580,16 @@ class _MenuButton<T> extends StatelessWidget {
             ),
     );
     return desktop && !iconOnly
-        ? Material(
-            type: MaterialType.transparency,
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: button,
+        ? Theme(
+            // The custom Ink decoration is the single focus paint for the
+            // desktop label trigger; suppress InkWell's second focus overlay.
+            data: theme.copyWith(focusColor: Colors.transparent),
+            child: Material(
+              type: MaterialType.transparency,
+              borderRadius: radius,
+              clipBehavior: Clip.antiAlias,
+              child: button,
+            ),
           )
         : button;
   }

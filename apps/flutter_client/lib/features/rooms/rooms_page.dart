@@ -5013,10 +5013,17 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
   late final _controllers = widget.fields
       .map((field) => TextEditingController(text: field.initial))
       .toList();
+  late final _focusNodes = List<FocusNode>.generate(
+    widget.fields.length,
+    (index) => FocusNode(debugLabel: 'room-input-$index'),
+  );
   @override
   void dispose() {
     for (final controller in _controllers) {
       controller.dispose();
+    }
+    for (final node in _focusNodes) {
+      node.dispose();
     }
     super.dispose();
   }
@@ -5031,7 +5038,19 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
   }
 
   Future<void> _submit() async {
-    if (_submitting || _formKey.currentState?.validate() != true) return;
+    if (_submitting) return;
+    if (_formKey.currentState?.validate() != true) {
+      var firstInvalid = 0;
+      for (var i = 0; i < widget.fields.length; i++) {
+        final validate = widget.fields[i].validate;
+        if (validate != null && validate(_controllers[i].text) != null) {
+          firstInvalid = i;
+          break;
+        }
+      }
+      if (_focusNodes.isNotEmpty) _focusNodes[firstInvalid].requestFocus();
+      return;
+    }
     if (!widget.isCurrent()) {
       _finish(null);
       return;
@@ -5132,6 +5151,7 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
                       child: TextFormField(
                         key: ValueKey(widget.fields[i].label),
                         controller: _controllers[i],
+                        focusNode: _focusNodes[i],
                         enabled: !_submitting,
                         autofocus: i == 0,
                         obscureText:
@@ -5145,7 +5165,11 @@ class _RoomInputDialogState extends State<_RoomInputDialog> {
                             ? TextInputAction.done
                             : TextInputAction.next,
                         onFieldSubmitted: (_) {
-                          if (i == widget.fields.length - 1) _submit();
+                          if (i == widget.fields.length - 1) {
+                            _submit();
+                          } else {
+                            _focusNodes[i + 1].requestFocus();
+                          }
                         },
                         keyboardType: widget.fields[i].number
                             ? TextInputType.number
