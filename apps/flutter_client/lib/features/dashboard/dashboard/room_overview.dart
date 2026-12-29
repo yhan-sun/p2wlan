@@ -188,49 +188,58 @@ class _RoomHomeOverview extends StatelessWidget {
                 ),
               ],
               if (displayedScopes.isNotEmpty)
-                ExpansionTile(
-                  key: const Key('home-room-connections-details'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: const EdgeInsets.only(top: AppTokens.space4),
-                  minTileHeight: AppTokens.minTouchTarget,
-                  dense: true,
-                  shape: const Border(),
-                  collapsedShape: const Border(),
-                  expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-                  title: Text(
-                    strings.homeRoomConnectionDetails,
-                    style: TextStyle(fontSize: 13, color: colors.textSecondary),
-                  ),
-                  children: [
-                    for (final scope in displayedScopes)
-                      ListTile(
-                        key: Key('home-network-scope-${scope.id}'),
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        title: Text(
-                          networkScopeLabel(strings, scope),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        subtitle: Text(
-                          [
-                            if (scope.snapshot?.virtualIp.isNotEmpty == true)
-                              scope.snapshot!.virtualIp,
-                            networkDisplayStateLabel(strings, scope.state),
-                          ].join(' · '),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: const Icon(
-                          Icons.chevron_right_rounded,
-                          size: 20,
-                        ),
-                        onTap: scope.roomId == null
-                            ? onOpenDevices
-                            : () => onOpenRoom?.call(scope.roomId!),
+                AppDisclosureSurface(
+                  tile: ExpansionTile(
+                    key: const Key('home-room-connections-details'),
+                    tilePadding: EdgeInsets.zero,
+                    childrenPadding: const EdgeInsets.only(
+                      top: AppTokens.space4,
+                    ),
+                    minTileHeight: AppTokens.minTouchTarget,
+                    dense: true,
+                    shape: const Border(),
+                    collapsedShape: const Border(),
+                    expansionAnimationStyle: AppMotion.expansionStyleOf(
+                      context,
+                    ),
+                    title: Text(
+                      strings.homeRoomConnectionDetails,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: colors.textSecondary,
                       ),
-                  ],
+                    ),
+                    children: [
+                      for (final scope in displayedScopes)
+                        ListTile(
+                          key: Key('home-network-scope-${scope.id}'),
+                          contentPadding: EdgeInsets.zero,
+                          dense: true,
+                          title: Text(
+                            networkScopeLabel(strings, scope),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          subtitle: Text(
+                            [
+                              if (scope.snapshot?.virtualIp.isNotEmpty == true)
+                                scope.snapshot!.virtualIp,
+                              networkDisplayStateLabel(strings, scope.state),
+                            ].join(' · '),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          trailing: const Icon(
+                            Icons.chevron_right_rounded,
+                            size: 20,
+                          ),
+                          onTap: scope.roomId == null
+                              ? onOpenDevices
+                              : () => onOpenRoom?.call(scope.roomId!),
+                        ),
+                    ],
+                  ),
                 ),
             ],
           ),
