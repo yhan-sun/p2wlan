@@ -2,6 +2,17 @@ part of '../dashboard_page.dart';
 
 typedef _TrafficPoint = ({DateTime start, DateTime at, int up, int down});
 
+/// Sub-sample timestamp jitter is not a missing interval. Active polling
+/// samples about once a second and true missing/expired intervals leave at
+/// least one poll uncovered, so a small tolerance keeps pivot rounding and
+/// clock jitter contiguous without bridging real gaps.
+const _trafficJitterTolerance = Duration(milliseconds: 100);
+
+bool _trafficIntervalsContiguous(DateTime previousEnd, DateTime nextStart) =>
+    nextStart.difference(previousEnd) <= _trafficJitterTolerance;
+
+const _trafficPlotInset = 7.0;
+
 /// Interval averages from the actual counter deltas. Missing intervals remain
 /// empty; a slow but valid sample covers its measured interval, not a dot.
 class _NetworkActivity extends StatefulWidget {
@@ -77,7 +88,13 @@ class _NetworkActivityState extends State<_NetworkActivity>
   @override
   void initState() {
     super.initState();
+    widget.store.peerTrafficActivity.addListener(_onTrafficActivity);
     _observe();
+  }
+
+  void _onTrafficActivity() {
+    if (!mounted) return;
+    setState(_observe);
   }
 
   @override
@@ -92,11 +109,16 @@ class _NetworkActivityState extends State<_NetworkActivity>
   @override
   void didUpdateWidget(_NetworkActivity oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.peerTrafficActivity.removeListener(_onTrafficActivity);
+      widget.store.peerTrafficActivity.addListener(_onTrafficActivity);
+    }
     _observe();
   }
 
   @override
   void dispose() {
+    widget.store.peerTrafficActivity.removeListener(_onTrafficActivity);
     _motion.dispose();
     _focus.dispose();
     super.dispose();
@@ -180,10 +202,12 @@ class _NetworkActivityState extends State<_NetworkActivity>
     }
     final floor = widget.ignoreSampleAtOrBefore;
     if (floor != null && !at.isAfter(floor)) return;
-    if (_points.isNotEmpty && at.isBefore(_points.last.at)) {
+    if (_points.isNotEmpty && !at.isAfter(_points.last.at)) {
+      // Duplicate or tiny out-of-order jitter is ignored; owner, uptime and
+      // generation resets above already clear real session boundaries.
+      if (_points.last.at.difference(at) <= _trafficJitterTolerance) return;
       _clear();
     }
-    if (_points.isNotEmpty && _points.last.at == at) return;
     final old = _points.lastOrNull;
     final cutoff = at.subtract(_window);
     _points = [
@@ -233,8 +257,11 @@ class _NetworkActivityState extends State<_NetworkActivity>
 
   void _inspect(double x, double width) {
     DateTime? selected;
-    if (width > 0 && x >= 0 && x <= width) {
-      final time = _end - _window.inMicroseconds * (1 - x / width);
+    final plotWidth = width - _trafficPlotInset * 2;
+    if (plotWidth > 0 && x >= 0 && x <= width) {
+      final clamped = x.clamp(_trafficPlotInset, width - _trafficPlotInset);
+      final fraction = (clamped - _trafficPlotInset) / plotWidth;
+      final time = _end - _window.inMicroseconds * (1 - fraction);
       for (final point in _points.reversed) {
         if (time >= point.start.microsecondsSinceEpoch &&
             time <= point.at.microsecondsSinceEpoch) {
@@ -243,7 +270,7 @@ class _NetworkActivityState extends State<_NetworkActivity>
         }
       }
     }
-    final gap = width > 0 && x >= 0 && x <= width && selected == null;
+    final gap = plotWidth > 0 && x >= 0 && x <= width && selected == null;
     if (selected != _inspection ||
         gap != _inspectionGap ||
         _keyboardInspection) {
@@ -713,9 +740,15 @@ class _NetworkActivityState extends State<_NetworkActivity>
                               (selected.start.microsecondsSinceEpoch +
                                   selected.at.microsecondsSinceEpoch) /
                               2;
+                          final plotWidth = math.max(
+                            1.0,
+                            width - _trafficPlotInset * 2,
+                          );
                           final x =
-                              width *
-                              (1 - (_end - center) / _window.inMicroseconds);
+                              _trafficPlotInset +
+                              plotWidth *
+                                  (1 -
+                                      (_end - center) / _window.inMicroseconds);
                           final left =
                               (x > width - cardWidth - 12
                                       ? x - cardWidth - 12
@@ -858,12 +891,18 @@ class _ActivityPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (points.isEmpty || size.width < 8 || size.height < 12) return;
+    if (points.isEmpty ||
+        size.width <= _trafficPlotInset * 2 ||
+        size.height <= _trafficPlotInset * 2) {
+      return;
+    }
     final progress = AppMotion.curve.transform(animation.value);
     final end = fromEnd + (toEnd - fromEnd) * progress;
     final peak = fromPeak + (toPeak - fromPeak) * progress;
-    const inset = 5.0;
+    const inset = _trafficPlotInset;
     final bottom = size.height - inset;
+    final plotRight = size.width - inset;
+    final plotWidth = plotRight - inset;
     double y(double value) =>
         bottom - (bottom - inset) * (value / peak).clamp(0.0, 1.0);
     final last = points.last;
@@ -883,8 +922,9 @@ class _ActivityPainter extends CustomPainter {
     }
 
     double x(DateTime at) =>
-        size.width *
-        (1 - (end - at.microsecondsSinceEpoch) / window.inMicroseconds);
+        inset +
+        plotWidth *
+            (1 - (end - at.microsecondsSinceEpoch) / window.inMicroseconds);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     final rule = Paint()..strokeWidth = 1;
@@ -905,7 +945,7 @@ class _ActivityPainter extends CustomPainter {
       ..strokeWidth = 1
       ..color = divider.withValues(alpha: .16);
     for (final fraction in [.25, .5, .75]) {
-      final tickX = size.width * fraction;
+      final tickX = inset + plotWidth * fraction;
       _dashedLine(
         canvas,
         Offset(tickX, inset),
@@ -917,7 +957,8 @@ class _ActivityPainter extends CustomPainter {
 
     // Both directions share a conventional positive scale. Each curve passes
     // through the genuine interval-average midpoint; monotone cubic segments
-    // stay within the adjacent observed values and never bridge a gap.
+    // stay within the adjacent observed values and never bridge a gap. Only
+    // the latest valid endpoint carries the marker.
     for (final upload in [false, true]) {
       final color = upload ? up : down;
       final pen = Paint()
@@ -941,9 +982,9 @@ class _ActivityPainter extends CustomPainter {
             color.withValues(alpha: .035),
             color.withValues(alpha: 0),
           ],
-        ).createShader(Rect.fromLTRB(0, inset, size.width, bottom));
+        ).createShader(Rect.fromLTRB(inset, inset, plotRight, bottom));
       final run = <({double left, double right, double y})>[];
-      void drawRun() {
+      void drawRun({required bool marker}) {
         if (run.isEmpty) return;
         final first = run.first;
         final trace = Path()..moveTo(first.left, first.y);
@@ -970,18 +1011,20 @@ class _ActivityPainter extends CustomPainter {
         canvas.drawPath(area, fill);
         canvas.drawPath(trace, glow);
         canvas.drawPath(trace, pen);
-        final endPoint = Offset(run.last.right, run.last.y);
-        canvas.drawCircle(
-          endPoint,
-          5.2,
-          Paint()..color = color.withValues(alpha: .16),
-        );
-        canvas.drawCircle(endPoint, 2.5, Paint()..color = color);
-        canvas.drawCircle(
-          endPoint,
-          .9,
-          Paint()..color = markerBackground.withValues(alpha: .92),
-        );
+        if (marker) {
+          final endPoint = Offset(run.last.right, run.last.y);
+          canvas.drawCircle(
+            endPoint,
+            5.2,
+            Paint()..color = color.withValues(alpha: .16),
+          );
+          canvas.drawCircle(endPoint, 2.5, Paint()..color = color);
+          canvas.drawCircle(
+            endPoint,
+            .9,
+            Paint()..color = markerBackground.withValues(alpha: .92),
+          );
+        }
         run.clear();
       }
 
@@ -989,12 +1032,15 @@ class _ActivityPainter extends CustomPainter {
       for (final sample in points) {
         final left = x(sample.start);
         final right = x(sample.at);
-        if (right < 0 || left > size.width) continue;
-        if (previousAt != sample.start) drawRun();
+        if (right < 0 || left > plotRight) continue;
+        if (previousAt != null &&
+            !_trafficIntervalsContiguous(previousAt, sample.start)) {
+          drawRun(marker: false);
+        }
         run.add((left: left, right: right, y: visualY(sample, upload)));
         previousAt = sample.at;
       }
-      drawRun();
+      drawRun(marker: true);
     }
     if (inspection != null) {
       final point = points
@@ -1002,8 +1048,8 @@ class _ActivityPainter extends CustomPainter {
           .firstOrNull;
       if (point != null) {
         final center = ((x(point.start) + x(point.at)) / 2).clamp(
-          0.0,
-          size.width,
+          inset,
+          plotRight,
         );
         canvas.drawLine(
           Offset(center, inset),

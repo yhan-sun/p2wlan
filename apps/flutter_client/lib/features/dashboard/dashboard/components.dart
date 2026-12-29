@@ -28,50 +28,55 @@ class _ConnectionDetails extends StatelessWidget {
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(AppTokens.designPanelRadius),
     );
-    return ExpansionTile(
-      key: const Key('home-connection-details'),
-      expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-      tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
-      childrenPadding: const EdgeInsets.fromLTRB(
-        AppTokens.space8,
-        0,
-        AppTokens.space8,
-        AppTokens.space8,
-      ),
-      minTileHeight: AppTokens.minTouchTarget,
-      dense: true,
-      backgroundColor: Colors.transparent,
-      collapsedBackgroundColor: Colors.transparent,
-      shape: shape,
-      collapsedShape: shape,
-      clipBehavior: Clip.antiAlias,
-      initiallyExpanded: snapshot.health.status.toLowerCase() != 'healthy',
-      title: Wrap(
-        spacing: AppTokens.space8,
-        runSpacing: 2,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text(
-            strings.homeConnectionDetails,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-          if (summary.isNotEmpty)
+    return AppDisclosureSurface(
+      radius: AppTokens.designPanelRadius,
+      tile: ExpansionTile(
+        key: const Key('home-connection-details'),
+        expansionAnimationStyle: AppMotion.expansionStyleOf(context),
+        tilePadding: const EdgeInsets.symmetric(horizontal: AppTokens.space8),
+        childrenPadding: const EdgeInsets.fromLTRB(
+          AppTokens.space8,
+          0,
+          AppTokens.space8,
+          AppTokens.space8,
+        ),
+        minTileHeight: AppTokens.minTouchTarget,
+        dense: true,
+        backgroundColor: Colors.transparent,
+        collapsedBackgroundColor: Colors.transparent,
+        shape: shape,
+        collapsedShape: shape,
+        clipBehavior: Clip.antiAlias,
+        initiallyExpanded: snapshot.health.status.toLowerCase() != 'healthy',
+        title: Wrap(
+          spacing: AppTokens.space8,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
             Text(
-              summary,
-              key: const Key('home-connection-details-summary'),
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.35,
-                color: overlayTone == StatusTone.bad
-                    ? colors.dangerText
-                    : issues.isNotEmpty
-                    ? colors.warningText
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              strings.homeConnectionDetails,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
+            if (summary.isNotEmpty)
+              Text(
+                summary,
+                key: const Key('home-connection-details-summary'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: overlayTone == StatusTone.bad
+                      ? colors.dangerText
+                      : issues.isNotEmpty
+                      ? colors.warningText
+                      : Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+          ],
+        ),
+        children: [
+          _NetworkComponentsSection(snapshot: snapshot, counts: counts),
         ],
       ),
-      children: [_NetworkComponentsSection(snapshot: snapshot, counts: counts)],
     );
   }
 }

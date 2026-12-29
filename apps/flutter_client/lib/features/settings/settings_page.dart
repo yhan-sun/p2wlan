@@ -32,6 +32,7 @@ import '../../core/update/update_models.dart';
 import '../../core/update/update_service.dart';
 import '../../shared/layout/app_breakpoints.dart';
 import '../../shared/layout/ui29_b_visual.dart';
+import '../../shared/widgets/app_disclosure.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/app_select.dart';
 import '../../shared/widgets/desktop_icon.dart';

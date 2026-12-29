@@ -23,6 +23,7 @@ import '../../core/state/settings_store.dart';
 import '../../core/state/status_store.dart';
 import '../../shared/formatters.dart';
 import '../../shared/permission_copy.dart';
+import '../../shared/widgets/app_disclosure.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/p2wlan_brand.dart';
 import '../../shared/widgets/p2wlan_connection_visual.dart';

@@ -20,6 +20,7 @@ import '../../core/presentation/traffic_statistics.dart';
 import '../../app/app_strings.dart';
 import '../../app/p2wlan_colors.dart';
 import '../../app/app_tokens.dart';
+import '../../shared/widgets/app_disclosure.dart';
 import '../../shared/widgets/app_motion.dart';
 import '../../shared/widgets/desktop_card.dart';
 import '../../shared/widgets/desktop_icon.dart';
@@ -2860,39 +2861,41 @@ class RoomsPageState extends State<RoomsPage> {
     );
   }
 
-  Widget _roomConnectionOptions(FriendRoom room) => ExpansionTile(
-    key: ValueKey('room-connection-options-${room.id}'),
-    expansionAnimationStyle: AppMotion.expansionStyleOf(context),
-    tilePadding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
-    title: Text(_s("连接与自动连接")),
-    children: [
-      ListTile(
-        title: Text(_s("房间网段")),
-        subtitle: SelectionArea(child: Text(room.cidr)),
-      ),
-      if (_roomSnapshot(room) case final snapshot?)
+  Widget _roomConnectionOptions(FriendRoom room) => AppDisclosureSurface(
+    tile: ExpansionTile(
+      key: ValueKey('room-connection-options-${room.id}'),
+      expansionAnimationStyle: AppMotion.expansionStyleOf(context),
+      tilePadding: const EdgeInsets.symmetric(horizontal: 0, vertical: 4),
+      title: Text(_s("连接与自动连接")),
+      children: [
         ListTile(
-          title: Text(_s("连接概况")),
-          subtitle: Text(
-            _snapshotStale(snapshot)
-                ? _s("链路信息待更新")
-                : _strings.connectivityDetails(
-                    RoomConnectivitySummary.fromSnapshot(snapshot),
-                  ),
+          title: Text(_s("房间网段")),
+          subtitle: SelectionArea(child: Text(room.cidr)),
+        ),
+        if (_roomSnapshot(room) case final snapshot?)
+          ListTile(
+            title: Text(_s("连接概况")),
+            subtitle: Text(
+              _snapshotStale(snapshot)
+                  ? _s("链路信息待更新")
+                  : _strings.connectivityDetails(
+                      RoomConnectivitySummary.fromSnapshot(snapshot),
+                    ),
+            ),
+          ),
+        ListTile(
+          title: Text(
+            _parallel.supported
+                ? _s("本机已连接 {0}/{1} 个房间；各房间独立运行。", [
+                    _parallel.activeConnections,
+                    _parallel.maxConnections,
+                  ])
+                : _s("此平台使用单活动网络，连接本房间将断开当前网络。"),
           ),
         ),
-      ListTile(
-        title: Text(
-          _parallel.supported
-              ? _s("本机已连接 {0}/{1} 个房间；各房间独立运行。", [
-                  _parallel.activeConnections,
-                  _parallel.maxConnections,
-                ])
-              : _s("此平台使用单活动网络，连接本房间将断开当前网络。"),
-        ),
-      ),
-      if (_parallel.supported && _canConnect) _autoConnectToggle(room),
-    ],
+        if (_parallel.supported && _canConnect) _autoConnectToggle(room),
+      ],
+    ),
   );
 
   Widget _manualWakeTargetsButton(FriendRoom room) {
@@ -3374,55 +3377,64 @@ class RoomsPageState extends State<RoomsPage> {
       children: [
         if (room.isOwner) ...[
           const SizedBox(height: 6),
-          ExpansionTile(
-            key: ValueKey('room-members-${room.id}'),
-            shape: const Border(),
-            collapsedShape: const Border(),
-            dense: true,
-            tilePadding: EdgeInsets.zero,
-            expansionAnimationStyle: expansionMotion,
-            title: Text(
-              '${_s("成员管理")} · ${roster.members.length}',
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+          AppDisclosureSurface(
+            tile: ExpansionTile(
+              key: ValueKey('room-members-${room.id}'),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              expansionAnimationStyle: expansionMotion,
+              title: Text(
+                '${_s("成员管理")} · ${roster.members.length}',
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              children: [
+                _managementList([
+                  for (final member in roster.members)
+                    _managementRow(
+                      title: Text(
+                        _memberLabel(member['user_id'] as String? ?? ''),
+                      ),
+                      subtitle: Text(
+                        member['role'] == 'owner' ? _s("房主") : _s("成员"),
+                      ),
+                      actionBesideSubtitle: true,
+                      action: member['role'] != 'owner'
+                          ? PopupMenuButton<bool>(
+                              popUpAnimationStyle: AppMotion.menuStyleOf(
+                                context,
+                              ),
+                              tooltip: _s("管理成员 {0}", [
+                                _memberLabel(
+                                  member['user_id'] as String? ?? '',
+                                ),
+                              ]),
+                              enabled: !_serverActionsBusy,
+                              onSelected: (ban) => _removeMember(
+                                room,
+                                member['user_id'] as String,
+                                ban,
+                              ),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: false,
+                                  child: Text(_s("移除成员")),
+                                ),
+                                PopupMenuItem(
+                                  value: true,
+                                  child: Text(_s("封禁成员")),
+                                ),
+                              ],
+                            )
+                          : null,
+                    ),
+                ]),
+              ],
             ),
-            children: [
-              _managementList([
-                for (final member in roster.members)
-                  _managementRow(
-                    title: Text(
-                      _memberLabel(member['user_id'] as String? ?? ''),
-                    ),
-                    subtitle: Text(
-                      member['role'] == 'owner' ? _s("房主") : _s("成员"),
-                    ),
-                    actionBesideSubtitle: true,
-                    action: member['role'] != 'owner'
-                        ? PopupMenuButton<bool>(
-                            popUpAnimationStyle: AppMotion.menuStyleOf(context),
-                            tooltip: _s("管理成员 {0}", [
-                              _memberLabel(member['user_id'] as String? ?? ''),
-                            ]),
-                            enabled: !_serverActionsBusy,
-                            onSelected: (ban) => _removeMember(
-                              room,
-                              member['user_id'] as String,
-                              ban,
-                            ),
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                value: false,
-                                child: Text(_s("移除成员")),
-                              ),
-                              PopupMenuItem(
-                                value: true,
-                                child: Text(_s("封禁成员")),
-                              ),
-                            ],
-                          )
-                        : null,
-                  ),
-              ]),
-            ],
           ),
           const SizedBox(height: 8),
           Text(
@@ -3534,127 +3546,132 @@ class RoomsPageState extends State<RoomsPage> {
             ],
           ),
           const SizedBox(height: 10),
-          ExpansionTile(
-            key: ValueKey('room-invites-${room.id}'),
-            shape: const Border(),
-            collapsedShape: const Border(),
-            dense: true,
-            tilePadding: EdgeInsets.zero,
-            expansionAnimationStyle: expansionMotion,
-            title: Text(
-              _s("邀请管理"),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-            ),
-            children: [
-              if (_invitesError != null)
-                _managementRow(
-                  title: Text(_s("邀请信息更新失败")),
-                  subtitle: Text(_strings.runtimeText(_invitesError!)),
-                  action: TextButton(
-                    onPressed: _serverActionsBusy || _refreshing
-                        ? null
-                        : () => _refresh(),
-                    child: Text(_s("重试")),
-                  ),
+          AppDisclosureSurface(
+            tile: ExpansionTile(
+              key: ValueKey('room-invites-${room.id}'),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              dense: true,
+              tilePadding: EdgeInsets.zero,
+              expansionAnimationStyle: expansionMotion,
+              title: Text(
+                _s("邀请管理"),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
                 ),
-              if (_invites.isEmpty && _invitesError == null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
-                ),
-              if (_invites.isNotEmpty)
-                _managementList([
-                  for (final invite in _invites)
-                    _managementRow(
-                      title: Text(
-                        _s("已使用 {0} / {1} 次", [
-                          invite['uses'],
-                          invite['max_uses'],
-                        ]),
-                      ),
-                      subtitle: Text(
-                        _s("有效期至 {0}{1}", [
-                          DateTime.fromMillisecondsSinceEpoch(
-                            (invite['expires_at'] as num).toInt() * 1000,
-                          ).toLocal(),
-                          invite['revoked'] == true ? _s(" · 已撤销") : '',
-                        ]),
-                      ),
-                      action: IconButton(
-                        tooltip: _s("撤销邀请"),
-                        icon: const Icon(Icons.link_off_rounded),
-                        onPressed:
-                            _serverActionsBusy || invite['revoked'] == true
-                            ? null
-                            : () async {
-                                if (await _confirm(
-                                      _s("撤销邀请"),
-                                      _s("链接将不能再用于加入，已加入成员不受影响。"),
-                                    ) &&
-                                    mounted) {
-                                  await _run((isCurrent) async {
-                                    await _api.request('DELETE', [
-                                      room.id,
-                                      'invites',
-                                      invite['id'] as String,
-                                    ]);
-                                  });
-                                }
-                              },
-                      ),
-                    ),
-                ]),
-              if (roster.bannedUserIds.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _s("封禁账号"),
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: colors.textPrimary,
+              ),
+              children: [
+                if (_invitesError != null)
+                  _managementRow(
+                    title: Text(_s("邀请信息更新失败")),
+                    subtitle: Text(_strings.runtimeText(_invitesError!)),
+                    action: TextButton(
+                      onPressed: _serverActionsBusy || _refreshing
+                          ? null
+                          : () => _refresh(),
+                      child: Text(_s("重试")),
                     ),
                   ),
-                ),
-                _managementList([
-                  for (final user in roster.bannedUserIds)
-                    _managementRow(
-                      title: Text(_s("已封禁账号")),
-                      subtitle: SelectionArea(
-                        key: ValueKey(user),
-                        child: Text(user),
-                      ),
-                      action: Tooltip(
-                        message: _s("解除账号 {0} 的封禁", [user]),
-                        child: TextButton(
-                          onPressed: _serverActionsBusy
+                if (_invites.isEmpty && _invitesError == null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
+                  ),
+                if (_invites.isNotEmpty)
+                  _managementList([
+                    for (final invite in _invites)
+                      _managementRow(
+                        title: Text(
+                          _s("已使用 {0} / {1} 次", [
+                            invite['uses'],
+                            invite['max_uses'],
+                          ]),
+                        ),
+                        subtitle: Text(
+                          _s("有效期至 {0}{1}", [
+                            DateTime.fromMillisecondsSinceEpoch(
+                              (invite['expires_at'] as num).toInt() * 1000,
+                            ).toLocal(),
+                            invite['revoked'] == true ? _s(" · 已撤销") : '',
+                          ]),
+                        ),
+                        action: IconButton(
+                          tooltip: _s("撤销邀请"),
+                          icon: const Icon(Icons.link_off_rounded),
+                          onPressed:
+                              _serverActionsBusy || invite['revoked'] == true
                               ? null
                               : () async {
                                   if (await _confirm(
-                                        _s("解除封禁"),
-                                        _s(
-                                          "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
-                                          [user],
-                                        ),
+                                        _s("撤销邀请"),
+                                        _s("链接将不能再用于加入，已加入成员不受影响。"),
                                       ) &&
                                       mounted) {
                                     await _run((isCurrent) async {
                                       await _api.request('DELETE', [
                                         room.id,
-                                        'bans',
-                                        user,
+                                        'invites',
+                                        invite['id'] as String,
                                       ]);
                                     });
                                   }
                                 },
-                          child: Text(_s("解除封禁")),
                         ),
                       ),
+                  ]),
+                if (roster.bannedUserIds.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _s("封禁账号"),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: colors.textPrimary,
+                      ),
                     ),
-                ]),
+                  ),
+                  _managementList([
+                    for (final user in roster.bannedUserIds)
+                      _managementRow(
+                        title: Text(_s("已封禁账号")),
+                        subtitle: SelectionArea(
+                          key: ValueKey(user),
+                          child: Text(user),
+                        ),
+                        action: Tooltip(
+                          message: _s("解除账号 {0} 的封禁", [user]),
+                          child: TextButton(
+                            onPressed: _serverActionsBusy
+                                ? null
+                                : () async {
+                                    if (await _confirm(
+                                          _s("解除封禁"),
+                                          _s(
+                                            "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
+                                            [user],
+                                          ),
+                                        ) &&
+                                        mounted) {
+                                      await _run((isCurrent) async {
+                                        await _api.request('DELETE', [
+                                          room.id,
+                                          'bans',
+                                          user,
+                                        ]);
+                                      });
+                                    }
+                                  },
+                            child: Text(_s("解除封禁")),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ],
               ],
-            ],
+            ),
           ),
         ] else ...[
           const SizedBox(height: 10),
@@ -3824,60 +3841,62 @@ class RoomsPageState extends State<RoomsPage> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
-            ExpansionTile(
-              key: ValueKey('room-members-${room.id}'),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              dense: desktop,
-              tilePadding: desktop
-                  ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-                  : null,
-              expansionAnimationStyle: expansionMotion,
-              title: Text(
-                '${room.isOwner ? _s("成员管理") : _s("房间成员")} · ${roster.members.length}',
+            AppDisclosureSurface(
+              tile: ExpansionTile(
+                key: ValueKey('room-members-${room.id}'),
+                shape: const Border(),
+                collapsedShape: const Border(),
+                dense: desktop,
+                tilePadding: desktop
+                    ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
+                    : null,
+                expansionAnimationStyle: expansionMotion,
+                title: Text(
+                  '${room.isOwner ? _s("成员管理") : _s("房间成员")} · ${roster.members.length}',
+                ),
+                children: [
+                  _managementList([
+                    for (final member in roster.members)
+                      _managementRow(
+                        title: Text(
+                          _memberLabel(member['user_id'] as String? ?? ''),
+                        ),
+                        subtitle: Text(
+                          member['role'] == 'owner' ? _s("房主") : _s("成员"),
+                        ),
+                        actionBesideSubtitle: true,
+                        action: room.isOwner && member['role'] != 'owner'
+                            ? PopupMenuButton<bool>(
+                                popUpAnimationStyle: AppMotion.menuStyleOf(
+                                  context,
+                                ),
+                                tooltip: _s("管理成员 {0}", [
+                                  _memberLabel(
+                                    member['user_id'] as String? ?? '',
+                                  ),
+                                ]),
+                                enabled: !_serverActionsBusy,
+                                onSelected: (ban) => _removeMember(
+                                  room,
+                                  member['user_id'] as String,
+                                  ban,
+                                ),
+                                itemBuilder: (_) => [
+                                  PopupMenuItem(
+                                    value: false,
+                                    child: Text(_s("移除成员")),
+                                  ),
+                                  PopupMenuItem(
+                                    value: true,
+                                    child: Text(_s("封禁成员")),
+                                  ),
+                                ],
+                              )
+                            : null,
+                      ),
+                  ]),
+                ],
               ),
-              children: [
-                _managementList([
-                  for (final member in roster.members)
-                    _managementRow(
-                      title: Text(
-                        _memberLabel(member['user_id'] as String? ?? ''),
-                      ),
-                      subtitle: Text(
-                        member['role'] == 'owner' ? _s("房主") : _s("成员"),
-                      ),
-                      actionBesideSubtitle: true,
-                      action: room.isOwner && member['role'] != 'owner'
-                          ? PopupMenuButton<bool>(
-                              popUpAnimationStyle: AppMotion.menuStyleOf(
-                                context,
-                              ),
-                              tooltip: _s("管理成员 {0}", [
-                                _memberLabel(
-                                  member['user_id'] as String? ?? '',
-                                ),
-                              ]),
-                              enabled: !_serverActionsBusy,
-                              onSelected: (ban) => _removeMember(
-                                room,
-                                member['user_id'] as String,
-                                ban,
-                              ),
-                              itemBuilder: (_) => [
-                                PopupMenuItem(
-                                  value: false,
-                                  child: Text(_s("移除成员")),
-                                ),
-                                PopupMenuItem(
-                                  value: true,
-                                  child: Text(_s("封禁成员")),
-                                ),
-                              ],
-                            )
-                          : null,
-                    ),
-                ]),
-              ],
             ),
             if (!room.isOwner)
               Align(
@@ -3894,214 +3913,226 @@ class RoomsPageState extends State<RoomsPage> {
               ),
             if (room.isOwner) const Divider(height: 1),
             if (room.isOwner)
-              ExpansionTile(
-                key: ValueKey('room-settings-${room.id}'),
-                shape: const Border(),
-                collapsedShape: const Border(),
-                dense: desktop,
-                tilePadding: desktop
-                    ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-                    : null,
-                expansionAnimationStyle: expansionMotion,
-                title: Text(_s("房间设置")),
-                children: [
-                  ...[
-                    const Divider(height: 28),
-                    if (room.deviceControls)
-                      SwitchListTile.adaptive(
-                        title: Text(_s("新设备需要房主审批")),
-                        subtitle: Text(
-                          _s("已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。"),
+              AppDisclosureSurface(
+                tile: ExpansionTile(
+                  key: ValueKey('room-settings-${room.id}'),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  dense: desktop,
+                  tilePadding: desktop
+                      ? const EdgeInsets.symmetric(
+                          horizontal: AppTokens.space12,
+                        )
+                      : null,
+                  expansionAnimationStyle: expansionMotion,
+                  title: Text(_s("房间设置")),
+                  children: [
+                    ...[
+                      const Divider(height: 28),
+                      if (room.deviceControls)
+                        SwitchListTile.adaptive(
+                          title: Text(_s("新设备需要房主审批")),
+                          subtitle: Text(
+                            _s("已有设备保持当前权限；新设备批准后仍需在本机连接。房主身份属于账号，不绑定创建房间的设备。"),
+                          ),
+                          value: roster.deviceApprovalRequired,
+                          onChanged: _serverActionsBusy
+                              ? null
+                              : (value) => _run((isCurrent) async {
+                                  await _api.request(
+                                    'PUT',
+                                    [room.id, 'device-policy'],
+                                    {'require_approval': value},
+                                  );
+                                }),
                         ),
-                        value: roster.deviceApprovalRequired,
+                      SwitchListTile.adaptive(
+                        title: Text(_s("锁定新成员加入")),
+                        subtitle: Text(_s("锁定后密码和邀请都无法添加新成员")),
+                        value: room.locked,
                         onChanged: _serverActionsBusy
                             ? null
                             : (value) => _run((isCurrent) async {
                                 await _api.request(
-                                  'PUT',
-                                  [room.id, 'device-policy'],
-                                  {'require_approval': value},
+                                  'PATCH',
+                                  [room.id],
+                                  {'join_locked': value},
                                 );
                               }),
                       ),
-                    SwitchListTile.adaptive(
-                      title: Text(_s("锁定新成员加入")),
-                      subtitle: Text(_s("锁定后密码和邀请都无法添加新成员")),
-                      value: room.locked,
-                      onChanged: _serverActionsBusy
-                          ? null
-                          : (value) => _run((isCurrent) async {
-                              await _api.request(
-                                'PATCH',
-                                [room.id],
-                                {'join_locked': value},
-                              );
-                            }),
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton(
-                          onPressed: _serverActionsBusy
-                              ? null
-                              : () => _edit(room, false),
-                          child: Text(_s("重命名")),
-                        ),
-                        TextButton(
-                          onPressed: _serverActionsBusy
-                              ? null
-                              : () => _edit(room, true),
-                          child: Text(_s("更改密码")),
-                        ),
-                      ],
-                    ),
-                    Padding(
-                      key: ValueKey('room-danger-actions-${room.id}'),
-                      padding: const EdgeInsets.only(top: 12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                      Wrap(
+                        spacing: 8,
                         children: [
-                          Divider(height: 16, color: palette.divider),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              style: TextButton.styleFrom(
-                                foregroundColor: palette.dangerText,
-                              ),
-                              onPressed: _serverActionsBusy
-                                  ? null
-                                  : () => _leave(room),
-                              icon: const Icon(Icons.delete_outline, size: 17),
-                              label: Text(_s("解散房间")),
-                            ),
+                          TextButton(
+                            onPressed: _serverActionsBusy
+                                ? null
+                                : () => _edit(room, false),
+                            child: Text(_s("重命名")),
+                          ),
+                          TextButton(
+                            onPressed: _serverActionsBusy
+                                ? null
+                                : () => _edit(room, true),
+                            child: Text(_s("更改密码")),
                           ),
                         ],
                       ),
-                    ),
+                      Padding(
+                        key: ValueKey('room-danger-actions-${room.id}'),
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Divider(height: 16, color: palette.divider),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: palette.dangerText,
+                                ),
+                                onPressed: _serverActionsBusy
+                                    ? null
+                                    : () => _leave(room),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 17,
+                                ),
+                                label: Text(_s("解散房间")),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             if (room.isOwner) const Divider(height: 1),
             if (room.isOwner)
-              ExpansionTile(
-                key: ValueKey('room-invites-${room.id}'),
-                shape: const Border(),
-                collapsedShape: const Border(),
-                dense: desktop,
-                tilePadding: desktop
-                    ? const EdgeInsets.symmetric(horizontal: AppTokens.space12)
-                    : null,
-                expansionAnimationStyle: expansionMotion,
-                title: Text(_s("邀请管理")),
-                children: [
-                  if (_invitesError != null)
-                    _managementRow(
-                      title: Text(_s("邀请信息更新失败")),
-                      subtitle: Text(_strings.runtimeText(_invitesError!)),
-                      action: TextButton(
-                        onPressed: _serverActionsBusy || _refreshing
-                            ? null
-                            : () => _refresh(),
-                        child: Text(_s("重试")),
-                      ),
-                    ),
-                  if (_invites.isEmpty && _invitesError == null)
-                    Padding(
-                      padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
-                    ),
-                  if (_invites.isNotEmpty)
-                    _managementList([
-                      for (final invite in _invites)
-                        _managementRow(
-                          title: Text(
-                            _s("已使用 {0} / {1} 次", [
-                              invite['uses'],
-                              invite['max_uses'],
-                            ]),
-                          ),
-                          subtitle: Text(
-                            _s("有效期至 {0}{1}", [
-                              DateTime.fromMillisecondsSinceEpoch(
-                                (invite['expires_at'] as num).toInt() * 1000,
-                              ).toLocal(),
-                              invite['revoked'] == true ? _s(" · 已撤销") : '',
-                            ]),
-                          ),
-                          action: IconButton(
-                            tooltip: _s("撤销邀请"),
-                            icon: const Icon(Icons.link_off_rounded),
-                            onPressed:
-                                _serverActionsBusy || invite['revoked'] == true
-                                ? null
-                                : () async {
-                                    if (await _confirm(
-                                          _s("撤销邀请"),
-                                          _s("链接将不能再用于加入，已加入成员不受影响。"),
-                                        ) &&
-                                        mounted) {
-                                      await _run((isCurrent) async {
-                                        await _api.request('DELETE', [
-                                          room.id,
-                                          'invites',
-                                          invite['id'] as String,
-                                        ]);
-                                      });
-                                    }
-                                  },
-                          ),
-                        ),
-                    ]),
-                  if (roster.bannedUserIds.isNotEmpty) ...[
-                    const SizedBox(height: 16),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                        child: Text(
-                          _s("封禁账号"),
-                          style: Theme.of(context).textTheme.titleMedium,
+              AppDisclosureSurface(
+                tile: ExpansionTile(
+                  key: ValueKey('room-invites-${room.id}'),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
+                  dense: desktop,
+                  tilePadding: desktop
+                      ? const EdgeInsets.symmetric(
+                          horizontal: AppTokens.space12,
+                        )
+                      : null,
+                  expansionAnimationStyle: expansionMotion,
+                  title: Text(_s("邀请管理")),
+                  children: [
+                    if (_invitesError != null)
+                      _managementRow(
+                        title: Text(_s("邀请信息更新失败")),
+                        subtitle: Text(_strings.runtimeText(_invitesError!)),
+                        action: TextButton(
+                          onPressed: _serverActionsBusy || _refreshing
+                              ? null
+                              : () => _refresh(),
+                          child: Text(_s("重试")),
                         ),
                       ),
-                    ),
-                    _managementList([
-                      for (final user in roster.bannedUserIds)
-                        _managementRow(
-                          title: Text(_s("已封禁账号")),
-                          subtitle: SelectionArea(
-                            key: ValueKey(user),
-                            child: Text(user),
-                          ),
-                          action: Tooltip(
-                            message: _s("解除账号 {0} 的封禁", [user]),
-                            child: TextButton(
-                              onPressed: _serverActionsBusy
+                    if (_invites.isEmpty && _invitesError == null)
+                      Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Text(_s("尚未生成邀请；已生成链接的凭证不会再次返回。")),
+                      ),
+                    if (_invites.isNotEmpty)
+                      _managementList([
+                        for (final invite in _invites)
+                          _managementRow(
+                            title: Text(
+                              _s("已使用 {0} / {1} 次", [
+                                invite['uses'],
+                                invite['max_uses'],
+                              ]),
+                            ),
+                            subtitle: Text(
+                              _s("有效期至 {0}{1}", [
+                                DateTime.fromMillisecondsSinceEpoch(
+                                  (invite['expires_at'] as num).toInt() * 1000,
+                                ).toLocal(),
+                                invite['revoked'] == true ? _s(" · 已撤销") : '',
+                              ]),
+                            ),
+                            action: IconButton(
+                              tooltip: _s("撤销邀请"),
+                              icon: const Icon(Icons.link_off_rounded),
+                              onPressed:
+                                  _serverActionsBusy ||
+                                      invite['revoked'] == true
                                   ? null
                                   : () async {
                                       if (await _confirm(
-                                            _s("解除封禁"),
-                                            _s(
-                                              "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
-                                              [user],
-                                            ),
+                                            _s("撤销邀请"),
+                                            _s("链接将不能再用于加入，已加入成员不受影响。"),
                                           ) &&
                                           mounted) {
                                         await _run((isCurrent) async {
                                           await _api.request('DELETE', [
                                             room.id,
-                                            'bans',
-                                            user,
+                                            'invites',
+                                            invite['id'] as String,
                                           ]);
                                         });
                                       }
                                     },
-                              child: Text(_s("解除封禁")),
                             ),
                           ),
+                      ]),
+                    if (roster.bannedUserIds.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: Text(
+                            _s("封禁账号"),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
                         ),
-                    ]),
+                      ),
+                      _managementList([
+                        for (final user in roster.bannedUserIds)
+                          _managementRow(
+                            title: Text(_s("已封禁账号")),
+                            subtitle: SelectionArea(
+                              key: ValueKey(user),
+                              child: Text(user),
+                            ),
+                            action: Tooltip(
+                              message: _s("解除账号 {0} 的封禁", [user]),
+                              child: TextButton(
+                                onPressed: _serverActionsBusy
+                                    ? null
+                                    : () async {
+                                        if (await _confirm(
+                                              _s("解除封禁"),
+                                              _s(
+                                                "解除账号 {0} 的封禁后，该账号仍需使用有效密码或邀请重新加入。",
+                                                [user],
+                                              ),
+                                            ) &&
+                                            mounted) {
+                                          await _run((isCurrent) async {
+                                            await _api.request('DELETE', [
+                                              room.id,
+                                              'bans',
+                                              user,
+                                            ]);
+                                          });
+                                        }
+                                      },
+                                child: Text(_s("解除封禁")),
+                              ),
+                            ),
+                          ),
+                      ]),
+                    ],
                   ],
-                ],
+                ),
               ),
           ],
         ),

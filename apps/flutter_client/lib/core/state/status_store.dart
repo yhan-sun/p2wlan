@@ -36,7 +36,9 @@ class StatusStore extends ChangeNotifier {
     this.routeVerificationInterval = Duration.zero,
     this.metricsUpdateInterval = defaultMetricsUpdateInterval,
     this.speedTestTimeout = const Duration(seconds: 45),
-  }) : parallelRooms =
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now,
+       parallelRooms =
            parallelRooms ??
            ParallelRooms(
              readSettings: () => settingsStore.settings,
@@ -144,6 +146,10 @@ class StatusStore extends ChangeNotifier {
   /// diagnostics API implementation or transport hangs past it.
   final Duration speedTestTimeout;
 
+  /// Clock for peer-traffic interval samples; tests inject a deterministic
+  /// clock without changing production wall-clock behavior.
+  final DateTime Function() _now;
+
   Timer? _timer;
   Timer? _staleTimer;
   Future<void>? _eventLoopFuture;
@@ -154,6 +160,7 @@ class StatusStore extends ChangeNotifier {
   final _refreshingNotifier = ValueNotifier<bool>(false);
   final _refreshActivityNotifier = ValueNotifier<bool>(false);
   final _speedTestActivity = ValueNotifier<int>(0);
+  final _peerTrafficActivity = ValueNotifier<int>(0);
   int _overviewRevision = 0;
   var _daemonBusy = false;
   var _daemonStarting = false;
@@ -300,6 +307,11 @@ class StatusStore extends ChangeNotifier {
 
   Map<String, PeerTransferRate> get peerDirectionalTransferRates =>
       Map.unmodifiable(_peerDirectionalTransferRates);
+
+  /// Monotonic signal for each settled interval sample. Chart widgets listen
+  /// here so idle/equal-rate intervals stay continuous without waking broader
+  /// data listeners for unchanged snapshots.
+  ValueListenable<int> get peerTrafficActivity => _peerTrafficActivity;
 
   List<PeerSnapshot> stablePeerOrder(Iterable<PeerSnapshot> peers) {
     final byKey = <String, PeerSnapshot>{};
@@ -669,6 +681,7 @@ class StatusStore extends ChangeNotifier {
   Future<void> _runRefreshLoop(Completer<void> completer) async {
     _setRefreshing(true);
     var dataChanged = false;
+    var trafficChanged = false;
     try {
       do {
         _refreshPending = false;
@@ -685,7 +698,12 @@ class StatusStore extends ChangeNotifier {
           throttleMetrics: !refreshActivityVisible,
           allowDuringRestart: allowDuringRestart,
         );
-        if (!before.sameAs(_refreshDataState())) dataChanged = true;
+        final after = _refreshDataState();
+        if (!before.sameAs(after)) {
+          dataChanged = true;
+        } else if (!before.sameTraffic(after)) {
+          trafficChanged = true;
+        }
       } while (_refreshPending &&
           !_disposed &&
           !_sessionChanging &&
@@ -701,7 +719,13 @@ class StatusStore extends ChangeNotifier {
       _setRefreshing(false);
       _setRefreshActivityVisible(false);
       _explicitRefreshGeneration = null;
-      if (dataChanged && !_disposed) notifyListeners();
+      if (!_disposed) {
+        if (dataChanged) {
+          notifyListeners();
+        } else if (trafficChanged) {
+          _peerTrafficActivity.value += 1;
+        }
+      }
     }
   }
 
@@ -719,6 +743,9 @@ class StatusStore extends ChangeNotifier {
     directionalRates: Map<String, PeerTransferRate>.of(
       _peerDirectionalTransferRates,
     ),
+    trafficRevision: _peerTrafficRevision,
+    trafficSampleAt: _lastPeerTrafficSampleAt,
+    trafficIntervalStartAt: _peerTransferIntervalStartAt,
   );
 
   bool _primaryRoomPolicyChecking = false;
@@ -842,7 +869,7 @@ class StatusStore extends ChangeNotifier {
           return;
         }
         if (!acceptsLifecycle()) return;
-        final fetchedAt = DateTime.now();
+        final fetchedAt = _now();
         if (_accountRequiresRestart &&
             _canControlLocalDaemon &&
             _matchesRetiredSession(snapshot)) {
@@ -1872,6 +1899,7 @@ class StatusStore extends ChangeNotifier {
     _refreshingNotifier.dispose();
     _refreshActivityNotifier.dispose();
     _speedTestActivity.dispose();
+    _peerTrafficActivity.dispose();
     diagnosticsApi.close();
     super.dispose();
   }
@@ -2021,6 +2049,9 @@ class _RefreshDataState {
     required this.consecutiveHealthFailures,
     required this.rates,
     required this.directionalRates,
+    required this.trafficRevision,
+    required this.trafficSampleAt,
+    required this.trafficIntervalStartAt,
   });
 
   final DiagnosticsSnapshot? snapshot;
@@ -2034,6 +2065,9 @@ class _RefreshDataState {
   final int consecutiveHealthFailures;
   final Map<String, int> rates;
   final Map<String, PeerTransferRate> directionalRates;
+  final int trafficRevision;
+  final DateTime? trafficSampleAt;
+  final DateTime? trafficIntervalStartAt;
 
   bool sameAs(_RefreshDataState other) {
     if (!_sameSnapshotData(snapshot, other.snapshot) ||
@@ -2063,6 +2097,11 @@ class _RefreshDataState {
     }
     return true;
   }
+
+  bool sameTraffic(_RefreshDataState other) =>
+      trafficRevision == other.trafficRevision &&
+      trafficSampleAt == other.trafficSampleAt &&
+      trafficIntervalStartAt == other.trafficIntervalStartAt;
 }
 
 class PeerTransferRate {
