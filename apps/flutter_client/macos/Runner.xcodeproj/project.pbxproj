@@ -25,6 +25,7 @@
 		A1B2C3D4E5F60718293A4C20 /* LiteTrayShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C10 /* LiteTrayShared.swift */; };
 		A1B2C3D4E5F60718293A4C21 /* LiteTrayValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C11 /* LiteTrayValidation.swift */; };
 		A1B2C3D4E5F60718293A4C22 /* LiteTrayBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C12 /* LiteTrayBridge.swift */; };
+		A1B2C3D4E5F60718293A4C23 /* LiteTrayBridgeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4C13 /* LiteTrayBridgeCore.swift */; };
 		1923EA96DDA8558846CC107C /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 43364C929BB4C512E2D7A2DD /* Pods_Runner.framework */; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
@@ -71,6 +72,7 @@
 		A1B2C3D4E5F60718293A4C10 /* LiteTrayShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiteTrayShared.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4C11 /* LiteTrayValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiteTrayValidation.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F60718293A4C12 /* LiteTrayBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiteTrayBridge.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4C13 /* LiteTrayBridgeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiteTrayBridgeCore.swift; sourceTree = "<group>"; };
 		1BCDBF1E2B9E9DBC07C4271F /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
@@ -193,6 +195,7 @@
 				A1B2C3D4E5F60718293A4C10 /* LiteTrayShared.swift */,
 				A1B2C3D4E5F60718293A4C11 /* LiteTrayValidation.swift */,
 				A1B2C3D4E5F60718293A4C12 /* LiteTrayBridge.swift */,
+				A1B2C3D4E5F60718293A4C13 /* LiteTrayBridgeCore.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -483,6 +486,7 @@
 				A1B2C3D4E5F60718293A4C20 /* LiteTrayShared.swift in Sources */,
 				A1B2C3D4E5F60718293A4C21 /* LiteTrayValidation.swift in Sources */,
 				A1B2C3D4E5F60718293A4C22 /* LiteTrayBridge.swift in Sources */,
+				A1B2C3D4E5F60718293A4C23 /* LiteTrayBridgeCore.swift in Sources */,
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,

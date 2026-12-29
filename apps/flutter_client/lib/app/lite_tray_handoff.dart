@@ -5,6 +5,16 @@ import 'package:flutter/services.dart';
 const liteTrayChannelName = 'p2wlan/lite_tray';
 const liteTrayHandoffMethod = 'handoff';
 
+/// Native bounds its launch/reply path below this value (3s work plus a
+/// bounded failure cleanup and response guard); Flutter waits long enough to
+/// receive the native failure instead of abandoning a late accepted helper.
+const liteTrayHandoffTimeout = Duration(seconds: 6);
+
+/// Total budget for the post-accept cleanup/revalidation path. Native only
+/// returns an already-accepted helper when its conservative remaining grace is
+/// at least 3.5s, leaving margin above this 3s deadline.
+const liteTrayCleanupDeadline = Duration(seconds: 3);
+
 /// Stable, non-localized reasons for refusing or aborting a UI handoff.
 enum LiteTrayHandoffBlocker {
   notReady,
@@ -85,7 +95,7 @@ class LiteTrayHandoffState {
 class DesktopLiteTrayHandoff {
   const DesktopLiteTrayHandoff({
     this.channel = const MethodChannel(liteTrayChannelName),
-    this.timeout = const Duration(seconds: 5),
+    this.timeout = liteTrayHandoffTimeout,
   });
 
   final MethodChannel channel;

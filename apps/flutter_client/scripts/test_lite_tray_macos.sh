@@ -10,18 +10,21 @@ FLUTTER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT_DIR="$(cd "$FLUTTER_DIR/../.." && pwd)"
 HOST_ARCH="$(uname -m)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/p2wlan-lite-tray-tests.XXXXXX")"
+WORK="$(cd "$WORK" && pwd -P)"
 PIDS=()
 cleanup() {
   set +e
+  set +u
   for pid in "${PIDS[@]}"; do
     kill -9 "$pid" 2>/dev/null || true
   done
-  if [[ -d "$WORK/fixture/P2WLAN.app" ]]; then
-    # Only kill fixture main processes whose executable path is inside WORK.
-    while IFS= read -r pid; do
-      if [[ -n "$pid" ]]; then kill -9 "$pid" 2>/dev/null || true; fi
-    done < <(pgrep -f "$WORK/fixture/P2WLAN.app/Contents/MacOS/P2WLAN" 2>/dev/null || true)
-  fi
+  # Only kill fixture main/helper processes whose command line is inside WORK.
+  while IFS= read -r pid; do
+    if [[ -n "$pid" ]]; then kill -9 "$pid" 2>/dev/null || true; fi
+  done < <(pgrep -f "$WORK/.*P2WLAN.app/Contents/MacOS/P2WLAN" 2>/dev/null || true)
+  while IFS= read -r pid; do
+    if [[ -n "$pid" ]]; then kill -9 "$pid" 2>/dev/null || true; fi
+  done < <(pgrep -f "$WORK/.*/p2wlan-lite-tray --parent-pid" 2>/dev/null || true)
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -61,6 +64,13 @@ wait_for_exit() {
   return 1
 }
 
+kill_app_processes() {
+  local executable="$1"
+  while IFS= read -r pid; do
+    if [[ -n "$pid" ]]; then kill -9 "$pid" 2>/dev/null || true; fi
+  done < <(pgrep -f "$executable" 2>/dev/null || true)
+}
+
 echo "== 1. Build and verify production helper packaging =="
 PROD_HELPER="$WORK/P2WLANLiteTray.app"
 bash "$FLUTTER_DIR/scripts/build_lite_tray_macos.sh" --output "$PROD_HELPER" >/dev/null
@@ -88,9 +98,10 @@ xcrun swiftc \
   -O -parse-as-library -swift-version 5 \
   -target "${HOST_ARCH}-apple-macos12.0" \
   -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-  -framework Security \
+  -framework Cocoa -framework Security \
   "$FLUTTER_DIR/macos/Runner/LiteTrayShared.swift" \
   "$FLUTTER_DIR/macos/Runner/LiteTrayValidation.swift" \
+  "$FLUTTER_DIR/macos/Runner/LiteTrayBridgeCore.swift" \
   "$FLUTTER_DIR/macos/LiteTray/Tests/LiteTrayCoreTests.swift" \
   -o "$WORK/core-tests"
 "$WORK/core-tests" "$PROD_HELPER" > "$WORK/core-tests.log"
@@ -106,9 +117,10 @@ xcrun swiftc \
   -DLITE_TRAY_TESTING \
   -target "${HOST_ARCH}-apple-macos12.0" \
   -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
-  -module-name P2WLANLiteTray -framework Cocoa \
+  -module-name P2WLANLiteTray -framework Cocoa -framework Security \
   -o "$TEST_HELPER_APP/Contents/MacOS/p2wlan-lite-tray" \
   "$FLUTTER_DIR/macos/Runner/LiteTrayShared.swift" \
+  "$FLUTTER_DIR/macos/Runner/LiteTrayValidation.swift" \
   "$FLUTTER_DIR/macos/LiteTray/Sources/LiteTrayMain.swift"
 sed \
   -e "s/__VERSION__/${EXPECTED_VERSION}/" \
@@ -140,6 +152,11 @@ cat > "$WORK/fixture/P2WLAN.app/Contents/Info.plist" <<'PL'
 PL
 FIXTURE_PARENT="$WORK/fixture/P2WLAN.app/Contents/MacOS/P2WLAN"
 FIXTURE_HELPER="$WORK/fixture/P2WLAN.app/Contents/Library/LoginItems/P2WLANLiteTray.app/Contents/MacOS/p2wlan-lite-tray"
+# The helper validates the running main app's fixed layout and signing
+# authority before relinquishing its own status item. Keep the fixture signed
+# with the same ad-hoc identifiers as the nested test helper.
+codesign --force --sign - --identifier com.p2wlan.client "$WORK/fixture/P2WLAN.app" >/dev/null 2>&1
+codesign --verify --deep --strict --verbose=2 "$WORK/fixture/P2WLAN.app" >/dev/null 2>&1 || fail "fixture app signature invalid"
 export P2WLAN_LITE_TRAY_TEST_STATE_DIR="$WORK/state"
 
 # 3a. READY confirmation and single-instance lock.
@@ -187,7 +204,131 @@ kill -0 "$H3" 2>/dev/null || fail "helper exited after parent exit instead of st
 pass "helper stays active after old UI exits"
 open -n "$WORK/fixture/P2WLAN.app"
 wait_for_exit "$H3" 40 || fail "helper did not relinquish when main app reopened"
+kill_app_processes "$WORK/fixture/P2WLAN.app/Contents/MacOS/P2WLAN"
 pass "helper relinquishes unique tray when main app reopens"
+
+# 3d. Signed copy at another path is verified by layout + signing authority and
+# causes the old helper to relinquish itself (no name-only kill).
+mkdir -p "$WORK/copy_ok" "$WORK/copy_bad"
+cp -R "$WORK/fixture/P2WLAN.app" "$WORK/copy_ok/P2WLAN.app"
+cp -R "$WORK/fixture/P2WLAN.app" "$WORK/copy_bad/P2WLAN.app"
+codesign --verify --deep --strict --verbose=2 "$WORK/copy_ok/P2WLAN.app" >/dev/null 2>&1 || fail "copy_ok fixture signature invalid"
+# Keep the main app's valid bundle/signature identity, but give its nested
+# helper a mismatched signing identifier so candidate verification fails.
+codesign --force --sign - --identifier com.example.not-helper \
+  "$WORK/copy_bad/P2WLAN.app/Contents/Library/LoginItems/P2WLANLiteTray.app" >/dev/null 2>&1
+codesign --force --sign - --identifier com.p2wlan.client "$WORK/copy_bad/P2WLAN.app" >/dev/null 2>&1
+codesign --verify --deep --strict --verbose=2 "$WORK/copy_bad/P2WLAN.app" >/dev/null 2>&1 || fail "copy_bad fixture signature invalid"
+
+"$FIXTURE_PARENT" 1 & P3=$!
+PIDS+=("$P3")
+sleep 0.15
+rm -f "$WORK/state"/*
+"$FIXTURE_HELPER" --parent-pid "$P3" > "$WORK/cross.out" 2> "$WORK/cross.err" & H4=$!
+PIDS+=("$H4")
+wait_for_line "$WORK/cross.out" READY 30 || fail "cross-path helper did not print READY"
+sleep 1.4
+kill -0 "$H4" 2>/dev/null || fail "cross-path helper exited before parent exit"
+open -n "$WORK/copy_ok/P2WLAN.app"
+wait_for_exit "$H4" 40 || fail "helper did not relinquish for a verified main app at another path"
+kill_app_processes "$WORK/copy_ok/P2WLAN.app/Contents/MacOS/P2WLAN"
+pass "helper relinquishes for verified same-authority main app at another path"
+
+# 3e. Unverified same-bundle-id copy must not make the old helper exit or be killed.
+"$FIXTURE_PARENT" 1 & P4=$!
+PIDS+=("$P4")
+sleep 0.15
+rm -f "$WORK/state"/*
+"$FIXTURE_HELPER" --parent-pid "$P4" > "$WORK/unverified.out" 2> "$WORK/unverified.err" & H5=$!
+PIDS+=("$H5")
+wait_for_line "$WORK/unverified.out" READY 30 || fail "unverified helper did not print READY"
+sleep 1.4
+kill -0 "$H5" 2>/dev/null || fail "unverified helper exited before parent exit"
+open -n "$WORK/copy_bad/P2WLAN.app"
+sleep 0.8
+kill -0 "$H5" 2>/dev/null || fail "helper relinquished for unverified signing identifier"
+kill -9 "$H5" 2>/dev/null || true
+wait "$H5" 2>/dev/null || true
+kill_app_processes "$WORK/copy_bad/P2WLAN.app/Contents/MacOS/P2WLAN"
+pass "unverified copy with matching bundle id cannot trigger helper relinquish or kill"
+
+echo "== 4. Bridge core/runner isolated tests =="
+BRIDGE_FIXTURE="$WORK/bridge_fixture/P2WLAN.app"
+mkdir -p "$WORK/bridge_fixture"
+cp -R "$WORK/fixture/P2WLAN.app" "$BRIDGE_FIXTURE"
+xcrun swiftc \
+  -O -parse-as-library -swift-version 5 \
+  -target "${HOST_ARCH}-apple-macos12.0" \
+  -sdk "$(xcrun --sdk macosx --show-sdk-path)" \
+  -framework Cocoa -framework Security \
+  "$FLUTTER_DIR/macos/Runner/LiteTrayShared.swift" \
+  "$FLUTTER_DIR/macos/Runner/LiteTrayValidation.swift" \
+  "$FLUTTER_DIR/macos/Runner/LiteTrayBridgeCore.swift" \
+  "$FLUTTER_DIR/macos/LiteTray/Tests/LiteTrayBridgeTests.swift" \
+  -o "$BRIDGE_FIXTURE/Contents/MacOS/P2WLAN"
+codesign --force --sign - --identifier com.p2wlan.client "$BRIDGE_FIXTURE" >/dev/null 2>&1
+codesign --verify --deep --strict --verbose=2 "$BRIDGE_FIXTURE" >/dev/null 2>&1 || fail "bridge fixture signature invalid"
+rm -f "$WORK/state"/*
+set +e
+"$BRIDGE_FIXTURE/Contents/MacOS/P2WLAN" late-retry > "$WORK/bridge-late.out" 2> "$WORK/bridge-late.err"
+BRIDGE_LATE_RC=$?
+set -e
+if [[ "$BRIDGE_LATE_RC" -ne 0 ]] || ! grep -qx 'ALL BRIDGE TESTS PASSED' "$WORK/bridge-late.out"; then
+  cat "$WORK/bridge-late.out" >&2 || true
+  cat "$WORK/bridge-late.err" >&2 || true
+  fail "bridge late-retry/state tests failed"
+fi
+pass "bridge core/runner replaces expiring accepted helper and rejects dead/late answers"
+
+cat > "$WORK/bridge_helper_hang.c" <<'C'
+#include <unistd.h>
+int main(void) {
+  sleep(5);
+  return 0;
+}
+C
+cat > "$WORK/bridge_helper_exit.c" <<'C'
+int main(void) {
+  return 0;
+}
+C
+make_bridge_helper_fixture() {
+  local name="$1"
+  local source="$2"
+  local destination="$WORK/$name/P2WLAN.app"
+  mkdir -p "$WORK/$name"
+  cp -R "$BRIDGE_FIXTURE" "$destination"
+  local helper="$destination/Contents/Library/LoginItems/P2WLANLiteTray.app"
+  clang -O2 -o "$helper/Contents/MacOS/p2wlan-lite-tray" "$source"
+  codesign --force --sign - --identifier com.p2wlan.client.lite-tray "$helper" >/dev/null 2>&1
+  codesign --force --sign - --identifier com.p2wlan.client "$destination" >/dev/null 2>&1
+  codesign --verify --deep --strict --verbose=2 "$destination" >/dev/null 2>&1 || fail "$name fixture signature invalid"
+}
+make_bridge_helper_fixture bridge_timeout "$WORK/bridge_helper_hang.c"
+rm -f "$WORK/state"/*
+set +e
+"$WORK/bridge_timeout/P2WLAN.app/Contents/MacOS/P2WLAN" expect-timeout --timeout 0.4 > "$WORK/bridge-timeout.out" 2> "$WORK/bridge-timeout.err"
+BRIDGE_TIMEOUT_RC=$?
+set -e
+if [[ "$BRIDGE_TIMEOUT_RC" -ne 0 ]] || ! grep -qx 'ALL BRIDGE TESTS PASSED' "$WORK/bridge-timeout.out"; then
+  cat "$WORK/bridge-timeout.out" >&2 || true
+  cat "$WORK/bridge-timeout.err" >&2 || true
+  fail "bridge timeout test failed"
+fi
+pass "bridge runner rejects hanging helper within bounded total launch timeout"
+
+make_bridge_helper_fixture bridge_exit "$WORK/bridge_helper_exit.c"
+rm -f "$WORK/state"/*
+set +e
+"$WORK/bridge_exit/P2WLAN.app/Contents/MacOS/P2WLAN" expect-exit --timeout 2 > "$WORK/bridge-exit.out" 2> "$WORK/bridge-exit.err"
+BRIDGE_EXIT_RC=$?
+set -e
+if [[ "$BRIDGE_EXIT_RC" -ne 0 ]] || ! grep -qx 'ALL BRIDGE TESTS PASSED' "$WORK/bridge-exit.out"; then
+  cat "$WORK/bridge-exit.out" >&2 || true
+  cat "$WORK/bridge-exit.err" >&2 || true
+  fail "bridge early helper exit test failed"
+fi
+pass "bridge runner reports helper exit before READY"
 
 echo "== SUMMARY =="
 echo "PASS_COUNT=$pass_count"

@@ -5,6 +5,12 @@ struct LiteTrayCodeIdentity: Equatable {
   let identifier: String
   let teamIdentifier: String
   let isAdhoc: Bool
+
+  func matchesSigningAuthority(_ other: LiteTrayCodeIdentity) -> Bool {
+    if isAdhoc != other.isAdhoc { return false }
+    if isAdhoc { return true }
+    return !teamIdentifier.isEmpty && teamIdentifier == other.teamIdentifier
+  }
 }
 
 enum LiteTrayValidator {
@@ -38,13 +44,8 @@ enum LiteTrayValidator {
     }
     guard mainIdentity.identifier == LiteTrayContract.mainBundleIdentifier,
           helperIdentity.identifier == LiteTrayContract.helperBundleIdentifier,
-          mainIdentity.isAdhoc == helperIdentity.isAdhoc
+          mainIdentity.matchesSigningAuthority(helperIdentity)
     else { return .failure(.identityMismatch) }
-    if !mainIdentity.isAdhoc {
-      guard !mainIdentity.teamIdentifier.isEmpty,
-            mainIdentity.teamIdentifier == helperIdentity.teamIdentifier
-      else { return .failure(.identityMismatch) }
-    }
     // A valid app signature must also seal the nested helper. This catches a
     // helper that was replaced after the outer app was signed.
     guard staticCodeIsValid(mainResolved, nested: true) else {
@@ -65,10 +66,41 @@ enum LiteTrayValidator {
     else { return nil }
     var infoCF: CFDictionary?
     let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
-    guard SecCodeCopySigningInformation(code, flags, &infoCF) == errSecSuccess,
-          let info = infoCF as? [String: Any]
+    guard SecCodeCopySigningInformation(code, flags, &infoCF) == errSecSuccess
     else { return nil }
-    guard let identifier = info[kSecCodeInfoIdentifier as String] as? String,
+    return signingIdentity(
+      info: infoCF,
+      expectedIdentifier: expectedIdentifier
+    )
+  }
+
+  static func currentProcessIdentity(
+    expectedIdentifier: String
+  ) -> LiteTrayCodeIdentity? {
+    var code: SecCode?
+    guard SecCodeCopySelf(SecCSFlags(), &code) == errSecSuccess,
+          let code
+    else { return nil }
+    var staticCode: SecStaticCode?
+    guard SecCodeCopyStaticCode(code, SecCSFlags(), &staticCode) == errSecSuccess,
+          let staticCode
+    else { return nil }
+    var infoCF: CFDictionary?
+    let flags = SecCSFlags(rawValue: kSecCSSigningInformation)
+    guard SecCodeCopySigningInformation(staticCode, flags, &infoCF) == errSecSuccess
+    else { return nil }
+    return signingIdentity(
+      info: infoCF,
+      expectedIdentifier: expectedIdentifier
+    )
+  }
+
+  private static func signingIdentity(
+    info infoCF: CFDictionary?,
+    expectedIdentifier: String
+  ) -> LiteTrayCodeIdentity? {
+    guard let info = infoCF as? [String: Any],
+          let identifier = info[kSecCodeInfoIdentifier as String] as? String,
           identifier == expectedIdentifier
     else { return nil }
     let team = info[kSecCodeInfoTeamIdentifier as String] as? String ?? ""
@@ -81,6 +113,31 @@ enum LiteTrayValidator {
       teamIdentifier: team,
       isAdhoc: isAdhoc
     )
+  }
+
+  /// Validate a running/reopened main app against the fixed layout and against
+  /// the signing authority of the helper that is observing it. This is used to
+  /// decide whether the helper should relinquish its own menu bar item; it is
+  /// never used to kill or modify another process.
+  static func verifiedMainAppLayout(
+    at mainAppURL: URL,
+    matching helperIdentity: LiteTrayCodeIdentity
+  ) -> LiteTrayLayout? {
+    guard case .success(let layout) = validate(mainAppURL: mainAppURL) else {
+      return nil
+    }
+    guard let mainIdentity = staticCodeIdentity(
+            at: layout.mainAppURL,
+            expectedIdentifier: LiteTrayContract.mainBundleIdentifier
+          ),
+          let nestedHelperIdentity = staticCodeIdentity(
+            at: layout.helperAppURL,
+            expectedIdentifier: LiteTrayContract.helperBundleIdentifier
+          ),
+          mainIdentity.matchesSigningAuthority(nestedHelperIdentity),
+          nestedHelperIdentity.matchesSigningAuthority(helperIdentity)
+    else { return nil }
+    return layout
   }
 
   private static func staticCodeIsValid(_ url: URL, nested: Bool) -> Bool {

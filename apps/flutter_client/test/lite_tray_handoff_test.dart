@@ -134,6 +134,21 @@ void main() {
     },
   );
 
+  test(
+    'handoff timeout covers native bounded budget and cleanup fits grace',
+    () {
+      const handoff = DesktopLiteTrayHandoff();
+      expect(handoff.timeout, liteTrayHandoffTimeout);
+      expect(liteTrayHandoffTimeout, const Duration(seconds: 6));
+      expect(liteTrayCleanupDeadline, const Duration(seconds: 3));
+      expect(
+        liteTrayHandoffTimeout,
+        greaterThan(liteTrayCleanupDeadline),
+        reason: 'native cleanup failures must reach Flutter before timeout',
+      );
+    },
+  );
+
   test('DesktopLiteTrayHandoff fails closed on timeout', () async {
     const channel = MethodChannel('p2wlan/lite_tray_test_timeout');
     final pending = Completer<bool>();
@@ -157,9 +172,11 @@ void main() {
     await h.controller.initialize();
     h.clear();
     await h.controller.releaseUiForTesting();
-    expect(h.liteCalls, hasLength(1));
-    expect(h.liteCalls.single.method, 'handoff');
-    expect(h.liteCalls.single.arguments, isNull);
+    expect(h.liteCalls, hasLength(2));
+    for (final call in h.liteCalls) {
+      expect(call.method, 'handoff');
+      expect(call.arguments, isNull);
+    }
     expect(h.calls, contains('tray_manager.destroy'));
     expect(h.calls, contains('window_manager.setPreventClose'));
     expect(h.calls, contains('window_manager.destroy'));
@@ -292,10 +309,130 @@ void main() {
     expect(h.liteCalls, hasLength(1));
     pending.complete(true);
     await Future.wait([first, second]);
+    expect(h.liteCalls, hasLength(2));
     expect(h.calls.where((c) => c == 'exit'), hasLength(1));
     expect(h.calls.where((c) => c == 'tray_manager.destroy'), hasLength(1));
     expect(h.daemon.stops, 0);
   });
+
+  test(
+    'accepted handoff revalidates helper before teardown and aborts on failure',
+    () async {
+      var calls = 0;
+      final h = await _Harness.create(
+        handoff: (call) async {
+          calls += 1;
+          return calls == 1;
+        },
+      );
+      await h.controller.initialize();
+      h.clear();
+      await h.controller.releaseUiForTesting();
+      expect(h.liteCalls, hasLength(2));
+      expect(h.calls, contains('beforeReleaseUi'));
+      expect(h.calls, contains('p2wlan/macos_window.hide'));
+      expect(h.calls, isNot(contains('tray_manager.destroy')));
+      expect(h.calls, isNot(contains('window_manager.destroy')));
+      expect(h.calls, isNot(contains('exit')));
+      expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.failed]);
+      expect(h.daemon.stops, 0);
+      expect(h.daemon.starts, 0);
+    },
+  );
+
+  test('late blocker after helper revalidation aborts exit safely', () async {
+    var checks = 0;
+    final h = await _Harness.create(
+      handoff: (call) async => true,
+      handoffState: () {
+        checks += 1;
+        return LiteTrayHandoffState(speedTest: checks == 4);
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(checks, greaterThanOrEqualTo(4));
+    expect(h.liteCalls, hasLength(2));
+    expect(h.calls, isNot(contains('tray_manager.destroy')));
+    expect(h.calls, isNot(contains('window_manager.destroy')));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+    expect(h.daemon.stops, 0);
+  });
+
+  test('late-block retry rejected by native keeps Flutter tray safe', () async {
+    var checks = 0;
+    var handoffs = 0;
+    final h = await _Harness.create(
+      handoff: (call) async {
+        handoffs += 1;
+        return handoffs == 1;
+      },
+      handoffState: () {
+        checks += 1;
+        return LiteTrayHandoffState(speedTest: checks == 2);
+      },
+    );
+    await h.controller.initialize();
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
+    h.clear();
+    await h.controller.releaseUiForTesting();
+    expect(h.liteCalls, hasLength(1));
+    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    expect(h.calls, isNot(contains('tray_manager.destroy')));
+    expect(h.calls, isNot(contains('exit')));
+    expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
+    expect(h.daemon.stops, 0);
+  });
+
+  test('cleanup deadline bounds hanging tray and window teardown', () async {
+    final destroyHang = Completer<void>();
+    final windowHang = Completer<void>();
+    final h = await _Harness.create(
+      cleanupDeadline: const Duration(milliseconds: 300),
+      destroyHang: destroyHang,
+      windowDestroyHang: windowHang,
+    );
+    await h.controller.initialize();
+    h.clear();
+    final watch = Stopwatch()..start();
+    await h.controller.releaseUiForTesting();
+    watch.stop();
+    expect(h.calls, contains('tray_manager.destroy'));
+    expect(h.calls, contains('window_manager.destroy'));
+    expect(h.calls.last, 'exit');
+    expect(watch.elapsed, lessThan(const Duration(milliseconds: 800)));
+    expect(h.fallbackReasons, isEmpty);
+    expect(h.daemon.stops, 0);
+    if (!destroyHang.isCompleted) destroyHang.complete();
+    if (!windowHang.isCompleted) windowHang.complete();
+  });
+
+  test(
+    'hanging flush is bounded and still tears down before deadline',
+    () async {
+      final flushHang = Completer<void>();
+      final h = await _Harness.create(
+        cleanupDeadline: const Duration(milliseconds: 300),
+        beforeReleaseUi: () => flushHang.future,
+      );
+      await h.controller.initialize();
+      h.clear();
+      final watch = Stopwatch()..start();
+      await h.controller.releaseUiForTesting();
+      watch.stop();
+      expect(h.calls, contains('tray_manager.destroy'));
+      expect(h.calls, contains('window_manager.destroy'));
+      expect(h.calls.last, 'exit');
+      expect(watch.elapsed, lessThan(const Duration(milliseconds: 800)));
+      expect(h.fallbackReasons, isEmpty);
+      if (!flushHang.isCompleted) flushHang.complete();
+    },
+  );
 
   test('tray destroy failure still exits the UI safely', () async {
     final h = await _Harness.create(destroyThrows: true);
@@ -398,6 +535,9 @@ class _Harness {
     Future<void> Function()? beforeReleaseUi,
     Future<void> Function()? exitUiProcess,
     bool destroyThrows = false,
+    Duration cleanupDeadline = liteTrayCleanupDeadline,
+    Completer<void>? destroyHang,
+    Completer<void>? windowDestroyHang,
   }) async {
     const liteChannel = MethodChannel(liteTrayChannelName);
     const windowChannel = MethodChannel('window_manager');
@@ -414,26 +554,38 @@ class _Harness {
     ]) {
       binding.defaultBinaryMessenger.setMockMethodCallHandler(
         MethodChannel(name),
-        (call) async {
+        (call) {
           calls.add('$name.${call.method}');
           if (name == 'window_manager' && call.method == 'isMinimized') {
-            return false;
+            return Future<Object?>.value(false);
           }
           if (name == 'tray_manager' &&
               call.method == 'destroy' &&
               destroyThrows) {
-            throw PlatformException(code: 'destroy_failed');
+            return Future<Object?>.error(
+              PlatformException(code: 'destroy_failed'),
+            );
           }
-          return true;
+          if (name == 'tray_manager' &&
+              call.method == 'destroy' &&
+              destroyHang != null) {
+            return destroyHang.future.then<Object?>((_) => null);
+          }
+          if (name == 'window_manager' &&
+              call.method == 'destroy' &&
+              windowDestroyHang != null) {
+            return windowDestroyHang.future.then<Object?>((_) => null);
+          }
+          return Future<Object?>.value(true);
         },
       );
     }
     binding.defaultBinaryMessenger.setMockMethodCallHandler(liteChannel, (
       call,
-    ) async {
+    ) {
       liteCalls.add(call);
       if (handoff != null) return handoff(call);
-      return true;
+      return Future<Object?>.value(true);
     });
     addTearDown(() {
       for (final channel in [
@@ -480,6 +632,7 @@ class _Harness {
           () async {
             calls.add('exit');
           },
+      cleanupDeadline: cleanupDeadline,
     );
     addTearDown(controller.dispose);
     addTearDown(statusStore.dispose);

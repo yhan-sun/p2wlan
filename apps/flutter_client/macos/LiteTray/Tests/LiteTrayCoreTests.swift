@@ -160,6 +160,177 @@ struct LiteTrayCoreTests {
 
       var waitingState = HandoffLifecycle(parentPID: 77, grace: 5, now: 100)
       check(!waitingState.beginOpeningMain(), "cannot open app before takeover")
+
+      var rearmedState = HandoffLifecycle(parentPID: 77, grace: 5, now: 100)
+      rearmedState.arm(now: 104, grace: 5)
+      check(
+        rearmedState.tick(now: 106, parentAlive: true, mainAppRunning: false) == .waitForParent,
+        "arm resets grace at READY instead of helper startup"
+      )
+      check(
+        rearmedState.tick(now: 109, parentAlive: true, mainAppRunning: false) == .cleanupAndExit,
+        "armed grace still expires after five seconds"
+      )
+    }
+
+    // Handoff policy: never reuse an expiring takeover; reject late/dead answers.
+    do {
+      check(
+        LiteTrayContract.handoffResponseTimeout == 4,
+        "response timeout stays below Flutter timeout with margin"
+      )
+      check(
+        LiteTrayContract.minimumAcceptedHelperGrace == 3.5,
+        "accepted helper keeps margin above Flutter cleanup deadline"
+      )
+      check(
+        LiteTrayHandoffPolicy.remainingGraceLowerBound(
+          launchStartedAt: 100,
+          now: 100.5,
+          grace: 5
+        ) == 4.5,
+        "grace lower bound uses helper launch start"
+      )
+      check(
+        LiteTrayHandoffPolicy.canReuseAcceptedHelper(
+          launchStartedAt: 100,
+          now: 101,
+          alive: true,
+          identityMatches: true
+        ),
+        "fresh live accepted helper may be reused"
+      )
+      check(
+        !LiteTrayHandoffPolicy.canReuseAcceptedHelper(
+          launchStartedAt: 100,
+          now: 104.5,
+          alive: true,
+          identityMatches: true
+        ),
+        "expiring accepted helper is never reused"
+      )
+      check(
+        !LiteTrayHandoffPolicy.canReuseAcceptedHelper(
+          launchStartedAt: 100,
+          now: 101,
+          alive: true,
+          identityMatches: false
+        ),
+        "identity mismatch blocks accepted helper reuse"
+      )
+      check(
+        LiteTrayHandoffPolicy.evaluateAcceptedSuccess(
+          alive: false,
+          identityMatches: false,
+          launchStartedAt: 100,
+          requestStartedAt: 100,
+          now: 100.2
+        ) == .helperDead,
+        "helper death before answer is rejected"
+      )
+      check(
+        LiteTrayHandoffPolicy.evaluateAcceptedSuccess(
+          alive: true,
+          identityMatches: true,
+          launchStartedAt: 100,
+          requestStartedAt: 100,
+          now: 104.1
+        ) == .responseExpired,
+        "late native success after response budget is rejected"
+      )
+      check(
+        LiteTrayHandoffPolicy.evaluateAcceptedSuccess(
+          alive: true,
+          identityMatches: true,
+          launchStartedAt: 100,
+          requestStartedAt: 100,
+          now: 101.6
+        ) == .insufficientGrace,
+        "late success with insufficient takeover grace is rejected"
+      )
+      check(
+        LiteTrayHandoffPolicy.evaluateAcceptedSuccess(
+          alive: true,
+          identityMatches: true,
+          launchStartedAt: 100,
+          requestStartedAt: 100,
+          now: 100.2
+        ) == .acceptable,
+        "live fresh helper within response budget is accepted"
+      )
+    }
+
+    // Process identity uses PID + start time, not just path/PID.
+    do {
+      if let selfIdentity = LiteTrayProcess.identity(getpid()) {
+        check(
+          LiteTrayProcess.isSameLiveProcess(selfIdentity),
+          "current process identity verifies itself"
+        )
+        let wrongStart = LiteTrayProcessIdentity(
+          pid: selfIdentity.pid,
+          startSeconds: selfIdentity.startSeconds &+ 1,
+          startMicroseconds: selfIdentity.startMicroseconds,
+          executablePath: selfIdentity.executablePath
+        )
+        check(
+          !LiteTrayProcess.isSameLiveProcess(wrongStart),
+          "same PID with different start time is rejected"
+        )
+      } else {
+        check(false, "current process identity unavailable")
+      }
+      let child = Process()
+      child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+      child.arguments = ["1"]
+      do {
+        try child.run()
+        if let identity = LiteTrayProcess.identity(child.processIdentifier) {
+          check(
+            identity.executablePath.hasSuffix("/sleep"),
+            "process identity records executable path"
+          )
+          check(
+            LiteTrayProcess.isSameLiveProcess(identity),
+            "child identity matches while alive"
+          )
+          child.terminate()
+          child.waitUntilExit()
+          check(
+            !LiteTrayProcess.isSameLiveProcess(identity),
+            "terminated child identity no longer matches"
+          )
+        } else {
+          check(false, "child process identity unavailable")
+          child.terminate()
+          child.waitUntilExit()
+        }
+      } catch {
+        check(false, "process identity fixture failed: \(error)")
+      }
+    }
+
+    // Signing authority matching for identity-verified helper relinquish.
+    do {
+      let teamA = LiteTrayCodeIdentity(
+        identifier: "com.p2wlan.client",
+        teamIdentifier: "TEAM-A",
+        isAdhoc: false
+      )
+      let teamB = LiteTrayCodeIdentity(
+        identifier: "com.p2wlan.client",
+        teamIdentifier: "TEAM-B",
+        isAdhoc: false
+      )
+      let adhoc = LiteTrayCodeIdentity(
+        identifier: "com.p2wlan.client",
+        teamIdentifier: "",
+        isAdhoc: true
+      )
+      check(teamA.matchesSigningAuthority(teamA), "same team signing identity matches")
+      check(!teamA.matchesSigningAuthority(teamB), "different team signing identity rejected")
+      check(!teamA.matchesSigningAuthority(adhoc), "adhoc/non-adhoc mismatch rejected")
+      check(adhoc.matchesSigningAuthority(adhoc), "same adhoc identity matches fixed identifiers")
     }
 
     // Localized menu strings explicitly preserve network on quit.

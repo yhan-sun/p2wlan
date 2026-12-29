@@ -13,8 +13,8 @@ struct LiteTrayExecutable {
       exit(65)
     }
     guard parentPID != getpid(),
-          LiteTrayProcess.isAlive(parentPID),
-          LiteTrayProcess.executablePath(parentPID) == layout.mainExecutableURL.path
+          let parentIdentity = LiteTrayProcess.identity(parentPID),
+          parentIdentity.executablePath == layout.mainExecutableURL.path
     else {
       exit(66)
     }
@@ -32,6 +32,7 @@ struct LiteTrayExecutable {
     let delegate = LiteTrayDelegate(
       layout: layout,
       parentPID: parentPID,
+      parentIdentity: parentIdentity,
       lock: lock
     )
     application.delegate = delegate
@@ -43,6 +44,8 @@ struct LiteTrayExecutable {
 final class LiteTrayDelegate: NSObject, NSApplicationDelegate {
   private let layout: LiteTrayLayout
   private let parentPID: pid_t
+  private let parentIdentity: LiteTrayProcessIdentity
+  private let helperIdentity: LiteTrayCodeIdentity?
   private let lock: SingleInstanceLock
   private let strings: LiteTrayStrings
   private var statusItem: NSStatusItem?
@@ -50,13 +53,23 @@ final class LiteTrayDelegate: NSObject, NSApplicationDelegate {
   private var workspaceObserver: NSObjectProtocol?
   private var signalSources: [DispatchSourceSignal] = []
   private var lifecycle: HandoffLifecycle
+  private var verifiedMainApps: [LiteTrayProcessIdentity: Bool] = [:]
   private var readySent = false
   private var openingStarted: TimeInterval?
   private var shuttingDown = false
 
-  init(layout: LiteTrayLayout, parentPID: pid_t, lock: SingleInstanceLock) {
+  init(
+    layout: LiteTrayLayout,
+    parentPID: pid_t,
+    parentIdentity: LiteTrayProcessIdentity,
+    lock: SingleInstanceLock
+  ) {
     self.layout = layout
     self.parentPID = parentPID
+    self.parentIdentity = parentIdentity
+    helperIdentity = LiteTrayValidator.currentProcessIdentity(
+      expectedIdentifier: LiteTrayContract.helperBundleIdentifier
+    )
     self.lock = lock
     strings = LiteTrayStrings.localized(
       preferredLanguage: Locale.preferredLanguages.first
@@ -84,6 +97,12 @@ final class LiteTrayDelegate: NSObject, NSApplicationDelegate {
     RunLoop.main.add(timer, forMode: .common)
     self.timer = timer
     sendReady()
+    // The five-second parent-exit grace belongs to the confirmed handoff,
+    // not to the helper's earlier AppKit startup time.
+    lifecycle.arm(
+      now: ProcessInfo.processInfo.systemUptime,
+      grace: LiteTrayContract.parentExitGrace
+    )
   }
 
   private func installStatusItem() {
@@ -175,26 +194,68 @@ final class LiteTrayDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func parentIsAlive() -> Bool {
-    guard LiteTrayProcess.isAlive(parentPID) else { return false }
-    return LiteTrayProcess.executablePath(parentPID) == layout.mainExecutableURL.path
+    return LiteTrayProcess.identity(parentPID) == parentIdentity
   }
 
+  private func pruneVerifiedMainApps(
+    keeping current: Set<LiteTrayProcessIdentity>
+  ) {
+    verifiedMainApps = verifiedMainApps.filter {
+      current.contains($0.key)
+    }
+  }
+
+  private func verifyMainApplication(
+    _ application: NSRunningApplication,
+    candidate: LiteTrayProcessIdentity
+  ) -> Bool {
+    guard let helperIdentity,
+          let bundleURL = application.bundleURL,
+          let mainLayout = LiteTrayValidator.verifiedMainAppLayout(
+            at: bundleURL,
+            matching: helperIdentity
+          ),
+          candidate.executablePath == mainLayout.mainExecutableURL.path
+    else { return false }
+    return true
+  }
+
+  /// Relinquish only when a live main app passes the fixed layout and the
+  /// signing-authority check against this helper. Bundle ID/path alone is not
+  /// enough, and a failed validation leaves the helper untouched (safe fallback).
   private func mainAppIsRunning() -> Bool {
     let apps = NSRunningApplication.runningApplications(
       withBundleIdentifier: LiteTrayContract.mainBundleIdentifier
     )
+    var currentIdentities = Set<LiteTrayProcessIdentity>()
     for application in apps {
       if application.processIdentifier == getpid() || application.isTerminated {
         continue
       }
-      guard let executable = application.executableURL?
-        .standardizedFileURL
-        .resolvingSymlinksInPath()
-      else { continue }
-      if executable.path == layout.mainExecutableURL.path {
+      guard let candidate = LiteTrayProcess.identity(
+        application.processIdentifier
+      ) else { continue }
+      currentIdentities.insert(candidate)
+      if candidate == parentIdentity { continue }
+      if let cached = verifiedMainApps[candidate] {
+        if cached {
+          pruneVerifiedMainApps(keeping: currentIdentities)
+          return true
+        }
+        continue
+      }
+      if verifiedMainApps.count >= 64 {
+        pruneVerifiedMainApps(keeping: currentIdentities)
+      }
+      guard verifiedMainApps.count < 64 else { continue }
+      let verified = verifyMainApplication(application, candidate: candidate)
+      verifiedMainApps[candidate] = verified
+      if verified {
+        pruneVerifiedMainApps(keeping: currentIdentities)
         return true
       }
     }
+    pruneVerifiedMainApps(keeping: currentIdentities)
     return false
   }
 

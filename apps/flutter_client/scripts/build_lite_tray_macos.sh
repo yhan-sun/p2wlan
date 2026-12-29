@@ -73,6 +73,7 @@ trap 'rm -rf "$TMP"' EXIT
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 SOURCES=(
   "$FLUTTER_DIR/macos/Runner/LiteTrayShared.swift"
+  "$FLUTTER_DIR/macos/Runner/LiteTrayValidation.swift"
   "$FLUTTER_DIR/macos/LiteTray/Sources/LiteTrayMain.swift"
 )
 
@@ -86,7 +87,7 @@ for arch in "${ARCHS[@]}"; do
     -target "${arch}-apple-macos12.0" \
     -sdk "$SDK" \
     -module-name P2WLANLiteTray \
-    -framework Cocoa \
+    -framework Cocoa -framework Security \
     -o "$TMP/p2wlan-lite-tray-$arch" \
     "${SOURCES[@]}"
 done

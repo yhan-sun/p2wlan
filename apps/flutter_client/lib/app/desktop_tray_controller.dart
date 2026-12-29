@@ -38,6 +38,8 @@ void writeDesktopTrayLifecycleTrace(String event) {
 /// established mouse-up context menu behavior.
 enum DesktopTrayPointerAction { showWindow, contextMenu }
 
+enum _LiteTrayExitOutcome { exiting, blocked, failed }
+
 class DesktopTrayController with TrayListener, WindowListener {
   DesktopTrayController({
     required this.settingsStore,
@@ -49,6 +51,7 @@ class DesktopTrayController with TrayListener, WindowListener {
     this.onHandoffFallback,
     this.onWindowShown,
     this.exitUiProcess,
+    this.cleanupDeadline = liteTrayCleanupDeadline,
   });
 
   final SettingsStore settingsStore;
@@ -66,6 +69,9 @@ class DesktopTrayController with TrayListener, WindowListener {
   /// cleanup still runs. Production falls back to `exit(0)` after destroying
   /// the window, which guarantees the Flutter process is gone.
   final Future<void> Function()? exitUiProcess;
+
+  /// Optional seam for tests to compress the shared cleanup budget.
+  final Duration cleanupDeadline;
 
   static const _macosWindow = MethodChannel('p2wlan/macos_window');
   static const _macosTrayIconSize = 22;
@@ -899,7 +905,16 @@ class DesktopTrayController with TrayListener, WindowListener {
         return;
       }
       _quitting = true;
-      await _finishLiteTrayExit();
+      final outcome = await _finishLiteTrayExit();
+      if (outcome != _LiteTrayExitOutcome.exiting) {
+        _quitting = false;
+        _trace('lite-tray.handoff.aborted ${outcome.name}');
+        await _fallbackLiteTray(
+          outcome == _LiteTrayExitOutcome.blocked
+              ? LiteTrayHandoffFallbackReason.blocked
+              : LiteTrayHandoffFallbackReason.failed,
+        );
+      }
     } catch (error) {
       _trace('lite-tray.handoff.error ${error.runtimeType}');
       if (accepted) {
@@ -916,47 +931,116 @@ class DesktopTrayController with TrayListener, WindowListener {
     }
   }
 
-  Future<void> _finishLiteTrayExit() async {
-    _trace('lite-tray.handoff.tray-destroy.begin');
-    try {
-      await dispose().timeout(
-        const Duration(seconds: 1),
-        onTimeout: () {
-          _trace('lite-tray.handoff.tray-destroy.timeout');
-        },
-      );
-    } catch (error) {
-      _trace('lite-tray.handoff.tray-destroy.error ${error.runtimeType}');
+  Future<_LiteTrayExitOutcome> _finishLiteTrayExit() async {
+    final watch = Stopwatch()..start();
+    Duration remaining() {
+      final left = cleanupDeadline - watch.elapsed;
+      return left.isNegative ? Duration.zero : left;
     }
-    _trace('lite-tray.handoff.tray-destroy.end');
+
+    final stepLimit = Duration(
+      microseconds: cleanupDeadline.inMicroseconds ~/ 3,
+    );
+    Duration stepBudget() {
+      final left = remaining();
+      if (left <= Duration.zero) return Duration.zero;
+      return left < stepLimit ? left : stepLimit;
+    }
+
+    _trace('lite-tray.handoff.flush.begin');
     try {
       final before = beforeReleaseUi;
       if (before != null) {
-        await before().timeout(
-          const Duration(seconds: 1),
-          onTimeout: () {
-            _trace('lite-tray.handoff.flush.timeout');
-          },
-        );
+        final budget = stepBudget();
+        if (budget > Duration.zero) {
+          await before().timeout(
+            budget,
+            onTimeout: () {
+              _trace('lite-tray.handoff.flush.timeout');
+            },
+          );
+        } else {
+          _trace('lite-tray.handoff.flush.timeout');
+        }
       }
     } catch (error) {
       _trace('lite-tray.handoff.flush.error ${error.runtimeType}');
     }
+
+    // Work may start while flushing; do not destroy the Flutter tray until
+    // Native confirms a fresh-enough helper for the irreversible exit path.
+    final flushBlocker = _currentHandoffState().blocker();
+    if (flushBlocker != null) {
+      _trace('lite-tray.handoff.late-blocked ${flushBlocker.name}');
+      return _LiteTrayExitOutcome.blocked;
+    }
+    final revalidateBudget = remaining();
+    if (revalidateBudget <= Duration.zero) {
+      _trace('lite-tray.handoff.revalidate.timeout');
+      return _LiteTrayExitOutcome.failed;
+    }
+    LiteTrayHandoffResult revalidated;
     try {
-      _trace('lite-tray.handoff.window-close.begin');
-      await DesktopWindowOperations.run(() async {
-        await windowManager.setPreventClose(false);
-        if (Platform.isMacOS) {
-          await windowManager.destroy();
-        } else {
-          await windowManager.close();
-        }
-      }).timeout(
-        const Duration(seconds: 1),
+      revalidated = await liteTrayHandoff.handoff().timeout(
+        revalidateBudget,
         onTimeout: () {
-          _trace('lite-tray.handoff.window-close.timeout');
+          _trace('lite-tray.handoff.revalidate.timeout');
+          return LiteTrayHandoffResult.failed;
         },
       );
+    } catch (error) {
+      _trace('lite-tray.handoff.revalidate.error ${error.runtimeType}');
+      return _LiteTrayExitOutcome.failed;
+    }
+    if (revalidated != LiteTrayHandoffResult.accepted) {
+      _trace('lite-tray.handoff.revalidate.${revalidated.name}');
+      return _LiteTrayExitOutcome.failed;
+    }
+    _trace('lite-tray.handoff.revalidate.accepted');
+    final postRevalidateBlocker = _currentHandoffState().blocker();
+    if (postRevalidateBlocker != null) {
+      _trace('lite-tray.handoff.late-blocked ${postRevalidateBlocker.name}');
+      return _LiteTrayExitOutcome.blocked;
+    }
+
+    _trace('lite-tray.handoff.tray-destroy.begin');
+    try {
+      final budget = stepBudget();
+      if (budget > Duration.zero) {
+        await dispose().timeout(
+          budget,
+          onTimeout: () {
+            _trace('lite-tray.handoff.tray-destroy.timeout');
+          },
+        );
+      } else {
+        _trace('lite-tray.handoff.tray-destroy.timeout');
+      }
+    } catch (error) {
+      _trace('lite-tray.handoff.tray-destroy.error ${error.runtimeType}');
+    }
+    _trace('lite-tray.handoff.tray-destroy.end');
+
+    try {
+      _trace('lite-tray.handoff.window-close.begin');
+      final budget = stepBudget();
+      if (budget > Duration.zero) {
+        await DesktopWindowOperations.run(() async {
+          await windowManager.setPreventClose(false);
+          if (Platform.isMacOS) {
+            await windowManager.destroy();
+          } else {
+            await windowManager.close();
+          }
+        }).timeout(
+          budget,
+          onTimeout: () {
+            _trace('lite-tray.handoff.window-close.timeout');
+          },
+        );
+      } else {
+        _trace('lite-tray.handoff.window-close.timeout');
+      }
       _trace('lite-tray.handoff.window-close.end');
     } catch (error) {
       _trace('lite-tray.handoff.window-close.error ${error.runtimeType}');
@@ -964,7 +1048,7 @@ class DesktopTrayController with TrayListener, WindowListener {
     final exitProcess = exitUiProcess;
     if (exitProcess != null) {
       await exitProcess();
-      return;
+      return _LiteTrayExitOutcome.exiting;
     }
     _trace('lite-tray.handoff.process-exit');
     exit(0);

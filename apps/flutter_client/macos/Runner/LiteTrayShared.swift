@@ -14,9 +14,14 @@ enum LiteTrayContract {
   static let readyLine = "READY"
   static let alreadyRunningLine = "ALREADY_RUNNING"
   static let helperLaunchTimeout: TimeInterval = 3.0
+  static let handoffResponseTimeout: TimeInterval = 4.0
   static let parentExitGrace: TimeInterval = 5.0
   static let monitorInterval: TimeInterval = 0.1
   static let startupTerminationTimeout: TimeInterval = 1.0
+  static let helperKillWait: TimeInterval = 0.2
+  // Flutter's post-accept cleanup deadline is 3 seconds; let the helper
+  // retain at least half a second of margin before it may self-clean.
+  static let minimumAcceptedHelperGrace: TimeInterval = 3.5
 }
 
 enum LiteTrayHandoffError: Error, Equatable {
@@ -25,6 +30,7 @@ enum LiteTrayHandoffError: Error, Equatable {
   case helperLaunchFailed
   case helperTimeout
   case helperExited
+  case handoffFailed
   case invalidLayout
   case invalidSignature
   case identityMismatch
@@ -39,6 +45,7 @@ extension LiteTrayHandoffError {
     case .helperLaunchFailed: return "handoff_helper_launch_failed"
     case .helperTimeout: return "handoff_helper_timeout"
     case .helperExited: return "handoff_helper_exited"
+    case .handoffFailed: return "handoff_failed"
     }
   }
 }
@@ -173,6 +180,13 @@ enum HelperArguments {
   }
 }
 
+struct LiteTrayProcessIdentity: Hashable {
+  let pid: pid_t
+  let startSeconds: UInt64
+  let startMicroseconds: UInt64
+  let executablePath: String
+}
+
 enum LiteTrayProcess {
   static func executablePath(_ pid: pid_t) -> String? {
     guard pid > 1 else { return nil }
@@ -193,6 +207,30 @@ enum LiteTrayProcess {
     let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
     guard result > 0 else { return false }
     return info.pbi_pid == UInt32(pid) && info.pbi_status != UInt8(SZOMB)
+  }
+
+  /// PID alone is not an identity: compare the process start time as well so a
+  /// recycled PID cannot stand in for a previous helper or parent application.
+  static func identity(_ pid: pid_t) -> LiteTrayProcessIdentity? {
+    guard pid > 1 else { return nil }
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.stride)
+    let result = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
+    guard result > 0,
+          info.pbi_pid == UInt32(pid),
+          info.pbi_status != UInt8(SZOMB),
+          let path = executablePath(pid)
+    else { return nil }
+    return LiteTrayProcessIdentity(
+      pid: pid,
+      startSeconds: UInt64(info.pbi_start_tvsec),
+      startMicroseconds: UInt64(info.pbi_start_tvusec),
+      executablePath: path
+    )
+  }
+
+  static func isSameLiveProcess(_ identity: LiteTrayProcessIdentity) -> Bool {
+    return self.identity(identity.pid) == identity
   }
 }
 
@@ -336,6 +374,10 @@ struct HandoffLifecycle: Equatable {
     return false
   }
 
+  mutating func arm(now: TimeInterval, grace: TimeInterval) {
+    state = .waitingParentExit(deadline: now + grace)
+  }
+
   mutating func tick(
     now: TimeInterval,
     parentAlive: Bool,
@@ -382,6 +424,66 @@ struct HandoffLifecycle: Equatable {
   mutating func openMainFailed() {
     guard case .openingMain = state else { return }
     state = .active
+  }
+}
+
+enum LiteTrayHandoffSuccessCheck: Equatable {
+  case acceptable
+  case helperDead
+  case responseExpired
+  case insufficientGrace
+}
+
+enum LiteTrayHandoffPolicy {
+  static func remainingGraceLowerBound(
+    launchStartedAt: TimeInterval,
+    now: TimeInterval,
+    grace: TimeInterval = LiteTrayContract.parentExitGrace
+  ) -> TimeInterval {
+    return max(0, launchStartedAt + grace - now)
+  }
+
+  /// The helper arms its parent-exit grace only after READY. Because it cannot
+  /// arm before process launch, `launchStartedAt + grace` is a conservative
+  /// lower bound for the takeover lifetime and is safe across retries.
+  static func canReuseAcceptedHelper(
+    launchStartedAt: TimeInterval,
+    now: TimeInterval,
+    alive: Bool,
+    identityMatches: Bool,
+    grace: TimeInterval = LiteTrayContract.parentExitGrace,
+    minimumRemaining: TimeInterval = LiteTrayContract.minimumAcceptedHelperGrace
+  ) -> Bool {
+    guard alive, identityMatches else { return false }
+    return remainingGraceLowerBound(
+      launchStartedAt: launchStartedAt,
+      now: now,
+      grace: grace
+    ) >= minimumRemaining
+  }
+
+  static func evaluateAcceptedSuccess(
+    alive: Bool,
+    identityMatches: Bool,
+    launchStartedAt: TimeInterval,
+    requestStartedAt: TimeInterval,
+    now: TimeInterval,
+    grace: TimeInterval = LiteTrayContract.parentExitGrace,
+    minimumRemaining: TimeInterval = LiteTrayContract.minimumAcceptedHelperGrace,
+    responseTimeout: TimeInterval = LiteTrayContract.handoffResponseTimeout
+  ) -> LiteTrayHandoffSuccessCheck {
+    guard alive, identityMatches else { return .helperDead }
+    if now - requestStartedAt > responseTimeout {
+      return .responseExpired
+    }
+    if remainingGraceLowerBound(
+      launchStartedAt: launchStartedAt,
+      now: now,
+      grace: grace
+    ) < minimumRemaining {
+      return .insufficientGrace
+    }
+    return .acceptable
   }
 }
 
