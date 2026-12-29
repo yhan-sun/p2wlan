@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,60 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/core/state/status_store.dart';
 
 import 'ui_c_review_helpers.dart';
+
+const _macosHideCall = 'p2wlan/macos_window.hide';
+const _windowManagerHideCall = 'window_manager.hide';
+const _windowManagerDestroyCall = 'window_manager.destroy';
+const _windowManagerCloseCall = 'window_manager.close';
+const _windowManagerSkipTaskbarCall = 'window_manager.setSkipTaskbar';
+const _windowManagerPreventCloseCall = 'window_manager.setPreventClose';
+
+String get _platformHideCall =>
+    Platform.isMacOS ? _macosHideCall : _windowManagerHideCall;
+String get _otherPlatformHideCall =>
+    Platform.isMacOS ? _windowManagerHideCall : _macosHideCall;
+String get _platformWindowTeardownCall =>
+    Platform.isMacOS ? _windowManagerDestroyCall : _windowManagerCloseCall;
+String get _otherPlatformWindowTeardownCall =>
+    Platform.isMacOS ? _windowManagerCloseCall : _windowManagerDestroyCall;
+
+void _expectPlatformHide(List<String> calls) {
+  expect(calls, contains(_platformHideCall));
+  expect(calls, isNot(contains(_otherPlatformHideCall)));
+  if (Platform.isMacOS || Platform.isWindows) {
+    expect(calls, isNot(contains(_windowManagerSkipTaskbarCall)));
+  } else {
+    expect(calls, contains(_windowManagerSkipTaskbarCall));
+    expect(
+      calls.indexOf(_windowManagerHideCall),
+      lessThan(calls.indexOf(_windowManagerSkipTaskbarCall)),
+    );
+  }
+}
+
+void _expectNoHide(List<String> calls) {
+  expect(calls, isNot(contains(_macosHideCall)));
+  expect(calls, isNot(contains(_windowManagerHideCall)));
+  expect(calls, isNot(contains(_windowManagerSkipTaskbarCall)));
+}
+
+void _expectPlatformWindowTeardown(List<String> calls) {
+  expect(calls, contains('tray_manager.destroy'));
+  expect(calls, contains(_windowManagerPreventCloseCall));
+  expect(calls, contains(_platformWindowTeardownCall));
+  expect(calls, isNot(contains(_otherPlatformWindowTeardownCall)));
+  expect(
+    calls.indexOf(_windowManagerPreventCloseCall),
+    lessThan(calls.indexOf(_platformWindowTeardownCall)),
+  );
+}
+
+void _expectNoWindowTeardown(List<String> calls) {
+  expect(calls, isNot(contains('tray_manager.destroy')));
+  expect(calls, isNot(contains(_windowManagerDestroyCall)));
+  expect(calls, isNot(contains(_windowManagerCloseCall)));
+  expect(calls, isNot(contains('exit')));
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -177,22 +232,23 @@ void main() {
       expect(call.method, 'handoff');
       expect(call.arguments, isNull);
     }
-    expect(h.calls, contains('tray_manager.destroy'));
-    expect(h.calls, contains('window_manager.setPreventClose'));
-    expect(h.calls, contains('window_manager.destroy'));
     expect(h.calls, contains('beforeReleaseUi'));
     expect(h.calls.last, 'exit');
+    _expectPlatformWindowTeardown(h.calls);
+    _expectNoHide(h.calls);
     expect(
-      h.calls.indexOf('tray_manager.destroy'),
-      lessThan(h.calls.indexOf('window_manager.destroy')),
+      h.calls.indexOf('beforeReleaseUi'),
+      lessThan(h.calls.indexOf('tray_manager.destroy')),
     );
     expect(
-      h.calls.indexOf('window_manager.destroy'),
+      h.calls.indexOf('tray_manager.destroy'),
+      lessThan(h.calls.indexOf(_platformWindowTeardownCall)),
+    );
+    expect(
+      h.calls.indexOf(_platformWindowTeardownCall),
       lessThan(h.calls.indexOf('exit')),
     );
     expect(h.calls, isNot(contains('beforeQuit')));
-    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
-    expect(h.calls, isNot(contains('window_manager.close')));
     expect(h.daemon.stops, 0);
     expect(h.daemon.starts, 0);
   });
@@ -202,10 +258,8 @@ void main() {
     await h.controller.initialize();
     h.clear();
     await h.controller.releaseUiForTesting();
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
-    expect(h.calls, isNot(contains('tray_manager.destroy')));
-    expect(h.calls, isNot(contains('window_manager.destroy')));
-    expect(h.calls, isNot(contains('exit')));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.calls, isNot(contains('beforeReleaseUi')));
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
     expect(h.daemon.stops, 0);
@@ -225,14 +279,15 @@ void main() {
     h.clear();
     await h.controller.releaseUiForTesting();
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.failed]);
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
-    expect(h.calls, isNot(contains('exit')));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.daemon.stops, 0);
     h.clear();
     reject = false;
     await h.controller.releaseUiForTesting();
     expect(h.calls, contains('exit'));
-    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    _expectPlatformWindowTeardown(h.calls);
+    _expectNoHide(h.calls);
   });
 
   test('unsafe state never calls handoff and conservatively hides', () async {
@@ -244,9 +299,8 @@ void main() {
     await h.controller.releaseUiForTesting();
     expect(h.liteCalls, isEmpty);
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
-    expect(h.calls, isNot(contains('tray_manager.destroy')));
-    expect(h.calls, isNot(contains('exit')));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.daemon.stops, 0);
   });
 
@@ -270,8 +324,8 @@ void main() {
       await h.controller.releaseUiForTesting();
       expect(h.liteCalls, isEmpty);
       expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
-      expect(h.calls, contains('p2wlan/macos_window.hide'));
-      expect(h.calls, isNot(contains('exit')));
+      _expectPlatformHide(h.calls);
+      _expectNoWindowTeardown(h.calls);
       expect(h.daemon.stops, 0);
     });
   }
@@ -291,10 +345,8 @@ void main() {
     expect(checks, greaterThanOrEqualTo(2));
     expect(h.liteCalls, hasLength(1));
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
-    expect(h.calls, isNot(contains('tray_manager.destroy')));
-    expect(h.calls, isNot(contains('window_manager.destroy')));
-    expect(h.calls, isNot(contains('exit')));
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.daemon.stops, 0);
   });
 
@@ -312,6 +364,11 @@ void main() {
     expect(h.liteCalls, hasLength(2));
     expect(h.calls.where((c) => c == 'exit'), hasLength(1));
     expect(h.calls.where((c) => c == 'tray_manager.destroy'), hasLength(1));
+    expect(
+      h.calls.where((c) => c == _platformWindowTeardownCall),
+      hasLength(1),
+    );
+    expect(h.calls, isNot(contains(_otherPlatformWindowTeardownCall)));
     expect(h.daemon.stops, 0);
   });
 
@@ -330,10 +387,8 @@ void main() {
       await h.controller.releaseUiForTesting();
       expect(h.liteCalls, hasLength(2));
       expect(h.calls, contains('beforeReleaseUi'));
-      expect(h.calls, contains('p2wlan/macos_window.hide'));
-      expect(h.calls, isNot(contains('tray_manager.destroy')));
-      expect(h.calls, isNot(contains('window_manager.destroy')));
-      expect(h.calls, isNot(contains('exit')));
+      _expectPlatformHide(h.calls);
+      _expectNoWindowTeardown(h.calls);
       expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.failed]);
       expect(h.daemon.stops, 0);
       expect(h.daemon.starts, 0);
@@ -354,10 +409,8 @@ void main() {
     await h.controller.releaseUiForTesting();
     expect(checks, greaterThanOrEqualTo(4));
     expect(h.liteCalls, hasLength(2));
-    expect(h.calls, isNot(contains('tray_manager.destroy')));
-    expect(h.calls, isNot(contains('window_manager.destroy')));
-    expect(h.calls, isNot(contains('exit')));
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
     expect(h.daemon.stops, 0);
   });
@@ -382,9 +435,8 @@ void main() {
     h.clear();
     await h.controller.releaseUiForTesting();
     expect(h.liteCalls, hasLength(1));
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
-    expect(h.calls, isNot(contains('tray_manager.destroy')));
-    expect(h.calls, isNot(contains('exit')));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
     expect(h.daemon.stops, 0);
   });
@@ -402,8 +454,7 @@ void main() {
     final watch = Stopwatch()..start();
     await h.controller.releaseUiForTesting();
     watch.stop();
-    expect(h.calls, contains('tray_manager.destroy'));
-    expect(h.calls, contains('window_manager.destroy'));
+    _expectPlatformWindowTeardown(h.calls);
     expect(h.calls.last, 'exit');
     expect(watch.elapsed, lessThan(const Duration(milliseconds: 800)));
     expect(h.fallbackReasons, isEmpty);
@@ -425,8 +476,7 @@ void main() {
       final watch = Stopwatch()..start();
       await h.controller.releaseUiForTesting();
       watch.stop();
-      expect(h.calls, contains('tray_manager.destroy'));
-      expect(h.calls, contains('window_manager.destroy'));
+      _expectPlatformWindowTeardown(h.calls);
       expect(h.calls.last, 'exit');
       expect(watch.elapsed, lessThan(const Duration(milliseconds: 800)));
       expect(h.fallbackReasons, isEmpty);
@@ -441,7 +491,8 @@ void main() {
     await h.controller.releaseUiForTesting();
     expect(h.calls, contains('tray_manager.destroy'));
     expect(h.calls, contains('exit'));
-    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    _expectPlatformWindowTeardown(h.calls);
+    _expectNoHide(h.calls);
     expect(h.daemon.stops, 0);
   });
 
@@ -455,6 +506,8 @@ void main() {
     h.clear();
     await h.controller.releaseUiForTesting();
     expect(h.calls, contains('exit'));
+    _expectPlatformWindowTeardown(h.calls);
+    _expectNoHide(h.calls);
     expect(h.daemon.stops, 0);
   });
 
@@ -468,7 +521,8 @@ void main() {
     h.clear();
     await h.controller.releaseUiForTesting();
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.exitFailed]);
-    expect(h.calls, isNot(contains('p2wlan/macos_window.hide')));
+    _expectPlatformWindowTeardown(h.calls);
+    _expectNoHide(h.calls);
     expect(h.daemon.stops, 0);
   });
 
@@ -479,29 +533,78 @@ void main() {
     await h.controller.releaseUiForTesting();
     expect(h.liteCalls, isEmpty);
     expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.blocked]);
-    expect(h.calls, contains('p2wlan/macos_window.hide'));
-    expect(h.calls, isNot(contains('exit')));
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
     expect(h.daemon.stops, 0);
   });
 
-  test(
-    'window close uses release-ui and ignores duplicate close while in flight',
-    () async {
-      final pending = Completer<bool>();
-      final h = await _Harness.create(handoff: (call) => pending.future);
-      await h.controller.initialize();
-      h.clear();
-      h.controller.onWindowClose();
-      h.controller.onWindowClose();
+  test('window close uses release-ui only on macOS and ignores duplicate close while in flight', () async {
+    final pending = Completer<bool>();
+    final h = await _Harness.create(handoff: (call) => pending.future);
+    await h.controller.initialize();
+    h.clear();
+    h.controller.onWindowClose();
+    h.controller.onWindowClose();
+    if (Platform.isMacOS) {
       await Future<void>.delayed(Duration.zero);
       expect(h.liteCalls, hasLength(1));
       pending.complete(false);
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
-      expect(h.calls, contains('p2wlan/macos_window.hide'));
-      expect(h.calls, isNot(contains('exit')));
       expect(h.fallbackReasons, [LiteTrayHandoffFallbackReason.rejected]);
-      expect(h.daemon.stops, 0);
+    } else {
+      for (var attempt = 0; attempt < 40; attempt += 1) {
+        await Future<void>.delayed(Duration.zero);
+        if (h.calls.contains(_platformHideCall)) break;
+      }
+      expect(h.liteCalls, isEmpty);
+      expect(h.fallbackReasons, isEmpty);
+      pending.complete(false);
+      await Future<void>.delayed(Duration.zero);
+    }
+    _expectPlatformHide(h.calls);
+    _expectNoWindowTeardown(h.calls);
+    expect(h.daemon.stops, 0);
+  });
+
+  test(
+    'platform channel hide and teardown contract matches actual OS',
+    () async {
+      final rejected = await _Harness.create(handoff: (call) async => false);
+      await rejected.controller.initialize();
+      rejected.clear();
+      await rejected.controller.releaseUiForTesting();
+      _expectPlatformHide(rejected.calls);
+      _expectNoWindowTeardown(rejected.calls);
+      expect(rejected.calls, isNot(contains(_windowManagerDestroyCall)));
+      expect(rejected.calls, isNot(contains(_windowManagerCloseCall)));
+
+      final accepted = await _Harness.create();
+      await accepted.controller.initialize();
+      accepted.clear();
+      await accepted.controller.releaseUiForTesting();
+      _expectPlatformWindowTeardown(accepted.calls);
+      _expectNoHide(accepted.calls);
+      if (Platform.isMacOS) {
+        expect(rejected.calls, contains('p2wlan/macos_window.hide'));
+        expect(rejected.calls, isNot(contains('window_manager.hide')));
+        expect(accepted.calls, contains('window_manager.destroy'));
+        expect(accepted.calls, isNot(contains('window_manager.close')));
+      } else {
+        expect(rejected.calls, contains('window_manager.hide'));
+        expect(rejected.calls, isNot(contains('p2wlan/macos_window.hide')));
+        if (Platform.isWindows) {
+          expect(
+            rejected.calls,
+            isNot(contains('window_manager.setSkipTaskbar')),
+          );
+        } else {
+          expect(rejected.calls, contains('window_manager.setSkipTaskbar'));
+        }
+        expect(accepted.calls, contains('window_manager.close'));
+        expect(accepted.calls, isNot(contains('window_manager.destroy')));
+        expect(accepted.calls, isNot(contains('p2wlan/macos_window.hide')));
+      }
     },
   );
 }
@@ -572,7 +675,7 @@ class _Harness {
             return destroyHang.future.then<Object?>((_) => null);
           }
           if (name == 'window_manager' &&
-              call.method == 'destroy' &&
+              call.method == (Platform.isMacOS ? 'destroy' : 'close') &&
               windowDestroyHang != null) {
             return windowDestroyHang.future.then<Object?>((_) => null);
           }

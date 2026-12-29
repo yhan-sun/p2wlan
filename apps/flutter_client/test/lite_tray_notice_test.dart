@@ -14,11 +14,14 @@ import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 
 import 'ui_c_review_helpers.dart';
 
+String get _platformHideCall =>
+    Platform.isMacOS ? 'p2wlan/macos_window.hide' : 'window_manager.hide';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'failed handoff from window close hides and shows the fallback notice',
+    'window close respects platform release-ui gate and fallback notice',
     (tester) async {
       final binding = TestWidgetsFlutterBinding.instance;
       final calls = <String>[];
@@ -120,24 +123,54 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );
         await tester.pump();
-        if (liteCalls.isNotEmpty &&
-            calls.contains('p2wlan/macos_window.hide') &&
-            find
-                .text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice)
-                .evaluate()
-                .isNotEmpty) {
+        if (Platform.isMacOS) {
+          if (liteCalls.isNotEmpty &&
+              calls.contains(_platformHideCall) &&
+              find
+                  .text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice)
+                  .evaluate()
+                  .isNotEmpty) {
+            break;
+          }
+        } else if (calls.contains(_platformHideCall)) {
           break;
         }
       }
-      expect(liteCalls, hasLength(1));
-      expect(liteCalls.single.method, 'handoff');
-      expect(calls, contains('p2wlan/macos_window.hide'));
+      if (Platform.isMacOS) {
+        expect(liteCalls, hasLength(1));
+        expect(liteCalls.single.method, 'handoff');
+        expect(calls, contains('p2wlan/macos_window.hide'));
+        expect(calls, isNot(contains('window_manager.hide')));
+        expect(calls, isNot(contains('window_manager.setSkipTaskbar')));
+        expect(
+          find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
+          findsOneWidget,
+        );
+      } else {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+        expect(liteCalls, isEmpty);
+        expect(calls, contains('window_manager.hide'));
+        expect(calls, isNot(contains('p2wlan/macos_window.hide')));
+        if (Platform.isWindows) {
+          expect(calls, isNot(contains('window_manager.setSkipTaskbar')));
+        } else {
+          expect(calls, contains('window_manager.setSkipTaskbar'));
+          expect(
+            calls.indexOf('window_manager.hide'),
+            lessThan(calls.indexOf('window_manager.setSkipTaskbar')),
+          );
+        }
+        expect(
+          find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
+          findsNothing,
+        );
+      }
       expect(calls, isNot(contains('tray_manager.destroy')));
       expect(calls, isNot(contains('window_manager.destroy')));
-      expect(
-        find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
-        findsOneWidget,
-      );
+      expect(calls, isNot(contains('window_manager.close')));
       expect(daemon.stops, 0);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(seconds: 7));
