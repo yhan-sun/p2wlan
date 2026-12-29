@@ -13,7 +13,7 @@ class _LocalNodeProfileResult {
 /// Compact local-device section: name, virtual IP, connection status, and a
 /// quiet edit affordance. No Node ID, no sync text, no big panel — the
 /// details live in the edit dialog.
-class _LocalNodePanel extends StatelessWidget {
+class _LocalNodePanel extends StatefulWidget {
   const _LocalNodePanel({
     required this.snapshot,
     required this.settings,
@@ -29,7 +29,44 @@ class _LocalNodePanel extends StatelessWidget {
   final VoidCallback onEdit;
 
   @override
+  State<_LocalNodePanel> createState() => _LocalNodePanelState();
+}
+
+class _LocalNodePanelState extends State<_LocalNodePanel> {
+  final FocusNode _rowFocusNode = FocusNode(debugLabel: 'Local node row');
+  var _rowFocused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_syncPrimaryFocus);
+    _rowFocusNode.addListener(_syncPrimaryFocus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// The row fill marks only row focus; the edit child icon button keeps its
+  /// own independent focus ring without highlighting the entire row too.
+  void _syncPrimaryFocus() {
+    final focused = _rowFocusNode.hasPrimaryFocus;
+    if (focused != _rowFocused && mounted) {
+      setState(() => _rowFocused = focused);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final snapshot = widget.snapshot;
+    final settings = widget.settings;
+    final snapshotStale = widget.snapshotStale;
+    final daemonReachable = widget.daemonReachable;
+    final onEdit = widget.onEdit;
     final strings = stringsOf(context);
     final theme = Theme.of(context);
     final c = P2WlanColors.of(context);
@@ -102,13 +139,15 @@ class _LocalNodePanel extends StatelessWidget {
           type: MaterialType.transparency,
           child: InkWell(
             key: const Key('nodes-local-row'),
+            focusNode: _rowFocusNode,
             onTap: onEdit,
+            onFocusChange: (_) => _syncPrimaryFocus(),
             borderRadius: BorderRadius.circular(8),
             hoverColor: Color.alphaBlend(
               c.focus.withValues(alpha: 0.06),
               c.surfaceElevated,
             ),
-            focusColor: c.selectedSurface,
+            focusColor: _rowFocused ? c.selectedSurface : Colors.transparent,
             highlightColor: Colors.transparent,
             splashFactory: NoSplash.splashFactory,
             child: Ink(

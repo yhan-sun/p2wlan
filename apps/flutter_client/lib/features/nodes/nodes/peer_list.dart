@@ -77,8 +77,31 @@ class _PeerListRow extends StatefulWidget {
 }
 
 class _PeerListRowState extends State<_PeerListRow> {
+  final FocusNode _rowFocusNode = FocusNode(debugLabel: 'Peer list row');
   var _hovered = false;
   var _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_syncPrimaryFocus);
+    _rowFocusNode.addListener(_syncPrimaryFocus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// Nested wake buttons paint their own focus ring; the row border must not
+  /// remain highlighted while that child owns primary focus.
+  void _syncPrimaryFocus() {
+    final focused = _rowFocusNode.hasPrimaryFocus;
+    if (focused != _focused && mounted) setState(() => _focused = focused);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -108,10 +131,9 @@ class _PeerListRowState extends State<_PeerListRow> {
           color: Colors.transparent,
           child: InkWell(
             key: Key('node-row-${widget.scopeIdentity ?? widget.peer.nodeId}'),
+            focusNode: _rowFocusNode,
             onTap: () => widget.onTap(widget.peer),
-            onFocusChange: (value) {
-              if (value != _focused) setState(() => _focused = value);
-            },
+            onFocusChange: (_) => _syncPrimaryFocus(),
             borderRadius: radius,
             hoverColor: Colors.transparent,
             focusColor: Colors.transparent,

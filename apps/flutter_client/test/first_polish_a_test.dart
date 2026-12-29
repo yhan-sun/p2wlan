@@ -2,11 +2,13 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:p2wlan_flutter_client/app/p2wlan_colors.dart';
 import 'package:p2wlan_flutter_client/core/api/wake_api.dart';
 import 'package:p2wlan_flutter_client/core/models/diagnostics_models.dart';
 import 'package:p2wlan_flutter_client/core/state/settings_store.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_catalog.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_dialog.dart';
+import 'package:p2wlan_flutter_client/features/wake/wake_option_row.dart';
 import 'package:p2wlan_flutter_client/features/wake/wake_strings.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
 
@@ -151,6 +153,46 @@ Color? _rowColor(WidgetTester tester, Key rowKey) {
     }
   }
   return null;
+}
+
+bool _focusWithin(WidgetTester tester, Finder ancestor) {
+  final focused = FocusManager.instance.primaryFocus;
+  if (focused == null) return false;
+  final context = focused.context;
+  if (context == null) return false;
+  return find
+      .descendant(
+        of: ancestor,
+        matching: find.byElementPredicate((e) => e == context),
+      )
+      .evaluate()
+      .isNotEmpty;
+}
+
+Color? _rowBorderColor(WidgetTester tester, Key rowKey) {
+  for (final box in tester.widgetList<AnimatedContainer>(
+    find.ancestor(
+      of: find.byKey(rowKey),
+      matching: find.byType(AnimatedContainer),
+    ),
+  )) {
+    final decoration = box.decoration;
+    if (decoration is BoxDecoration &&
+        decoration.borderRadius == BorderRadius.circular(8)) {
+      final border = decoration.border;
+      if (border is Border) return border.top.color;
+    }
+  }
+  return null;
+}
+
+class _ErrorWakeApi extends _PolishWakeApi {
+  _ErrorWakeApi() : super(manual: const []);
+
+  @override
+  Future<WakeStatus> status(WakeTarget target) async {
+    throw const WakeApiException('unreachable');
+  }
 }
 
 void main() {
@@ -365,4 +407,215 @@ void main() {
     expect(_rowColor(tester, rowKey)!.a, 0);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'focus A: wake manual row child more button owns focus without parent ring',
+    (tester) async {
+      final settings = _PolishSettings();
+      addTearDown(settings.dispose);
+      final api = _PolishWakeApi(
+        devices: const [WakeTarget.device('dev-1', 'ThinkPad X1')],
+        manual: const [WakeTarget.manual('manual-1', 'Home desk', true)],
+      );
+      await _openCatalog(tester, settings, api);
+      const manualKey = Key('wake-catalog-target-manual-1');
+      final manual = find.byKey(manualKey);
+      final colors = P2WlanColors.of(tester.element(manual));
+      final title = find.descendant(
+        of: manual,
+        matching: find.text('Home desk'),
+      );
+      final titleStart = tester.getRect(title);
+      final rowInk = tester.widget<InkWell>(manual);
+      rowInk.focusNode!.requestFocus();
+      await tester.pumpAndSettle();
+      expect(rowInk.focusNode!.hasPrimaryFocus, isTrue);
+      expect(_rowBorderColor(tester, manualKey), colors.focus);
+      expect(tester.getRect(title), titleStart);
+
+      // Tab reaches the trailing action button; only that button keeps a ring.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final more = find.descendant(
+        of: manual,
+        matching: find.byType(PopupMenuButton<String>),
+      );
+      expect(more, findsOneWidget);
+      expect(_focusWithin(tester, more), isTrue);
+      expect(rowInk.focusNode!.hasPrimaryFocus, isFalse);
+      expect(_rowBorderColor(tester, manualKey), Colors.transparent);
+      expect(tester.getRect(title), titleStart);
+
+      // Reverse Tab returns to the row with its own ring restored.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+      await tester.pumpAndSettle();
+      expect(rowInk.focusNode!.hasPrimaryFocus, isTrue);
+      expect(_rowBorderColor(tester, manualKey), colors.focus);
+
+      // Opening and closing the menu does not leave the parent row ring.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, more), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text(_strings.edit), findsOneWidget);
+      expect(_rowBorderColor(tester, manualKey), Colors.transparent);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(_rowBorderColor(tester, manualKey), Colors.transparent);
+
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(_rowBorderColor(tester, manualKey), Colors.transparent);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('focus A: disabled wake row cannot take focus or paint a ring', (
+    tester,
+  ) async {
+    var tapped = false;
+    const rowKey = Key('wake-disabled-row');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: WakeOptionRow(
+            rowKey: rowKey,
+            leadingIcon: 'power',
+            title: 'Disabled target',
+            enabled: false,
+            onTap: () => tapped = true,
+          ),
+        ),
+      ),
+    );
+    final row = find.byKey(rowKey);
+    final ink = tester.widget<InkWell>(row);
+    expect(ink.canRequestFocus, isFalse);
+    Focus.of(tester.element(find.text('Disabled target'))).requestFocus();
+    await tester.pumpAndSettle();
+    expect(ink.focusNode?.hasPrimaryFocus ?? false, isFalse);
+    expect(_rowBorderColor(tester, rowKey), Colors.transparent);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(tapped, isFalse);
+  });
+
+  testWidgets(
+    'focus A: wake editor error keeps one focused field and aligned text starts',
+    (tester) async {
+      final settings = _PolishSettings();
+      addTearDown(settings.dispose);
+      final api = _PolishWakeApi(
+        manual: const [WakeTarget.manual('manual-1', 'Home desk', true)],
+      );
+      await _openCatalog(tester, settings, api);
+      await tester.tap(find.widgetWithText(FilledButton, _strings.add));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextFormField);
+      expect(fields, findsNWidgets(2));
+      final nameEditable = find
+          .descendant(of: fields.at(0), matching: find.byType(EditableText))
+          .first;
+      final macEditable = find
+          .descendant(of: fields.at(1), matching: find.byType(EditableText))
+          .first;
+      final nameStart = tester.getRect(nameEditable).left;
+      final macStart = tester.getRect(macEditable).left;
+      expect(nameStart, macStart);
+      final nameFocus = tester.widget<EditableText>(nameEditable).focusNode;
+      final macFocus = tester.widget<EditableText>(macEditable).focusNode;
+      nameFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(nameEditable).left, nameStart);
+      await tester.tap(find.widgetWithText(FilledButton, _strings.save));
+      await tester.pumpAndSettle();
+      nameFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.text(_strings.invalidName), findsOneWidget);
+      expect(find.text(_strings.invalidMac), findsOneWidget);
+      expect(tester.getRect(nameEditable).left, nameStart);
+      final focusedDecorators = tester
+          .widgetList<InputDecorator>(find.byType(InputDecorator))
+          .where((decorator) => decorator.isFocused)
+          .length;
+      expect(focusedDecorators, 1);
+      expect(nameFocus.hasPrimaryFocus, isTrue);
+      expect(macFocus.hasPrimaryFocus, isFalse);
+      macFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(nameFocus.hasPrimaryFocus, isFalse);
+      expect(macFocus.hasPrimaryFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: wake error refresh button keeps a keyboard focus ring',
+    (tester) async {
+      final settings = _PolishSettings();
+      addTearDown(settings.dispose);
+      final api = _ErrorWakeApi();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WakeDialog(
+            settingsStore: settings,
+            strings: _strings,
+            target: const WakeTarget.device('peer-thinkpad-x1', 'ThinkPad X1'),
+            api: api,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final refresh = find.widgetWithText(OutlinedButton, _strings.refresh);
+      expect(refresh, findsOneWidget);
+      final refreshButton = tester.widget<OutlinedButton>(refresh);
+      final colors = P2WlanColors.of(tester.element(refresh));
+      expect(refreshButton.style?.side?.resolve(const {}), BorderSide.none);
+      final focusedSide = refreshButton.style?.side?.resolve({
+        WidgetState.focused,
+      });
+      expect(focusedSide?.width, 2);
+      expect(focusedSide?.color, colors.focus);
+      Focus.of(
+        tester.element(
+          find.descendant(of: refresh, matching: find.byType(Text)),
+        ),
+      ).requestFocus();
+      await tester.pumpAndSettle();
+      expect(_focusWithin(tester, refresh), isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'focus A: mouse click on wake row keeps pointer focus restrained after close',
+    (tester) async {
+      final settings = _PolishSettings();
+      addTearDown(settings.dispose);
+      final api = _PolishWakeApi(
+        devices: const [WakeTarget.device('dev-1', 'ThinkPad X1')],
+        manual: const [WakeTarget.manual('manual-1', 'Home desk', true)],
+      );
+      await _openCatalog(tester, settings, api);
+      const rowKey = Key('wake-catalog-target-dev-1');
+      final row = find.byKey(rowKey);
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(find.byType(WakeDialog), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(rowKey), findsOneWidget);
+      expect(_rowBorderColor(tester, rowKey), Colors.transparent);
+      expect(
+        tester.widget<InkWell>(row).focusNode?.hasPrimaryFocus ?? false,
+        isFalse,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

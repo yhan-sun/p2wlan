@@ -40,8 +40,31 @@ class WakeOptionRow extends StatefulWidget {
 }
 
 class _WakeOptionRowState extends State<WakeOptionRow> {
+  final FocusNode _rowFocusNode = FocusNode(debugLabel: 'WakeOptionRow');
   var _hovered = false;
   var _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_syncPrimaryFocus);
+    _rowFocusNode.addListener(_syncPrimaryFocus);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.removeListener(_syncPrimaryFocus);
+    _rowFocusNode.dispose();
+    super.dispose();
+  }
+
+  /// Only the row itself paints the row ring. A nested trailing button (for
+  /// example the manual target actions menu) owns its own single focus ring.
+  void _syncPrimaryFocus() {
+    final focused = _rowFocusNode.hasPrimaryFocus;
+    if (focused != _focused && mounted) setState(() => _focused = focused);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,10 +105,10 @@ class _WakeOptionRowState extends State<WakeOptionRow> {
           type: MaterialType.transparency,
           child: InkWell(
             key: widget.rowKey,
+            focusNode: _rowFocusNode,
+            canRequestFocus: active,
             onTap: active ? widget.onTap : null,
-            onFocusChange: (value) {
-              if (value != _focused) setState(() => _focused = value);
-            },
+            onFocusChange: (_) => _syncPrimaryFocus(),
             borderRadius: radius,
             hoverColor: Colors.transparent,
             focusColor: Colors.transparent,
