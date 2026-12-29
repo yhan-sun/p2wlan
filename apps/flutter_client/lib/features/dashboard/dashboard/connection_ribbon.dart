@@ -86,10 +86,15 @@ P2WlanDoubleRingState _doubleRingStateFor(_ConnectionVisual visual) =>
 const _connectingProgress = .55;
 
 class _ConnectionRibbon extends StatelessWidget {
-  const _ConnectionRibbon({required this.visual, this.compact = false});
+  const _ConnectionRibbon({
+    required this.visual,
+    this.compact = false,
+    this.artwork,
+  });
 
   final _ConnectionVisual visual;
   final bool compact;
+  final Widget? artwork;
 
   @override
   Widget build(BuildContext context) {
@@ -122,6 +127,7 @@ class _ConnectionRibbon extends StatelessWidget {
                 P2WlanConnectionVisual(
                   key: const Key('home-connection-ribbon-canvas'),
                   phase: _doubleRingStateFor(visual),
+                  connectedArtwork: artwork,
                   progress: visual == _ConnectionVisual.connecting
                       ? _connectingProgress
                       : 1.0,
@@ -337,12 +343,14 @@ class _ConnectionHeroSurface extends StatelessWidget {
     required this.visual,
     required this.child,
     this.cardKey,
+    this.artwork,
     this.trailing,
   });
 
   final _ConnectionVisual visual;
   final Widget child;
   final Key? cardKey;
+  final Widget? artwork;
   final Widget? trailing;
 
   double _ribbonWidth(double width) => width >= 560 ? 132 : 120;
@@ -376,7 +384,11 @@ class _ConnectionHeroSurface extends StatelessWidget {
           final ring = SizedBox(
             width: ringWidth,
             height: ringHeight,
-            child: _ConnectionRibbon(visual: visual, compact: true),
+            child: _ConnectionRibbon(
+              visual: visual,
+              compact: true,
+              artwork: artwork,
+            ),
           );
           if (inline) {
             return ConstrainedBox(

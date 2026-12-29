@@ -21,6 +21,7 @@ class P2WlanConnectionVisual extends StatefulWidget {
     this.height = 205,
     this.animate = true,
     this.showNodes = true,
+    this.connectedArtwork,
     this.semanticLabel,
     this.semanticValue,
   });
@@ -36,6 +37,7 @@ class P2WlanConnectionVisual extends StatefulWidget {
   /// `false` is the explicit static fallback: no ticker, no handshake trace.
   final bool animate;
   final bool showNodes;
+  final Widget? connectedArtwork;
   final String? semanticLabel;
   final String? semanticValue;
 
@@ -176,13 +178,17 @@ class _P2WlanConnectionVisualState extends State<P2WlanConnectionVisual>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          P2WlanDoubleRing(
-            width: widget.width,
-            height: widget.height,
-            state: widget.phase,
-            progress: widget.progress,
-            showNodes: widget.showNodes,
-          ),
+          if (widget.phase == P2WlanDoubleRingState.connected &&
+              widget.connectedArtwork != null)
+            widget.connectedArtwork!
+          else
+            P2WlanDoubleRing(
+              width: widget.width,
+              height: widget.height,
+              state: widget.phase,
+              progress: widget.progress,
+              showNodes: widget.showNodes,
+            ),
           ValueListenableBuilder<bool>(
             valueListenable: _traceVisible,
             builder: (context, visible, child) {

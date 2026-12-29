@@ -1129,6 +1129,42 @@ Future<void> _captureChart(WidgetTester tester) async {
 
 void main() {
   setUpAll(_loadFonts);
+  testWidgets(
+    'live ribbon follows measured direction, stops at zero and stale',
+    (tester) async {
+      final f = await _fixture(tester);
+      addTearDown(f.dispose);
+      await _pump(tester, f);
+      final ribbon = find.byKey(const Key('live-transfer-ribbon'));
+      dynamic painter() => tester.widget<CustomPaint>(ribbon).painter;
+      final base = DateTime.utc(2026);
+      for (var i = 1; i <= 3; i++) {
+        final up = i == 1 ? 90000 : 0;
+        final down = i == 2 ? 1000 : 0;
+        await _feed(
+          tester,
+          f.status,
+          base.add(Duration(seconds: i)),
+          base.add(Duration(seconds: i - 1)),
+          upload: up,
+          download: down,
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(ribbon, findsOneWidget);
+        expect(painter().upload, up);
+        expect(painter().download, down);
+        expect(painter().pulse.isAnimating, i < 3);
+        if (i == 1) {
+          await tester.pump(const Duration(seconds: 1));
+          expect(painter().pulse.isAnimating, isFalse);
+        }
+      }
+      f.status.setStale(true);
+      await tester.pump();
+      expect(ribbon, findsNothing);
+      await tester.pumpAndSettle();
+    },
+  );
   _registerRegressionTests();
   _registerWidgetTests();
   if (_dir == null || _dir!.isEmpty) {

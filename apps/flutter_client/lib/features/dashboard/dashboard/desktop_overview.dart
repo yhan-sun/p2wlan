@@ -1323,6 +1323,9 @@ class _DesktopConnection extends StatelessWidget {
     final singleTrailingAction =
         actions.length == 1 && !canStartPrimary && !showPersonal;
     return _ConnectionHeroSurface(
+      artwork: primaryOnly && visual == _ConnectionVisual.connected
+          ? _LiveRibbon(store: store)
+          : null,
       visual: visual,
       cardKey: offlineCard ? const Key('home-offline-connection-card') : null,
       trailing: singleTrailingAction ? commands : null,

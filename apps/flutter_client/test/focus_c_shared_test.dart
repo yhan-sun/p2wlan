@@ -375,6 +375,49 @@ void main() {
     }
   }
 
+  testWidgets('device dialog restores pointer focus without a keyboard ring', (
+    tester,
+  ) async {
+    final colors = AppTheme.lightTheme.extension<P2WlanColors>()!;
+    final row = find.byKey(const Key('row-ink'));
+    await _pumpRow(
+      tester,
+      directory: true,
+      selected: false,
+      dark: false,
+      onOpen: () {
+        showDialog<void>(
+          context: tester.element(row),
+          builder: (context) => AlertDialog(
+            actions: [
+              TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    final node = tester.widget<InkWell>(row).focusNode!;
+    await tester.tap(row, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(node.hasFocus, isFalse);
+    await tester.tap(find.text('Close'), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(_hasFocusBorder(_rowDecoration(tester, row), colors), isFalse);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(node.hasPrimaryFocus, isTrue);
+    expect(_hasFocusBorder(_rowDecoration(tester, row), colors), isTrue);
+  });
+
   testWidgets(
     'focus C device row mouse click is restrained and blur clears focus',
     (tester) async {

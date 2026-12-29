@@ -359,15 +359,15 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
   void _handleRowFocusChange() {
     final focused = _focusNode.hasPrimaryFocus;
     final hasFocus = _focusNode.hasFocus;
-    if (focused == _rowFocused &&
-        hasFocus == _rowHasFocus &&
-        !(!hasFocus && _pointerFocus)) {
-      return;
-    }
+    if (focused == _rowFocused && hasFocus == _rowHasFocus) return;
     setState(() {
       _rowFocused = focused;
       _rowHasFocus = hasFocus;
-      if (!hasFocus) _pointerFocus = false;
+      // A dialog suspends the entire scope. Restoring the clicked row
+      // must not turn a pointer interaction into a keyboard focus ring.
+      if (!focused && (_focusNode.enclosingScope?.hasFocus ?? true)) {
+        _pointerFocus = false;
+      }
     });
   }
 
@@ -593,6 +593,7 @@ class _DesktopDeviceRowState extends State<DesktopDeviceRow> {
               key: widget.rowKey,
               focusNode: _focusNode,
               onTapDown: (_) => _pointerTap = true,
+              onTapCancel: () => _pointerTap = false,
               mouseCursor: widget.onOpen == null
                   ? SystemMouseCursors.basic
                   : SystemMouseCursors.click,
