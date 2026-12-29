@@ -95,3 +95,6 @@ mod peer_trust;
 
 #[path = "tests/fec_downstream_delay.rs"]
 mod fec_downstream_delay;
+
+#[path = "tests/reserved_infrastructure.rs"]
+mod reserved_infrastructure;

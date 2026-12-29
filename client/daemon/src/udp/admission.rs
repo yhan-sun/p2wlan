@@ -608,6 +608,12 @@ impl UdpTransport {
         peer_id: &str,
         observed_endpoint: SocketAddr,
     ) {
+        if self
+            .peers
+            .is_reserved_infrastructure_endpoint(observed_endpoint)
+        {
+            return;
+        }
         // The reverse connectivity check only serves the Exploring/Validating
         // states: it probes the observed endpoint so the peer's pending probe
         // gets ACKed and encrypted validation can promote. Once Direct is

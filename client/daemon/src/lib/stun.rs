@@ -27,6 +27,36 @@ async fn parse_stun_servers(
     resolve_stun_specs(specs, using_defaults, resolve_timeout).await
 }
 
+/// Resolve both Direct-only source lists concurrently and return one complete
+/// set (STUN first, then deduplicated UDP observers) plus the observer list for
+/// logging. Publication callers must commit this whole set, never a partial
+/// source list, so an observer-only or STUN-only update cannot drop the other
+/// source family from the reserved-infrastructure snapshot.
+pub(crate) async fn resolve_stun_and_observer_sources(
+    stun_server_specs: &[String],
+    udp_observer_specs: &[String],
+    resolve_timeout: Duration,
+) -> Result<(Vec<SocketAddr>, Vec<SocketAddr>)> {
+    let (resolved_stun, resolved_observers) = tokio::join!(
+        parse_stun_servers(stun_server_specs, resolve_timeout),
+        async {
+            if udp_observer_specs.is_empty() {
+                Ok(Vec::new())
+            } else {
+                parse_stun_servers(udp_observer_specs, resolve_timeout).await
+            }
+        },
+    );
+    let mut combined = resolved_stun?;
+    let observers = resolved_observers?;
+    for observer in &observers {
+        if !combined.contains(observer) {
+            combined.push(*observer);
+        }
+    }
+    Ok((combined, observers))
+}
+
 /// Resolve Direct-only STUN sources concurrently while preserving their
 /// configured order.  Relay setup must not wait for a sequence of unrelated
 /// DNS deadlines, but an explicitly configured malformed source remains a

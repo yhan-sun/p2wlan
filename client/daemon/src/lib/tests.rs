@@ -53,3 +53,6 @@ mod net07_screen_sharing;
 
 #[path = "tests/net14_air_mini.rs"]
 mod net14_air_mini;
+
+#[path = "tests/startup_diagnostics.rs"]
+mod startup_diagnostics;

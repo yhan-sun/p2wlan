@@ -565,6 +565,13 @@ impl UdpTransport {
         direct_gate: &(dyn Fn() -> bool + Send + Sync),
         owner_gate: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<PunchSendReport> {
+        let candidates: Vec<SocketAddr> = {
+            let reserved = self.peers.reserved_infrastructure_view();
+            candidates
+                .into_iter()
+                .filter(|endpoint| !reserved.contains(*endpoint))
+                .collect()
+        };
         if candidates.is_empty() || attempts == 0 {
             return Ok(PunchSendReport::default());
         }

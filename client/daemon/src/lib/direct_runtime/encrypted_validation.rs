@@ -631,6 +631,9 @@ async fn current_validation_target(
     owner_token: u64,
 ) -> Option<crate::udp::DirectValidationTarget> {
     let target = active_direct_validation_target(target_rx, owner_token)?;
+    if peers.is_reserved_infrastructure_endpoint(target.endpoint) {
+        return None;
+    }
     if peers.current_network_generation().await != target.generation {
         return None;
     }

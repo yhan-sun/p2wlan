@@ -180,6 +180,19 @@ async fn handle_connection(mut stream: TcpStream, context: DiagnosticsContext) -
         write_response(&mut stream, 403, "text/plain", "forbidden\n", cors_origin).await?;
         return Ok(());
     }
+    // Early binding exists so health/status observers can see startup
+    // converge. State-changing requests that assume route/UDP setup finished
+    // must wait for the daemon's ready edge; /shutdown is intentionally not
+    // blocked because it is handled by startup rollback checkpoints.
+    if endpoint_requires_startup_ready(method, path) && !context.is_startup_ready() {
+        let body = serde_json::json!({
+            "error": "startup_not_ready",
+            "retryable": true,
+        })
+        .to_string();
+        write_response(&mut stream, 503, "application/json", &body, cors_origin).await?;
+        return Ok(());
+    }
 
     if method == "GET" {
         if let Some(peer_id) = path.strip_prefix("/status/peer/") {
@@ -534,6 +547,10 @@ fn no_browser_cors(_request: &str) -> Option<&str> {
 
 fn is_public_endpoint(method: &str, path: &str) -> bool {
     method == "GET" && matches!(path, "/health" | "/status.version")
+}
+
+fn endpoint_requires_startup_ready(method: &str, path: &str) -> bool {
+    matches!((method, path), ("POST", "/speedtest" | "/routes/repair"))
 }
 
 fn is_supported_endpoint(method: &str, path: &str) -> bool {

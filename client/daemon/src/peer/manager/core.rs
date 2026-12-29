@@ -106,6 +106,25 @@ impl PeerManager {
         let (ip_to_node_snapshot, _) =
             tokio::sync::watch::channel(Arc::new(HashMap::<String, String>::new()));
         let (local_mtu_feedback_tx, _) = tokio::sync::broadcast::channel(256);
+        let mut configured_infrastructure_endpoints = HashSet::new();
+        for spec in config
+            .network
+            .stun_servers
+            .iter()
+            .chain(config.network.udp_observers.iter())
+        {
+            if let Ok(endpoint) = spec.trim().parse::<SocketAddr>() {
+                configured_infrastructure_endpoints.insert(endpoint);
+            }
+        }
+        configured_infrastructure_endpoints.extend(
+            config
+                .network
+                .traversal
+                .firewall_probe_addresses
+                .iter()
+                .copied(),
+        );
         Self {
             mss_clamped_count: Default::default(),
             qos_queue_drops: Default::default(),
@@ -206,6 +225,11 @@ impl PeerManager {
                 config.network.network_id.clone(),
             )),
             peer_trust_validated,
+            configured_infrastructure_endpoints,
+            resolved_infrastructure_endpoints: std::sync::RwLock::new(
+                ResolvedInfrastructureEndpoints::default(),
+            ),
+            infrastructure_resolution_sequence: std::sync::atomic::AtomicU64::new(0),
             config,
         }
     }
@@ -1409,6 +1433,7 @@ impl PeerManager {
                 .store(*generation, std::sync::atomic::Ordering::Release);
             *generation
         };
+        self.invalidate_resolved_infrastructure_endpoints(generation);
         let stale_handshake_probe_bindings =
             self.cancel_handshakes_before_network_generation(generation);
         if let Some(registry) = self.direct_validation_registry.read().await.clone() {
@@ -1528,6 +1553,7 @@ impl PeerManager {
                 .store(*generation, std::sync::atomic::Ordering::Release);
             *generation
         };
+        self.invalidate_resolved_infrastructure_endpoints(generation);
         let stale_handshake_probe_bindings =
             self.cancel_handshakes_before_network_generation(generation);
         if let Some(registry) = self.direct_validation_registry.read().await.clone() {
