@@ -608,7 +608,10 @@ impl UdpTransport {
         peer_id: &str,
         observed_endpoint: SocketAddr,
     ) {
-        if self.peers.is_reserved_infrastructure_endpoint(observed_endpoint) {
+        if self
+            .peers
+            .is_reserved_infrastructure_endpoint(observed_endpoint)
+        {
             return;
         }
         // The reverse connectivity check only serves the Exploring/Validating

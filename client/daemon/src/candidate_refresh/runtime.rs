@@ -378,8 +378,7 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
                     stun_servers = existing;
                 }
             } else {
-                let infrastructure_ticket =
-                    peers.begin_resolved_infrastructure_resolution();
+                let infrastructure_ticket = peers.begin_resolved_infrastructure_resolution();
                 let recovered = crate::resolve_stun_and_observer_sources(
                     &stun_server_specs,
                     &udp_observer_specs,
@@ -1281,16 +1280,15 @@ mod refresh_stun_recovery_tests {
     #[tokio::test]
     async fn current_authoritative_runtime_stun_set_is_not_overwritten() {
         let runtime = Arc::new(RwLock::new(vec![addr("127.0.0.1:3479")]));
-        let committed =
-            commit_recovered_stun_sources(
-                &runtime,
-                vec![addr("127.0.0.1:3478")],
-                7,
-                3,
-                || (7, 3),
-                false,
-            )
-            .await;
+        let committed = commit_recovered_stun_sources(
+            &runtime,
+            vec![addr("127.0.0.1:3478")],
+            7,
+            3,
+            || (7, 3),
+            false,
+        )
+        .await;
         assert_eq!(committed, Some(vec![addr("127.0.0.1:3479")]));
         assert_eq!(
             *runtime.read().await,
@@ -1318,16 +1316,15 @@ mod refresh_stun_recovery_tests {
     #[tokio::test]
     async fn matching_empty_authority_commits_recovered_sources() {
         let runtime = Arc::new(RwLock::new(Vec::new()));
-        let committed =
-            commit_recovered_stun_sources(
-                &runtime,
-                vec![addr("127.0.0.1:3478")],
-                7,
-                3,
-                || (7, 3),
-                false,
-            )
-            .await;
+        let committed = commit_recovered_stun_sources(
+            &runtime,
+            vec![addr("127.0.0.1:3478")],
+            7,
+            3,
+            || (7, 3),
+            false,
+        )
+        .await;
         assert_eq!(committed, Some(vec![addr("127.0.0.1:3478")]));
         assert_eq!(*runtime.read().await, vec![addr("127.0.0.1:3478")]);
     }
