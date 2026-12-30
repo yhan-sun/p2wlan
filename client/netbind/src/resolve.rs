@@ -385,12 +385,35 @@ fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec
 }
 
 #[cfg(windows)]
+fn ensure_winsock_initialized() -> io::Result<()> {
+    use windows_sys::Win32::Networking::WinSock::{WSAStartup, WSADATA};
+
+    static INIT: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
+    let result = INIT.get_or_init(|| unsafe {
+        let mut data: WSADATA = std::mem::zeroed();
+        let code = WSAStartup(0x0202, &mut data);
+        if code == 0 {
+            Ok(())
+        } else {
+            Err(code)
+        }
+    });
+    match *result {
+        Ok(()) => Ok(()),
+        Err(code) => Err(io::Error::other(format!(
+            "WSAStartup failed with code {code}"
+        ))),
+    }
+}
+
+#[cfg(windows)]
 fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec<SocketAddr>> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Networking::WinSock::{
         FreeAddrInfoW, GetAddrInfoW, ADDRINFOW, AF_INET, AF_INET6, SOCK_STREAM,
     };
 
+    ensure_winsock_initialized()?;
     let host_wide = std::ffi::OsStr::new(host)
         .encode_wide()
         .chain(std::iter::once(0))
