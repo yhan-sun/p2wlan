@@ -69,6 +69,9 @@ impl HostResolution {
 
 /// Start resolving `host` into a stream of address batches.
 pub fn resolve_host_stream(host: &str, port: u16) -> HostResolution {
+    if let Some(error) = validate_host(host) {
+        return error_resolution(error);
+    }
     if let Some(address) = parse_literal(host, port) {
         return literal_resolution(address);
     }
@@ -89,6 +92,21 @@ pub async fn resolve_host_addresses(host: &str, port: u16) -> io::Result<Vec<Soc
     collect_resolution(&mut stream, IPV4_PREFERENCE_GRACE).await
 }
 
+fn validate_host(host: &str) -> Option<io::Error> {
+    host.contains('\0')
+        .then(|| io::Error::new(io::ErrorKind::InvalidInput, "host contains NUL byte"))
+}
+
+fn error_resolution(error: io::Error) -> HostResolution {
+    let (tx, rx) = mpsc::channel(1);
+    let _ = tx.try_send(ResolutionEvent::Error(error));
+    drop(tx);
+    HostResolution {
+        rx,
+        finished: false,
+    }
+}
+
 fn literal_resolution(address: SocketAddr) -> HostResolution {
     let (tx, rx) = mpsc::channel(2);
     let _ = tx.try_send(ResolutionEvent::Batch(vec![address]));
@@ -106,6 +124,9 @@ fn start_resolution_with_lookup(
     permits: Arc<Semaphore>,
     budget: Duration,
 ) -> HostResolution {
+    if let Some(error) = validate_host(host) {
+        return error_resolution(error);
+    }
     let (tx, rx) = mpsc::channel(4);
     let host = host.to_owned();
     tokio::spawn(async move {
@@ -384,35 +405,162 @@ fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec
     Ok(addresses)
 }
 
-#[cfg(windows)]
-fn ensure_winsock_initialized() -> io::Result<()> {
-    use windows_sys::Win32::Networking::WinSock::{WSAStartup, WSADATA};
+#[cfg(any(windows, test))]
+const WINSOCK_AF_INET: u16 = 2;
+#[cfg(any(windows, test))]
+const WINSOCK_AF_INET6: u16 = 23;
+#[cfg(any(windows, test))]
+const WINSOCK_SOCKADDR_IN_LEN: usize = 16;
+#[cfg(any(windows, test))]
+const WINSOCK_SOCKADDR_IN6_LEN: usize = 28;
 
-    static INIT: std::sync::OnceLock<Result<(), i32>> = std::sync::OnceLock::new();
-    let result = INIT.get_or_init(|| unsafe {
-        let mut data: WSADATA = std::mem::zeroed();
-        let code = WSAStartup(0x0202, &mut data);
+/// Process-wide WinSock startup state. Only a successful WSAStartup is cached
+/// forever; a failed attempt is shared by callers already waiting for that
+/// attempt, then released so a later call can retry. Concurrent callers never
+/// issue duplicate successful WSAStartup calls (and therefore never accumulate
+/// extra Winsock reference counts).
+#[cfg(any(windows, test))]
+struct WinsockInit {
+    inner: std::sync::Mutex<WinsockInitInner>,
+    condvar: std::sync::Condvar,
+}
+
+#[cfg(any(windows, test))]
+struct WinsockInitInner {
+    ready: bool,
+    in_progress: bool,
+    completed_attempt: u64,
+    last_error: Option<i32>,
+}
+
+#[cfg(any(windows, test))]
+impl WinsockInit {
+    fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(WinsockInitInner {
+                ready: false,
+                in_progress: false,
+                completed_attempt: 0,
+                last_error: None,
+            }),
+            condvar: std::sync::Condvar::new(),
+        }
+    }
+
+    fn ensure<F>(&self, start: F) -> Result<(), i32>
+    where
+        F: FnOnce() -> i32,
+    {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if inner.ready {
+            return Ok(());
+        }
+        if inner.in_progress {
+            let observed = inner.completed_attempt;
+            while inner.in_progress {
+                inner = self
+                    .condvar
+                    .wait(inner)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+            }
+            if inner.ready {
+                return Ok(());
+            }
+            if inner.completed_attempt != observed {
+                return Err(inner.last_error.unwrap_or(-1));
+            }
+        }
+        inner.in_progress = true;
+        drop(inner);
+        let code = start();
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        inner.in_progress = false;
+        inner.completed_attempt = inner.completed_attempt.wrapping_add(1);
+        if code == 0 {
+            inner.ready = true;
+        } else {
+            inner.last_error = Some(code);
+        }
+        self.condvar.notify_all();
         if code == 0 {
             Ok(())
         } else {
             Err(code)
         }
-    });
-    match *result {
-        Ok(()) => Ok(()),
-        Err(code) => Err(io::Error::other(format!(
-            "WSAStartup failed with code {code}"
-        ))),
     }
+}
+
+/// Parse a WinSock sockaddr into a SocketAddr after validating the OS-provided
+/// length. IPv4 requires the full 16-byte sockaddr_in; IPv6 requires the full
+/// 28-byte sockaddr_in6 (including scope id), so truncated FFI data is
+/// rejected instead of reading a partial address.
+#[cfg(any(windows, test))]
+fn parse_windows_sockaddr(family: Family, bytes: &[u8]) -> Option<SocketAddr> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let raw_family = u16::from_ne_bytes([bytes[0], bytes[1]]);
+    let port = u16::from_be_bytes([bytes[2], bytes[3]]);
+    match (family, raw_family) {
+        (Family::V4, WINSOCK_AF_INET) if bytes.len() >= WINSOCK_SOCKADDR_IN_LEN => {
+            let ip = std::net::Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]);
+            Some(SocketAddr::new(ip.into(), port))
+        }
+        (Family::V6, WINSOCK_AF_INET6) if bytes.len() >= WINSOCK_SOCKADDR_IN6_LEN => {
+            let mut octets = [0u8; 16];
+            octets.copy_from_slice(&bytes[8..24]);
+            Some(SocketAddr::new(
+                std::net::Ipv6Addr::from(octets).into(),
+                port,
+            ))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(windows)]
+struct WindowsAddrInfo(*mut windows_sys::Win32::Networking::WinSock::ADDRINFOW);
+
+#[cfg(windows)]
+impl Drop for WindowsAddrInfo {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Networking::WinSock::FreeAddrInfoW(self.0);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn ensure_winsock_initialized() -> io::Result<()> {
+    use windows_sys::Win32::Networking::WinSock::{WSAStartup, WSADATA};
+
+    static INIT: LazyLock<WinsockInit> = LazyLock::new(WinsockInit::new);
+    INIT.ensure(|| unsafe {
+        let mut data: WSADATA = std::mem::zeroed();
+        WSAStartup(0x0202, &mut data)
+    })
+    .map_err(|code| io::Error::other(format!("WSAStartup failed with code {code}")))
 }
 
 #[cfg(windows)]
 fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec<SocketAddr>> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Networking::WinSock::{
-        FreeAddrInfoW, GetAddrInfoW, ADDRINFOW, AF_INET, AF_INET6, SOCK_STREAM,
-    };
+    use windows_sys::Win32::Networking::WinSock::{GetAddrInfoW, ADDRINFOW, SOCK_STREAM};
 
+    if host.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "host contains NUL byte",
+        ));
+    }
     ensure_winsock_initialized()?;
     let host_wide = std::ffi::OsStr::new(host)
         .encode_wide()
@@ -425,8 +573,8 @@ fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec
         .collect::<Vec<u16>>();
     let mut hints: ADDRINFOW = unsafe { std::mem::zeroed() };
     hints.ai_family = match family {
-        Family::V4 => AF_INET as i32,
-        Family::V6 => AF_INET6 as i32,
+        Family::V4 => WINSOCK_AF_INET as i32,
+        Family::V6 => WINSOCK_AF_INET6 as i32,
     };
     hints.ai_socktype = SOCK_STREAM;
     let mut result: *mut ADDRINFOW = std::ptr::null_mut();
@@ -438,34 +586,22 @@ fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec
         ));
     }
 
+    // Release the WinSock result list on every return path, including an
+    // unexpected panic while reading the linked list.
+    let _guard = WindowsAddrInfo(result);
     let mut addresses = Vec::new();
+    let mut current = result;
     unsafe {
-        let mut current = result;
         while !current.is_null() {
             let info = &*current;
-            if !info.ai_addr.is_null() && info.ai_addrlen >= 8 {
-                // Parse the returned sockaddr bytes directly instead of
-                // depending on target-specific union field names.
+            if !info.ai_addr.is_null() && info.ai_addrlen >= 4 {
                 let bytes = std::slice::from_raw_parts(info.ai_addr as *const u8, info.ai_addrlen);
-                let raw_family = u16::from_ne_bytes([bytes[0], bytes[1]]);
-                let port = u16::from_be_bytes([bytes[2], bytes[3]]);
-                match (family, raw_family) {
-                    (Family::V4, AF_INET) if bytes.len() >= 8 => {
-                        let ip = std::net::Ipv4Addr::new(bytes[4], bytes[5], bytes[6], bytes[7]);
-                        addresses.push(SocketAddr::new(ip.into(), port));
-                    }
-                    (Family::V6, AF_INET6) if bytes.len() >= 24 => {
-                        let mut octets = [0u8; 16];
-                        octets.copy_from_slice(&bytes[8..24]);
-                        let ip = std::net::Ipv6Addr::from(octets);
-                        addresses.push(SocketAddr::new(ip.into(), port));
-                    }
-                    _ => {}
+                if let Some(address) = parse_windows_sockaddr(family, bytes) {
+                    addresses.push(address);
                 }
             }
             current = info.ai_next;
         }
-        FreeAddrInfoW(result);
     }
     if addresses.is_empty() {
         return Err(io::Error::new(
@@ -480,6 +616,12 @@ fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec
 fn system_lookup_family(host: &str, port: u16, family: Family) -> io::Result<Vec<SocketAddr>> {
     use std::net::ToSocketAddrs;
 
+    if host.contains('\0') {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "host contains NUL byte",
+        ));
+    }
     let addresses = (host, port)
         .to_socket_addrs()?
         .filter(|address| match family {
@@ -853,6 +995,151 @@ mod tests {
         );
         release.wait();
         wait_for_available_permits(&permits, 2).await;
+    }
+
+    #[tokio::test]
+    async fn embedded_nul_is_rejected_before_starting_lookup() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let lookup = test_lookup({
+            let calls = Arc::clone(&calls);
+            move |_host, _port, _family| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(vec!["127.0.0.2:80".parse().unwrap()])
+            }
+        });
+        let permits = Arc::new(Semaphore::new(4));
+        let error = resolve_with_lookup(
+            "bad\0host",
+            80,
+            lookup,
+            Arc::clone(&permits),
+            Duration::from_secs(1),
+            Duration::from_millis(10),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(permits.available_permits(), 4);
+
+        let mut stream = resolve_host_stream("localhost\0.example", 80);
+        let public_error = tokio::time::timeout(Duration::from_millis(100), stream.next())
+            .await
+            .expect("error resolution blocked")
+            .expect("missing error")
+            .unwrap_err();
+        assert_eq!(public_error.kind(), io::ErrorKind::InvalidInput);
+        let aggregate_error = resolve_host_addresses("bad\0host", 80).await.unwrap_err();
+        assert_eq!(aggregate_error.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn windows_sockaddr_parser_checks_lengths_and_byte_order() {
+        let mut v4 = [0u8; WINSOCK_SOCKADDR_IN_LEN];
+        v4[0..2].copy_from_slice(&WINSOCK_AF_INET.to_ne_bytes());
+        v4[2..4].copy_from_slice(&443u16.to_be_bytes());
+        v4[4..8].copy_from_slice(&[192, 0, 2, 1]);
+        assert_eq!(
+            parse_windows_sockaddr(Family::V4, &v4),
+            Some("192.0.2.1:443".parse().unwrap())
+        );
+        assert_eq!(parse_windows_sockaddr(Family::V6, &v4), None);
+        assert_eq!(
+            parse_windows_sockaddr(Family::V4, &v4[..WINSOCK_SOCKADDR_IN_LEN - 1]),
+            None
+        );
+        assert_eq!(parse_windows_sockaddr(Family::V4, &v4[..4]), None);
+
+        let mut v6 = [0u8; WINSOCK_SOCKADDR_IN6_LEN];
+        v6[0..2].copy_from_slice(&WINSOCK_AF_INET6.to_ne_bytes());
+        v6[2..4].copy_from_slice(&80u16.to_be_bytes());
+        v6[8..24].copy_from_slice(&std::net::Ipv6Addr::LOCALHOST.octets());
+        assert_eq!(
+            parse_windows_sockaddr(Family::V6, &v6),
+            Some("[::1]:80".parse().unwrap())
+        );
+        assert_eq!(
+            parse_windows_sockaddr(Family::V6, &v6[..WINSOCK_SOCKADDR_IN6_LEN - 1]),
+            None
+        );
+        assert_eq!(parse_windows_sockaddr(Family::V4, &v6), None);
+    }
+
+    #[test]
+    fn winsock_init_retries_after_failure_and_caches_success() {
+        let init = WinsockInit::new();
+        let mut attempts = 0;
+        assert_eq!(
+            init.ensure(|| {
+                attempts += 1;
+                10093
+            }),
+            Err(10093)
+        );
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            init.ensure(|| {
+                attempts += 1;
+                0
+            }),
+            Ok(())
+        );
+        assert_eq!(attempts, 2);
+        assert_eq!(
+            init.ensure(|| {
+                attempts += 1;
+                0
+            }),
+            Ok(())
+        );
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn winsock_init_concurrent_callers_share_one_successful_startup() {
+        use std::sync::Barrier;
+        use std::thread;
+
+        let init = Arc::new(WinsockInit::new());
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(Barrier::new(2));
+        let all_started = Arc::new(Barrier::new(9));
+        let handles = (0..8)
+            .map(|_| {
+                let init = Arc::clone(&init);
+                let attempts = Arc::clone(&attempts);
+                let release = Arc::clone(&release);
+                let all_started = Arc::clone(&all_started);
+                thread::spawn(move || {
+                    all_started.wait();
+                    init.ensure(|| {
+                        attempts.fetch_add(1, Ordering::SeqCst);
+                        release.wait();
+                        0
+                    })
+                })
+            })
+            .collect::<Vec<_>>();
+        all_started.wait();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while attempts.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        thread::sleep(Duration::from_millis(50));
+        release.wait();
+        for handle in handles {
+            assert_eq!(handle.join().unwrap(), Ok(()));
+        }
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            init.ensure(|| {
+                attempts.fetch_add(1, Ordering::SeqCst);
+                0
+            }),
+            Ok(())
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
