@@ -25,20 +25,30 @@ struct WindowsRouteRow {
     family: u16,
     prefix_len: u8,
     destination: Ipv4Addr,
+    interface_luid: u64,
     interface_index: u32,
 }
 
-/// Select every IPv4 interface index whose exact destination prefix matches.
-/// Matching is deliberately exact, like `Get-NetRoute -DestinationPrefix`:
-/// default (`/0`) queries can return multiple interfaces, while unrelated
-/// prefixes and IPv6 rows never leak into an IPv4 overlay observation.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowsRouteInterface {
+    interface_luid: u64,
+    interface_index: u32,
+}
+
+/// Select every IPv4 interface whose exact destination prefix matches.
+/// Interfaces are keyed by their route LUID rather than the reusable numeric
+/// index. Matching is deliberately exact, like
+/// `Get-NetRoute -DestinationPrefix`: default (`/0`) queries can return
+/// multiple interfaces, while unrelated prefixes and IPv6 rows never leak
+/// into an IPv4 overlay observation.
 #[cfg(any(target_os = "windows", test))]
 fn windows_collect_route_interfaces(
     rows: &[WindowsRouteRow],
     expected_network: Ipv4Addr,
     expected_prefix_len: u8,
-) -> Vec<u32> {
-    let mut interface_indices = Vec::new();
+) -> Vec<WindowsRouteInterface> {
+    let mut interfaces: Vec<WindowsRouteInterface> = Vec::new();
     for row in rows {
         if row.family != WINDOWS_AF_INET
             || row.prefix_len != expected_prefix_len
@@ -46,32 +56,64 @@ fn windows_collect_route_interfaces(
         {
             continue;
         }
-        if !interface_indices.contains(&row.interface_index) {
-            interface_indices.push(row.interface_index);
+        let interface = WindowsRouteInterface {
+            interface_luid: row.interface_luid,
+            interface_index: row.interface_index,
+        };
+        if !interfaces
+            .iter()
+            .any(|existing| existing.interface_luid == interface.interface_luid)
+        {
+            interfaces.push(interface);
         }
     }
-    interface_indices
+    interfaces
 }
 
-/// Resolve every selected interface index to an alias. Any failure returns an
-/// error so the caller can run the PowerShell fallback and retry the complete
-/// route observation; a partial alias list could turn a conflict or present
-/// route into a false Missing observation.
+#[cfg(any(target_os = "windows", test))]
+fn windows_route_interface_identity_matches(
+    expected: WindowsRouteInterface,
+    resolved_luid: u64,
+    resolved_index: u32,
+) -> bool {
+    expected.interface_luid != 0
+        && expected.interface_luid == resolved_luid
+        && expected.interface_index == resolved_index
+}
+
+/// Resolve every selected interface to its alias and verify that the
+/// interface returned by `GetIfEntry2` is still the same LUID/index pair as
+/// the forwarding-table row. Windows can reuse an interface index after the
+/// old interface is deleted and recreated; accepting a reused index would
+/// attribute a route to the wrong interface and could mis-detect or attempt
+/// stale-route cleanup for the wrong alias. Any mismatch, API error, or empty
+/// alias returns an error so the caller runs the PowerShell fallback and
+/// retries the complete live observation instead of using a partial result.
 #[cfg(any(target_os = "windows", test))]
 fn windows_resolve_route_aliases<F>(
-    interface_indices: &[u32],
+    interfaces: &[WindowsRouteInterface],
     mut resolve_alias: F,
 ) -> crate::Result<Vec<String>>
 where
-    F: FnMut(u32) -> crate::Result<String>,
+    F: FnMut(WindowsRouteInterface) -> crate::Result<(u64, u32, String)>,
 {
     let mut aliases: Vec<String> = Vec::new();
-    for &interface_index in interface_indices {
-        let alias = resolve_alias(interface_index)?;
+    for &interface in interfaces {
+        let (resolved_luid, resolved_index, alias) = resolve_alias(interface)?;
+        if !windows_route_interface_identity_matches(interface, resolved_luid, resolved_index) {
+            return Err(crate::DaemonError::Network(format!(
+                "Windows interface identity changed for index {} (route LUID {:#x}, resolved LUID {:#x}, resolved index {}); refusing inconsistent route alias",
+                interface.interface_index,
+                interface.interface_luid,
+                resolved_luid,
+                resolved_index
+            )));
+        }
         let alias = alias.trim();
         if alias.is_empty() {
             return Err(crate::DaemonError::Network(format!(
-                "empty interface alias for Windows route query index {interface_index}"
+                "empty interface alias for Windows route query index {}",
+                interface.interface_index
             )));
         }
         if !aliases
@@ -210,6 +252,9 @@ fn windows_get_route_aliases_native(
         } else {
             Ipv4Addr::UNSPECIFIED
         };
+        // SAFETY: InterfaceLuid is the documented full-width LUID union
+        // member and identifies the interface independently of reusable index.
+        let interface_luid = unsafe { row.InterfaceLuid.Value };
         candidates.push(WindowsRouteRow {
             family: if family == AF_INET {
                 WINDOWS_AF_INET
@@ -218,23 +263,29 @@ fn windows_get_route_aliases_native(
             },
             prefix_len: row.DestinationPrefix.PrefixLength,
             destination,
+            interface_luid,
             interface_index: row.InterfaceIndex,
         });
     }
     drop(table);
 
-    let interface_indices =
+    let interfaces =
         windows_collect_route_interfaces(&candidates, expected_network, expected_prefix_len);
-    windows_resolve_route_aliases(&interface_indices, |interface_index| {
+    windows_resolve_route_aliases(&interfaces, |interface| {
         let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
-        row.InterfaceIndex = interface_index;
+        row.InterfaceIndex = interface.interface_index;
         // SAFETY: row is a valid, zero-initialized output buffer.
         let status = unsafe { GetIfEntry2(&mut row) };
         if status != NO_ERROR {
             return Err(crate::DaemonError::Network(format!(
-                "GetIfEntry2 failed for {destination_prefix} interface index {interface_index}: Win32 error {status}"
+                "GetIfEntry2 failed for {destination_prefix} interface index {}: Win32 error {status}",
+                interface.interface_index
             )));
         }
+        // SAFETY: InterfaceLuid is the documented full-width LUID union
+        // member filled by GetIfEntry2 for the returned interface.
+        let resolved_luid = unsafe { row.InterfaceLuid.Value };
+        let resolved_index = row.InterfaceIndex;
         let length = row
             .Alias
             .iter()
@@ -243,10 +294,11 @@ fn windows_get_route_aliases_native(
         let alias = String::from_utf16_lossy(&row.Alias[..length]);
         if alias.trim().is_empty() {
             return Err(crate::DaemonError::Network(format!(
-                "GetIfEntry2 returned an empty alias for {destination_prefix} interface index {interface_index}"
+                "GetIfEntry2 returned an empty alias for {destination_prefix} interface index {}",
+                interface.interface_index
             )));
         }
-        Ok(alias)
+        Ok((resolved_luid, resolved_index, alias))
     })
 }
 

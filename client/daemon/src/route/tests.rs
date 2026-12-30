@@ -367,56 +367,75 @@ No       Manual    256  10.21.0.0/16     43  Ethernet";
                 family: WINDOWS_AF_INET,
                 prefix_len: 24,
                 destination: overlay,
+                interface_luid: 0x1040,
                 interface_index: 64,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 24,
                 destination: overlay,
+                interface_luid: 0x1040,
                 interface_index: 64,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 24,
                 destination: overlay,
+                interface_luid: 0x1041,
                 interface_index: 65,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 16,
                 destination: Ipv4Addr::new(10, 21, 0, 0),
+                interface_luid: 0x1042,
                 interface_index: 66,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 24,
                 destination: Ipv4Addr::new(10, 21, 2, 0),
+                interface_luid: 0x1043,
                 interface_index: 67,
             },
             WindowsRouteRow {
                 family: 23,
                 prefix_len: 24,
                 destination: overlay,
+                interface_luid: 0x1044,
                 interface_index: 68,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 0,
                 destination: Ipv4Addr::UNSPECIFIED,
+                interface_luid: 0x1046,
                 interface_index: 70,
             },
         ];
         assert_eq!(
             windows_collect_route_interfaces(&rows, overlay, 24),
-            vec![64, 65]
+            vec![
+                WindowsRouteInterface {
+                    interface_luid: 0x1040,
+                    interface_index: 64,
+                },
+                WindowsRouteInterface {
+                    interface_luid: 0x1041,
+                    interface_index: 65,
+                },
+            ]
         );
         assert_eq!(
             windows_collect_route_interfaces(&rows, Ipv4Addr::UNSPECIFIED, 0),
-            vec![70]
+            vec![WindowsRouteInterface {
+                interface_luid: 0x1046,
+                interface_index: 70,
+            }]
         );
         assert_eq!(
             windows_collect_route_interfaces(&[], overlay, 24),
-            Vec::<u32>::new()
+            Vec::<WindowsRouteInterface>::new()
         );
     }
 
@@ -427,50 +446,157 @@ No       Manual    256  10.21.0.0/16     43  Ethernet";
                 family: WINDOWS_AF_INET,
                 prefix_len: 0,
                 destination: Ipv4Addr::UNSPECIFIED,
+                interface_luid: 0x1012,
                 interface_index: 12,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 0,
                 destination: Ipv4Addr::UNSPECIFIED,
+                interface_luid: 0x1013,
                 interface_index: 13,
             },
             WindowsRouteRow {
                 family: WINDOWS_AF_INET,
                 prefix_len: 0,
                 destination: Ipv4Addr::UNSPECIFIED,
+                interface_luid: 0x1012,
                 interface_index: 12,
             },
         ];
         assert_eq!(
             windows_collect_route_interfaces(&rows, Ipv4Addr::UNSPECIFIED, 0),
-            vec![12, 13]
+            vec![
+                WindowsRouteInterface {
+                    interface_luid: 0x1012,
+                    interface_index: 12,
+                },
+                WindowsRouteInterface {
+                    interface_luid: 0x1013,
+                    interface_index: 13,
+                },
+            ]
         );
     }
 
     #[test]
     fn resolves_aliases_deduplicated_and_fails_on_any_alias_error_for_fallback() {
-        let aliases = windows_resolve_route_aliases(&[64, 65, 66], |index| match index {
-            64 => Ok("Ethernet".to_string()),
-            65 => Ok("p2wlan".to_string()),
-            66 => Ok("ethernet".to_string()),
-            other => panic!("unexpected interface index {other}"),
+        let interfaces = [
+            WindowsRouteInterface {
+                interface_luid: 0x1040,
+                interface_index: 64,
+            },
+            WindowsRouteInterface {
+                interface_luid: 0x1041,
+                interface_index: 65,
+            },
+            WindowsRouteInterface {
+                interface_luid: 0x1042,
+                interface_index: 66,
+            },
+        ];
+        let aliases = windows_resolve_route_aliases(&interfaces, |interface| {
+            match interface.interface_index {
+                64 => Ok((
+                    interface.interface_luid,
+                    interface.interface_index,
+                    "Ethernet".to_string(),
+                )),
+                65 => Ok((
+                    interface.interface_luid,
+                    interface.interface_index,
+                    "p2wlan".to_string(),
+                )),
+                66 => Ok((
+                    interface.interface_luid,
+                    interface.interface_index,
+                    "ethernet".to_string(),
+                )),
+                other => panic!("unexpected interface index {other}"),
+            }
         })
         .unwrap();
         assert_eq!(aliases, vec!["Ethernet", "p2wlan"]);
 
-        let error = windows_resolve_route_aliases(&[64, 65], |index| match index {
-            64 => Ok("Ethernet".to_string()),
-            65 => Err(crate::DaemonError::Network(
-                "GetIfEntry2 failed: status=5".to_string(),
-            )),
-            other => panic!("unexpected interface index {other}"),
+        let error = windows_resolve_route_aliases(&interfaces[..2], |interface| {
+            match interface.interface_index {
+                64 => Ok((
+                    interface.interface_luid,
+                    interface.interface_index,
+                    "Ethernet".to_string(),
+                )),
+                65 => Err(crate::DaemonError::Network(
+                    "GetIfEntry2 failed: status=5".to_string(),
+                )),
+                other => panic!("unexpected interface index {other}"),
+            }
         })
         .unwrap_err();
         assert!(error.to_string().contains("GetIfEntry2"));
 
-        let empty = windows_resolve_route_aliases(&[64], |_| Ok("   ".to_string())).unwrap_err();
+        let empty = windows_resolve_route_aliases(&interfaces[..1], |interface| {
+            Ok((
+                interface.interface_luid,
+                interface.interface_index,
+                "   ".to_string(),
+            ))
+        })
+        .unwrap_err();
         assert!(empty.to_string().contains("alias"));
+    }
+
+    #[test]
+    fn rejects_reused_interface_index_when_route_luid_differs() {
+        let route_interface = WindowsRouteInterface {
+            interface_luid: 0x1111,
+            interface_index: 64,
+        };
+        let error = windows_resolve_route_aliases(&[route_interface], |_| {
+            // The interface was deleted and recreated after the route table
+            // snapshot, so index 64 now belongs to a different LUID.
+            Ok((0x2222, 64, "p2wlan".to_string()))
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("interface identity"),
+            "unexpected error: {error}"
+        );
+
+        let mismatched_index = windows_resolve_route_aliases(&[route_interface], |expected| {
+            Ok((
+                expected.interface_luid,
+                expected.interface_index + 1,
+                "Ethernet".to_string(),
+            ))
+        })
+        .unwrap_err();
+        assert!(
+            mismatched_index.to_string().contains("interface identity"),
+            "unexpected error: {mismatched_index}"
+        );
+
+        let zero_luid = windows_resolve_route_aliases(
+            &[WindowsRouteInterface {
+                interface_luid: 0,
+                interface_index: 64,
+            }],
+            |_| Ok((0, 64, "Ethernet".to_string())),
+        )
+        .unwrap_err();
+        assert!(
+            zero_luid.to_string().contains("interface identity"),
+            "unexpected error: {zero_luid}"
+        );
+
+        let aliases = windows_resolve_route_aliases(&[route_interface], |expected| {
+            Ok((
+                expected.interface_luid,
+                expected.interface_index,
+                "Ethernet".to_string(),
+            ))
+        })
+        .unwrap();
+        assert_eq!(aliases, vec!["Ethernet"]);
     }
 
     #[test]
