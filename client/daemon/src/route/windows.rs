@@ -181,9 +181,18 @@ impl RouteManager {
             };
         };
         let destination_prefix = format!("{network}/{}", ip_mask_to_prefix(mask));
+        let started = std::time::Instant::now();
         let aliases = match windows_get_route_aliases(&destination_prefix) {
             Ok(aliases) => aliases,
-            Err(_) => {
+            Err(err) => {
+                warn!(
+                    event = "overlay_route_observation_unknown",
+                    scope = "daemon",
+                    cidr,
+                    elapsed_ms = started.elapsed().as_millis() as u64,
+                    error = %err,
+                    "Overlay route state could not be determined"
+                );
                 return RouteObservation {
                     cidr: cidr.to_string(),
                     expected_interface: expected,

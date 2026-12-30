@@ -343,4 +343,222 @@ No       Manual    256  10.21.0.0/16     43  Ethernet";
             "p2wlan"
         ));
     }
+
+    #[test]
+    fn parses_ipv4_destination_prefix_and_rejects_ipv6_or_malformed() {
+        assert_eq!(
+            windows_parse_ipv4_destination_prefix(" 10.21.1.0/24 ").unwrap(),
+            (Ipv4Addr::new(10, 21, 1, 0), 24)
+        );
+        assert_eq!(
+            windows_parse_ipv4_destination_prefix("0.0.0.0/0").unwrap(),
+            (Ipv4Addr::UNSPECIFIED, 0)
+        );
+        assert!(windows_parse_ipv4_destination_prefix("10.21.1.0/33").is_err());
+        assert!(windows_parse_ipv4_destination_prefix("::/0").is_err());
+        assert!(windows_parse_ipv4_destination_prefix("not-a-cidr").is_err());
+    }
+
+    #[test]
+    fn selects_all_matching_ipv4_interfaces_without_misreading_ipv6_or_defaults() {
+        let overlay = Ipv4Addr::new(10, 21, 1, 0);
+        let rows = vec![
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 24,
+                destination: overlay,
+                interface_index: 64,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 24,
+                destination: overlay,
+                interface_index: 64,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 24,
+                destination: overlay,
+                interface_index: 65,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 16,
+                destination: Ipv4Addr::new(10, 21, 0, 0),
+                interface_index: 66,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 24,
+                destination: Ipv4Addr::new(10, 21, 2, 0),
+                interface_index: 67,
+            },
+            WindowsRouteRow {
+                family: 23,
+                prefix_len: 24,
+                destination: overlay,
+                interface_index: 68,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 0,
+                destination: Ipv4Addr::UNSPECIFIED,
+                interface_index: 70,
+            },
+        ];
+        assert_eq!(
+            windows_collect_route_interfaces(&rows, overlay, 24),
+            vec![64, 65]
+        );
+        assert_eq!(
+            windows_collect_route_interfaces(&rows, Ipv4Addr::UNSPECIFIED, 0),
+            vec![70]
+        );
+        assert_eq!(
+            windows_collect_route_interfaces(&[], overlay, 24),
+            Vec::<u32>::new()
+        );
+    }
+
+    #[test]
+    fn default_route_multi_nic_keeps_every_matching_interface() {
+        let rows = vec![
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 0,
+                destination: Ipv4Addr::UNSPECIFIED,
+                interface_index: 12,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 0,
+                destination: Ipv4Addr::UNSPECIFIED,
+                interface_index: 13,
+            },
+            WindowsRouteRow {
+                family: WINDOWS_AF_INET,
+                prefix_len: 0,
+                destination: Ipv4Addr::UNSPECIFIED,
+                interface_index: 12,
+            },
+        ];
+        assert_eq!(
+            windows_collect_route_interfaces(&rows, Ipv4Addr::UNSPECIFIED, 0),
+            vec![12, 13]
+        );
+    }
+
+    #[test]
+    fn resolves_aliases_deduplicated_and_fails_on_any_alias_error_for_fallback() {
+        let aliases = windows_resolve_route_aliases(&[64, 65, 66], |index| match index {
+            64 => Ok("Ethernet".to_string()),
+            65 => Ok("p2wlan".to_string()),
+            66 => Ok("ethernet".to_string()),
+            other => panic!("unexpected interface index {other}"),
+        })
+        .unwrap();
+        assert_eq!(aliases, vec!["Ethernet", "p2wlan"]);
+
+        let error = windows_resolve_route_aliases(&[64, 65], |index| match index {
+            64 => Ok("Ethernet".to_string()),
+            65 => Err(crate::DaemonError::Network(
+                "GetIfEntry2 failed: status=5".to_string(),
+            )),
+            other => panic!("unexpected interface index {other}"),
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("GetIfEntry2"));
+
+        let empty = windows_resolve_route_aliases(&[64], |_| Ok("   ".to_string())).unwrap_err();
+        assert!(empty.to_string().contains("alias"));
+    }
+
+    #[test]
+    fn route_query_prefers_native_and_skips_fallback_for_no_route() {
+        let fallback_called = std::cell::Cell::new(false);
+        let aliases = windows_query_route_aliases_with_fallback(
+            "10.21.1.0/24",
+            |network, prefix_len| {
+                assert_eq!(network, Ipv4Addr::new(10, 21, 1, 0));
+                assert_eq!(prefix_len, 24);
+                Ok(vec!["p2wlan".to_string(), "Ethernet".to_string()])
+            },
+            |_| {
+                fallback_called.set(true);
+                panic!("fallback must not run when native succeeds");
+            },
+        )
+        .unwrap();
+        assert_eq!(aliases, vec!["p2wlan", "Ethernet"]);
+        assert!(!fallback_called.get());
+
+        let empty = windows_query_route_aliases_with_fallback(
+            "10.21.2.0/24",
+            |_, _| Ok(Vec::new()),
+            |_| {
+                fallback_called.set(true);
+                panic!("empty native route table must mean Missing, not fallback");
+            },
+        )
+        .unwrap();
+        assert!(empty.is_empty());
+        assert!(!fallback_called.get());
+    }
+
+    #[test]
+    fn route_query_falls_back_on_native_error_and_propagates_double_failure() {
+        let fallback_called = std::cell::Cell::new(false);
+        let aliases = windows_query_route_aliases_with_fallback(
+            "10.21.1.0/24",
+            |_, _| {
+                Err(crate::DaemonError::Network(
+                    "GetIpForwardTable2 failed: status=5".to_string(),
+                ))
+            },
+            |prefix| {
+                fallback_called.set(true);
+                assert_eq!(prefix, "10.21.1.0/24");
+                Ok(vec!["Ethernet".to_string()])
+            },
+        )
+        .unwrap();
+        assert_eq!(aliases, vec!["Ethernet"]);
+        assert!(fallback_called.get());
+
+        let error = windows_query_route_aliases_with_fallback(
+            "10.21.1.0/24",
+            |_, _| {
+                Err(crate::DaemonError::Network(
+                    "GetIpForwardTable2 failed: status=5".to_string(),
+                ))
+            },
+            |_| {
+                Err(crate::DaemonError::Network(
+                    "Get-NetRoute failed: access denied".to_string(),
+                ))
+            },
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("access denied"));
+    }
+
+    #[test]
+    fn route_query_rejects_invalid_ipv6_without_calling_either_query() {
+        let native_called = std::cell::Cell::new(false);
+        let fallback_called = std::cell::Cell::new(false);
+        let result = windows_query_route_aliases_with_fallback(
+            "2001:db8::/64",
+            |_, _| {
+                native_called.set(true);
+                Ok(Vec::new())
+            },
+            |_| {
+                fallback_called.set(true);
+                Ok(Vec::new())
+            },
+        );
+        assert!(result.is_err());
+        assert!(!native_called.get());
+        assert!(!fallback_called.get());
+    }
 }

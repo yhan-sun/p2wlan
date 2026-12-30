@@ -1,5 +1,257 @@
+/// Parse the normalized `a.b.c.d/prefix` destination prefix used by the
+/// Windows route manager. IPv6 and malformed values are rejected instead of
+/// being passed to either route-query backend.
+#[cfg(any(target_os = "windows", test))]
+fn windows_parse_ipv4_destination_prefix(value: &str) -> crate::Result<(Ipv4Addr, u8)> {
+    let value = value.trim();
+    let invalid = || crate::DaemonError::Network(format!("invalid destination prefix: {value}"));
+    let (address, prefix) = value.split_once('/').ok_or_else(invalid)?;
+    let network: Ipv4Addr = address.parse().map_err(|_| invalid())?;
+    let prefix_len: u8 = prefix.parse().map_err(|_| invalid())?;
+    if prefix_len > 32 {
+        return Err(invalid());
+    }
+    Ok((network, prefix_len))
+}
+
+// WinSock `AF_INET` has the stable numeric value 2. Keep the row-selection
+// helper usable in host tests while the native table path remains Windows-only.
+#[cfg(any(target_os = "windows", test))]
+const WINDOWS_AF_INET: u16 = 2;
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowsRouteRow {
+    family: u16,
+    prefix_len: u8,
+    destination: Ipv4Addr,
+    interface_index: u32,
+}
+
+/// Select every IPv4 interface index whose exact destination prefix matches.
+/// Matching is deliberately exact, like `Get-NetRoute -DestinationPrefix`:
+/// default (`/0`) queries can return multiple interfaces, while unrelated
+/// prefixes and IPv6 rows never leak into an IPv4 overlay observation.
+#[cfg(any(target_os = "windows", test))]
+fn windows_collect_route_interfaces(
+    rows: &[WindowsRouteRow],
+    expected_network: Ipv4Addr,
+    expected_prefix_len: u8,
+) -> Vec<u32> {
+    let mut interface_indices = Vec::new();
+    for row in rows {
+        if row.family != WINDOWS_AF_INET
+            || row.prefix_len != expected_prefix_len
+            || row.destination != expected_network
+        {
+            continue;
+        }
+        if !interface_indices.contains(&row.interface_index) {
+            interface_indices.push(row.interface_index);
+        }
+    }
+    interface_indices
+}
+
+/// Resolve every selected interface index to an alias. Any failure returns an
+/// error so the caller can run the PowerShell fallback and retry the complete
+/// route observation; a partial alias list could turn a conflict or present
+/// route into a false Missing observation.
+#[cfg(any(target_os = "windows", test))]
+fn windows_resolve_route_aliases<F>(
+    interface_indices: &[u32],
+    mut resolve_alias: F,
+) -> crate::Result<Vec<String>>
+where
+    F: FnMut(u32) -> crate::Result<String>,
+{
+    let mut aliases: Vec<String> = Vec::new();
+    for &interface_index in interface_indices {
+        let alias = resolve_alias(interface_index)?;
+        let alias = alias.trim();
+        if alias.is_empty() {
+            return Err(crate::DaemonError::Network(format!(
+                "empty interface alias for Windows route query index {interface_index}"
+            )));
+        }
+        if !aliases
+            .iter()
+            .any(|existing| windows_interface_alias_eq(existing, alias))
+        {
+            aliases.push(alias.to_string());
+        }
+    }
+    Ok(aliases)
+}
+
+/// Use the in-process IP Helper query first and preserve the existing
+/// PowerShell `Get-NetRoute` query as the reliable fallback. An empty native
+/// result is authoritative "no route", not a fallback trigger.
+#[cfg(any(target_os = "windows", test))]
+fn windows_query_route_aliases_with_fallback<N, F>(
+    destination_prefix: &str,
+    native: N,
+    fallback: F,
+) -> crate::Result<Vec<String>>
+where
+    N: FnOnce(Ipv4Addr, u8) -> crate::Result<Vec<String>>,
+    F: FnOnce(&str) -> crate::Result<Vec<String>>,
+{
+    let (network, prefix_len) = windows_parse_ipv4_destination_prefix(destination_prefix)?;
+    let started = std::time::Instant::now();
+    match native(network, prefix_len) {
+        Ok(aliases) => {
+            tracing::debug!(
+                event = "route_alias_native",
+                cidr = destination_prefix,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                aliases = aliases.len(),
+                "Resolved Windows route aliases with IP Helper"
+            );
+            Ok(aliases)
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "route_alias_fallback",
+                cidr = destination_prefix,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                error = %error,
+                "Native Windows route query failed; falling back to Get-NetRoute"
+            );
+            let fallback_started = std::time::Instant::now();
+            let result = fallback(destination_prefix);
+            if let Err(ref fallback_error) = result {
+                tracing::warn!(
+                    event = "route_alias_fallback_failed",
+                    cidr = destination_prefix,
+                    elapsed_ms = fallback_started.elapsed().as_millis() as u64,
+                    error = %fallback_error,
+                    "PowerShell route alias fallback also failed"
+                );
+            }
+            result
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn windows_get_route_aliases(destination_prefix: &str) -> crate::Result<Vec<String>> {
+    windows_query_route_aliases_with_fallback(
+        destination_prefix,
+        |network, prefix_len| {
+            windows_get_route_aliases_native(destination_prefix, network, prefix_len)
+        },
+        windows_get_route_aliases_powershell,
+    )
+}
+
+/// Query the IPv4 forwarding table and interface aliases through IP Helper.
+/// The row count is bounded, rows are copied before the table is released, and
+/// any table/alias error falls back instead of producing a partial result.
+#[cfg(target_os = "windows")]
+fn windows_get_route_aliases_native(
+    destination_prefix: &str,
+    expected_network: Ipv4Addr,
+    expected_prefix_len: u8,
+) -> crate::Result<Vec<String>> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::NO_ERROR;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfEntry2, GetIpForwardTable2, MIB_IF_ROW2, MIB_IPFORWARD_ROW2,
+        MIB_IPFORWARD_TABLE2,
+    };
+    use windows_sys::Win32::Networking::WinSock::AF_INET;
+
+    const MAX_ROUTE_ROWS: usize = 16384;
+
+    struct MibRouteTable(*mut MIB_IPFORWARD_TABLE2);
+    impl Drop for MibRouteTable {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: GetIpForwardTable2 allocated this table and this
+                // guard is its sole owner.
+                unsafe { FreeMibTable(self.0.cast()) };
+            }
+        }
+    }
+
+    let mut table = MibRouteTable(ptr::null_mut());
+    // SAFETY: output pointer is valid and starts null; the guard frees any
+    // successful allocation on every later return.
+    let status = unsafe { GetIpForwardTable2(AF_INET, &mut table.0) };
+    if status != NO_ERROR || table.0.is_null() {
+        return Err(crate::DaemonError::Network(format!(
+            "GetIpForwardTable2 failed for {destination_prefix}: Win32 error {status}"
+        )));
+    }
+    // SAFETY: a successful table contains NumEntries rows; use a raw field
+    // address so a zero-row result never forms a one-row reference.
+    let count = unsafe { (*table.0).NumEntries as usize };
+    if count > MAX_ROUTE_ROWS {
+        return Err(crate::DaemonError::Network(format!(
+            "GetIpForwardTable2 returned too many rows for {destination_prefix}: {count} > {MAX_ROUTE_ROWS}"
+        )));
+    }
+
+    let rows = unsafe { ptr::addr_of!((*table.0).Table).cast::<MIB_IPFORWARD_ROW2>() };
+    let mut candidates = Vec::with_capacity(count);
+    for index in 0..count {
+        // SAFETY: index is within the API row count, bounded above, and the
+        // allocation stays owned by `table` throughout the loop.
+        let row = unsafe { ptr::read(rows.add(index)) };
+        // SAFETY: IP Helper initializes the prefix union; inspect family
+        // before reading the IPv4 address representation.
+        let family = unsafe { row.DestinationPrefix.Prefix.si_family };
+        let destination = if family == AF_INET {
+            // SAFETY: AF_INET identifies the IPv4 union member; S_addr stores
+            // the address bytes in network byte order.
+            let address = unsafe { row.DestinationPrefix.Prefix.Ipv4.sin_addr.S_un.S_addr };
+            Ipv4Addr::from(address.to_ne_bytes())
+        } else {
+            Ipv4Addr::UNSPECIFIED
+        };
+        candidates.push(WindowsRouteRow {
+            family: if family == AF_INET {
+                WINDOWS_AF_INET
+            } else {
+                family
+            },
+            prefix_len: row.DestinationPrefix.PrefixLength,
+            destination,
+            interface_index: row.InterfaceIndex,
+        });
+    }
+    drop(table);
+
+    let interface_indices =
+        windows_collect_route_interfaces(&candidates, expected_network, expected_prefix_len);
+    windows_resolve_route_aliases(&interface_indices, |interface_index| {
+        let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
+        row.InterfaceIndex = interface_index;
+        // SAFETY: row is a valid, zero-initialized output buffer.
+        let status = unsafe { GetIfEntry2(&mut row) };
+        if status != NO_ERROR {
+            return Err(crate::DaemonError::Network(format!(
+                "GetIfEntry2 failed for {destination_prefix} interface index {interface_index}: Win32 error {status}"
+            )));
+        }
+        let length = row
+            .Alias
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(row.Alias.len());
+        let alias = String::from_utf16_lossy(&row.Alias[..length]);
+        if alias.trim().is_empty() {
+            return Err(crate::DaemonError::Network(format!(
+                "GetIfEntry2 returned an empty alias for {destination_prefix} interface index {interface_index}"
+            )));
+        }
+        Ok(alias)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_get_route_aliases_powershell(destination_prefix: &str) -> crate::Result<Vec<String>> {
     let output = windows_powershell_output(&format!(
         "$ErrorActionPreference = 'SilentlyContinue'; Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '{}' -ErrorAction SilentlyContinue 2>$null | ForEach-Object {{ $_.InterfaceAlias }}; exit 0",
         ps_quote(destination_prefix)
@@ -102,7 +354,7 @@ fn windows_netsh_route_output_has_interface(
     })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 fn windows_interface_alias_eq(left: &str, right: &str) -> bool {
     left.trim().eq_ignore_ascii_case(right.trim())
 }
