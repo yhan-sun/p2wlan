@@ -20,11 +20,10 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -114,6 +113,7 @@ class P2wlanVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private val lifecycleCoordinator = MobileLifecycleCoordinator()
+    @Volatile
     private var serviceIncarnation = 0L
     private var ownedBridgeIncarnation = 0L
     private var wifiLatencyLock: WifiManager.WifiLock? = null
@@ -125,6 +125,7 @@ class P2wlanVpnService : VpnService() {
     private var nativeReadyObserved = false
     private var nativeStartedAtElapsedMs = 0L
     private var healthyBudgetResetRunnable: Runnable? = null
+    @Volatile
     private var lastRequestJson: String? = null
     private var restartRunnable: Runnable? = null
     private var restartAttempts = 0
@@ -132,8 +133,14 @@ class P2wlanVpnService : VpnService() {
     private var tunnelAddress: String? = null
     private var tunnelUnhealthyStreak = 0
     private var lastTunnelRebuildAtElapsedMs = 0L
-    private val activeTunnelHealthCheckGeneration = AtomicLong(0L)
-    private var tunnelHealthExecutor: ExecutorService? = null
+    private val requestRevisionCounter = AtomicLong(0L)
+    @Volatile
+    private var activeRequestRevision = 0L
+    private val tunnelHealthLock = Any()
+    private var activeTunnelHealthCheckToken: TunnelHealthCheckToken? = null
+    private var activeTunnelHealthCheckCancellation: TunnelHealthCancellation? = null
+    private var tunnelHealthExecutor: ThreadPoolExecutor? = null
+    private val tunnelDiagnosticsHttpClient = TunnelDiagnosticsHttpClient()
     @Volatile
     private var rebuildWaitGeneration = 0L
     @Volatile
@@ -148,6 +155,7 @@ class P2wlanVpnService : VpnService() {
         serviceIncarnation = allocateServiceIncarnation()
         currentServiceIncarnation = serviceIncarnation
         lastRequestJson = loadPersistedStartRequest()
+        nextRequestRevision()
         publishLifecycle(
             lifecycleCoordinator.serviceRecreated(serviceIncarnation),
         )
@@ -157,6 +165,40 @@ class P2wlanVpnService : VpnService() {
 
     private fun isCurrentServiceOwner(): Boolean =
         serviceIncarnation > 0L && currentServiceIncarnation == serviceIncarnation
+
+    private fun nextRequestRevision(): Long {
+        val revision = requestRevisionCounter.incrementAndGet()
+        activeRequestRevision = revision
+        return revision
+    }
+
+    private fun diagnosticsBindFromRequest(requestJson: String): String? {
+        return try {
+            JSONObject(requestJson).optString("diagnostics_bind").trim().takeIf { it.isNotEmpty() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun tunnelHealthOwnerSnapshot(
+        ownerServiceIncarnation: Long,
+        includeLifecycle: Boolean,
+    ): TunnelHealthOwnerSnapshot {
+        return TunnelHealthOwnerSnapshot(
+            serviceIncarnation = serviceIncarnation,
+            monitorGeneration = monitorGeneration,
+            requestRevision = activeRequestRevision,
+            requestJson = lastRequestJson,
+            explicitStop = explicitStop,
+            serviceRunning = serviceRunning,
+            serviceOwned = isCurrentServiceOwner(),
+            lifecycleAccepted = if (includeLifecycle) {
+                lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation)
+            } else {
+                true
+            },
+        )
+    }
 
     /**
      * START_STICKY can recreate the Service object without killing the app
@@ -245,6 +287,8 @@ class P2wlanVpnService : VpnService() {
         publishLifecycle(lifecycleCoordinator.startRequested())
         lastRequestJson = requestJson
         persistStartRequest(requestJson)
+        nextRequestRevision()
+        cancelActiveTunnelHealthCheck()
         if (!isRunning()) {
             startVpn(requestJson)
         }
@@ -266,6 +310,7 @@ class P2wlanVpnService : VpnService() {
             serviceError = null
             lastRequestJson = requestJson
             persistStartRequest(requestJson)
+            nextRequestRevision()
             createNotificationChannel()
             val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= 34) {
@@ -367,7 +412,8 @@ class P2wlanVpnService : VpnService() {
 
     private fun stopVpn() {
         rebuildWaitGeneration += 1
-        activeTunnelHealthCheckGeneration.set(0L)
+        nextRequestRevision()
+        cancelActiveTunnelHealthCheck()
         shutdownTunnelHealthExecutor()
         if (!isCurrentServiceOwner()) {
             stopMonitor()
@@ -427,8 +473,10 @@ class P2wlanVpnService : VpnService() {
         val ownsService = isCurrentServiceOwner()
         publishLifecycle(lifecycleCoordinator.explicitStopRequested())
         rebuildWaitGeneration += 1
-        activeTunnelHealthCheckGeneration.set(0L)
+        nextRequestRevision()
+        cancelActiveTunnelHealthCheck()
         shutdownTunnelHealthExecutor()
+        tunnelDiagnosticsHttpClient.close()
         if (ownsService) serviceRunning = false
         tunnelAddress = null
         tunnelUnhealthyStreak = 0
@@ -563,6 +611,7 @@ class P2wlanVpnService : VpnService() {
 
     private fun stopMonitor() {
         monitorGeneration += 1
+        cancelActiveTunnelHealthCheck()
         monitorThread?.interrupt()
         monitorThread = null
         cancelHealthyBudgetReset()
@@ -610,104 +659,165 @@ class P2wlanVpnService : VpnService() {
     }
 
     private fun requestTunnelHealthCheck(generation: Long, ownerServiceIncarnation: Long) {
-        if (!serviceRunning ||
-            !isCurrentServiceOwner() ||
-            explicitStop ||
-            generation != monitorGeneration ||
-            !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation)
-        ) return
-        if (!activeTunnelHealthCheckGeneration.compareAndSet(0L, generation)) return
-        val requestJson = lastRequestJson
+        val requestJson = lastRequestJson ?: return
+        val revision = activeRequestRevision
         val tunnel = tunnelAddress
+        val bind = diagnosticsBindFromRequest(requestJson)
+        val endpoint = TunnelHealthPolicy.parseDiagnosticsEndpoint(bind)
+        val token = TunnelHealthCheckToken(
+            serviceIncarnation = serviceIncarnation,
+            monitorGeneration = generation,
+            requestRevision = revision,
+            requestJson = requestJson,
+            diagnosticsBind = bind,
+            endpoint = endpoint,
+        )
+        val owner = tunnelHealthOwnerSnapshot(ownerServiceIncarnation, includeLifecycle = true)
+        if (!TunnelHealthPolicy.canCommitHealthReport(owner, token)) return
+        val cancellation = beginActiveTunnelHealthCheck(token) ?: return
+        val executor = try {
+            tunnelHealthExecutor()
+        } catch (_: Throwable) {
+            Log.w(TAG, "event=android_tunnel_health_check_unavailable")
+            finishActiveTunnelHealthCheck(token, cancellation)
+            return
+        }
         try {
-            tunnelHealthExecutor().execute {
+            executor.execute {
+                var report: TunnelHealthReport? = null
                 try {
-                    val bind = try {
-                        requestJson?.let { JSONObject(it).optString("diagnostics_bind") }
-                    } catch (_: Throwable) {
-                        null
+                    val workerOwner = tunnelHealthOwnerSnapshot(
+                        token.serviceIncarnation,
+                        includeLifecycle = false,
+                    )
+                    if (TunnelHealthPolicy.canCommitHealthReport(workerOwner, token) &&
+                        !cancellation.isCancelled()
+                    ) {
+                        val assigned = token.endpoint?.let { endpoint ->
+                            tunnelDiagnosticsHttpClient.fetchAssignedVirtualIp(
+                                endpoint = endpoint,
+                                diagnosticsBind = token.diagnosticsBind,
+                                requestJson = token.requestJson,
+                                authFile = P2wlanVpnService.diagnosticsAuthPath(this),
+                                cancellation = cancellation,
+                                ownershipGuard = {
+                                    !cancellation.isCancelled() &&
+                                        TunnelHealthPolicy.canCommitHealthReport(
+                                            tunnelHealthOwnerSnapshot(
+                                                token.serviceIncarnation,
+                                                includeLifecycle = false,
+                                            ),
+                                            token,
+                                        )
+                                },
+                                parseVirtualIp = { body ->
+                                    TunnelHealthPolicy.normalizeIpv4(
+                                        JSONObject(body).optString("virtual_ip"),
+                                    )
+                                },
+                            )
+                        }
+                        val candidate = TunnelHealthPolicy.normalizeIpv4(assigned)
+                            ?: TunnelHealthPolicy.normalizeIpv4(tunnel)
+                        val currentOwner = tunnelHealthOwnerSnapshot(
+                            token.serviceIncarnation,
+                            includeLifecycle = false,
+                        )
+                        if (TunnelHealthPolicy.canCommitHealthReport(currentOwner, token) &&
+                            !cancellation.isCancelled()
+                        ) {
+                            val bindable = candidate?.let { TunnelAddressProbe.isBindable(it) }
+                            report = TunnelHealthPolicy.evaluate(tunnel, assigned, bindable)
+                        }
                     }
-                    val endpoint = TunnelHealthPolicy.parseDiagnosticsEndpoint(bind)
-                    val assigned = endpoint?.let { queryAssignedVirtualIp(it) }
-                    val candidate = TunnelHealthPolicy.normalizeIpv4(assigned)
-                        ?: TunnelHealthPolicy.normalizeIpv4(tunnel)
-                    val bindable = candidate?.let { TunnelAddressProbe.isBindable(it) }
-                    val report = TunnelHealthPolicy.evaluate(tunnel, assigned, bindable)
+                } catch (error: Throwable) {
+                    Log.w(
+                        TAG,
+                        "event=android_tunnel_health_check_failed cause=${error::class.java.simpleName}",
+                    )
+                    report = null
+                }
+                val completedReport = report
+                try {
                     mainHandler.post {
                         try {
-                            handleTunnelHealthReport(generation, ownerServiceIncarnation, report)
+                            if (completedReport != null &&
+                                isActiveTunnelHealthCheck(token, cancellation)
+                            ) {
+                                val mainOwner = tunnelHealthOwnerSnapshot(
+                                    token.serviceIncarnation,
+                                    includeLifecycle = true,
+                                )
+                                if (TunnelHealthPolicy.canCommitHealthReport(mainOwner, token)) {
+                                    handleTunnelHealthReport(token, completedReport)
+                                }
+                            }
                         } finally {
-                            activeTunnelHealthCheckGeneration.compareAndSet(generation, 0L)
+                            finishActiveTunnelHealthCheck(token, cancellation)
                         }
                     }
                 } catch (_: Throwable) {
-                    mainHandler.post {
-                        activeTunnelHealthCheckGeneration.compareAndSet(generation, 0L)
-                    }
+                    Log.w(TAG, "event=android_tunnel_health_callback_schedule_failed")
+                    finishActiveTunnelHealthCheck(token, cancellation)
                 }
             }
         } catch (_: Throwable) {
-            activeTunnelHealthCheckGeneration.compareAndSet(generation, 0L)
+            Log.w(TAG, "event=android_tunnel_health_check_rejected")
+            finishActiveTunnelHealthCheck(token, cancellation)
         }
     }
 
-    private fun queryAssignedVirtualIp(endpoint: TunnelDiagnosticsEndpoint): String? {
-        val authFile = P2wlanVpnService.diagnosticsAuthPath(this)
-        if (!authFile.isFile || authFile.length() <= 0L || authFile.length() > 4096L) return null
-        val token = try {
-            authFile.readText(Charsets.UTF_8).trim()
-        } catch (_: Throwable) {
-            return null
-        }
-        if (token.isEmpty()) return null
-        val connection = try {
-            URL(endpoint.statusUrl).openConnection() as HttpURLConnection
-        } catch (_: Throwable) {
-            return null
-        }
-        return try {
-            connection.requestMethod = "GET"
-            connection.connectTimeout = TunnelHealthPolicy.DIAGNOSTICS_TIMEOUT_MS
-            connection.readTimeout = TunnelHealthPolicy.DIAGNOSTICS_TIMEOUT_MS
-            connection.useCaches = false
-            connection.instanceFollowRedirects = false
-            connection.setRequestProperty("Authorization", "Bearer $token")
-            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
-            val body = readBoundedResponse(connection.inputStream) ?: return null
-            TunnelHealthPolicy.normalizeIpv4(JSONObject(body).optString("virtual_ip"))
-        } catch (_: Throwable) {
-            null
-        } finally {
-            connection.disconnect()
+    private fun beginActiveTunnelHealthCheck(token: TunnelHealthCheckToken): TunnelHealthCancellation? {
+        synchronized(tunnelHealthLock) {
+            if (activeTunnelHealthCheckToken != null) return null
+            val cancellation = TunnelHealthCancellation()
+            activeTunnelHealthCheckToken = token
+            activeTunnelHealthCheckCancellation = cancellation
+            return cancellation
         }
     }
 
-    private fun readBoundedResponse(stream: InputStream): String? {
-        stream.bufferedReader(Charsets.UTF_8).use { reader ->
-            val result = StringBuilder()
-            val buffer = CharArray(2048)
-            var total = 0
-            while (true) {
-                val count = reader.read(buffer)
-                if (count < 0) break
-                total += count
-                if (total > TunnelHealthPolicy.MAX_DIAGNOSTICS_BODY_BYTES) return null
-                result.append(buffer, 0, count)
+    private fun isActiveTunnelHealthCheck(
+        token: TunnelHealthCheckToken,
+        cancellation: TunnelHealthCancellation? = null,
+    ): Boolean {
+        synchronized(tunnelHealthLock) {
+            return activeTunnelHealthCheckToken == token &&
+                (cancellation == null || activeTunnelHealthCheckCancellation === cancellation)
+        }
+    }
+
+    private fun finishActiveTunnelHealthCheck(
+        token: TunnelHealthCheckToken,
+        cancellation: TunnelHealthCancellation,
+    ) {
+        synchronized(tunnelHealthLock) {
+            if (activeTunnelHealthCheckToken == token &&
+                activeTunnelHealthCheckCancellation === cancellation
+            ) {
+                activeTunnelHealthCheckToken = null
+                activeTunnelHealthCheckCancellation = null
             }
-            return result.toString()
         }
+    }
+
+    private fun cancelActiveTunnelHealthCheck() {
+        val cancellation = synchronized(tunnelHealthLock) {
+            val active = activeTunnelHealthCheckCancellation
+            activeTunnelHealthCheckToken = null
+            activeTunnelHealthCheckCancellation = null
+            active
+        }
+        cancellation?.cancel()
     }
 
     private fun handleTunnelHealthReport(
-        generation: Long,
-        ownerServiceIncarnation: Long,
+        token: TunnelHealthCheckToken,
         report: TunnelHealthReport,
     ) {
-        if (!serviceRunning ||
-            !isCurrentServiceOwner() ||
-            explicitStop ||
-            generation != monitorGeneration ||
-            !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation)
+        val owner = tunnelHealthOwnerSnapshot(token.serviceIncarnation, includeLifecycle = true)
+        if (!TunnelHealthPolicy.canCommitHealthReport(owner, token) ||
+            !isActiveTunnelHealthCheck(token)
         ) return
         val now = SystemClock.elapsedRealtime()
         val cooldownActive = lastTunnelRebuildAtElapsedMs > 0L &&
@@ -724,17 +834,17 @@ class P2wlanVpnService : VpnService() {
         val targetVirtualIp = TunnelHealthPolicy.normalizeIpv4(report.targetVirtualIp)
         val mismatch = targetVirtualIp != null && targetVirtualIp != currentTunnel
         val updatedRequest = if (mismatch) {
-            updatePersistedRequestVirtualIp(requestJson, targetVirtualIp!!)
+            updatePersistedRequestVirtualIp(requestJson, targetVirtualIp)
         } else {
             requestJson
         }
+        val rebuildRevision = activeRequestRevision
         val reason = if (mismatch) "tunnel_virtual_ip_mismatch" else "tunnel_local_address_lost"
         lastTunnelRebuildAtElapsedMs = now
         serviceError = "Android VPN 隧道地址失效，正在重建。"
         Log.w(TAG, "event=android_tunnel_rebuild_requested reason=$reason")
         cancelAutomaticRestart()
         stopMonitor()
-        activeTunnelHealthCheckGeneration.set(0L)
         val bridge = ownedBridgeIncarnation
         if (bridge > 0L && P2wlanNative.incarnation() == bridge && P2wlanNative.isRunning()) {
             P2wlanNative.stop(bridge)
@@ -748,7 +858,7 @@ class P2wlanVpnService : VpnService() {
         nativeReadyObserved = false
         nativeStartedAtElapsedMs = 0L
         tunnelAddress = null
-        waitForNativeExitBeforeRebuild(updatedRequest, reason)
+        waitForNativeExitBeforeRebuild(token, updatedRequest, reason, rebuildRevision)
     }
 
     private fun updatePersistedRequestVirtualIp(requestJson: String, virtualIp: String): String {
@@ -760,6 +870,7 @@ class P2wlanVpnService : VpnService() {
             request.put("virtual_ip", virtualIp)
             val updated = request.toString()
             lastRequestJson = updated
+            nextRequestRevision()
             persistStartRequest(updated)
             updated
         } catch (_: Throwable) {
@@ -768,16 +879,25 @@ class P2wlanVpnService : VpnService() {
         }
     }
 
-    private fun waitForNativeExitBeforeRebuild(requestJson: String, reason: String) {
+    private fun waitForNativeExitBeforeRebuild(
+        token: TunnelHealthCheckToken,
+        requestJson: String,
+        reason: String,
+        requestRevision: Long,
+    ) {
         val ownerService = serviceIncarnation
         val waitGeneration = ++rebuildWaitGeneration
         val deadline = SystemClock.elapsedRealtime() + TunnelHealthPolicy.REBUILD_STOP_WAIT_MS
         val poll = object : Runnable {
             override fun run() {
-                if (!isCurrentServiceOwner() ||
-                    explicitStop ||
-                    !lifecycleCoordinator.acceptsServiceCallback(ownerService) ||
-                    waitGeneration != rebuildWaitGeneration
+                val owner = tunnelHealthOwnerSnapshot(ownerService, includeLifecycle = true)
+                if (!TunnelHealthPolicy.canRebuildTunnel(
+                        owner,
+                        token,
+                        requestRevision,
+                        requestJson,
+                        waitGeneration == rebuildWaitGeneration,
+                    )
                 ) return
                 if (P2wlanNative.isRunning() && SystemClock.elapsedRealtime() < deadline) {
                     mainHandler.postDelayed(this, 100L)
@@ -786,7 +906,7 @@ class P2wlanVpnService : VpnService() {
                 if (P2wlanNative.isRunning()) {
                     Log.w(TAG, "event=android_tunnel_rebuild_wait_timeout")
                 }
-                if (!scheduleAutomaticRestart(requestJson, reason)) {
+                if (!scheduleAutomaticRestart(requestJson, reason, requestRevision)) {
                     stopForeground(true)
                     stopSelf()
                 }
@@ -796,20 +916,29 @@ class P2wlanVpnService : VpnService() {
     }
 
     @Synchronized
-    private fun tunnelHealthExecutor(): ExecutorService {
+    private fun tunnelHealthExecutor(): ThreadPoolExecutor {
         val existing = tunnelHealthExecutor
         if (existing != null && !existing.isShutdown) return existing
-        val created = Executors.newSingleThreadExecutor { task ->
-            Thread(task, "p2wlan-vpn-health").apply { isDaemon = true }
-        }
+        val created = ThreadPoolExecutor(
+            2,
+            2,
+            30L,
+            TimeUnit.SECONDS,
+            ArrayBlockingQueue<Runnable>(2),
+            ThreadFactory { task ->
+                Thread(task, "p2wlan-vpn-health").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
         tunnelHealthExecutor = created
         return created
     }
 
     @Synchronized
     private fun shutdownTunnelHealthExecutor() {
-        tunnelHealthExecutor?.shutdownNow()
+        val executor = tunnelHealthExecutor
         tunnelHealthExecutor = null
+        executor?.shutdownNow()
     }
 
     /**
@@ -818,8 +947,15 @@ class P2wlanVpnService : VpnService() {
      * TUN and registration, while a persistent bad token does not create a
      * tight foreground-service restart loop.
      */
-    private fun scheduleAutomaticRestart(requestJson: String, exitReason: String): Boolean {
+    private fun scheduleAutomaticRestart(
+        requestJson: String,
+        exitReason: String,
+        expectedRequestRevision: Long = activeRequestRevision,
+    ): Boolean {
         if (!isCurrentServiceOwner() || explicitStop || restartRunnable != null) return true
+        if (activeRequestRevision != expectedRequestRevision || lastRequestJson != requestJson) {
+            return true
+        }
         val lifecycle = lifecycleCoordinator.automaticRestartScheduled(serviceIncarnation)
         if (lifecycle.outcome != MobileLifecycleOutcome.APPLIED) {
             Log.w(TAG, "event=android_restart_rejected result=${lifecycle.result}")
@@ -842,6 +978,14 @@ class P2wlanVpnService : VpnService() {
         val restartGeneration = lifecycle.newIdentity.automaticRestartGeneration
         val restart = Runnable {
             restartRunnable = null
+            if (
+                explicitStop ||
+                !isCurrentServiceOwner() ||
+                !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation) ||
+                isRunning() ||
+                activeRequestRevision != expectedRequestRevision ||
+                lastRequestJson != requestJson
+            ) return@Runnable
             val callback = lifecycleCoordinator.automaticRestartCallback(
                 ownerServiceIncarnation,
                 restartGeneration,
@@ -852,7 +996,9 @@ class P2wlanVpnService : VpnService() {
                 explicitStop ||
                 !isCurrentServiceOwner() ||
                 !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation) ||
-                isRunning()
+                isRunning() ||
+                activeRequestRevision != expectedRequestRevision ||
+                lastRequestJson != requestJson
             ) return@Runnable
             startVpn(requestJson)
         }

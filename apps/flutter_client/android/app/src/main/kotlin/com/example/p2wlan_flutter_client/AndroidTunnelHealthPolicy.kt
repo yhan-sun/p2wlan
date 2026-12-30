@@ -32,6 +32,26 @@ internal data class TunnelHealthAction(
     val rebuild: Boolean,
 )
 
+internal data class TunnelHealthCheckToken(
+    val serviceIncarnation: Long,
+    val monitorGeneration: Long,
+    val requestRevision: Long,
+    val requestJson: String,
+    val diagnosticsBind: String?,
+    val endpoint: TunnelDiagnosticsEndpoint?,
+)
+
+internal data class TunnelHealthOwnerSnapshot(
+    val serviceIncarnation: Long,
+    val monitorGeneration: Long,
+    val requestRevision: Long,
+    val requestJson: String?,
+    val explicitStop: Boolean,
+    val serviceRunning: Boolean,
+    val serviceOwned: Boolean,
+    val lifecycleAccepted: Boolean,
+)
+
 /**
  * Pure Android tunnel-health decisions shared by VpnService and JVM tests.
  *
@@ -65,13 +85,32 @@ internal object TunnelHealthPolicy {
         } else {
             val separator = value.lastIndexOf(':')
             if (separator <= 0) return null
-            host = value.substring(0, separator)
+            val rawHost = value.substring(0, separator)
             portText = value.substring(separator + 1)
-            if (host != "localhost" && !isLoopbackIpv4(host)) return null
+            host = if (rawHost.equals("localhost", ignoreCase = true)) {
+                // Normalize before any URL is built so the HTTP client never
+                // performs a hostname lookup for the local diagnostics target.
+                "127.0.0.1"
+            } else {
+                val normalized = normalizeIpv4(rawHost) ?: return null
+                if (!isLoopbackIpv4(normalized)) return null
+                normalized
+            }
         }
         val port = portText.toIntOrNull() ?: return null
         if (port !in 1..65535) return null
         return TunnelDiagnosticsEndpoint(host = host, port = port)
+    }
+
+    fun isTrustedDiagnosticsEndpoint(endpoint: TunnelDiagnosticsEndpoint): Boolean {
+        if (endpoint.port !in 1..65535) return false
+        if (endpoint.host == "::1") return true
+        val normalized = normalizeIpv4(endpoint.host) ?: return false
+        return normalized == endpoint.host && isLoopbackIpv4(normalized)
+    }
+
+    fun endpointMatchesBind(endpoint: TunnelDiagnosticsEndpoint, bind: String?): Boolean {
+        return isTrustedDiagnosticsEndpoint(endpoint) && parseDiagnosticsEndpoint(bind) == endpoint
     }
 
     fun normalizeIpv4(value: String?): String? {
@@ -132,6 +171,47 @@ internal object TunnelHealthPolicy {
         } else {
             TunnelHealthAction(nextStreak = streak, rebuild = false)
         }
+    }
+
+    fun canCommitHealthReport(
+        owner: TunnelHealthOwnerSnapshot,
+        token: TunnelHealthCheckToken,
+    ): Boolean {
+        if (!owner.serviceOwned ||
+            !owner.serviceRunning ||
+            owner.explicitStop ||
+            !owner.lifecycleAccepted
+        ) {
+            return false
+        }
+        if (owner.serviceIncarnation != token.serviceIncarnation ||
+            owner.monitorGeneration != token.monitorGeneration ||
+            owner.requestRevision != token.requestRevision ||
+            owner.requestJson != token.requestJson
+        ) {
+            return false
+        }
+        val endpoint = token.endpoint ?: return true
+        return endpointMatchesBind(endpoint, token.diagnosticsBind)
+    }
+
+    fun canRebuildTunnel(
+        owner: TunnelHealthOwnerSnapshot,
+        token: TunnelHealthCheckToken,
+        expectedRequestRevision: Long,
+        expectedRequestJson: String,
+        waitGenerationCurrent: Boolean,
+    ): Boolean {
+        if (!waitGenerationCurrent ||
+            !owner.serviceOwned ||
+            owner.explicitStop ||
+            !owner.lifecycleAccepted
+        ) {
+            return false
+        }
+        return owner.serviceIncarnation == token.serviceIncarnation &&
+            owner.requestRevision == expectedRequestRevision &&
+            owner.requestJson == expectedRequestJson
     }
 }
 

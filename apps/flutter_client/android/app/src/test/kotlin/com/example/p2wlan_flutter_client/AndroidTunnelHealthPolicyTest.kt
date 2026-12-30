@@ -15,9 +15,11 @@ class AndroidTunnelHealthPolicyTest {
         assertEquals("http://127.0.0.1:39277/status", ipv4?.statusUrl)
 
         val localhost = TunnelHealthPolicy.parseDiagnosticsEndpoint("localhost:45000")
-        assertEquals("http://localhost:45000/status", localhost?.statusUrl)
+        assertEquals("127.0.0.1", localhost?.host)
+        assertEquals("http://127.0.0.1:45000/status", localhost?.statusUrl)
 
         val ipv6 = TunnelHealthPolicy.parseDiagnosticsEndpoint("[::1]:39277")
+        assertEquals("::1", ipv6?.host)
         assertEquals("http://[::1]:39277/status", ipv6?.statusUrl)
 
         for (invalid in listOf(
@@ -30,15 +32,152 @@ class AndroidTunnelHealthPolicyTest {
             "127.0.0.1:abc",
             "192.168.1.10:39277",
             "example.com:39277",
+            "localhost.:45000",
+            "127.000.0.1:39277",
+            "127.0.0.01:39277",
             "http://127.0.0.1:39277",
             "127.0.0.1:39277/status",
             "127.0.0.1:39277?x=1",
             "user@127.0.0.1:39277",
             "[::1:39277",
+            "[::ffff:127.0.0.1]:39277",
             "[2001:db8::1]:39277",
         )) {
             assertNull("expected reject: $invalid", TunnelHealthPolicy.parseDiagnosticsEndpoint(invalid))
         }
+    }
+
+    @Test
+    fun endpointMustMatchTrustedRequestBindBeforeTokenTarget() {
+        val endpoint = TunnelHealthPolicy.parseDiagnosticsEndpoint("localhost:45000")
+        assertTrue(endpoint != null && TunnelHealthPolicy.isTrustedDiagnosticsEndpoint(endpoint))
+        assertTrue(TunnelHealthPolicy.endpointMatchesBind(endpoint!!, "127.0.0.1:45000"))
+        assertFalse(TunnelHealthPolicy.endpointMatchesBind(endpoint, "127.0.0.1:45001"))
+        assertFalse(TunnelHealthPolicy.endpointMatchesBind(endpoint, "192.0.2.10:45000"))
+        assertFalse(
+            TunnelHealthPolicy.isTrustedDiagnosticsEndpoint(
+                TunnelDiagnosticsEndpoint("192.0.2.10", 45000),
+            ),
+        )
+    }
+
+    @Test
+    fun lateReportAndUserStopAndRotationCannotCommitOrRebuild() {
+        val bind = "127.0.0.1:45000"
+        val endpoint = TunnelHealthPolicy.parseDiagnosticsEndpoint(bind)!!
+        val token = TunnelHealthCheckToken(
+            serviceIncarnation = 7L,
+            monitorGeneration = 11L,
+            requestRevision = 3L,
+            requestJson = "{\"diagnostics_bind\":\"$bind\"}",
+            diagnosticsBind = bind,
+            endpoint = endpoint,
+        )
+        val owner = TunnelHealthOwnerSnapshot(
+            serviceIncarnation = 7L,
+            monitorGeneration = 11L,
+            requestRevision = 3L,
+            requestJson = token.requestJson,
+            explicitStop = false,
+            serviceRunning = true,
+            serviceOwned = true,
+            lifecycleAccepted = true,
+        )
+        assertTrue(TunnelHealthPolicy.canCommitHealthReport(owner, token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(serviceIncarnation = 8L), token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(monitorGeneration = 12L), token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(requestRevision = 4L), token))
+        assertFalse(
+            TunnelHealthPolicy.canCommitHealthReport(
+                owner.copy(requestJson = "{\"diagnostics_bind\":\"127.0.0.1:45001\"}"),
+                token,
+            ),
+        )
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(explicitStop = true), token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(serviceRunning = false), token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(serviceOwned = false), token))
+        assertFalse(TunnelHealthPolicy.canCommitHealthReport(owner.copy(lifecycleAccepted = false), token))
+
+        val rebuildOwner = owner.copy(serviceRunning = false, monitorGeneration = 12L)
+        assertTrue(
+            TunnelHealthPolicy.canRebuildTunnel(
+                rebuildOwner,
+                token,
+                expectedRequestRevision = 3L,
+                expectedRequestJson = token.requestJson,
+                waitGenerationCurrent = true,
+            ),
+        )
+        val updatedRequest = "{\"diagnostics_bind\":\"$bind\",\"virtual_ip\":\"10.20.0.7\"}"
+        val updatedOwner = owner.copy(
+            serviceRunning = false,
+            monitorGeneration = 12L,
+            requestRevision = 4L,
+            requestJson = updatedRequest,
+        )
+        assertTrue(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner,
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner,
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = false,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner.copy(explicitStop = true),
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner.copy(serviceIncarnation = 8L),
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner.copy(lifecycleAccepted = false),
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner.copy(requestRevision = 5L),
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
+        assertFalse(
+            TunnelHealthPolicy.canRebuildTunnel(
+                updatedOwner.copy(requestJson = "{\"diagnostics_bind\":\"$bind\",\"virtual_ip\":\"10.20.0.8\"}"),
+                token,
+                expectedRequestRevision = 4L,
+                expectedRequestJson = updatedRequest,
+                waitGenerationCurrent = true,
+            ),
+        )
     }
 
     @Test
