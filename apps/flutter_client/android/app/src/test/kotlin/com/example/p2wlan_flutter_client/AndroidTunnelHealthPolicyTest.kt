@@ -312,4 +312,178 @@ class AndroidTunnelHealthPolicyTest {
         assertNull(TunnelAddressProbe.isBindable("not-an-ip"))
         assertNull(TunnelAddressProbe.isBindable("10.20.0.01"))
     }
+
+    @Test
+    fun rebuildWaitTimeoutAbortsSafelyAndNeverStopsForeignNative() {
+        val bind = "127.0.0.1:45000"
+        val requestJson = "{\"diagnostics_bind\":\"$bind\"}"
+        val token = TunnelHealthCheckToken(
+            serviceIncarnation = 7L,
+            monitorGeneration = 11L,
+            requestRevision = 3L,
+            requestJson = requestJson,
+            diagnosticsBind = bind,
+            endpoint = TunnelHealthPolicy.parseDiagnosticsEndpoint(bind),
+        )
+        val owner = TunnelHealthOwnerSnapshot(
+            serviceIncarnation = 7L,
+            monitorGeneration = 12L,
+            requestRevision = 3L,
+            requestJson = requestJson,
+            explicitStop = false,
+            serviceRunning = false,
+            serviceOwned = true,
+            lifecycleAccepted = true,
+        )
+        val waiting = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = true,
+            nativeRunning = true,
+            currentNativeIncarnation = 19L,
+            expectedBridgeIncarnation = 19L,
+            deadlineElapsed = false,
+        )
+        assertEquals(TunnelRebuildWaitAction.WAIT, waiting.action)
+        assertFalse(waiting.stopExpectedBridge)
+
+        val timeoutOwned = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = true,
+            nativeRunning = true,
+            currentNativeIncarnation = 19L,
+            expectedBridgeIncarnation = 19L,
+            deadlineElapsed = true,
+        )
+        assertEquals(TunnelRebuildWaitAction.ABORT_TIMEOUT, timeoutOwned.action)
+        assertTrue(timeoutOwned.stopExpectedBridge)
+
+        for (currentIncarnation in listOf(null, 20L)) {
+            val foreign = TunnelHealthPolicy.decideRebuildWait(
+                owner = owner,
+                token = token,
+                expectedRequestRevision = 3L,
+                expectedRequestJson = requestJson,
+                waitGenerationCurrent = true,
+                nativeRunning = true,
+                currentNativeIncarnation = currentIncarnation,
+                expectedBridgeIncarnation = 19L,
+                deadlineElapsed = true,
+            )
+            assertEquals(TunnelRebuildWaitAction.ABORT_TIMEOUT, foreign.action)
+            assertFalse(foreign.stopExpectedBridge)
+        }
+        val noOwnedIncarnation = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = true,
+            nativeRunning = true,
+            currentNativeIncarnation = 19L,
+            expectedBridgeIncarnation = 0L,
+            deadlineElapsed = true,
+        )
+        assertEquals(TunnelRebuildWaitAction.ABORT_TIMEOUT, noOwnedIncarnation.action)
+        assertFalse(noOwnedIncarnation.stopExpectedBridge)
+
+        val normalExit = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = true,
+            nativeRunning = false,
+            currentNativeIncarnation = null,
+            expectedBridgeIncarnation = 19L,
+            deadlineElapsed = false,
+        )
+        assertEquals(TunnelRebuildWaitAction.RESTART, normalExit.action)
+        val normalExitAfterDeadline = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = true,
+            nativeRunning = false,
+            currentNativeIncarnation = null,
+            expectedBridgeIncarnation = 19L,
+            deadlineElapsed = true,
+        )
+        assertEquals(TunnelRebuildWaitAction.RESTART, normalExitAfterDeadline.action)
+
+        val takeoverCases = listOf(
+            owner.copy(serviceIncarnation = 8L),
+            owner.copy(requestRevision = 4L),
+            owner.copy(requestJson = "{\"diagnostics_bind\":\"127.0.0.1:45001\"}"),
+            owner.copy(explicitStop = true),
+            owner.copy(lifecycleAccepted = false),
+            owner.copy(serviceOwned = false),
+        )
+        for (staleOwner in takeoverCases) {
+            val stale = TunnelHealthPolicy.decideRebuildWait(
+                owner = staleOwner,
+                token = token,
+                expectedRequestRevision = 3L,
+                expectedRequestJson = requestJson,
+                waitGenerationCurrent = true,
+                nativeRunning = true,
+                currentNativeIncarnation = 19L,
+                expectedBridgeIncarnation = 19L,
+                deadlineElapsed = true,
+            )
+            assertEquals(TunnelRebuildWaitAction.STALE, stale.action)
+            assertFalse(stale.stopExpectedBridge)
+        }
+        val staleGeneration = TunnelHealthPolicy.decideRebuildWait(
+            owner = owner,
+            token = token,
+            expectedRequestRevision = 3L,
+            expectedRequestJson = requestJson,
+            waitGenerationCurrent = false,
+            nativeRunning = true,
+            currentNativeIncarnation = 19L,
+            expectedBridgeIncarnation = 19L,
+            deadlineElapsed = true,
+        )
+        assertEquals(TunnelRebuildWaitAction.STALE, staleGeneration.action)
+        assertFalse(staleGeneration.stopExpectedBridge)
+    }
+
+    @Test
+    fun rebuildRestartRequiresStoppedNativeAndCurrentRequest() {
+        val bind = "127.0.0.1:45000"
+        val requestJson = "{\"diagnostics_bind\":\"$bind\"}"
+        val owner = TunnelHealthOwnerSnapshot(
+            serviceIncarnation = 7L,
+            monitorGeneration = 12L,
+            requestRevision = 3L,
+            requestJson = requestJson,
+            explicitStop = false,
+            serviceRunning = false,
+            serviceOwned = true,
+            lifecycleAccepted = true,
+        )
+        assertTrue(TunnelHealthPolicy.canRestartOwner(owner, 3L, requestJson))
+        assertTrue(TunnelHealthPolicy.canStartAutomaticRestart(owner, 3L, requestJson, false))
+        assertFalse(TunnelHealthPolicy.canStartAutomaticRestart(owner, 3L, requestJson, true))
+        assertTrue(TunnelHealthPolicy.canRestartOwner(owner, 3L, requestJson))
+        assertFalse(TunnelHealthPolicy.canRestartOwner(owner.copy(serviceRunning = true), 3L, requestJson))
+        assertFalse(TunnelHealthPolicy.canRestartOwner(owner.copy(explicitStop = true), 3L, requestJson))
+        assertFalse(TunnelHealthPolicy.canRestartOwner(owner.copy(serviceOwned = false), 3L, requestJson))
+        assertFalse(TunnelHealthPolicy.canRestartOwner(owner.copy(lifecycleAccepted = false), 3L, requestJson))
+        assertFalse(TunnelHealthPolicy.canRestartOwner(owner, 4L, requestJson))
+        assertFalse(
+            TunnelHealthPolicy.canRestartOwner(
+                owner,
+                3L,
+                "{\"diagnostics_bind\":\"127.0.0.1:45001\"}",
+            ),
+        )
+    }
 }

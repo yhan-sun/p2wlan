@@ -6,10 +6,13 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -20,14 +23,22 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 internal class TunnelHealthCancellation {
     private val cancelled = AtomicBoolean(false)
+    private val resourcesClosed = AtomicBoolean(false)
     private val lock = Any()
     private var connection: HttpURLConnection? = null
     private var stream: InputStream? = null
 
     fun isCancelled(): Boolean = cancelled.get()
 
+    fun markCancelled(): Boolean = cancelled.compareAndSet(false, true)
+
     fun cancel() {
         cancelled.set(true)
+        closeResources()
+    }
+
+    fun closeResources() {
+        if (!resourcesClosed.compareAndSet(false, true)) return
         val activeConnection: HttpURLConnection?
         val activeStream: InputStream?
         synchronized(lock) {
@@ -111,6 +122,33 @@ internal class TunnelDiagnosticsHttpClient : AutoCloseable {
         setRemoveOnCancelPolicy(true)
         setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
     }
+    private val cleanupExecutor: ThreadPoolExecutor = ThreadPoolExecutor(
+        1,
+        1,
+        0L,
+        TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue<Runnable>(4),
+        ThreadFactory { runnable ->
+            Thread(runnable, "p2wlan-vpn-health-cancel").apply { isDaemon = true }
+        },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+
+    /**
+     * Mark cancellation immediately, but perform potentially blocking stream
+     * close/connection disconnect on the bounded cleanup worker instead of the
+     * caller (which may be the service main thread).
+     */
+    fun cancelAsync(cancellation: TunnelHealthCancellation) {
+        if (!cancellation.markCancelled()) return
+        try {
+            cleanupExecutor.execute { cancellation.closeResources() }
+        } catch (_: RejectedExecutionException) {
+            // Cleanup capacity is bounded. The cancelled request's total
+            // deadline and worker-side finally still release its socket.
+        } catch (_: Throwable) {
+        }
+    }
 
     fun fetchAssignedVirtualIp(
         endpoint: TunnelDiagnosticsEndpoint,
@@ -174,7 +212,7 @@ internal class TunnelDiagnosticsHttpClient : AutoCloseable {
             if (connection.usingProxy()) return null
             watchdogFuture = try {
                 watchdog.schedule(
-                    { cancellation.cancel() },
+                    { cancelAsync(cancellation) },
                     remainingTimeoutMs,
                     TimeUnit.MILLISECONDS,
                 )
@@ -258,6 +296,12 @@ internal class TunnelDiagnosticsHttpClient : AutoCloseable {
         if (closed.compareAndSet(false, true)) {
             try {
                 watchdog.shutdownNow()
+            } catch (_: Throwable) {
+            }
+            try {
+                // Let already-submitted bounded cleanup tasks run; callers
+                // must not block waiting for a socket close to finish.
+                cleanupExecutor.shutdown()
             } catch (_: Throwable) {
             }
         }

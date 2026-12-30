@@ -808,7 +808,7 @@ class P2wlanVpnService : VpnService() {
             activeTunnelHealthCheckCancellation = null
             active
         }
-        cancellation?.cancel()
+        cancellation?.let { tunnelDiagnosticsHttpClient.cancelAsync(it) }
     }
 
     private fun handleTunnelHealthReport(
@@ -858,7 +858,7 @@ class P2wlanVpnService : VpnService() {
         nativeReadyObserved = false
         nativeStartedAtElapsedMs = 0L
         tunnelAddress = null
-        waitForNativeExitBeforeRebuild(token, updatedRequest, reason, rebuildRevision)
+        waitForNativeExitBeforeRebuild(token, updatedRequest, reason, rebuildRevision, bridge)
     }
 
     private fun updatePersistedRequestVirtualIp(requestJson: String, virtualIp: String): String {
@@ -884,6 +884,7 @@ class P2wlanVpnService : VpnService() {
         requestJson: String,
         reason: String,
         requestRevision: Long,
+        expectedBridgeIncarnation: Long,
     ) {
         val ownerService = serviceIncarnation
         val waitGeneration = ++rebuildWaitGeneration
@@ -891,24 +892,54 @@ class P2wlanVpnService : VpnService() {
         val poll = object : Runnable {
             override fun run() {
                 val owner = tunnelHealthOwnerSnapshot(ownerService, includeLifecycle = true)
-                if (!TunnelHealthPolicy.canRebuildTunnel(
-                        owner,
-                        token,
-                        requestRevision,
-                        requestJson,
-                        waitGeneration == rebuildWaitGeneration,
-                    )
-                ) return
-                if (P2wlanNative.isRunning() && SystemClock.elapsedRealtime() < deadline) {
-                    mainHandler.postDelayed(this, 100L)
-                    return
-                }
-                if (P2wlanNative.isRunning()) {
-                    Log.w(TAG, "event=android_tunnel_rebuild_wait_timeout")
-                }
-                if (!scheduleAutomaticRestart(requestJson, reason, requestRevision)) {
-                    stopForeground(true)
-                    stopSelf()
+                val decision = TunnelHealthPolicy.decideRebuildWait(
+                    owner = owner,
+                    token = token,
+                    expectedRequestRevision = requestRevision,
+                    expectedRequestJson = requestJson,
+                    waitGenerationCurrent = waitGeneration == rebuildWaitGeneration,
+                    nativeRunning = P2wlanNative.isRunning(),
+                    currentNativeIncarnation = P2wlanNative.incarnation(),
+                    expectedBridgeIncarnation = expectedBridgeIncarnation,
+                    deadlineElapsed = SystemClock.elapsedRealtime() >= deadline,
+                )
+                when (decision.action) {
+                    TunnelRebuildWaitAction.STALE -> return
+                    TunnelRebuildWaitAction.WAIT -> {
+                        mainHandler.postDelayed(this, 100L)
+                        return
+                    }
+                    TunnelRebuildWaitAction.RESTART -> {
+                        if (!scheduleAutomaticRestart(requestJson, reason, requestRevision)) {
+                            stopForeground(true)
+                            stopSelf()
+                        }
+                        return
+                    }
+                    TunnelRebuildWaitAction.ABORT_TIMEOUT -> {
+                        if (decision.stopExpectedBridge) {
+                            try {
+                                P2wlanNative.stop(expectedBridgeIncarnation)
+                            } catch (error: Throwable) {
+                                Log.w(
+                                    TAG,
+                                    "event=android_tunnel_rebuild_wait_stop_failed " +
+                                        "cause=${error::class.java.simpleName}",
+                                )
+                            }
+                        }
+                        cancelAutomaticRestart()
+                        serviceError =
+                            "Android VPN 隧道重建超时，原生运行时未在期限内退出。请重新点击启动。"
+                        Log.w(
+                            TAG,
+                            "event=android_tunnel_rebuild_wait_timeout " +
+                                "stop_owned=${decision.stopExpectedBridge}",
+                        )
+                        stopForeground(true)
+                        stopSelf()
+                        return
+                    }
                 }
             }
         }
@@ -978,28 +1009,52 @@ class P2wlanVpnService : VpnService() {
         val restartGeneration = lifecycle.newIdentity.automaticRestartGeneration
         val restart = Runnable {
             restartRunnable = null
-            if (
-                explicitStop ||
-                !isCurrentServiceOwner() ||
-                !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation) ||
-                isRunning() ||
-                activeRequestRevision != expectedRequestRevision ||
-                lastRequestJson != requestJson
-            ) return@Runnable
+            val preOwner = tunnelHealthOwnerSnapshot(ownerServiceIncarnation, includeLifecycle = true)
+            val preNativeRunning = P2wlanNative.isRunning()
+            if (!TunnelHealthPolicy.canStartAutomaticRestart(
+                    preOwner,
+                    expectedRequestRevision,
+                    requestJson,
+                    preNativeRunning,
+                )
+            ) {
+                if (preNativeRunning &&
+                    TunnelHealthPolicy.canRestartOwner(
+                        preOwner,
+                        expectedRequestRevision,
+                        requestJson,
+                    )
+                ) {
+                    abortAutomaticRestartForRunningNative()
+                }
+                return@Runnable
+            }
             val callback = lifecycleCoordinator.automaticRestartCallback(
                 ownerServiceIncarnation,
                 restartGeneration,
             )
             publishLifecycle(callback)
-            if (
-                callback.outcome != MobileLifecycleOutcome.APPLIED ||
-                explicitStop ||
-                !isCurrentServiceOwner() ||
-                !lifecycleCoordinator.acceptsServiceCallback(ownerServiceIncarnation) ||
-                isRunning() ||
-                activeRequestRevision != expectedRequestRevision ||
-                lastRequestJson != requestJson
-            ) return@Runnable
+            if (callback.outcome != MobileLifecycleOutcome.APPLIED) return@Runnable
+            val postOwner = tunnelHealthOwnerSnapshot(ownerServiceIncarnation, includeLifecycle = true)
+            val postNativeRunning = P2wlanNative.isRunning()
+            if (!TunnelHealthPolicy.canStartAutomaticRestart(
+                    postOwner,
+                    expectedRequestRevision,
+                    requestJson,
+                    postNativeRunning,
+                )
+            ) {
+                if (postNativeRunning &&
+                    TunnelHealthPolicy.canRestartOwner(
+                        postOwner,
+                        expectedRequestRevision,
+                        requestJson,
+                    )
+                ) {
+                    abortAutomaticRestartForRunningNative()
+                }
+                return@Runnable
+            }
             startVpn(requestJson)
         }
         restartRunnable = restart
@@ -1017,6 +1072,14 @@ class P2wlanVpnService : VpnService() {
     private fun cancelAutomaticRestart() {
         restartRunnable?.let(mainHandler::removeCallbacks)
         restartRunnable = null
+    }
+
+    private fun abortAutomaticRestartForRunningNative() {
+        serviceError =
+            "Android VPN 原生运行时仍在运行，已取消自动重启。请等待其退出后重新点击启动。"
+        Log.w(TAG, "event=android_restart_aborted reason=native_still_running")
+        stopForeground(true)
+        stopSelf()
     }
 
     private fun statePreferences() = getSharedPreferences(STATE_PREFERENCES, Context.MODE_PRIVATE)

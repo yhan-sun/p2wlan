@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -307,7 +308,7 @@ class TunnelDiagnosticsHttpClientTest {
             }
             assertTrue(requestReceived.await(1_000, TimeUnit.MILLISECONDS))
             val cancelStart = System.nanoTime()
-            cancellation.cancel()
+            client.cancelAsync(cancellation)
             worker.join(1_000)
             val cancelElapsedMs = (System.nanoTime() - cancelStart) / 1_000_000L
             assertFalse("worker remained blocked after cancellation", worker.isAlive)
@@ -317,6 +318,33 @@ class TunnelDiagnosticsHttpClientTest {
             client.close()
             slow.close()
             auth.delete()
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun cancelAsyncDoesNotBlockCallerWhileStreamCloseIsBlocked() {
+        val closeStarted = CountDownLatch(1)
+        val releaseClose = CountDownLatch(1)
+        val client = TunnelDiagnosticsHttpClient()
+        val cancellation = TunnelHealthCancellation()
+        try {
+            cancellation.attachStream(object : InputStream() {
+                override fun read(): Int = -1
+
+                override fun close() {
+                    closeStarted.countDown()
+                    releaseClose.await(2, TimeUnit.SECONDS)
+                }
+            })
+            val started = System.nanoTime()
+            client.cancelAsync(cancellation)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            assertTrue(cancellation.isCancelled())
+            assertTrue("cancelAsync blocked caller for ${elapsedMs}ms", elapsedMs < 300L)
+            assertTrue(closeStarted.await(500, TimeUnit.MILLISECONDS))
+        } finally {
+            releaseClose.countDown()
+            client.close()
         }
     }
 

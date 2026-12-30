@@ -52,6 +52,18 @@ internal data class TunnelHealthOwnerSnapshot(
     val lifecycleAccepted: Boolean,
 )
 
+internal enum class TunnelRebuildWaitAction {
+    WAIT,
+    RESTART,
+    ABORT_TIMEOUT,
+    STALE,
+}
+
+internal data class TunnelRebuildWaitDecision(
+    val action: TunnelRebuildWaitAction,
+    val stopExpectedBridge: Boolean = false,
+)
+
 /**
  * Pure Android tunnel-health decisions shared by VpnService and JVM tests.
  *
@@ -212,6 +224,66 @@ internal object TunnelHealthPolicy {
         return owner.serviceIncarnation == token.serviceIncarnation &&
             owner.requestRevision == expectedRequestRevision &&
             owner.requestJson == expectedRequestJson
+    }
+
+    fun decideRebuildWait(
+        owner: TunnelHealthOwnerSnapshot,
+        token: TunnelHealthCheckToken,
+        expectedRequestRevision: Long,
+        expectedRequestJson: String,
+        waitGenerationCurrent: Boolean,
+        nativeRunning: Boolean,
+        currentNativeIncarnation: Long?,
+        expectedBridgeIncarnation: Long,
+        deadlineElapsed: Boolean,
+    ): TunnelRebuildWaitDecision {
+        if (!canRebuildTunnel(
+                owner,
+                token,
+                expectedRequestRevision,
+                expectedRequestJson,
+                waitGenerationCurrent,
+            )
+        ) {
+            return TunnelRebuildWaitDecision(TunnelRebuildWaitAction.STALE)
+        }
+        if (!nativeRunning) {
+            return TunnelRebuildWaitDecision(TunnelRebuildWaitAction.RESTART)
+        }
+        if (!deadlineElapsed) {
+            return TunnelRebuildWaitDecision(TunnelRebuildWaitAction.WAIT)
+        }
+        // On timeout, only ever ask to stop the exact bridge incarnation this
+        // rebuild owned. A replacement or unknown runtime must be left alone.
+        val ownedBridgeStillRunning =
+            expectedBridgeIncarnation > 0L &&
+                currentNativeIncarnation == expectedBridgeIncarnation
+        return TunnelRebuildWaitDecision(
+            action = TunnelRebuildWaitAction.ABORT_TIMEOUT,
+            stopExpectedBridge = ownedBridgeStillRunning,
+        )
+    }
+
+    fun canRestartOwner(
+        owner: TunnelHealthOwnerSnapshot,
+        expectedRequestRevision: Long,
+        expectedRequestJson: String,
+    ): Boolean {
+        if (owner.serviceRunning || !owner.serviceOwned || owner.explicitStop || !owner.lifecycleAccepted) {
+            return false
+        }
+        return owner.requestRevision == expectedRequestRevision &&
+            owner.requestJson == expectedRequestJson
+    }
+
+    fun canStartAutomaticRestart(
+        owner: TunnelHealthOwnerSnapshot,
+        expectedRequestRevision: Long,
+        expectedRequestJson: String,
+        nativeRunning: Boolean,
+    ): Boolean {
+        return !nativeRunning &&
+            canRestartOwner(owner, expectedRequestRevision, expectedRequestJson)
     }
 }
 
