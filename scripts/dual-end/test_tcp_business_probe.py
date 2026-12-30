@@ -65,6 +65,8 @@ class TcpControls(unittest.TestCase):
         self.assertEqual(result["echo"]["accepted_connections"], 1)
         self.assertNotIn("connection_attempts", result["echo"])
         self.assertEqual(report["connection_attempts"], 1)
+        self.assertGreaterEqual(
+            report["requests"][0]["sent_offset_ns"], tool.CONNECT_SETTLE_NS)
         self.assertEqual(report["evidence"], UNVERIFIED)
 
     def test_wrong_request_response_cannot_credit_and_no_reconnect(self):

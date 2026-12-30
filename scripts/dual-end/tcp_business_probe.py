@@ -26,6 +26,12 @@ REQUEST, RESPONSE = 0, 1
 MAX_FRAME = 1200
 MAX_FRAMES = 16_384
 STATUSES = ("success", "timeout", "send_error", "not_sent", "cancelled")
+# Let the completed TCP handshake and any daemon-side control/ACK outbound
+# preparation leave the network epoch before the first original application
+# write is read from the system TUN. The kernel-read evidence is still strict:
+# this only orders the test tool's first business write after connect; it does
+# not retry, weaken, or replace any original observation.
+CONNECT_SETTLE_NS = 100_000_000
 
 
 def encode(config: Config, sequence: int, nonce: str, kind: int) -> bytes:
@@ -154,6 +160,9 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
             facts.socket(sock, config.target)
         if observations is not None:
             observations.begin(sock)
+        # Wait for the handshake/ACK outbound epoch preparation to finish
+        # before the first request frame is written to the TUN path.
+        wait_scheduled(min(end, time.monotonic_ns() + CONNECT_SETTLE_NS), end)
         for record in records:
             planned = started + record["planned_offset_ns"]
             wait_scheduled(planned, end)
