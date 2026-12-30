@@ -72,8 +72,7 @@ pub fn resolve_host_stream(host: &str, port: u16) -> HostResolution {
     if let Some(address) = parse_literal(host, port) {
         return literal_resolution(address);
     }
-    let lookup: Arc<LookupFn> =
-        Arc::new(|host, port, family| system_lookup_family(host, port, family));
+    let lookup: Arc<LookupFn> = Arc::new(system_lookup_family);
     start_resolution_with_lookup(
         host,
         port,
@@ -509,7 +508,7 @@ pub(crate) fn resolution_stream_for_test() -> (TestResolutionSender, HostResolut
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Barrier, Mutex};
+    use std::sync::Barrier;
     use tokio::sync::Notify;
 
     fn test_lookup<F>(lookup: F) -> Arc<LookupFn>
