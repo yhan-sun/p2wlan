@@ -85,7 +85,9 @@ fn build_control_http_client(
     // 307/308 responses must not forward a replayable credential-bearing body
     // or allow an HTTPS endpoint to redirect the request onto plaintext HTTP.
     // Wake payloads also carry private MAC addresses covered by this policy.
-    let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    let builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .dns_resolver2(crate::netenv::dns_resolver::MultiAddressResolver);
 
     // `reqwest::ClientBuilder::interface` is unavailable on Windows. Keep
     // the binding code behind the same target gate so a Windows build does

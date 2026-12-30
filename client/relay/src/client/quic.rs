@@ -53,9 +53,9 @@ pub(super) async fn dial(
         .datagram_send_buffer_size(128 * 1024);
     client.transport_config(Arc::new(parameters));
 
-    let addrs = tokio::net::lookup_host((host, port)).await?;
+    let addrs = p2pnet_netbind::resolve::resolve_host_addresses(host, port).await?;
     let mut attempts = tokio::task::JoinSet::new();
-    for remote in addrs.take(4) {
+    for remote in addrs.into_iter().take(4) {
         let interface = config.outbound_interface.clone();
         let client = client.clone();
         let name = server_name.to_owned();

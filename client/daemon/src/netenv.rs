@@ -19,6 +19,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+#[path = "netenv/dns_resolver.rs"]
+pub(crate) mod dns_resolver;
+
 #[path = "netenv/route_watch.rs"]
 pub(crate) mod route_watch;
 
