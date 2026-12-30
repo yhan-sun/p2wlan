@@ -1,0 +1,176 @@
+package com.example.p2wlan_flutter_client
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidTunnelHealthPolicyTest {
+    @Test
+    fun diagnosticsEndpointUsesRequestBindAndOnlyAcceptsLoopback() {
+        val ipv4 = TunnelHealthPolicy.parseDiagnosticsEndpoint("127.0.0.1:39277")
+        assertEquals("127.0.0.1", ipv4?.host)
+        assertEquals(39277, ipv4?.port)
+        assertEquals("http://127.0.0.1:39277/status", ipv4?.statusUrl)
+
+        val localhost = TunnelHealthPolicy.parseDiagnosticsEndpoint("localhost:45000")
+        assertEquals("http://localhost:45000/status", localhost?.statusUrl)
+
+        val ipv6 = TunnelHealthPolicy.parseDiagnosticsEndpoint("[::1]:39277")
+        assertEquals("http://[::1]:39277/status", ipv6?.statusUrl)
+
+        for (invalid in listOf(
+            null,
+            "",
+            "   ",
+            "127.0.0.1",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "127.0.0.1:abc",
+            "192.168.1.10:39277",
+            "example.com:39277",
+            "http://127.0.0.1:39277",
+            "127.0.0.1:39277/status",
+            "127.0.0.1:39277?x=1",
+            "user@127.0.0.1:39277",
+            "[::1:39277",
+            "[2001:db8::1]:39277",
+        )) {
+            assertNull("expected reject: $invalid", TunnelHealthPolicy.parseDiagnosticsEndpoint(invalid))
+        }
+    }
+
+    @Test
+    fun virtualIpNormalizationRejectsMalformedAndNonCanonicalValues() {
+        assertEquals("10.20.0.7", TunnelHealthPolicy.normalizeIpv4(" 10.20.0.7 "))
+        assertNull(TunnelHealthPolicy.normalizeIpv4(null))
+        assertNull(TunnelHealthPolicy.normalizeIpv4(""))
+        assertNull(TunnelHealthPolicy.normalizeIpv4("10.20.0"))
+        assertNull(TunnelHealthPolicy.normalizeIpv4("10.20.0.256"))
+        assertNull(TunnelHealthPolicy.normalizeIpv4("10.20.0.1.2"))
+        assertNull(TunnelHealthPolicy.normalizeIpv4("10.020.0.1"))
+        assertNull(TunnelHealthPolicy.normalizeIpv4("10.20.0.01"))
+    }
+
+    @Test
+    fun assignedVipMismatchIsReportedAsUnhealthyWithTargetAddress() {
+        val report = TunnelHealthPolicy.evaluate(
+            tunnelAddress = "10.20.0.1",
+            assignedVirtualIp = "10.20.0.7",
+            localAddressBindable = true,
+        )
+        assertEquals(TunnelHealthObservation.UNHEALTHY, report.observation)
+        assertEquals("10.20.0.7", report.targetVirtualIp)
+    }
+
+    @Test
+    fun lostLocalAddressIsUnhealthyEvenWithoutTrustedAssignedVip() {
+        val report = TunnelHealthPolicy.evaluate(
+            tunnelAddress = "10.20.0.1",
+            assignedVirtualIp = null,
+            localAddressBindable = false,
+        )
+        assertEquals(TunnelHealthObservation.UNHEALTHY, report.observation)
+        assertNull(report.targetVirtualIp)
+    }
+
+    @Test
+    fun missingObservationsStayUnknownInsteadOfReportingHealthy() {
+        assertFalse(
+            TunnelHealthPolicy.evaluate(
+                tunnelAddress = "10.20.0.1",
+                assignedVirtualIp = "10.20.0.1",
+                localAddressBindable = true,
+            ).observation == TunnelHealthObservation.UNKNOWN,
+        )
+        assertEquals(
+            TunnelHealthObservation.UNKNOWN,
+            TunnelHealthPolicy.evaluate(
+                tunnelAddress = "10.20.0.1",
+                assignedVirtualIp = null,
+                localAddressBindable = true,
+            ).observation,
+        )
+        assertEquals(
+            TunnelHealthObservation.UNKNOWN,
+            TunnelHealthPolicy.evaluate(
+                tunnelAddress = "10.20.0.1",
+                assignedVirtualIp = "10.20.0.1",
+                localAddressBindable = null,
+            ).observation,
+        )
+        assertEquals(
+            TunnelHealthObservation.UNKNOWN,
+            TunnelHealthPolicy.evaluate(
+                tunnelAddress = null,
+                assignedVirtualIp = "10.20.0.1",
+                localAddressBindable = true,
+            ).observation,
+        )
+    }
+
+    @Test
+    fun matchedBindableVipIsHealthy() {
+        val report = TunnelHealthPolicy.evaluate(
+            tunnelAddress = "10.20.0.1",
+            assignedVirtualIp = "10.20.0.1",
+            localAddressBindable = true,
+        )
+        assertEquals(TunnelHealthObservation.HEALTHY, report.observation)
+    }
+
+    @Test
+    fun repeatedUnhealthyObservationsTriggerOneBoundedRebuild() {
+        var streak = 0
+        var rebuilds = 0
+        repeat(2) {
+            val action = TunnelHealthPolicy.nextAction(
+                currentStreak = streak,
+                observation = TunnelHealthObservation.UNHEALTHY,
+                cooldownActive = false,
+            )
+            streak = action.nextStreak
+            if (action.rebuild) rebuilds++
+            assertFalse(action.rebuild)
+        }
+        val third = TunnelHealthPolicy.nextAction(
+            currentStreak = streak,
+            observation = TunnelHealthObservation.UNHEALTHY,
+            cooldownActive = false,
+        )
+        assertTrue(third.rebuild)
+        assertEquals(0, third.nextStreak)
+        rebuilds++
+
+        val cooldown = TunnelHealthPolicy.nextAction(
+            currentStreak = 2,
+            observation = TunnelHealthObservation.UNHEALTHY,
+            cooldownActive = true,
+        )
+        assertFalse(cooldown.rebuild)
+        assertEquals(0, cooldown.nextStreak)
+        assertEquals(1, rebuilds)
+    }
+
+    @Test
+    fun unknownAndHealthyObservationsResetFailureStreak() {
+        for (observation in listOf(TunnelHealthObservation.HEALTHY, TunnelHealthObservation.UNKNOWN)) {
+            val action = TunnelHealthPolicy.nextAction(
+                currentStreak = 2,
+                observation = observation,
+                cooldownActive = false,
+            )
+            assertFalse(action.rebuild)
+            assertEquals(0, action.nextStreak)
+        }
+    }
+
+    @Test
+    fun localAddressProbeUsesCanonicalIpv4AndNeverTreatsUnknownAsHealthy() {
+        assertEquals(true, TunnelAddressProbe.isBindable("127.0.0.1"))
+        assertEquals(false, TunnelAddressProbe.isBindable("192.0.2.1"))
+        assertNull(TunnelAddressProbe.isBindable("not-an-ip"))
+        assertNull(TunnelAddressProbe.isBindable("10.20.0.01"))
+    }
+}
