@@ -52,7 +52,6 @@ impl PathTelemetrySender {
             hub,
             http: Client::builder()
                 .timeout(TELEMETRY_REQUEST_TIMEOUT)
-                .dns_resolver2(crate::netenv::dns_resolver::MultiAddressResolver)
                 .build()
                 .unwrap_or_default(),
             base_url: base_url.trim_end_matches('/').to_string(),

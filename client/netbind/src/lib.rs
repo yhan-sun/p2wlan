@@ -675,29 +675,93 @@ fn protect_android_socket(_socket: &Socket) -> io::Result<()> {
     Ok(())
 }
 
-/// Resolve and connect to a host, trying every address in resolver order.
-///
-/// Resolution prefers IPv4 to avoid AAAA stalls on IPv4-only networks, while
-/// retaining IPv6 fallback when IPv4 is absent, fails, or times out.
+/// Resolve and connect to a host, racing address attempts as each family
+/// resolves. Callers must apply their own total connect timeout: Relay wraps
+/// this in `connect_timeout` and WebSocket signalling in its connect deadline.
 pub async fn connect_tcp_host(
     host: &str,
     port: u16,
     interface: Option<&str>,
 ) -> io::Result<TcpStream> {
-    let addresses = resolve::resolve_host_addresses(host, port).await?;
-    let mut last_error = None;
-    for addr in addresses {
-        match connect_tcp_addr(addr, interface).await {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last_error = Some(error),
+    let resolution = resolve::resolve_host_stream(host, port);
+    connect_tcp_host_with_resolution(resolution, interface, host, port).await
+}
+
+async fn connect_tcp_host_with_resolution(
+    mut resolution: resolve::HostResolution,
+    interface: Option<&str>,
+    host: &str,
+    port: u16,
+) -> io::Result<TcpStream> {
+    // At most four addresses per family, all attempts concurrent. Keeping the
+    // per-family cap separate ensures four stalled IPv4 attempts cannot occupy
+    // every attempt slot and starve an IPv6 fallback that resolves later.
+    const MAX_CANDIDATES_PER_FAMILY: usize = 4;
+    let mut attempts = tokio::task::JoinSet::new();
+    let mut seen_ipv4 = Vec::new();
+    let mut seen_ipv6 = Vec::new();
+    let mut lookup_open = true;
+    let mut last_error: Option<io::Error> = None;
+    let mut resolution_error: Option<io::Error> = None;
+    loop {
+        if attempts.is_empty() && !lookup_open {
+            break;
+        }
+        tokio::select! {
+            biased;
+            completed = attempts.join_next(), if !attempts.is_empty() => {
+                match completed {
+                    Some(Ok((_address, Ok(stream)))) => return Ok(stream),
+                    Some(Ok((_address, Err(error)))) => last_error = Some(error),
+                    Some(Err(error)) => {
+                        last_error = Some(io::Error::other(format!(
+                            "TCP connect task failed: {error}"
+                        )));
+                    }
+                    None => {}
+                }
+            }
+            next = resolution.next(), if lookup_open => {
+                match next {
+                    Some(Ok(addresses)) => {
+                        for address in addresses {
+                            let bucket = if address.is_ipv4() {
+                                &mut seen_ipv4
+                            } else {
+                                &mut seen_ipv6
+                            };
+                            if bucket.len() >= MAX_CANDIDATES_PER_FAMILY
+                                || bucket.contains(&address)
+                            {
+                                continue;
+                            }
+                            bucket.push(address);
+                            let interface = interface.map(str::to_owned);
+                            attempts.spawn(async move {
+                                let result = connect_tcp_addr(address, interface.as_deref()).await;
+                                (address, result)
+                            });
+                        }
+                    }
+                    Some(Err(error)) => {
+                        resolution_error = Some(error);
+                        lookup_open = false;
+                    }
+                    None => lookup_open = false,
+                }
+            }
         }
     }
-    Err(last_error.unwrap_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::AddrNotAvailable,
-            format!("resolver returned no addresses for {host}:{port}"),
-        )
-    }))
+    if let Some(error) = last_error {
+        return Err(error);
+    }
+    if let Some(error) = resolution_error {
+        return Err(error);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AddrNotAvailable,
+        format!("resolver returned no usable addresses for {host}:{port}"),
+    ))
 }
 
 fn normalized_interface(interface: Option<&str>) -> Option<&str> {
@@ -976,6 +1040,29 @@ mod tests {
             send_result.is_err(),
             "IPv4-mapped address must not be reachable via an IPv6-only socket"
         );
+    }
+
+    #[tokio::test]
+    async fn connect_tcp_host_waits_for_late_address_after_first_failure() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener_addr = listener.local_addr().unwrap();
+        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_addr = closed_listener.local_addr().unwrap();
+        drop(closed_listener);
+        let (sender, stream) = resolve::resolution_stream_for_test();
+        let mut task = tokio::spawn(async move {
+            connect_tcp_host_with_resolution(stream, None, "test.local", listener_addr.port()).await
+        });
+        assert!(sender.batch(vec![closed_addr]).await);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(sender.batch(vec![listener_addr]).await);
+        assert!(sender.done().await);
+        let connected = tokio::time::timeout(std::time::Duration::from_secs(1), &mut task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(connected.peer_addr().unwrap(), listener_addr);
     }
 
     #[tokio::test]

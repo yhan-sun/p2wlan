@@ -53,23 +53,63 @@ pub(super) async fn dial(
         .datagram_send_buffer_size(128 * 1024);
     client.transport_config(Arc::new(parameters));
 
-    let addrs = p2pnet_netbind::resolve::resolve_host_addresses(host, port).await?;
+    // Start dials as each resolved batch arrives instead of waiting for a
+    // stalled family before trying the addresses already known. The caller
+    // bounds this whole dial with `connect_timeout`/the candidate deadline.
+    const MAX_CANDIDATES_PER_FAMILY: usize = 4;
+    let mut resolution = p2pnet_netbind::resolve::resolve_host_stream(host, port);
     let mut attempts = tokio::task::JoinSet::new();
-    for remote in addrs.into_iter().take(4) {
-        let interface = config.outbound_interface.clone();
-        let client = client.clone();
-        let name = server_name.to_owned();
-        let limit = config.max_frame_payload;
-        attempts.spawn(async move {
-            dial_addr(remote, interface.as_deref(), &name, client, limit).await
-        });
-    }
+    let mut seen_ipv4 = Vec::new();
+    let mut seen_ipv6 = Vec::new();
+    let mut lookup_open = true;
     let mut last = RelayError::ConnectFailed("no usable UDP relay address".into());
-    while let Some(result) = attempts.join_next().await {
-        match result {
-            Ok(Ok(stream)) => return Ok(stream),
-            Ok(Err(error)) => last = error,
-            Err(error) => last = RelayError::ConnectFailed(error.to_string()),
+    loop {
+        if attempts.is_empty() && !lookup_open {
+            break;
+        }
+        tokio::select! {
+            biased;
+            completed = attempts.join_next(), if !attempts.is_empty() => {
+                match completed {
+                    Some(Ok(Ok(stream))) => return Ok(stream),
+                    Some(Ok(Err(error))) => last = error,
+                    Some(Err(error)) => {
+                        last = RelayError::ConnectFailed(error.to_string());
+                    }
+                    None => {}
+                }
+            }
+            next = resolution.next(), if lookup_open => {
+                match next {
+                    Some(Ok(addresses)) => {
+                        for remote in addresses {
+                            let bucket = if remote.is_ipv4() {
+                                &mut seen_ipv4
+                            } else {
+                                &mut seen_ipv6
+                            };
+                            if bucket.len() >= MAX_CANDIDATES_PER_FAMILY
+                                || bucket.contains(&remote)
+                            {
+                                continue;
+                            }
+                            bucket.push(remote);
+                            let interface = config.outbound_interface.clone();
+                            let client = client.clone();
+                            let name = server_name.to_owned();
+                            let limit = config.max_frame_payload;
+                            attempts.spawn(async move {
+                                dial_addr(remote, interface.as_deref(), &name, client, limit).await
+                            });
+                        }
+                    }
+                    Some(Err(error)) => {
+                        last = RelayError::ConnectFailed(format!("DNS resolution failed: {error}"));
+                        lookup_open = false;
+                    }
+                    None => lookup_open = false,
+                }
+            }
         }
     }
     Err(last)
