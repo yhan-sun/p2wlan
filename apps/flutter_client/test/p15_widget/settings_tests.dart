@@ -1131,4 +1131,66 @@ void _registerSettingsTests() {
       },
     );
   }
+
+  testWidgets(
+    'release-ui close behavior is offered only on macOS and persists',
+    (tester) async {
+      final mac = await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('macos'),
+      );
+      await _openCategory(tester, 'General');
+      await _openAppSelect(
+        tester,
+        const ValueKey('settings-close-behavior-select'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Release UI to lite tray'), findsOneWidget);
+      expect(find.text('Keep running in background'), findsWidgets);
+      expect(find.text('Stop P2WLAN'), findsWidgets);
+      await tester.tap(find.text('Release UI to lite tray').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Close this window and exit the Flutter UI while the lite menu bar helper keeps the network and session running. Click the menu bar icon to reopen.',
+        ),
+        findsOneWidget,
+      );
+      await _tapSave(tester);
+      await _waitFor(
+        tester,
+        () => mac.settingsStore.settings.closeBehavior == 'release-ui',
+      );
+      expect(mac.settingsStore.settings.closeBehavior, 'release-ui');
+      final reopened = SettingsStore(
+        settingsFile: File('${mac.tempDir.path}/settings.json'),
+        tokenRepository: InMemorySecureTokenRepository(),
+      );
+      addTearDown(reopened.dispose);
+      await tester.runAsync(reopened.load);
+      expect(reopened.settings.closeBehavior, 'release-ui');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+
+      final windows = await _pumpSettings(
+        tester,
+        api: _FakeDiagnosticsApi(health: false),
+        capabilities: PlatformCapabilities.fromPlatform('windows'),
+      );
+      await _openCategory(tester, 'General');
+      await _openAppSelect(
+        tester,
+        const ValueKey('settings-close-behavior-select'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Release UI to lite tray'), findsNothing);
+      expect(find.text('Keep running in background'), findsWidgets);
+      expect(find.text('Stop P2WLAN'), findsWidgets);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(windows.settingsStore.settings.closeBehavior, 'keep-running');
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

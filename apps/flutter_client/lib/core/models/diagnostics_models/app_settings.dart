@@ -503,7 +503,9 @@ Map<String, String> _wakeAgents(Object? json) => Map.unmodifiable({
 
 String _normalizeCloseBehavior(String value) {
   final normalized = value.trim();
-  if (normalized == 'stop-and-quit' || normalized == 'keep-running') {
+  if (normalized == 'stop-and-quit' ||
+      normalized == 'keep-running' ||
+      normalized == 'release-ui') {
     return normalized;
   }
   return defaultCloseBehavior;

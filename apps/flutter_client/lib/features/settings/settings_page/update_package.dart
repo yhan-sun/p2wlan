@@ -7,11 +7,13 @@ class _UpdatePackageActions extends StatefulWidget {
     required this.release,
     required this.preparation,
     required this.store,
+    this.onBusyChanged,
   });
 
   final UpdateCheckResult? release;
   final ClientUpdatePreparation preparation;
   final SettingsStore store;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<_UpdatePackageActions> createState() => _UpdatePackageActionsState();
@@ -22,24 +24,51 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
   var _preferenceError = false;
   var _packageError = false;
   var _openingPackage = false;
+  var _preparing = false;
+
+  bool get _busy => _preferenceBusy || _openingPackage || _preparing;
+
+  void _notifyBusy() => widget.onBusyChanged?.call(_busy);
+
+  @override
+  void dispose() {
+    widget.onBusyChanged?.call(false);
+    super.dispose();
+  }
 
   Future<void> _setAutoDownload(bool enabled) async {
     setState(() {
       _preferenceBusy = true;
       _preferenceError = false;
     });
+    _notifyBusy();
     try {
       await widget.store.updateAutoDownloadClientUpdates(enabled);
     } on Object {
       if (mounted) setState(() => _preferenceError = true);
     } finally {
-      if (mounted) setState(() => _preferenceBusy = false);
+      if (mounted) {
+        setState(() => _preferenceBusy = false);
+        _notifyBusy();
+      }
     }
   }
 
   Future<void> _prepare(UpdateCheckResult release) async {
-    if (mounted) setState(() => _packageError = false);
-    await widget.preparation.prepare(release);
+    if (_preparing) return;
+    setState(() {
+      _preparing = true;
+      _packageError = false;
+    });
+    _notifyBusy();
+    try {
+      await widget.preparation.prepare(release);
+    } finally {
+      if (mounted) {
+        setState(() => _preparing = false);
+        _notifyBusy();
+      }
+    }
   }
 
   Future<void> _openDirectory(String tag) async {
@@ -48,6 +77,7 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
       _openingPackage = true;
       _packageError = false;
     });
+    _notifyBusy();
     var opened = false;
     try {
       final directory = await widget.preparation.directoryFor(tag);
@@ -65,6 +95,7 @@ class _UpdatePackageActionsState extends State<_UpdatePackageActions> {
       _openingPackage = false;
       if (!opened) _packageError = true;
     });
+    _notifyBusy();
   }
 
   @override

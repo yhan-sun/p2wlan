@@ -33,6 +33,13 @@ class AppDelegate: FlutterAppDelegate {
     return true
   }
 
+  override func applicationWillFinishLaunching(_ notification: Notification) {
+    super.applicationWillFinishLaunching(notification)
+    // A reopened app owns the only tray. Relinquish any verified Lite Tray
+    // helper from a previous release-ui handoff before Flutter starts.
+    LiteTrayStartup.terminateExistingHelpers(mainAppURL: Bundle.main.bundleURL)
+  }
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
     (mainFlutterWindow as? MainFlutterWindow)?.installPasteMenuRouterIfNeeded()
   }

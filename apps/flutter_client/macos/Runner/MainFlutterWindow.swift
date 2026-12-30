@@ -302,6 +302,7 @@ private func parseElevationChildPID(_ output: Data) -> (pid: Int32?, invalid: Bo
 
 class MainFlutterWindow: NSWindow {
   private var macosElevationBridge: P2wlanMacosElevationBridge?
+  private var liteTrayBridge: P2wlanLiteTrayBridge?
   private var windowLifecycleChannel: FlutterMethodChannel?
   private var pasteMenuRouter: P2wlanPasteMenuRouter?
 
@@ -339,6 +340,9 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     macosElevationBridge = P2wlanMacosElevationBridge(
+      messenger: flutterViewController.engine.binaryMessenger
+    )
+    liteTrayBridge = P2wlanLiteTrayBridge(
       messenger: flutterViewController.engine.binaryMessenger
     )
 

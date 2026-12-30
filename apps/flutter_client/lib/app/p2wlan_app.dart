@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../app/app_localization.dart';
 import '../app/desktop_tray_controller.dart';
+import '../app/lite_tray_handoff.dart';
 import '../app/desktop_window_status_controller.dart';
 import '../app/app_strings.dart';
 import '../app/app_theme.dart';
@@ -93,6 +94,12 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
   StreamSubscription<Uri>? _roomLinkSubscription;
   Uri? _pendingRoomLink;
   bool _openingRoomLink = false;
+  bool _settingsDirty = false;
+  bool _settingsOperationBusy = false;
+  final _pageBusySources = <String>{};
+  bool _loggingOut = false;
+  bool _openingUpdate = false;
+  String? _pendingLiteTrayNotice;
   var _ready = false;
   var _authenticated = false;
   var _reauthenticating = false;
@@ -152,7 +159,10 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _canCheckInCurrentLifecycle = state == AppLifecycleState.resumed;
     _statusStore.updateAppLifecycleState(state);
-    if (_canCheckInCurrentLifecycle) _maybePrepareClientUpdate();
+    if (_canCheckInCurrentLifecycle) {
+      _maybePrepareClientUpdate();
+      _showPendingLiteTrayNotice();
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       unawaited(_trafficHistory.flush());
@@ -204,6 +214,10 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         settingsStore: _settingsStore,
         statusStore: _statusStore,
         beforeQuit: _flushTrafficHistory,
+        beforeReleaseUi: _flushTrafficHistory,
+        handoffState: _liteTrayHandoffState,
+        onHandoffFallback: _handleLiteTrayFallback,
+        onWindowShown: _showPendingLiteTrayNotice,
       );
       writeDesktopTrayLifecycleTrace('bootstrap.tray-controller.created');
       final trayInitialization = _desktopTrayController!.initialize();
@@ -350,24 +364,99 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
     final result = _automaticUpdateResult;
     final update = result?.update;
     if (update == null) return;
-    final noticeContext =
-        _navigatorKey.currentState?.overlay?.context ?? context;
-    final noticeScope = AppNoticeScope.ownerOf(noticeContext);
-    final openResult = await _updateService.openReleaseOnce(update);
-    if (!mounted) return;
-    if (openResult == UpdateReleaseOpenResult.opened) {
-      _dismissAutomaticUpdate();
-      return;
+    _openingUpdate = true;
+    try {
+      final noticeContext =
+          _navigatorKey.currentState?.overlay?.context ?? context;
+      final noticeScope = AppNoticeScope.ownerOf(noticeContext);
+      final openResult = await _updateService.openReleaseOnce(update);
+      if (!mounted) return;
+      if (openResult == UpdateReleaseOpenResult.opened) {
+        _dismissAutomaticUpdate();
+        return;
+      }
+      if (openResult == UpdateReleaseOpenResult.alreadyOpening) return;
+      showAppNotice(
+        _navigatorKey.currentState?.overlay?.context ?? noticeContext,
+        scope: noticeScope,
+        content: Text(
+          AppStrings.fromCode(_settingsStore.settings.languageCode)
+              .updateOpenFailed,
+        ),
+      );
+    } finally {
+      _openingUpdate = false;
     }
-    if (openResult == UpdateReleaseOpenResult.alreadyOpening) return;
-    showAppNotice(
-      _navigatorKey.currentState?.overlay?.context ?? noticeContext,
-      scope: noticeScope,
-      content: Text(
-        AppStrings.fromCode(_settingsStore.settings.languageCode)
-            .updateOpenFailed,
-      ),
+  }
+
+  LiteTrayHandoffState _liteTrayHandoffState() {
+    final nav = _navigatorKey.currentState;
+    return LiteTrayHandoffState(
+      notReady: !_ready,
+      sessionTransition:
+          !_authenticated ||
+          _needsOnboarding ||
+          _reauthenticating ||
+          _loggingOut,
+      unsavedSettings: _settingsDirty,
+      settingsBusy: _settingsOperationBusy,
+      dialogOpen: nav?.canPop() ?? false,
+      activeRoom:
+          _statusStore.parallelRooms.hasSessions ||
+          _statusStore.parallelRooms.busy ||
+          _statusStore.parallelRooms.connectionsPaused ||
+          _pageBusySources.contains('rooms') ||
+          _pageBusySources.contains('devices'),
+      roomInvitation:
+          _pendingRoomLink != null ||
+          _shellRoomLink != null ||
+          _openingRoomLink,
+      speedTest: _statusStore.speedTestRunning,
+      update:
+          _checkingAutomatically || _updatePreparation.busy || _openingUpdate,
+      permissionOrDaemon:
+          _statusStore.daemonBusy ||
+          _statusStore.daemonStarting ||
+          _pageBusySources.contains('diagnostics') ||
+          _pageBusySources.contains('devices'),
+      statusUncertain:
+          _statusStore.sessionChanging ||
+          _statusStore.accountRequiresRestart ||
+          _statusStore.snapshotStale ||
+          _statusStore.statusSnapshotTimedOut ||
+          _statusStore.primaryConfigurationPending,
     );
+  }
+
+  void _handleLiteTrayFallback(LiteTrayHandoffFallbackReason reason) {
+    if (!mounted) return;
+    final strings = AppStrings.fromCode(_settingsStore.settings.languageCode);
+    final text = reason == LiteTrayHandoffFallbackReason.blocked
+        ? strings.liteTrayReleaseBlockedNotice
+        : strings.liteTrayReleaseFailedNotice;
+    _pendingLiteTrayNotice = text;
+    _showLiteTrayNotice(text);
+  }
+
+  void _showLiteTrayNotice(String text) {
+    if (!mounted) return;
+    final overlayContext = _navigatorKey.currentState?.overlay?.context;
+    if (overlayContext == null || !overlayContext.mounted) return;
+    showAppNotice(
+      overlayContext,
+      content: Text(text),
+      duration: const Duration(seconds: 6),
+    );
+  }
+
+  void _showPendingLiteTrayNotice() {
+    final pending = _pendingLiteTrayNotice;
+    if (pending == null || !mounted) return;
+    _pendingLiteTrayNotice = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _showLiteTrayNotice(pending);
+    });
   }
 
   bool get _isWindowsTrayNoAdapterExitTest {
@@ -406,6 +495,7 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
   }
 
   Future<void> _logout() async {
+    _loggingOut = true;
     final settings = _settingsStore.settings;
     try {
       await _settingsStore.updateSettings(
@@ -424,10 +514,15 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
         ),
       );
       return;
+    } finally {
+      _loggingOut = false;
     }
     _pendingRoomLink = null;
     _shellRoomLink = null;
     _openingRoomLink = false;
+    _settingsDirty = false;
+    _settingsOperationBusy = false;
+    _pageBusySources.clear();
     _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     if (mounted) {
       setState(() {
@@ -592,6 +687,17 @@ class _P2WlanAppState extends State<P2WlanApp> with WidgetsBindingObserver {
                           updateResult: _automaticUpdateResult,
                           onOpenUpdate: _openAutomaticUpdate,
                           onDismissUpdate: _dismissAutomaticUpdate,
+                          onSettingsDirtyChanged: (dirty) =>
+                              _settingsDirty = dirty,
+                          onSettingsOperationBusyChanged: (busy) =>
+                              _settingsOperationBusy = busy,
+                          onPageOperationBusyChanged: (source, busy) {
+                            if (busy) {
+                              _pageBusySources.add(source);
+                            } else {
+                              _pageBusySources.remove(source);
+                            }
+                          },
                         )
                 : LoginPage(
                     settingsStore: _settingsStore,

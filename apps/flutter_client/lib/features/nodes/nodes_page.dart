@@ -82,6 +82,7 @@ class NodesPage extends StatefulWidget {
     this.onOpenRoomDevice,
     this.uiState,
     this.showWakeToolbarAction = true,
+    this.onOperationBusyChanged,
   });
 
   final SettingsStore settingsStore;
@@ -108,6 +109,7 @@ class NodesPage extends StatefulWidget {
   /// The desktop shell can own the wake action in its title bar; then the
   /// page toolbar must not render a second identical key.
   final bool showWakeToolbarAction;
+  final ValueChanged<bool>? onOperationBusyChanged;
 
   @override
   State<NodesPage> createState() => _NodesPageState();
@@ -118,6 +120,9 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
   SettingsStore get _actionSettingsStore => widget.settingsStore;
   @override
   StatusStore get _actionStatusStore => widget.statusStore;
+  @override
+  ValueChanged<bool>? get onPeerOperationBusyChanged =>
+      widget.onOperationBusyChanged;
   @override
   void _peerRemoved(String nodeId) {
     if (mounted) setState(() => _hiddenPeerIds.add(nodeId));
@@ -170,6 +175,10 @@ class _NodesPageState extends State<NodesPage> with _PeerActions<NodesPage> {
   @override
   void dispose() {
     _saveUiState();
+    if (_busyPeerId != null) {
+      _busyPeerId = null;
+      widget.onOperationBusyChanged?.call(false);
+    }
     if (_inspector != null) widget.onInspectorCloseChanged?.call(null);
     _scrollController.dispose();
     widget.statusStore.removeListener(_pruneHiddenPeers);

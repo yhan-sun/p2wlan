@@ -107,6 +107,8 @@ class _NetworkPeerDetailRoute extends StatefulWidget {
 class _NetworkPeerDetailRouteState extends State<_NetworkPeerDetailRoute>
     with _PeerActions<_NetworkPeerDetailRoute> {
   @override
+  ValueChanged<bool>? get onPeerOperationBusyChanged => null;
+  @override
   SettingsStore get _actionSettingsStore => widget.settingsStore;
   @override
   StatusStore get _actionStatusStore => widget.statusStore;

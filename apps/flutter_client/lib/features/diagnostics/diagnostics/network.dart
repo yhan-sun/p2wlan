@@ -20,6 +20,7 @@ class _NetworkDiagnosticsSection extends StatefulWidget {
     required this.statusStore,
     required this.capabilities,
     required this.isCurrentOwner,
+    this.onBusyChanged,
   });
 
   final SettingsStore settingsStore;
@@ -28,6 +29,7 @@ class _NetworkDiagnosticsSection extends StatefulWidget {
   // The parent can change owner while this child is being unmounted. Its
   // witness distinguishes that replacement from merely leaving the page.
   final bool Function() isCurrentOwner;
+  final ValueChanged<bool>? onBusyChanged;
 
   @override
   State<_NetworkDiagnosticsSection> createState() =>
@@ -47,6 +49,7 @@ class _NetworkDiagnosticsSectionState
   DateTime? _lastRouteCheckedAt;
   var _routeCheckFailed = false;
   var _restartPhase = LocalConnectionRestartPhase.idle;
+  var _lastNotifiedBusy = false;
 
   @override
   void initState() {
@@ -56,6 +59,23 @@ class _NetworkDiagnosticsSectionState
         widget.statusStore.daemonReachable) {
       _verifyRoutes();
     }
+  }
+
+  @override
+  void dispose() {
+    if (_lastNotifiedBusy) {
+      _lastNotifiedBusy = false;
+      widget.onBusyChanged?.call(false);
+    }
+    super.dispose();
+  }
+
+  void _notifyBusy() {
+    if (!mounted) return;
+    final busy = _verifying || _repairing || _rebuilding;
+    if (busy == _lastNotifiedBusy) return;
+    _lastNotifiedBusy = busy;
+    widget.onBusyChanged?.call(busy);
   }
 
   @override
@@ -69,6 +89,7 @@ class _NetworkDiagnosticsSectionState
       _message = null;
       _restartPhase = LocalConnectionRestartPhase.idle;
       _verifying = _repairing = _rebuilding = false;
+      _notifyBusy();
       if (widget.capabilities.canVerifyRoutes &&
           widget.statusStore.daemonReachable) {
         _verifyRoutes();
@@ -92,6 +113,7 @@ class _NetworkDiagnosticsSectionState
       _verifying = true;
       _message = null;
     });
+    _notifyBusy();
     try {
       final result = await statusStore.diagnosticsApi.verifyRoutes(url);
       if (!_sameSession(revision, url, statusStore, settingsStore)) return;
@@ -105,8 +127,15 @@ class _NetworkDiagnosticsSectionState
         setState(() => _routeCheckFailed = true);
       }
     } finally {
-      if (_ownsStores(statusStore, settingsStore)) {
-        setState(() => _verifying = false);
+      if (mounted) {
+        if (_ownsStores(statusStore, settingsStore)) {
+          setState(() => _verifying = false);
+        } else {
+          _verifying = false;
+        }
+        _notifyBusy();
+      } else {
+        _verifying = false;
       }
     }
   }
@@ -128,6 +157,7 @@ class _NetworkDiagnosticsSectionState
       _message = null;
       _messageTone = StatusTone.neutral;
     });
+    _notifyBusy();
     try {
       final result = await statusStore.diagnosticsApi.repairRoutes(url);
       final changed = result.changed;
@@ -160,8 +190,15 @@ class _NetworkDiagnosticsSectionState
         });
       }
     } finally {
-      if (_ownsStores(statusStore, settingsStore)) {
-        setState(() => _repairing = false);
+      if (mounted) {
+        if (_ownsStores(statusStore, settingsStore)) {
+          setState(() => _repairing = false);
+        } else {
+          _repairing = false;
+        }
+        _notifyBusy();
+      } else {
+        _repairing = false;
       }
     }
   }
@@ -230,6 +267,7 @@ class _NetworkDiagnosticsSectionState
       _routeState = null;
       _routeCheckFailed = false;
     });
+    _notifyBusy();
     try {
       if (!retryStart) {
         final stop = await statusStore.stopPrimaryDaemon();
@@ -257,7 +295,16 @@ class _NetworkDiagnosticsSectionState
         );
       }
     } finally {
-      if (ownsUi()) setState(() => _rebuilding = false);
+      if (mounted) {
+        if (ownsUi()) {
+          setState(() => _rebuilding = false);
+        } else {
+          _rebuilding = false;
+        }
+        _notifyBusy();
+      } else {
+        _rebuilding = false;
+      }
     }
   }
 

@@ -172,6 +172,8 @@ class _DeveloperSection extends StatelessWidget {
                       : null,
                   preparation: preparation!,
                   store: state.widget.settingsStore,
+                  onBusyChanged: (busy) =>
+                      state._setBusySource('update-package', busy),
                 ),
               if (updateResult?.status == UpdateCheckStatus.networkError ||
                   updateResult?.status == UpdateCheckStatus.invalidRelease)

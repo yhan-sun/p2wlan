@@ -67,6 +67,7 @@ class DiagnosticsPage extends StatefulWidget {
     this.onOpenRooms,
     this.onOpenRoom,
     this.onOpenHome,
+    this.onOperationBusyChanged,
   });
 
   final StatusStore statusStore;
@@ -105,6 +106,7 @@ class DiagnosticsPage extends StatefulWidget {
 
   /// Shell callback for the design's "Back to Home" link.
   final VoidCallback? onOpenHome;
+  final ValueChanged<bool>? onOperationBusyChanged;
 
   @override
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
@@ -354,6 +356,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           settingsStore: settingsStore,
           statusStore: statusStore,
           capabilities: _capabilities,
+          onBusyChanged: widget.onOperationBusyChanged,
         ),
       );
       children.add(const SizedBox(height: AppTokens.space14));

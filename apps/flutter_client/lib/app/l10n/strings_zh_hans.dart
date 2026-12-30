@@ -395,6 +395,11 @@ const Map<String, String> appStringsZhHans = {
   'closeBehavior': '关闭窗口行为',
   'closeBehaviorHelper': '关闭主窗口后，P2WLAN 是否继续保持后台运行。',
   'closeBehaviorKeepRunning': '继续在后台运行',
+  'closeBehaviorReleaseUi': '释放界面到轻量托盘',
+  'closeBehaviorReleaseUiHelper':
+      '关闭此窗口并退出界面，由轻量菜单栏助手保持网络与会话运行。点击菜单栏图标可重新打开界面。',
+  'liteTrayReleaseBlockedNotice': '当前有未保存的设置或正在进行的操作，无法释放界面。窗口已隐藏，网络继续运行。',
+  'liteTrayReleaseFailedNotice': '轻量菜单栏未能接管界面。窗口已隐藏，网络继续运行。',
   'credentialSectionTitle': '认证凭据',
   'credentialSaved': '已安全保存',
   'credentialNotSaved': '未保存凭据',

@@ -56,7 +56,31 @@ python3 "$ROOT_DIR/scripts/release/verify_release_identity.py" \
   --manifest "$MANIFEST_PATH" \
   --app-info "$APP_DIR/Contents/Info.plist"
 
-echo "[package-flutter-macos] signing app after bundling the release daemon..."
+LITE_TRAY_APP="$APP_DIR/Contents/Library/LoginItems/P2WLANLiteTray.app"
+LITE_TRAY_BIN="$LITE_TRAY_APP/Contents/MacOS/p2wlan-lite-tray"
+LITE_TRAY_INFO="$LITE_TRAY_APP/Contents/Info.plist"
+if [[ ! -x "$LITE_TRAY_BIN" || ! -f "$LITE_TRAY_INFO" ]]; then
+  echo "Flutter app does not contain the signed P2WLAN Lite Tray helper: $LITE_TRAY_APP" >&2
+  exit 1
+fi
+LITE_ID="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$LITE_TRAY_INFO")"
+LITE_VERSION="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$LITE_TRAY_INFO")"
+LITE_EXECUTABLE="$(/usr/bin/plutil -extract CFBundleExecutable raw "$LITE_TRAY_INFO")"
+if [[ "$LITE_ID" != "com.p2wlan.client.lite-tray" || "$LITE_EXECUTABLE" != "p2wlan-lite-tray" || "$LITE_VERSION" != "$APP_VERSION" ]]; then
+  echo "Bundled Lite Tray helper identity/version mismatch (id=$LITE_ID exec=$LITE_EXECUTABLE version=$LITE_VERSION expected=$APP_VERSION)" >&2
+  exit 1
+fi
+chmod 0755 "$LITE_TRAY_BIN"
+
+echo "[package-flutter-macos] signing nested Lite Tray helper before the app..."
+codesign \
+  --force \
+  --sign - \
+  --identifier com.p2wlan.client.lite-tray \
+  "$LITE_TRAY_APP"
+codesign --verify --strict --verbose=2 "$LITE_TRAY_APP"
+
+echo "[package-flutter-macos] signing app after bundling the release daemon and Lite Tray helper..."
 codesign \
   --force \
   --sign - \

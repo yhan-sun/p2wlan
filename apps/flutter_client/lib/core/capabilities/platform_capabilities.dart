@@ -29,6 +29,7 @@ class PlatformCapabilities {
     this.canConfigureWakeTarget = false,
     this.canAutoStartPersonalNetwork = false,
     this.canConfigureTransportOverrides = false,
+    this.canReleaseUiToLiteTray = false,
     this.platform,
   });
 
@@ -82,6 +83,9 @@ class PlatformCapabilities {
   /// This desktop host can pass validated runtime-only transport overrides.
   final bool canConfigureTransportOverrides;
 
+  /// This desktop host can hand off window closing to the lite menu-bar helper.
+  final bool canReleaseUiToLiteTray;
+
   /// Baseline capabilities for a normalized OS name.
   ///
   /// Platform names include windows, macos, linux, android, ios, fuchsia,
@@ -107,6 +111,7 @@ class PlatformCapabilities {
           canConfigureWakeTarget: os == 'windows',
           canConfigureTransportOverrides: true,
           canAutoStartPersonalNetwork: true,
+          canReleaseUiToLiteTray: os == 'macos',
           platform: os,
         );
       case 'android':
@@ -237,6 +242,7 @@ class PlatformCapabilities {
           canConfigureTransportOverrides && !off('canControlLocalDaemon'),
       canAutoStartPersonalNetwork:
           canAutoStartPersonalNetwork && !off('canActAsLocalVpnNode'),
+      canReleaseUiToLiteTray: canReleaseUiToLiteTray,
       platform: platform,
     );
   }

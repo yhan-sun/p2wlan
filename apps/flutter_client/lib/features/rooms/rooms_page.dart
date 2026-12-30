@@ -89,6 +89,7 @@ class RoomsPage extends StatefulWidget {
     this.showHeader = true,
     this.showOverviewActions = true,
     this.onHeaderActionsChanged,
+    this.onBusyChanged,
   });
   final SettingsStore settingsStore;
   final StatusStore statusStore;
@@ -105,6 +106,7 @@ class RoomsPage extends StatefulWidget {
   /// and calls [RoomsPageState.openJoinDialog]/[openCreateDialog]/
   /// [openManageOwnedRoom].
   final ValueChanged<RoomsHeaderActionsState>? onHeaderActionsChanged;
+  final ValueChanged<bool>? onBusyChanged;
   final Uri? initialInvitation;
   final VoidCallback? onInvitationHandled;
   final String? initialRoomId;
@@ -182,6 +184,13 @@ class RoomsPageState extends State<RoomsPage> {
   int _authenticationFailureRevision = 0;
   bool _loading = true;
   bool _busy = false;
+
+  void _setBusy(bool busy) {
+    if (_busy == busy) return;
+    setState(() => _busy = busy);
+    widget.onBusyChanged?.call(busy);
+  }
+
   Future<void>? _activeRefresh;
   bool get _refreshing => _activeRefresh != null;
   bool _visibleRefresh = false;
@@ -378,6 +387,7 @@ class RoomsPageState extends State<RoomsPage> {
 
   @override
   void dispose() {
+    if (_busy) widget.onBusyChanged?.call(false);
     _parallel.removeListener(_parallelChanged);
     widget.statusStore.removeListener(_parallelChanged);
     _timer?.cancel();
@@ -674,10 +684,8 @@ class RoomsPageState extends State<RoomsPage> {
     final owner = _noticeOwner;
     bool current() => isCurrent() && owner == _noticeOwner;
     _generation++;
-    setState(() {
-      _busy = true;
-      _operationError = null;
-    });
+    _setBusy(true);
+    setState(() => _operationError = null);
     try {
       await operation(current);
       if (current() && success != null) _notify(success, owner: owner);
@@ -688,7 +696,7 @@ class RoomsPageState extends State<RoomsPage> {
         }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) _setBusy(false);
     }
     if (current() && _authenticationError == null) {
       await _refreshAfterChange();
@@ -800,14 +808,14 @@ class RoomsPageState extends State<RoomsPage> {
                 }
                 if (_authenticationError case final failure?) throw failure;
                 _generation++;
-                setState(() => _busy = true);
+                _setBusy(true);
                 try {
                   await onSubmit(values, current);
                 } catch (error) {
                   if (current()) _recordAuthenticationError(error, current);
                   rethrow;
                 } finally {
-                  if (mounted) setState(() => _busy = false);
+                  if (mounted) _setBusy(false);
                 }
               },
       ),

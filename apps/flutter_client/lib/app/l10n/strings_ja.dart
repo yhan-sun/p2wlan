@@ -403,6 +403,12 @@ const Map<String, String> appStringsJa = {
   'closeBehavior': 'ウィンドウを閉じる動作',
   'closeBehaviorHelper': 'メインウィンドウを閉じた後もバックグラウンドで実行を続けるかどうかを選択します。',
   'closeBehaviorKeepRunning': 'バックグラウンドで実行を続ける',
+  'closeBehaviorReleaseUi': 'UI をライトトレイに解放',
+  'closeBehaviorReleaseUiHelper': 'このウィンドウを閉じて UI を終了し、ライトメニューバーヘルパーがネットワークとセッションを維持します。メニューバーのアイコンをクリックすると UI を再度開きます。',
+  'liteTrayReleaseBlockedNotice':
+      '保存されていない設定または進行中の操作があるため、UI を解放できませんでした。ウィンドウを非表示にしましたが、ネットワークは継続しています。',
+  'liteTrayReleaseFailedNotice':
+      'ライトメニューバーが UI を引き継げませんでした。ウィンドウを非表示にしましたが、ネットワークは継続しています。',
   'credentialSectionTitle': '認証情報',
   'credentialSaved': '安全に保存済み',
   'credentialNotSaved': '認証情報なし',
