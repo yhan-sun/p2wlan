@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 from pathlib import Path
 import secrets
 import socket
@@ -26,6 +27,58 @@ REQUEST, RESPONSE = 0, 1
 MAX_FRAME = 1200
 MAX_FRAMES = 16_384
 STATUSES = ("success", "timeout", "send_error", "not_sent", "cancelled")
+ACCEPT_BARRIER_BYTES = b"accepted\n"
+
+
+class AcceptBarrierTimeout(TimeoutError):
+    """The optional peer-accept readiness file did not appear in time."""
+
+
+def publish_accept_barrier(path: Path) -> None:
+    """Echo side: atomically publish exactly once after the kernel accepts."""
+    validate_output_path(path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        try:
+            if os.write(descriptor, ACCEPT_BARRIER_BYTES) != len(ACCEPT_BARRIER_BYTES):
+                raise OSError("short accept barrier write")
+        finally:
+            os.close(descriptor)
+        validate_output_path(path)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            temporary.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def wait_accept_barrier(path: Path, deadline: int) -> None:
+    """Probe side: bounded wait for the verifiable peer accept readiness file."""
+    path = Path(path)
+    if not path.is_absolute():
+        raise ValueError("accept barrier must be an absolute path outside Git checkouts")
+    while True:
+        if time.monotonic_ns() >= deadline:
+            raise AcceptBarrierTimeout("peer accept barrier deadline")
+        if path.is_symlink() or path.exists():
+            if time.monotonic_ns() >= deadline:
+                raise AcceptBarrierTimeout("peer accept barrier deadline")
+            if (path.is_symlink() or not path.is_file()
+                    or path.stat().st_size != len(ACCEPT_BARRIER_BYTES)):
+                raise ValueError("accept barrier is not the expected regular file")
+            content = path.read_bytes()
+            if time.monotonic_ns() >= deadline:
+                raise AcceptBarrierTimeout("peer accept barrier deadline")
+            if content != ACCEPT_BARRIER_BYTES:
+                raise ValueError("accept barrier content invalid")
+            return
+        left = deadline - time.monotonic_ns()
+        if left <= 0:
+            raise AcceptBarrierTimeout("peer accept barrier deadline")
+        time.sleep(min(left, 10_000_000) / 1_000_000_000)
 
 
 def encode(config: Config, sequence: int, nonce: str, kind: int) -> bytes:
@@ -120,7 +173,8 @@ def wait_scheduled(planned: int, end: int) -> None:
 
 def run_probe(config: Config, supplied_socket: socket.socket | None = None,
               request_plan: Path | None = None, write_facts_fd: int | None = None,
-              completion_barrier: Path | None = None, observe_tcp: bool = False) -> dict:
+              completion_barrier: Path | None = None, observe_tcp: bool = False,
+              accept_barrier: Path | None = None) -> dict:
     config.validate()
     report = base_report(config, "probe")
     observations = None
@@ -141,15 +195,31 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
     end = started + config.duration_ms * NS_PER_MS
     sock = None
     termination = "completed"
+    facts_started = False
     try:
-        if facts is not None:
+        if facts is not None and accept_barrier is None:
             facts.start(started, config.duration_ms)
+            facts_started = True
         sock = bound_socket(config, supplied_socket)
         sock.settimeout(remaining(min(end, started + config.timeout_ms * NS_PER_MS)))
         report["connection_attempts"] += 1
         sock.connect(config.target)
         if sock.getpeername() != config.target:
             raise OSError("connected TCP peer differs from explicit target")
+        if accept_barrier is not None:
+            # Bounded, verifiable scenario readiness: the echo side publishes
+            # this only after its kernel TCP handshake is accepted. The request
+            # schedule starts after readiness, preserving short durations and
+            # never creating catch-up bursts from a pre-schedule wait.
+            wait_accept_barrier(
+                accept_barrier,
+                time.monotonic_ns() + config.timeout_ms * NS_PER_MS,
+            )
+            started = time.monotonic_ns()
+            end = started + config.duration_ms * NS_PER_MS
+            if facts is not None:
+                facts.start(started, config.duration_ms)
+                facts_started = True
         if facts is not None:
             facts.socket(sock, config.target)
         if observations is not None:
@@ -207,8 +277,11 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
     except KeyboardInterrupt:
         termination = "interrupted"
     except TimeoutError as error:
-        report["socket_error_errno"] = error.errno
-        termination = "connect_deadline"
+        if isinstance(error, AcceptBarrierTimeout):
+            termination = "accept_barrier_deadline"
+        else:
+            report["socket_error_errno"] = error.errno
+            termination = "connect_deadline"
     except OSError as error:
         report["socket_error_errno"] = error.errno
         termination = "bind_failed" if sock is None else "connect_failed"
@@ -235,6 +308,13 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
         if sock is not None and supplied_socket is None:
             sock.close()
         if facts is not None:
+            if not facts_started:
+                # Failure before the post-barrier schedule anchor (for example
+                # an expected TCP connect_deadline): the original start event
+                # must still precede the finish event so the write stream is
+                # evaluable. Successful barrier runs already emitted start
+                # with the rebased schedule clock inside try.
+                facts.start(started, config.duration_ms)
             report["write_facts"] = facts.finish(termination)
     report.update(elapsed_ns=elapsed, termination_reason=termination)
     return report
@@ -242,7 +322,8 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
 
 def run_echo(config: Config, supplied_listener: socket.socket | None = None,
              on_ready: Callable[[], None] | None = None,
-             completion_barrier: Path | None = None, observe_tcp: bool = False) -> dict:
+             completion_barrier: Path | None = None, observe_tcp: bool = False,
+             accept_barrier: Path | None = None) -> dict:
     config.validate()
     report = base_report(config, "echo")
     observations = None
@@ -270,6 +351,8 @@ def run_echo(config: Config, supplied_listener: socket.socket | None = None,
         else:
             if observations is not None:
                 observations.begin(connection)
+            if accept_barrier is not None:
+                publish_accept_barrier(accept_barrier)
             while report["received_frames"] < MAX_FRAMES:
                 raw_frame = read_frame(connection, deadline)
                 frame_read_complete = time.monotonic_ns() if observe_tcp else None
@@ -396,6 +479,8 @@ def main() -> int:
                         help="probe only: already nonblocking writable POSIX pipe; requires request plan")
     parser.add_argument("--completion-barrier", type=Path,
                         help="optional controller window-delivery handoff before TCP close; no native credit")
+    parser.add_argument("--accept-barrier", type=Path,
+                        help="optional scenario readiness: echo publishes after kernel accept; probe waits then starts the request schedule")
     args = parser.parse_args()
     config = Config((args.bind_ip, args.bind_port), (args.target_ip, args.target_port),
                     args.run_nonce, args.round_nonce, args.count, args.interval_ms,
@@ -403,17 +488,21 @@ def main() -> int:
     try:
         config.validate()
         validate_output_path(args.output)
+        if args.accept_barrier is not None:
+            validate_output_path(args.accept_barrier)
         if args.role == "echo" and args.request_plan is not None:
             raise ValueError("request plans apply only to the probe role")
         if args.role == "echo" and args.write_facts_fd is not None:
             raise ValueError("write facts apply only to the probe role")
         if args.role == "probe":
             report = run_probe(config, request_plan=args.request_plan, write_facts_fd=args.write_facts_fd,
-                               completion_barrier=args.completion_barrier, observe_tcp=args.observe_tcp)
+                               completion_barrier=args.completion_barrier, observe_tcp=args.observe_tcp,
+                               accept_barrier=args.accept_barrier)
             validate_probe(report)
         else:
             report = run_echo(config, on_ready=lambda: print('{"event":"echo_ready","scope":"os_tcp_echo"}', flush=True),
-                              completion_barrier=args.completion_barrier, observe_tcp=args.observe_tcp)
+                              completion_barrier=args.completion_barrier, observe_tcp=args.observe_tcp,
+                              accept_barrier=args.accept_barrier)
         write_report(args.output, report)
     except (OSError, ValueError) as error:
         parser.exit(2, f"tcp-business-probe: {error}\n")

@@ -252,8 +252,18 @@ def measure(lab: EvidenceLab, groups: OwnedGroups, entry: dict, out: Path, snaps
     echo_report, probe_report = out / (stem + "-echo.json"), out / (stem + "-probe.json")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("P2WLAN_")}
     echo_argv = tool_argv(tool, "echo", destination, bind, entry, echo_report)
+    accept_barrier = None
     if protocol == "tcp" and getattr(lab.args, "kernel_read_facts", False):
         echo_argv.extend(["--completion-barrier", str(out / (stem + "-window-handoff.json"))])
+        # Scenario readiness only: the echo publishes this file after the
+        # kernel accepts the TCP connection, and the probe waits for it before
+        # starting its original request schedule. This removes the handshake
+        # control-packet epoch race without retrying, delaying capture inside
+        # the daemon, weakening any assertion, or consuming request duration.
+        accept_barrier = out / (stem + "-accept-barrier")
+        if accept_barrier.exists() or accept_barrier.is_symlink():
+            raise RuntimeError("original accept barrier already exists")
+        echo_argv.extend(["--accept-barrier", str(accept_barrier)])
     if protocol == "tcp" and getattr(lab.args, "layered_measurements", False):
         echo_argv.append("--observe-tcp")
     echo = groups.spawn(stem + "-echo", ["ip", "netns", "exec", lab.ns(lab.daemons[target]["namespace"]),
@@ -276,6 +286,8 @@ def measure(lab: EvidenceLab, groups: OwnedGroups, entry: dict, out: Path, snaps
     if revocation is not None:
         revocation.prepare(capture, kernel)
     probe_argv = tool_argv(tool, "probe", bind, destination, entry, probe_report)
+    if accept_barrier is not None:
+        probe_argv.extend(["--accept-barrier", str(accept_barrier)])
     if protocol == "tcp" and getattr(lab.args, "layered_measurements", False):
         probe_argv.append("--observe-tcp")
     if capture is not None:
