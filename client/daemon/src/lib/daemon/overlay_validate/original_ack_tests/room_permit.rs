@@ -7,6 +7,7 @@ pub(in super::super) enum RoomCase {
     Fresh,
     Renewed,
     Shortened,
+    Expired,
     Revoked,
     ForeignOwner,
     DisabledReplacement,
@@ -60,7 +61,64 @@ pub(super) async fn exercise_room(
         ))
         .await;
     }
+    if case == RoomCase::Expired {
+        require(
+            a.room.replace(
+                a.vip,
+                [(a.remote_node.to_string(), a.remote_vip.to_string())],
+                Instant::now(),
+                1,
+            ),
+            "short expiring room grant failed",
+        )?;
+    }
     let (request, _echo, ack) = original_request_and_echo(a, b, path, budget).await?;
+    if case == RoomCase::Expired {
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let completed_before = burst_complete_count(a);
+        a.bursts.insert(
+            a.remote_node.to_string(),
+            OverlayBurst {
+                armed: true,
+                nonces: vec![request.clone()],
+                sent: 1,
+                received: 0,
+                fired_at: Some(Instant::now()),
+            },
+        );
+        let received = a.stats.received_valid;
+        let rounds = a.stats.verified_round_trips;
+        require(
+            commit(a, &request, &ack)?
+                == OverlayCreditOutcome::Stale(OverlayCreditStale::RoomAuthority),
+            "actually expired room permit gained native ACK credit",
+        )?;
+        native_handler(a, ack, budget).await?;
+        require(
+            !request.native_ack_credited_for_test()
+                && a.stats.received_valid == received
+                && a.stats.verified_round_trips == rounds
+                && a.bursts.contains_key(a.remote_node)
+                && burst_complete_count(a) == completed_before,
+            "expired room rejection completed the Fresh-only burst",
+        )?;
+        a.bursts.remove(a.remote_node);
+        require(
+            a.room.replace(
+                a.vip,
+                [(a.remote_node.to_string(), a.remote_vip.to_string())],
+                Instant::now(),
+                30,
+            ),
+            "room reauthorization after expiry failed",
+        )?;
+        let (next, _echo, next_ack) = original_request_and_echo(a, b, path, budget).await?;
+        require(
+            !Arc::ptr_eq(&request, &next),
+            "expired room recovery reused the old canonical",
+        )?;
+        return native_fresh(a, &next, next_ack, path, budget).await;
+    }
     let record = request
         .physical_publication
         .record()
@@ -132,6 +190,17 @@ pub(super) async fn exercise_room(
     }
     let rounds = a.stats.verified_round_trips;
     let received = a.stats.received_valid;
+    let completed_before = burst_complete_count(a);
+    a.bursts.insert(
+        a.remote_node.to_string(),
+        OverlayBurst {
+            armed: true,
+            nonces: vec![request.clone()],
+            sent: 1,
+            received: 0,
+            fired_at: Some(Instant::now()),
+        },
+    );
     require(
         commit(a, &request, &ack)?
             == OverlayCreditOutcome::Stale(OverlayCreditStale::RoomAuthority),
@@ -141,9 +210,12 @@ pub(super) async fn exercise_room(
     require(
         !request.native_ack_credited_for_test()
             && a.stats.verified_round_trips == rounds
-            && a.stats.received_valid == received,
-        "room rejection consumed once or diagnostics",
+            && a.stats.received_valid == received
+            && a.bursts.contains_key(a.remote_node)
+            && burst_complete_count(a) == completed_before,
+        "room rejection consumed once, completed burst or inflated diagnostics",
     )?;
+    a.bursts.remove(a.remote_node);
     a.room = old_owner;
     let (next, _echo, next_ack) = original_request_and_echo(a, b, path, budget).await?;
     require(

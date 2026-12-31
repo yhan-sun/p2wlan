@@ -52,6 +52,7 @@ mod echo_contention;
 pub(super) use echo_contention::EchoContentionCase;
 #[path = "publication_order.rs"]
 mod publication_order;
+pub(super) use publication_order::PublicationOrderCase;
 #[path = "runtime_vip.rs"]
 mod runtime_vip;
 pub(super) use runtime_vip::RuntimeVipCase;
@@ -101,6 +102,7 @@ pub(super) enum Scenario {
     EchoTransfer(EchoCase),
     EchoContention(EchoContentionCase),
     PublicationOrder,
+    PublicationOrderPolicyRejected,
     RelayEchoAfterDirect,
     RuntimeVip(RuntimeVipCase),
     Room(RoomCase),
@@ -108,6 +110,16 @@ pub(super) enum Scenario {
 
 fn require(condition: bool, reason: &str) -> Check {
     condition.then_some(()).ok_or_else(|| reason.to_string())
+}
+
+fn burst_complete_count(endpoint: &Endpoint) -> usize {
+    endpoint
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .filter(|event| event.event == "overlay_burst_complete")
+        .count()
 }
 
 fn stats() -> OverlayStats {
@@ -1890,6 +1902,17 @@ async fn exercise_with_runtime_vip(
                     &mut owners,
                     budget,
                     path,
+                    PublicationOrderCase::Normal,
+                )
+                .await
+            } else if scenario == Scenario::PublicationOrderPolicyRejected {
+                publication_order::exercise_publication_order(
+                    &mut a,
+                    &mut b,
+                    &mut owners,
+                    budget,
+                    path,
+                    PublicationOrderCase::RelayPolicyRejected,
                 )
                 .await
             } else {
