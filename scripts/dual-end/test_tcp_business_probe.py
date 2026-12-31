@@ -3,8 +3,10 @@
 import copy
 import errno
 import json
+from pathlib import Path
 import socket
 import struct
+import tempfile
 import threading
 import time
 import unittest
@@ -29,14 +31,14 @@ class TcpControls(unittest.TestCase):
             self.assertEqual(sleeps, [.01, .004])
             self.assertEqual(now[0], min(planned, end))
 
-    def fixture(self, count=2, timeout_ms=200):
+    def fixture(self, count=2, timeout_ms=200, interval_ms=20, duration_ms=1000):
         client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         client.bind(("127.0.0.1", 0))
         listener.bind(("127.0.0.1", 0))
         a, b = client.getsockname(), listener.getsockname()
-        probe = Config(a, b, "11" * 16, "22" * 16, count, 20, timeout_ms, 1000, 16)
-        echo = Config(b, a, probe.run_nonce, probe.round_nonce, count, 20, timeout_ms, 1000, 16)
+        probe = Config(a, b, "11" * 16, "22" * 16, count, interval_ms, timeout_ms, duration_ms, 16)
+        echo = Config(b, a, probe.run_nonce, probe.round_nonce, count, interval_ms, timeout_ms, duration_ms, 16)
         return client, listener, probe, echo
 
     def test_actual_one_connection_two_matching_responses_and_socket_cleanup(self):
@@ -65,9 +67,128 @@ class TcpControls(unittest.TestCase):
         self.assertEqual(result["echo"]["accepted_connections"], 1)
         self.assertNotIn("connection_attempts", result["echo"])
         self.assertEqual(report["connection_attempts"], 1)
-        self.assertGreaterEqual(
-            report["requests"][0]["sent_offset_ns"], tool.CONNECT_SETTLE_NS)
         self.assertEqual(report["evidence"], UNVERIFIED)
+
+    def test_normal_path_without_barrier_keeps_original_short_schedule(self):
+        client, listener, probe, echo = self.fixture(
+            count=2, timeout_ms=100, interval_ms=20, duration_ms=200)
+        ready = threading.Event()
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(echo=tool.run_echo(echo, listener, ready.set)))
+        worker.start()
+        calls = []
+        original_wait = tool.wait_scheduled
+
+        def record_wait(planned, end):
+            calls.append((planned, end))
+            original_wait(planned, end)
+
+        try:
+            self.assertTrue(ready.wait(1))
+            with patch.object(tool, "wait_scheduled", side_effect=record_wait):
+                report = tool.run_probe(probe, client)
+        finally:
+            client.close()
+            worker.join(2)
+            listener.close()
+        self.assertFalse(worker.is_alive())
+        records = tool.validate_probe(report)
+        self.assertEqual([r["status"] for r in records], ["success", "success"])
+        # Exactly one scheduling wait per original request: no extra generic
+        # pre-request delay inserted before the first packet.
+        self.assertEqual(len(calls), len(records))
+        self.assertLess(report["requests"][0]["sent_offset_ns"], 100_000_000)
+        self.assertGreaterEqual(report["requests"][1]["sent_offset_ns"], 20_000_000)
+
+    def test_accept_barrier_delays_schedule_start_and_preserves_first_packet_and_interval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            client, listener, probe, echo = self.fixture(
+                count=2, timeout_ms=500, interval_ms=500, duration_ms=1000)
+            ready = threading.Event()
+            result = {}
+            original_publish = tool.publish_accept_barrier
+
+            def delayed_publish(path):
+                time.sleep(.3)
+                original_publish(path)
+
+            worker = threading.Thread(
+                target=lambda: result.update(echo=tool.run_echo(
+                    echo, listener, ready.set, accept_barrier=barrier)))
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(1))
+                with patch.object(tool, "publish_accept_barrier", side_effect=delayed_publish):
+                    report = tool.run_probe(probe, client, accept_barrier=barrier)
+            finally:
+                client.close()
+                worker.join(3)
+                listener.close()
+            self.assertFalse(worker.is_alive())
+            self.assertTrue(barrier.is_file())
+            records = tool.validate_probe(report)
+            self.assertEqual([r["status"] for r in records], ["success", "success"])
+            # The 300ms barrier delay happened before the request clock started:
+            # the first packet is not shifted by that delay, and the second
+            # request keeps the original 500ms interval rather than catching up.
+            self.assertLess(report["requests"][0]["sent_offset_ns"], 200_000_000)
+            self.assertGreaterEqual(report["requests"][1]["sent_offset_ns"], 500_000_000)
+
+    def test_accept_barrier_short_single_request_deadline_is_not_consumed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            client, listener, probe, echo = self.fixture(
+                count=1, timeout_ms=100, interval_ms=10, duration_ms=100)
+            ready = threading.Event()
+            result = {}
+            worker = threading.Thread(
+                target=lambda: result.update(echo=tool.run_echo(
+                    echo, listener, ready.set, accept_barrier=barrier)))
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(1))
+                report = tool.run_probe(probe, client, accept_barrier=barrier)
+            finally:
+                client.close()
+                worker.join(2)
+                listener.close()
+            self.assertFalse(worker.is_alive())
+            records = tool.validate_probe(report)
+            self.assertEqual([r["status"] for r in records], ["success"])
+            self.assertLess(report["requests"][0]["sent_offset_ns"], 100_000_000)
+
+    def test_missing_accept_barrier_fails_bounded_without_sending_requests(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "missing-accept-barrier"
+            client, listener, probe, _ = self.fixture(
+                count=2, timeout_ms=50, interval_ms=20, duration_ms=100)
+            listener.listen(1)
+            received = []
+            def peer():
+                connection, _ = listener.accept()
+                with connection:
+                    connection.settimeout(.5)
+                    try:
+                        received.append(connection.recv(4096))
+                    except OSError:
+                        pass
+            worker = threading.Thread(target=peer)
+            worker.start()
+            started = time.monotonic()
+            try:
+                report = tool.run_probe(probe, client, accept_barrier=barrier)
+            finally:
+                client.close()
+                worker.join(2)
+                listener.close()
+            self.assertFalse(worker.is_alive())
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 1.0)
+            self.assertEqual(report["termination_reason"], "accept_barrier_deadline")
+            self.assertEqual([r["status"] for r in report["requests"]], ["not_sent", "not_sent"])
+            self.assertEqual(received, [b""])
+            tool.validate_probe(report)
 
     def test_wrong_request_response_cannot_credit_and_no_reconnect(self):
         client, listener, probe, _ = self.fixture()
