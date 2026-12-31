@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
-import '../../app/navigation_model.dart';
 import 'app_motion.dart';
 
 /// Vertically stacked navigation rows with one shared selection highlight.
 ///
 /// The highlight is painted by [SidebarNavListRenderBox] behind the real
-/// [SidebarItem] children. It uses their laid-out geometry and only repaints
-/// while sliding; the item tree is not rebuilt or measured per animation frame.
-class SidebarNavList extends StatefulWidget {
+/// item children. It uses their laid-out geometry and only repaints while
+/// sliding; the item tree is not rebuilt or measured per animation frame.
+class SidebarNavList<T> extends StatefulWidget {
   const SidebarNavList({
     super.key,
     required this.groups,
@@ -25,10 +24,9 @@ class SidebarNavList extends StatefulWidget {
 
   static const slideDuration = Duration(milliseconds: 200);
 
-  final List<List<P2WlanSection>> groups;
-  final P2WlanSection? selected;
-  final Widget Function(BuildContext context, P2WlanSection section)
-  itemBuilder;
+  final List<List<T>> groups;
+  final T? selected;
+  final Widget Function(BuildContext context, T item) itemBuilder;
   final EdgeInsetsGeometry padding;
   final double itemGap;
   final double groupGap;
@@ -40,10 +38,10 @@ class SidebarNavList extends StatefulWidget {
   final Key? listKey;
 
   @override
-  State<SidebarNavList> createState() => _SidebarNavListState();
+  State<SidebarNavList<T>> createState() => _SidebarNavListState<T>();
 }
 
-class _SidebarNavListState extends State<SidebarNavList>
+class _SidebarNavListState<T> extends State<SidebarNavList<T>>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -75,11 +73,11 @@ class _SidebarNavListState extends State<SidebarNavList>
 
   @override
   Widget build(BuildContext context) {
-    final flattened = <P2WlanSection>[];
+    final flattened = <T>[];
     final groupIndexes = <int>[];
     for (final (groupIndex, group) in widget.groups.indexed) {
-      for (final section in group) {
-        flattened.add(section);
+      for (final item in group) {
+        flattened.add(item);
         groupIndexes.add(groupIndex);
       }
     }
@@ -88,6 +86,7 @@ class _SidebarNavListState extends State<SidebarNavList>
         ? -1
         : flattened.indexOf(selected);
     final selectedIndex = rawSelectedIndex >= 0 ? rawSelectedIndex : null;
+
     return SingleChildScrollView(
       padding: widget.padding,
       child: _SidebarNavListRenderObjectWidget(

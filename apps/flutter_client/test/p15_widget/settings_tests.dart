@@ -12,6 +12,7 @@ Future<_Stores> _pumpSettings(
   UpdateService? updateService,
   DaemonController? daemonController,
   Size physicalSize = const Size(800, 2400),
+  ThemeData? theme,
 }) async {
   tester.view.physicalSize = physicalSize;
   tester.view.devicePixelRatio = 1;
@@ -34,7 +35,7 @@ Future<_Stores> _pumpSettings(
     onDirtyChanged: onDirtyChanged,
     updateService: updateService,
   );
-  await tester.pumpWidget(_TestApp(child: page));
+  await tester.pumpWidget(_TestApp(theme: theme, child: page));
   await tester.pumpAndSettle();
   return stores;
 }

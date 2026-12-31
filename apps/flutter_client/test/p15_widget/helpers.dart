@@ -272,14 +272,17 @@ class _FakeControlApi extends ControlApi {
 }
 
 class _TestApp extends StatelessWidget {
-  const _TestApp({required this.child, this.strings});
+  const _TestApp({required this.child, this.strings, this.theme});
 
   final Widget child;
   final AppStrings? strings;
+  final ThemeData? theme;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: theme,
       home: AppStringsScope(
         strings: strings ?? AppStrings.fromCode(AppLanguage.english.code),
         child: ScaffoldMessenger(child: Scaffold(body: child)),

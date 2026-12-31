@@ -12,6 +12,7 @@ class _SettingsTapSurface extends StatefulWidget {
     this.focusNode,
     this.interactionKey,
     this.selected = false,
+    this.showSelectionBackground = true,
     this.outlineOnHover = true,
     this.radius = 8,
   });
@@ -21,6 +22,7 @@ class _SettingsTapSurface extends StatefulWidget {
   final FocusNode? focusNode;
   final Key? interactionKey;
   final bool selected;
+  final bool showSelectionBackground;
   final bool outlineOnHover;
   final double radius;
 
@@ -37,6 +39,7 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
   FocusNode? _managedFocusNode;
   var _focused = false;
   var _pressed = false;
+  var _hovered = false;
 
   FocusNode get _surfaceFocusNode =>
       widget.focusNode ??
@@ -55,9 +58,18 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
         oldWidget.onTap != widget.onTap) {
       _surfaceFocusNode.canRequestFocus = widget.onTap != null;
     }
+    if (oldWidget.selected != widget.selected) {
+      // A row that just stopped being selected must not reveal a hover fade
+      // that was suppressed while it was selected. Snap to the pointer state
+      // so the shared highlight is the only moving selection surface.
+      final target = _hovered ? 1.0 : 0.0;
+      _hover.stop();
+      _hover.value = target;
+    }
   }
 
   void _setHover(bool inside) {
+    _hovered = inside;
     if (MediaQuery.disableAnimationsOf(context)) {
       _hover.value = inside ? 1 : 0;
       return;
@@ -83,12 +95,19 @@ class _SettingsTapSurfaceState extends State<_SettingsTapSurface>
     final colors = P2WlanColors.of(context);
     final radius = BorderRadius.circular(widget.radius);
     final focusColor = Theme.of(context).colorScheme.primary;
-    final rest = widget.selected ? colors.selectedSurface : Colors.transparent;
-    final hover = widget.selected
-        ? colors.selectedSurface
-        : widget.outlineOnHover
+    final hoverColor = widget.outlineOnHover
         ? colors.hoverSurface
         : colors.hoverSurface.withValues(alpha: 0.65);
+    final selectedFill = widget.showSelectionBackground
+        ? colors.selectedSurface
+        : Colors.transparent;
+    // Rest keeps the hover RGB at zero alpha so transparent-to-color fades
+    // never pass through black, and selected rows keep the exact same fill
+    // while hovered (or transparent when a shared highlight paints behind).
+    final rest = widget.selected
+        ? selectedFill
+        : hoverColor.withValues(alpha: 0);
+    final hover = widget.selected ? selectedFill : hoverColor;
     return AnimatedBuilder(
       animation: _hover,
       child: InkWell(
