@@ -16,8 +16,9 @@ import subprocess
 import tempfile
 import threading
 import time
+from urllib.parse import unquote, urlsplit
 
-from build import download, sha256, target_config
+from build import download, fetch_openwrt_file, sha256, target_config
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -25,11 +26,97 @@ class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_args) -> None:
         pass
 
+    def __init__(self, *args, cache_dir: Path | None = None, **kwargs) -> None:
+        self.cache_dir = cache_dir
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self) -> None:
+        self._serve_cached_or_static(head=False)
+
+    def do_HEAD(self) -> None:
+        self._serve_cached_or_static(head=True)
+
+    def _serve_cached_or_static(self, *, head: bool) -> None:
+        path = urlsplit(self.path).path
+        prefix = "/openwrt/"
+        if self.cache_dir is None or not path.startswith(prefix):
+            if head:
+                super().do_HEAD()
+            else:
+                super().do_GET()
+            return
+        relative = unquote(path[len(prefix):])
+        try:
+            cached = fetch_openwrt_file(relative, self.cache_dir)
+        except (ValueError, FileNotFoundError):
+            self.send_error(404)
+            return
+        except Exception as error:
+            print(f"OpenWrt feed cache fetch failed for {relative}: {error}", flush=True)
+            self.send_error(502)
+            return
+        try:
+            data = cached.read_bytes()
+        except OSError:
+            self.send_error(502)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        if not head:
+            self.wfile.write(data)
+
 
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def openwrt_dependencies(recipe: Path | None = None) -> list[str]:
+    """Read runtime package dependencies from the authoritative OpenWrt recipe."""
+    recipe_path = recipe or Path(__file__).resolve().parents[2] / "deploy" / "openwrt" / "Makefile"
+    try:
+        lines = recipe_path.read_text().splitlines()
+    except OSError as error:
+        raise ValueError(f"cannot read OpenWrt recipe: {recipe_path}") from error
+    for line in lines:
+        name, separator, value = line.partition(":=")
+        if not separator:
+            name, separator, value = line.partition("=")
+        if separator and name.strip() == "DEPENDS":
+            dependencies = [
+                token[1:]
+                for token in value.split()
+                if token.startswith("+") and len(token) > 1
+            ]
+            if dependencies:
+                return dependencies
+    raise ValueError(f"OpenWrt recipe has no package DEPENDS: {recipe_path}")
+
+
+def openwrt_install_commands(
+    series: str, guest_package: str, dependencies: list[str]
+) -> list[str]:
+    """Keep the untrusted-local-package exception scoped to the local artifact."""
+    if series == "25.12":
+        if not dependencies:
+            raise ValueError("OpenWrt apk install requires verified remote dependencies")
+        for dependency in dependencies:
+            if (
+                not dependency
+                or dependency.startswith("-")
+                or not all(char.isalnum() or char in "._+-" for char in dependency)
+            ):
+                raise ValueError(f"invalid OpenWrt dependency name: {dependency!r}")
+        return [
+            f"apk add {' '.join(dependencies)}",
+            f"apk add --no-network --allow-untrusted {guest_package}",
+        ]
+    if series == "24.10":
+        return [f"opkg install {guest_package}"]
+    raise ValueError(f"unsupported OpenWrt series: {series}")
 
 
 def verify(args: argparse.Namespace) -> None:
@@ -69,7 +156,11 @@ def verify(args: argparse.Namespace) -> None:
         }))
         shutil.copyfile(Path(__file__).resolve().parents[1] / "install-linux-cli.sh", public / "install-linux-cli.sh")
         shutil.copyfile(Path(__file__).resolve().parents[1] / "install-openwrt.sh", public / "install-openwrt.sh")
-        server = HTTPServer(("0.0.0.0", 0), partial(QuietHandler, directory=str(public)))
+        deps = work / "deps"
+        server = HTTPServer(
+            ("0.0.0.0", 0),
+            partial(QuietHandler, directory=str(public), cache_dir=deps),
+        )
         threading.Thread(target=server.serve_forever, daemon=True).start()
         ssh_port = free_port()
         if args.arch == "arm64":
@@ -192,12 +283,32 @@ def verify(args: argparse.Namespace) -> None:
             downloaded = remote(f"sha256sum {guest_package}").split()[0]
             if downloaded != sha256(package):
                 raise ValueError("package bytes changed before OpenWrt installation")
+            # Package feeds are immutable release artifacts and remain verified
+            # by the guest's signed opkg/apk indexes and package checksums. Serve
+            # them from a host-side cache fetched through verified mirrors so a
+            # transient public-feed failure cannot abort a real VM install; the
+            # VM still runs the real package manager and records every dep.
+            guest_mirror = f"http://192.168.1.2:{server.server_port}/openwrt"
+            remote(
+                "for file in /etc/opkg/distfeeds.conf /etc/apk/repositories.d/distfeeds.list; do "
+                f"if [ -f \"$file\" ]; then sed -i 's#https://downloads.openwrt.org#{guest_mirror}#g' \"$file\"; fi; done"
+            )
+            feeds = remote(
+                "cat /etc/opkg/distfeeds.conf /etc/apk/repositories.d/distfeeds.list 2>/dev/null || true"
+            )
+            if guest_mirror not in feeds:
+                raise ValueError("OpenWrt package feeds were not redirected to the local verified cache")
             manager = "apk" if args.series == "25.12" else "opkg"
             remote(f"for attempt in 1 2 3; do {manager} update && exit 0; "
                    '[ "$attempt" -lt 3 ] || exit 1; sleep 3; done', timeout=480)
-            install = (f"apk add --allow-untrusted {guest_package}" if args.series == "25.12"
-                       else f"opkg install {guest_package}")
-            remote(install, timeout=240)
+            # Install remote dependencies from the verified feed first. For apk,
+            # keep --allow-untrusted and --no-network scoped to the local
+            # artifact so no remote package can enter through that exception.
+            for install in openwrt_install_commands(
+                args.series, guest_package, openwrt_dependencies()
+            ):
+                remote(f"for attempt in 1 2 3; do {install} && exit 0; "
+                       '[ "$attempt" -lt 3 ] || exit 1; sleep 3; done', timeout=360)
             remote("! pidof p2wlan-daemon")  # unconfigured install must stay idle
             remote("/etc/init.d/p2wlan enable && /etc/init.d/p2wlan enabled")
             info = json.loads(remote("p2wlan-daemon --build-info"))

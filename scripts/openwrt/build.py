@@ -20,13 +20,24 @@ TARGETS = json.loads(Path(__file__).with_name("targets.json").read_text())
 ARM_ARCHES = ("aarch64_generic", "aarch64_cortex-a53", "aarch64_cortex-a72", "aarch64_cortex-a76")
 DOWNLOAD_MAX_ATTEMPTS = 12
 DOWNLOAD_TOTAL_DEADLINE_SECS = 1800
+DOWNLOAD_MIRROR_DEADLINE_SECS = 420
 DOWNLOAD_ATTEMPT_TIMEOUT_SECS = 600
 DOWNLOAD_CONNECT_TIMEOUT_SECS = 20
 DOWNLOAD_SPEED_TIME_SECS = 60
 DOWNLOAD_SPEED_LIMIT_BYTES_PER_SEC = 16384
 CURL_RANGE_UNSATISFIABLE_EXIT = 33
-DOWNLOAD_MIRROR_HOST = "mirrors.ustc.edu.cn"
+# Verified OpenWrt mirror roots. The previous USTC fallback returned HTTP 403
+# for the pinned release artifacts and consumed the fallback path on both SDK
+# failures; try several independently hosted release mirrors instead.
+DOWNLOAD_MIRROR_HOSTS = (
+    "mirrors.tuna.tsinghua.edu.cn",
+    "mirrors.nju.edu.cn",
+    "mirror.sjtu.edu.cn",
+)
 DOWNLOAD_MIRROR_PREFIX = "/openwrt"
+DOWNLOAD_FEED_ATTEMPTS = 2
+DOWNLOAD_FEED_TIMEOUT_SECS = 20
+DOWNLOAD_MIRROR_MARKER = ".openwrt-mirror"
 DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024
 DOWNLOAD_PARALLEL_CHUNKS = 8
 DOWNLOAD_CHUNK_ATTEMPTS = 6
@@ -71,15 +82,114 @@ def _curl_command(url: str, temporary: Path, attempt_timeout: int) -> list[str]:
     return command
 
 
-def mirror_candidates(url: str) -> list[str]:
-    """Return the primary URL followed by equivalent OpenWrt mirror URLs."""
+def mirror_candidates(url: str, *, primary_first: bool = True) -> list[str]:
+    """Return equivalent OpenWrt release URLs from verified mirrors."""
     parts = urlsplit(url)
-    candidates = [url]
-    if parts.netloc == "downloads.openwrt.org":
-        mirror = urlunsplit((parts.scheme, DOWNLOAD_MIRROR_HOST, DOWNLOAD_MIRROR_PREFIX + parts.path, "", ""))
-        if mirror != url:
-            candidates.append(mirror)
-    return candidates
+    if parts.scheme not in ("http", "https") or parts.netloc != "downloads.openwrt.org":
+        return [url]
+    mirrors = [
+        urlunsplit((parts.scheme, host, DOWNLOAD_MIRROR_PREFIX + parts.path, "", ""))
+        for host in DOWNLOAD_MIRROR_HOSTS
+    ]
+    candidates = [url, *mirrors] if primary_first else [*mirrors, url]
+    return list(dict.fromkeys(candidates))
+
+
+def fetch_openwrt_file(relative_path: str, cache_root: Path) -> Path:
+    """Cache one OpenWrt feed file from mirrors without weakening guest verification.
+
+    The guest's package manager still verifies signed indexes/package checksums;
+    this helper only makes transport reproducible and lets a warm VM run use
+    the cached release feed without reaching the public internet.
+    """
+    parts = relative_path.split("/")
+    if (
+        not relative_path
+        or relative_path.startswith("/")
+        or "\\" in relative_path
+        or not parts
+        or parts[0] != "releases"
+        or any(part in ("", ".", "..") for part in parts)
+        or any(not re.fullmatch(r"[A-Za-z0-9._~+@%-]+", part) for part in parts)
+    ):
+        raise ValueError(f"invalid OpenWrt feed path: {relative_path!r}")
+    destination = cache_root.joinpath(*parts)
+    if destination.is_file() and destination.stat().st_size > 0:
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".part")
+    url = "https://downloads.openwrt.org/" + relative_path
+    candidates = mirror_candidates(url, primary_first=False)
+    marker = cache_root / DOWNLOAD_MIRROR_MARKER
+    selected_host = marker.read_text().strip() if marker.is_file() else ""
+    selected = [
+        candidate for candidate in candidates if urlsplit(candidate).netloc == selected_host
+    ]
+    if selected:
+        # Keep every file in this cache from one mirror snapshot; mixing index,
+        # signature, and package files from mirrors with different sync ages
+        # would make the guest's signature/checksum verification fail.
+        candidates = selected
+    failures: list[str] = []
+    try:
+        for attempt in range(1, DOWNLOAD_FEED_ATTEMPTS + 1):
+            all_not_found = True
+            for mirror in candidates:
+                temporary.unlink(missing_ok=True)
+                command = [
+                    "curl",
+                    "--http1.1",
+                    "-fsSL",
+                    "--connect-timeout",
+                    "5",
+                    "--speed-time",
+                    "10",
+                    "--speed-limit",
+                    "1024",
+                    "--max-time",
+                    str(DOWNLOAD_FEED_TIMEOUT_SECS),
+                    "-w",
+                    "%{http_code}",
+                    mirror,
+                    "-o",
+                    str(temporary),
+                ]
+                try:
+                    result = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True,
+                        timeout=DOWNLOAD_FEED_TIMEOUT_SECS + 10,
+                    )
+                    if result.returncode != 0:
+                        code = result.stdout.strip()
+                        if code != "404":
+                            all_not_found = False
+                        failures.append(f"{mirror}: curl exit {result.returncode} HTTP {code or 'unknown'}")
+                        continue
+                except subprocess.SubprocessError as error:
+                    all_not_found = False
+                    failures.append(f"{mirror}: {error}")
+                    continue
+                if not temporary.is_file() or temporary.stat().st_size <= 0:
+                    all_not_found = False
+                    failures.append(f"{mirror}: empty response")
+                    continue
+                temporary.replace(destination)
+                try:
+                    marker.write_text(urlsplit(mirror).netloc)
+                except OSError:
+                    pass
+                return destination
+            if all_not_found:
+                raise FileNotFoundError(f"OpenWrt feed file not found: {relative_path}")
+            if attempt < DOWNLOAD_FEED_ATTEMPTS:
+                time.sleep(attempt)
+    finally:
+        temporary.unlink(missing_ok=True)
+    raise RuntimeError(
+        f"OpenWrt feed download failed: {relative_path}: " + "; ".join(failures[-6:])
+    )
 
 
 def probe_archive_size(url: str) -> int | None:
@@ -114,8 +224,11 @@ def download(url: str, path: Path, expected: str) -> None:
     mirrors = mirror_candidates(url)
     failures: list[str] = []
     for index, mirror in enumerate(mirrors):
+        # Keep a per-mirror budget so a throttled/stalled primary cannot consume
+        # the entire deadline and leave no time for verified fallback mirrors.
+        mirror_deadline = min(deadline, time.monotonic() + DOWNLOAD_MIRROR_DEADLINE_SECS)
         try:
-            _download_with_fallbacks(mirror, path, expected, deadline)
+            _download_with_fallbacks(mirror, path, expected, mirror_deadline)
             return
         except (TimeoutError, RuntimeError, ValueError) as error:
             if index == len(mirrors) - 1:
