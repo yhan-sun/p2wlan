@@ -823,3 +823,52 @@ async fn relay_selector_all_denied_or_closed_candidates_fail_bounded_without_own
     denied_server.await.unwrap();
     closed_server.await.unwrap();
 }
+
+#[tokio::test]
+async fn relay_selector_preserves_authentication_rejection_code() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let rejected_server = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let _ = p2pnet_relay::protocol::read_frame(&mut stream).await;
+            use tokio::io::AsyncWriteExt;
+            let _ = stream
+                .write_all(&p2pnet_relay::protocol::Frame::error(4012, "invalid ticket").encode())
+                .await;
+        }
+    });
+    let specs = vec![RelayCandidateConfig::legacy(format!("rejected@{addr}"))];
+    let outcome = select_relay(
+        &specs,
+        &[],
+        Duration::from_secs(1),
+        "node-a",
+        peer_manager(),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await;
+    assert!(
+        outcome.transport.is_none(),
+        "an authentication rejection must not leave an owner"
+    );
+    let candidate = &outcome.diagnostics.candidates[0];
+    assert_eq!(candidate.outcome.as_deref(), Some("failed"));
+    assert_eq!(candidate.error_code.as_deref(), Some("invalid_ticket"));
+    assert_eq!(
+        outcome.diagnostics.last_error_code.as_deref(),
+        Some("invalid_ticket")
+    );
+    assert!(
+        candidate
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("4012"))
+    );
+    assert!(crate::relay::is_permanent_relay_auth_error_code(
+        candidate.error_code.as_deref().unwrap()
+    ));
+    rejected_server.await.unwrap();
+}
