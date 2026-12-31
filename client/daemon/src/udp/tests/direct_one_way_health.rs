@@ -68,7 +68,6 @@ async fn one_way_direct_path_deactivates_despite_authenticated_inbound_punch() {
     // authenticated punch requests are processed by A's real inbound handler.
     let reader_a = tokio::spawn(a_udp.clone().run_inbound(tx_a));
     let mut history = Vec::new();
-    let mut expected_punch_events = 0usize;
     for miss in 1..=3 {
         let any_timeout = a_udp.run_keepalive_round(Duration::from_millis(10)).await;
         assert!(any_timeout, "keepalive round {miss} must time out");
@@ -89,7 +88,8 @@ async fn one_way_direct_path_deactivates_despite_authenticated_inbound_punch() {
             .send_probe_from_socket(0, Some("peer-a"), endpoint_a)
             .await
             .unwrap();
-        expected_punch_events += 1;
+        // `miss` is also the number of authenticated inbound punches expected
+        // after B's request on this iteration (1 after miss 1, 2 after miss 2).
         timeout(Duration::from_secs(2), async {
             loop {
                 let conn = a_peers.get_connection("peer-b").await.unwrap();
@@ -98,7 +98,7 @@ async fn one_way_direct_path_deactivates_despite_authenticated_inbound_punch() {
                     .iter()
                     .filter(|event| event.stage == "inbound_probe_received")
                     .count();
-                if punches >= expected_punch_events {
+                if punches >= miss {
                     break;
                 }
                 tokio::task::yield_now().await;
