@@ -9,6 +9,8 @@ use tokio::sync::oneshot;
 const NODE: &str = "relay-budget-fixture";
 const TICKET: &str = "synthetic-loopback-test-ticket";
 const SELECTION_LIMIT: Duration = Duration::from_secs(2);
+// Mirrors client/quic.rs CONNECT_BUDGET; asserted below rather than relaxed.
+const DIAL_BUDGET: Duration = Duration::from_millis(720);
 
 async fn expect_registration<R: AsyncRead + Unpin>(reader: &mut R) {
     let expected = Frame::new(
@@ -33,6 +35,17 @@ async fn until(observed: &AtomicBool, label: &str) {
     }
 }
 
+async fn until_join<T>(handle: &tokio::task::JoinHandle<T>, label: &str) {
+    let started = std::time::Instant::now();
+    while !handle.is_finished() {
+        assert!(
+            started.elapsed() < LIMIT,
+            "expected {label} was not reached"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
 async fn exercise_registration(
     reply: Option<Frame>,
     delay: Duration,
@@ -40,27 +53,40 @@ async fn exercise_registration(
     expect_tls: bool,
     expect_denial: bool,
 ) {
+    tokio::time::pause();
     let held_tls = remaining < SELECTION_LIMIT;
-    if held_tls {
-        tokio::time::pause();
-    }
+    let reservation = (remaining / 2).min(DIAL_BUDGET);
     let (ca, mut config) = identity("relay.example.invalid", 2020, 2050);
-    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = tcp.local_addr().unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config.clone()));
     config.alpn_protocols = vec![b"p2wlan-relay-dgram/1".to_vec()];
-    let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(config).unwrap();
-    let endpoint =
-        quinn::Endpoint::server(quinn::ServerConfig::with_crypto(Arc::new(crypto)), addr).unwrap();
+    let crypto = Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(config).unwrap());
+    let mut attempts = 0;
+    let (tcp, addr, endpoint) = loop {
+        attempts += 1;
+        assert!(
+            attempts <= 64,
+            "could not allocate a loopback port free for both TCP and UDP"
+        );
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        match quinn::Endpoint::server(quinn::ServerConfig::with_crypto(crypto.clone()), addr) {
+            Ok(endpoint) => break (tcp, addr, endpoint),
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("failed to bind QUIC loopback endpoint: {error}"),
+        }
+    };
     let registered = Arc::new(AtomicBool::new(false));
     let mark_registration = registered.clone();
+    let (reply_tx, reply_rx) = oneshot::channel();
     let quic = tokio::spawn(async move {
         let conn = endpoint.accept().await.unwrap().await.unwrap();
         let (mut writer, mut reader) = conn.accept_bi().await.unwrap();
         expect_registration(&mut reader).await;
         mark_registration.store(true, Ordering::Release);
         if let Some(frame) = reply {
-            tokio::time::sleep(delay).await;
+            if delay > Duration::ZERO {
+                let _ = reply_rx.await;
+            }
             writer.write_all(&frame.encode()).await.unwrap();
         }
         // In the stalled case, hold the authenticated stream open, with no reply.
@@ -68,7 +94,7 @@ async fn exercise_registration(
     });
     let accepted = Arc::new(AtomicBool::new(false));
     let mark_tcp = accepted.clone();
-    let (accepted_tx, accepted_rx) = oneshot::channel();
+    let (accepted_tx, mut accepted_rx) = oneshot::channel();
     let (tls_tx, tls_rx) = oneshot::channel();
     let tcp = tokio::spawn(async move {
         let (mut sock, _) = tcp.accept().await.unwrap();
@@ -79,6 +105,8 @@ async fn exercise_registration(
             assert_eq!((header[0], header[5]), (22, 1), "expected TLS ClientHello");
             mark_tcp.store(true, Ordering::Release);
             std::future::pending::<()>().await;
+        } else {
+            mark_tcp.store(true, Ordering::Release);
         }
         let mut stream = acceptor.accept(sock).await.unwrap();
         expect_registration(&mut stream).await;
@@ -115,17 +143,21 @@ async fn exercise_registration(
         // The fixture holds TLS open, so even after fallback begins the enclosing
         // deadline must still cancel at its original limit (allow one timer-wheel tick).
         until(&registered, "UDP registration").await;
-        tokio::time::advance(Duration::from_millis(324)).await;
+        tokio::time::advance(reservation - Duration::from_millis(1)).await;
         tokio::task::yield_now().await;
         assert!(!accepted.load(Ordering::Acquire));
         tokio::time::advance(Duration::from_millis(2)).await;
         until(&accepted, "TLS fallback").await;
         assert_eq!(
             deadline - tokio::time::Instant::now(),
-            Duration::from_millis(324)
+            reservation - Duration::from_millis(1)
         );
         assert!(!candidate.is_finished());
-        tokio::time::advance(Duration::from_millis(325)).await;
+        tokio::time::advance(
+            deadline.saturating_duration_since(tokio::time::Instant::now())
+                + Duration::from_millis(1),
+        )
+        .await;
         assert!(candidate.await.unwrap().is_err());
         tokio::time::resume();
         quic.abort();
@@ -133,6 +165,54 @@ async fn exercise_registration(
         let _ = tokio::join!(quic, tcp);
         return;
     }
+    // Keep the virtual clock frozen while real loopback I/O progresses. This
+    // keeps the budget deterministic under scheduler contention; the test
+    // deliberately advances only for simulated protocol wait/reply time.
+    until(&registered, "UDP registration").await;
+    if delay > Duration::ZERO {
+        assert!(
+            delay > DIAL_BUDGET,
+            "slow reply must exceed the dial budget"
+        );
+        assert!(
+            delay < remaining - reservation,
+            "slow reply must arrive before the QUIC registration deadline"
+        );
+        tokio::time::advance(DIAL_BUDGET).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !candidate.is_finished(),
+            "slow QUIC reply arrived before the dial budget elapsed"
+        );
+        assert!(
+            !accepted.load(Ordering::Acquire),
+            "TLS must not be attempted while healthy QUIC is within its registration budget"
+        );
+        tokio::time::advance(delay - DIAL_BUDGET).await;
+        tokio::task::yield_now().await;
+        let _ = reply_tx.send(());
+    }
+    if expect_tls {
+        let udp_deadline = deadline - reservation;
+        let until_udp = udp_deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            until_udp > Duration::from_millis(1),
+            "fixture UDP deadline already elapsed"
+        );
+        tokio::time::advance(until_udp - Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            !accepted.load(Ordering::Acquire),
+            "TLS started before the QUIC registration deadline"
+        );
+        assert!(
+            !candidate.is_finished(),
+            "candidate finished before the QUIC registration deadline"
+        );
+        tokio::time::advance(Duration::from_millis(2)).await;
+        until(&accepted, "TLS fallback").await;
+    }
+    until_join(&candidate, "relay selection").await;
     let result = candidate.await.unwrap();
     assert!(
         registered.load(Ordering::Acquire),
@@ -147,18 +227,30 @@ async fn exercise_registration(
         drop(client);
     }
     if expect_tls {
+        assert_eq!(
+            deadline - tokio::time::Instant::now(),
+            reservation - Duration::from_millis(1)
+        );
+        assert!(accepted.load(Ordering::Acquire));
+        tokio::time::resume();
         tokio::time::timeout(LIMIT, tls_rx).await.unwrap().unwrap();
         tokio::time::timeout(LIMIT, quic)
             .await
             .expect("retired QUIC connection leaked after TLS selection")
             .unwrap();
     } else {
+        if delay > Duration::ZERO {
+            assert_eq!(deadline - tokio::time::Instant::now(), remaining - delay);
+        }
         assert!(
-            tokio::time::timeout(Duration::from_millis(50), accepted_rx)
-                .await
-                .is_err(),
+            !accepted.load(Ordering::Acquire),
             "TLS must not be attempted when QUIC succeeded or returned a definite denial"
         );
+        assert!(
+            accepted_rx.try_recv().is_err(),
+            "TLS must not be attempted when QUIC succeeded or returned a definite denial"
+        );
+        tokio::time::resume();
         quic.abort();
         let _ = quic.await;
     }
