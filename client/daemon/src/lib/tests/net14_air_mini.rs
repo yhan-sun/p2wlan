@@ -1453,3 +1453,96 @@ async fn hotspot_event_replay_reaches_first_bidirectional_business_without_resta
     let _ = forwarder_b.await;
     let _ = queue_worker_b.await;
 }
+
+/// Air dual-stack recovery regression: a transiently missing IPv6 category is
+/// carried forward in the committed snapshot identity. An intermediate
+/// refresh for a changed public endpoint while IPv6 is still missing must not
+/// drop that carried-forward identity; otherwise restoring IPv6 with a new
+/// address is mistaken for an inconclusive empty category and the local
+/// network generation never advances.
+#[test]
+fn restored_ipv6_after_transient_absence_and_intermediate_refresh_advances_generation() {
+    let old_v4 = "93.184.216.34:40000".to_string();
+    let new_v4 = "93.184.216.34:40001".to_string();
+    let old_v6 = "[2606:4700:4700::30]:51820".to_string();
+    let new_v6 = "[2606:4700:4700::50]:51820".to_string();
+
+    let prepare_with_snapshot =
+        |previous_identity: &[String],
+         previous_candidates: &[String],
+         previous_sources: &HashMap<String, String>,
+         candidates: &mut Vec<String>,
+         sources: &mut HashMap<String, String>| {
+            prepare_signal_candidates_and_network_identity_with_previous_identity(
+                previous_identity,
+                previous_candidates,
+                previous_sources,
+                candidates,
+                sources,
+            )
+        };
+
+    let mut full_candidates = vec![old_v4.clone(), old_v6.clone()];
+    let mut full_sources = HashMap::from([
+        (old_v4.clone(), "stun_observed".to_string()),
+        (old_v6.clone(), "host".to_string()),
+    ]);
+    let full_identity = prepare_with_snapshot(
+        &[],
+        &[],
+        &HashMap::new(),
+        &mut full_candidates,
+        &mut full_sources,
+    );
+    assert!(full_identity.contains(&"public-ip:93.184.216.34".to_string()));
+    assert!(full_identity.contains(&"physical-host-ip:2606:4700:4700::30".to_string()));
+
+    // IPv6 disappears. The missing category is carried forward.
+    let mut missing_candidates = vec![old_v4.clone()];
+    let mut missing_sources = HashMap::from([(old_v4.clone(), "stun_observed".to_string())]);
+    let missing_identity = prepare_with_snapshot(
+        &full_identity,
+        &full_candidates,
+        &full_sources,
+        &mut missing_candidates,
+        &mut missing_sources,
+    );
+    assert!(missing_identity.contains(&"physical-host-ip:2606:4700:4700::30".to_string()));
+
+    // While IPv6 is still missing, the IPv4 public endpoint changes and commits
+    // an intermediate snapshot. The carried-forward IPv6 category must remain
+    // in that snapshot identity.
+    let mut changed_candidates = vec![new_v4.clone()];
+    let mut changed_sources = HashMap::from([(new_v4.clone(), "stun_observed".to_string())]);
+    let changed_identity = prepare_with_snapshot(
+        &missing_identity,
+        &missing_candidates,
+        &missing_sources,
+        &mut changed_candidates,
+        &mut changed_sources,
+    );
+    assert!(
+        changed_identity.contains(&"physical-host-ip:2606:4700:4700::30".to_string()),
+        "intermediate refresh while IPv6 is missing must preserve the carried-forward host identity: {changed_identity:?}"
+    );
+
+    // IPv6 returns with a new address. The previously observed old host
+    // identity must classify this as a network identity replacement.
+    let mut restored_candidates = vec![new_v4.clone(), new_v6.clone()];
+    let mut restored_sources = HashMap::from([
+        (new_v4.clone(), "stun_observed".to_string()),
+        (new_v6.clone(), "host".to_string()),
+    ]);
+    let restored_identity = prepare_with_snapshot(
+        &changed_identity,
+        &changed_candidates,
+        &changed_sources,
+        &mut restored_candidates,
+        &mut restored_sources,
+    );
+    assert!(restored_identity.contains(&"physical-host-ip:2606:4700:4700::50".to_string()));
+    assert!(
+        network_identity_changed(&changed_identity, &restored_identity),
+        "restored IPv6 with a different address after an intermediate snapshot must advance the local generation: previous={changed_identity:?} next={restored_identity:?}"
+    );
+}
