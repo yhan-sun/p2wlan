@@ -203,20 +203,25 @@ class _SettingsCategoryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = P2WlanColors.of(context);
     return SizedBox(
       key: const Key('settings-category-rail'),
       width: width,
-      child: ListView(
+      child: SidebarNavList<SettingsCategory>(
+        listKey: const ValueKey('settings-category-rail-list'),
+        groups: [categories],
+        selected: selected,
         padding: EdgeInsets.zero,
-        children: [
-          for (final category in categories)
-            _CategoryRailItem(
-              category: category,
-              selected: category == selected,
-              dirty: hasDraft(category),
-              onTap: () => onSelect(category),
-            ),
-        ],
+        itemGap: AppTokens.desktopSidebarNavGap,
+        groupGap: 0,
+        highlightColor: colors.selectedSurface,
+        highlightRadius: AppTokens.designHoverRadius,
+        itemBuilder: (context, category) => _CategoryRailItem(
+          category: category,
+          selected: category == selected,
+          dirty: hasDraft(category),
+          onTap: () => onSelect(category),
+        ),
       ),
     );
   }
@@ -240,58 +245,54 @@ class _CategoryRailItem extends StatelessWidget {
     final colors = P2WlanColors.of(context);
     final desktop = _usesDesktopSettings(context);
     final foreground = selected ? colors.successText : colors.textSecondary;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 5),
-      child: Semantics(
-        container: true,
-        selected: selected,
-        button: true,
+    return Semantics(
+      container: true,
+      selected: selected,
+      button: true,
+      onTap: onTap,
+      child: _SettingsTapSurface(
+        interactionKey: ValueKey('settings-rail-${category.name}'),
         onTap: onTap,
-        child: _SettingsTapSurface(
-          interactionKey: ValueKey('settings-rail-${category.name}'),
-          onTap: onTap,
-          selected: selected,
-          radius: 8,
-          child: SizedBox(
-            height: desktop ? 39 : 44,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 13),
-              child: Row(
-                children: [
-                  DesktopIcon(category.iconAsset, size: 17, color: foreground),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      category.label(
-                        AppStringsScope.of(context),
-                        desktop: desktop,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: foreground,
-                      ),
+        selected: selected,
+        showSelectionBackground: false,
+        radius: 8,
+        child: SizedBox(
+          height: desktop ? AppTokens.desktopSidebarNavHeight : 44,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13),
+            child: Row(
+              children: [
+                DesktopIcon(category.iconAsset, size: 17, color: foreground),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    category.label(
+                      AppStringsScope.of(context),
+                      desktop: desktop,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: foreground,
                     ),
                   ),
-                  if (dirty) ...[
-                    const SizedBox(width: 6),
-                    Tooltip(
-                      message: AppStringsScope.of(context).unsavedChanges,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: colors.warningText,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const SizedBox.square(dimension: 6),
+                ),
+                if (dirty) ...[
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: AppStringsScope.of(context).unsavedChanges,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.warningText,
+                        shape: BoxShape.circle,
                       ),
+                      child: const SizedBox.square(dimension: 6),
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
           ),
         ),

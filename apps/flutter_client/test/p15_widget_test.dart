@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder;
+import 'dart:ui' as ui;
 
 import 'ui06b_screenshot_helper.dart';
 
@@ -8,7 +10,7 @@ import 'dart:ui' show PointerDeviceKind, SemanticsAction, Tristate;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -46,6 +48,7 @@ import 'package:p2wlan_flutter_client/shared/widgets/app_motion.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_notice.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/app_nav_rail.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_sidebar.dart';
+import 'package:p2wlan_flutter_client/shared/widgets/sidebar_nav_list.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_device_row.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/windows_window_controls.dart';
 import 'package:p2wlan_flutter_client/shared/widgets/desktop_icon.dart';
@@ -65,6 +68,7 @@ part 'p15_widget/settings_tests.dart';
 part 'p15_widget/settings_phase6_tests.dart';
 part 'p15_widget/settings_redesign_tests.dart';
 part 'p15_widget/settings_motion_tests.dart';
+part 'p15_widget/settings_rail_motion_tests.dart';
 part 'p15_widget/settings_navigation_regression_tests.dart';
 part 'p15_widget/nodes_tests.dart';
 part 'p15_widget/nodes_detail_tests.dart';
@@ -100,6 +104,7 @@ void main() {
   _registerSettingsPhase6Tests();
   _registerSettingsRedesignTests();
   _registerSettingsMotionTests();
+  _registerSettingsRailMotionTests();
   _registerSettingsNavigationRegressionTests();
   _registerNodesTests();
   _registerNodesDetailTests();
