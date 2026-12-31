@@ -828,6 +828,9 @@ async fn guarded_relay_write(
 
 // None delegates to the unmodified original guarded writer. Opt-in observation
 // only appends finite atomic/OnceLock bookkeeping to the existing hook/result.
+#[cfg(test)]
+use std::future::Future;
+
 async fn guarded_relay_write_with_origin(
     client: &Arc<RelayClient>,
     packet: &EncryptedPeerPacket,
@@ -845,55 +848,72 @@ async fn guarded_relay_write_with_origin(
     let permit = packet.room_authorization.clone();
     let prewrite = origin.clone();
     let observer = origin.clone();
-    let result = client
-        .send_data_with_write_boundary_and_observer(
-            &packet.peer_id,
-            &packet.wire_bytes,
-            move |sent_at| {
-                let live = if echo.is_some() {
-                    match live.try_lock() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => return false,
-                    }
-                } else {
-                    live.lock().unwrap_or_else(|p| p.into_inner())
-                };
-                if !*live || permit.as_ref().is_some_and(|p| !p.is_valid()) {
-                    return false;
+    let send_data = client.send_data_with_write_boundary_and_observer(
+        &packet.peer_id,
+        &packet.wire_bytes,
+        move |sent_at| {
+            let live = if echo.is_some() {
+                match live.try_lock() {
+                    Ok(guard) => guard,
+                    Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => return false,
                 }
-                if echo.as_ref().is_some_and(|echo| {
-                    actual_client.upgrade().is_none_or(|client| {
-                        !echo.relay_prewrite_is_current(&client, publication_id, &actual_live)
-                    })
-                }) {
-                    return false;
+            } else {
+                live.lock().unwrap_or_else(|p| p.into_inner())
+            };
+            if !*live || permit.as_ref().is_some_and(|p| !p.is_valid()) {
+                return false;
+            }
+            if echo.as_ref().is_some_and(|echo| {
+                actual_client.upgrade().is_none_or(|client| {
+                    !echo.relay_prewrite_is_current(&client, publication_id, &actual_live)
+                })
+            }) {
+                return false;
+            }
+            let mut boundary = if echo.is_some() {
+                match boundary.try_lock() {
+                    Ok(guard) => guard,
+                    Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => return false,
                 }
-                let mut boundary = if echo.is_some() {
-                    match boundary.try_lock() {
-                        Ok(guard) => guard,
-                        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
-                        Err(std::sync::TryLockError::WouldBlock) => return false,
-                    }
-                } else {
-                    boundary.lock().unwrap_or_else(|p| p.into_inner())
-                };
-                if let Some(accepted) = boundary.1 {
-                    if accepted {
-                        prewrite.note_handed();
-                    }
-                    return accepted;
-                }
-                let accepted = boundary.0.take().is_none_or(|hook| hook(sent_at));
-                boundary.1 = Some(accepted);
+            } else {
+                boundary.lock().unwrap_or_else(|p| p.into_inner())
+            };
+            if let Some(accepted) = boundary.1 {
                 if accepted {
                     prewrite.note_handed();
                 }
-                accepted
-            },
-            move |fact| observer.observe(fact),
-        )
-        .await;
+                return accepted;
+            }
+            let accepted = boundary.0.take().is_none_or(|hook| hook(sent_at));
+            boundary.1 = Some(accepted);
+            if accepted {
+                prewrite.note_handed();
+            }
+            accepted
+        },
+        move |fact| observer.observe(fact),
+    );
+    #[cfg(test)]
+    let result = if origin.has_after_queued_for_test() {
+        let queued_origin = origin.clone();
+        let mut send_data = Box::pin(send_data);
+        let mut observed_first_poll = false;
+        std::future::poll_fn(move |cx| {
+            let poll = send_data.as_mut().poll(cx);
+            if !observed_first_poll {
+                observed_first_poll = true;
+                queued_origin.note_queued();
+            }
+            poll
+        })
+        .await
+    } else {
+        send_data.await
+    };
+    #[cfg(not(test))]
+    let result = send_data.await;
     origin.note_result(&result);
     result
 }

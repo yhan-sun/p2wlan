@@ -151,7 +151,7 @@ async fn handle_native_overlay_ack(
     sent_nonces: &HashMap<u64, SentOverlayNonce>,
     bursts: &mut HashMap<String, OverlayBurst>,
 ) {
-    use crate::overlay_requests::{OriginalOverlayAck, OverlayCreditOutcome};
+    use crate::overlay_requests::{OriginalOverlayAck, OverlayCreditOutcome, OverlayCreditStale};
     let Some(ack) = OriginalOverlayAck::parse(&event.packet, &event.peer_id) else {
         return;
     };
@@ -202,6 +202,10 @@ async fn handle_native_overlay_ack(
             (request.sent_at + OVERLAY_NONCE_TTL).min(Instant::now() + Duration::from_millis(20));
         tokio::time::sleep_until(tokio::time::Instant::from_std(wake)).await;
     };
+    let rejected_before_publication = matches!(
+        &outcome,
+        OverlayCreditOutcome::Stale(OverlayCreditStale::ReadBeforePublication)
+    );
     let OverlayCreditOutcome::Fresh(receipt) = outcome else {
         if tracing::enabled!(target: "p2pnet_daemon::overlay_native_credit", tracing::Level::DEBUG)
         {
@@ -223,6 +227,16 @@ async fn handle_native_overlay_ack(
                 original_read_age_us = ?read_at.and_then(|read| read.checked_duration_since(request.sent_at)).map(|age| age.as_micros()),
                 publication_age_us = ?observed_at.and_then(|observed| observed.checked_duration_since(request.sent_at)).map(|age| age.as_micros()),
                 "original ACK did not commit native credit; snapshots are not atomic");
+        }
+        // A burst measures whether the already-delivered original echo reached
+        // this endpoint, not whether a potentially early native ACK may consume
+        // the once-only credit. Reconcile only that exact ReadBeforePublication
+        // rejection; keep every credit, seen-ring, statistics and verified log
+        // untouched.
+        if rejected_before_publication {
+            if let Some((sent, received)) = consume_burst_echo(bursts, &ack.peer_id, &request) {
+                complete_burst_echo(bursts, timeline, &ack.peer_id, sent, received, false);
+            }
         }
         return;
     };
@@ -284,32 +298,52 @@ async fn handle_native_overlay_ack(
             })
             .armed = true;
     }
-    let mut complete = None;
-    if let Some(burst) = bursts.get_mut(&ack.peer_id) {
-        if let Some(index) = burst
-            .nonces
-            .iter()
-            .position(|entry| Arc::ptr_eq(entry, &request))
-        {
-            burst.nonces.swap_remove(index);
-            burst.received = burst.received.saturating_add(1);
-            if burst.received >= burst.sent {
-                complete = Some((burst.sent, burst.received));
-            }
-        }
+    if let Some((sent, received)) = consume_burst_echo(bursts, &ack.peer_id, &request) {
+        complete_burst_echo(bursts, timeline, &ack.peer_id, sent, received, true);
     }
-    if let Some((sent, received)) = complete {
-        bursts.remove(&ack.peer_id);
-        info!(event = "overlay_burst_complete", peer = %ack.peer_id, sent, received,
-            "overlay_burst_complete from canonical original ACK receipts");
-        timeline.emit(
-            "overlay_burst_complete",
-            None,
-            None,
-            Some(format!(
-                "peer={} sent={sent} received={received}",
-                ack.peer_id
-            )),
-        );
-    }
+}
+
+fn consume_burst_echo(
+    bursts: &mut HashMap<String, OverlayBurst>,
+    peer_id: &str,
+    request: &SentOverlayNonce,
+) -> Option<(u64, u64)> {
+    let burst = bursts.get_mut(peer_id)?;
+    let index = burst
+        .nonces
+        .iter()
+        .position(|entry| Arc::ptr_eq(entry, request))?;
+    burst.nonces.swap_remove(index);
+    burst.received = burst.received.saturating_add(1);
+    (burst.received >= burst.sent).then_some((burst.sent, burst.received))
+}
+
+fn complete_burst_echo(
+    bursts: &mut HashMap<String, OverlayBurst>,
+    timeline: &Arc<ConnectionTimeline>,
+    peer_id: &str,
+    sent: u64,
+    received: u64,
+    native_credit_committed: bool,
+) {
+    bursts.remove(peer_id);
+    let message = if native_credit_committed {
+        "overlay_burst_complete from canonical original ACK receipts"
+    } else {
+        "overlay_burst_complete from delivered echo; native credit remains denied before publication observation"
+    };
+    info!(
+        event = "overlay_burst_complete",
+        peer = %peer_id,
+        sent,
+        received,
+        native_credit_committed,
+        "{message}"
+    );
+    timeline.emit(
+        "overlay_burst_complete",
+        None,
+        None,
+        Some(format!("peer={peer_id} sent={sent} received={received}")),
+    );
 }

@@ -123,6 +123,8 @@ struct FirstRelayWrite {
     full: OnceLock<Arc<RelayFullSendFact>>,
     #[cfg(test)]
     after_full: OnceLock<TestAfterFull>,
+    #[cfg(test)]
+    after_queued: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 // Only metadata Arcs are captured by the queue callbacks. FirstRelayWrite may
@@ -157,6 +159,8 @@ impl RelaySendCapture {
                 full: OnceLock::new(),
                 #[cfg(test)]
                 after_full: OnceLock::new(),
+                #[cfg(test)]
+                after_queued: OnceLock::new(),
             }),
         }))
     }
@@ -264,6 +268,10 @@ impl RelaySendCapture {
             .after_full
             .set(std::sync::Mutex::new(Some(Box::new(hook))));
     }
+    #[cfg(test)]
+    pub(crate) fn after_queued_for_test(&self, hook: impl Fn() + Send + Sync + 'static) {
+        let _ = self.first.after_queued.set(Box::new(hook));
+    }
 }
 impl Drop for RelaySendCapture {
     fn drop(&mut self) {
@@ -278,6 +286,16 @@ pub(super) struct RelayWriteObserver {
     first: Arc<FirstRelayWrite>,
 }
 impl RelayWriteObserver {
+    #[cfg(test)]
+    pub(super) fn has_after_queued_for_test(&self) -> bool {
+        self.first.after_queued.get().is_some()
+    }
+    #[cfg(test)]
+    pub(super) fn note_queued(&self) {
+        if let Some(hook) = self.first.after_queued.get() {
+            hook();
+        }
+    }
     pub(super) fn note_handed(&self) {
         let _ = self.cell.disposition.compare_exchange(
             RelayBranchDisposition::Unresolved as u8,

@@ -102,12 +102,33 @@ pub(super) async fn exercise_publication_order(
             == OverlayCreditOutcome::Unknown(OverlayCreditUnknown::OriginalPublication),
         "early real ACK gained credit before Full was observably published",
     )?;
+    let completed_before = a
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .filter(|event| event.event == "overlay_burst_complete")
+        .count();
+    a.bursts.insert(
+        a.remote_node.to_string(),
+        OverlayBurst {
+            armed: true,
+            nonces: vec![request.clone()],
+            sent: 1,
+            received: 0,
+            fired_at: Some(Instant::now()),
+        },
+    );
     native_handler(a, early.clone(), budget).await?;
     require(
         !request.native_ack_credited_for_test()
             && a.stats.received_valid == 0
             && a.stats.verified_round_trips == 0,
         "native early ACK gained credit in the real publication gap",
+    )?;
+    require(
+        a.bursts.contains_key(a.remote_node),
+        "unknown-publication rejection consumed a delivered burst echo",
     )?;
     release.release()?;
     require(
@@ -171,6 +192,17 @@ pub(super) async fn exercise_publication_order(
             && a.stats.received_valid == 0
             && a.stats.verified_round_trips == 0,
         "native stale early ACK consumed once after publication",
+    )?;
+    let completed_after = a
+        .timeline
+        .snapshot()
+        .events
+        .iter()
+        .filter(|event| event.event == "overlay_burst_complete")
+        .count();
+    require(
+        !a.bursts.contains_key(a.remote_node) && completed_after == completed_before + 1,
+        "stale ReadBeforePublication echo was not reconciled with its armed burst",
     )?;
     // Independently encrypt the actual sealed echo again. The canonical is
     // unchanged, while the new actual reader/authentication times are later.
