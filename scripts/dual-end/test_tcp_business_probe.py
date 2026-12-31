@@ -16,6 +16,32 @@ import tcp_business_probe as tool
 from udp_business_probe import Config, UNVERIFIED
 
 
+class FakeFacts:
+    """Deterministic observer events for schedule/anchor ordering checks."""
+
+    def __init__(self):
+        self.events = []
+        self.started = None
+
+    def start(self, started, duration):
+        self.assert_unset = self.started is None
+        if not self.assert_unset:
+            raise AssertionError("duplicate facts start")
+        self.started = started
+        self.events.append(("start", started))
+
+    def socket(self, sock, target):
+        self.events.append(("socket", time.monotonic_ns()))
+
+    def send(self, sock, data, *, sequence, sent, deadline, frame, offset=0, target=None):
+        self.events.append(("send", sequence, sent))
+        return sock.send(data) if target is None else sock.sendto(data, target)
+
+    def finish(self, reason):
+        self.events.append(("finish", reason))
+        return {}
+
+
 class TcpControls(unittest.TestCase):
     def test_early_sleep_wakeup_waits_original_target_and_total_deadline(self):
         for planned, end in [(10_000_000, 50_000_000), (50_000_000, 10_000_000)]:
@@ -176,8 +202,11 @@ class TcpControls(unittest.TestCase):
             worker = threading.Thread(target=peer)
             worker.start()
             started = time.monotonic()
+            facts = FakeFacts()
             try:
-                report = tool.run_probe(probe, client, accept_barrier=barrier)
+                with patch.object(tool, "prepare_write_facts", return_value=facts):
+                    report = tool.run_probe(probe, client, write_facts_fd=0,
+                                            accept_barrier=barrier)
             finally:
                 client.close()
                 worker.join(2)
@@ -188,7 +217,82 @@ class TcpControls(unittest.TestCase):
             self.assertEqual(report["termination_reason"], "accept_barrier_deadline")
             self.assertEqual([r["status"] for r in report["requests"]], ["not_sent", "not_sent"])
             self.assertEqual(received, [b""])
+            self.assertEqual([event[0] for event in facts.events], ["start", "finish"])
+            self.assertEqual(facts.events[1][1], "accept_barrier_deadline")
             tool.validate_probe(report)
+
+    def test_accept_barrier_late_file_after_deadline_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            now = [0]
+            def sleepy(_seconds):
+                now[0] = 101_000_000
+                barrier.write_bytes(tool.ACCEPT_BARRIER_BYTES)
+            with patch.object(tool.time, "monotonic_ns", side_effect=lambda: now[0]), \
+                    patch.object(tool.time, "sleep", side_effect=sleepy):
+                with self.assertRaises(tool.AcceptBarrierTimeout):
+                    tool.wait_accept_barrier(barrier, 100_000_000)
+
+    def test_accept_barrier_deadline_checked_before_and_after_read(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            barrier.write_bytes(tool.ACCEPT_BARRIER_BYTES)
+            with patch.object(tool.time, "monotonic_ns",
+                              side_effect=[0, 0, 101_000_000]):
+                with self.assertRaises(tool.AcceptBarrierTimeout):
+                    tool.wait_accept_barrier(barrier, 100_000_000)
+
+    def test_tcp_failure_before_barrier_still_emits_facts_start_before_finish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            client, listener, probe, _ = self.fixture(count=2, timeout_ms=100, duration_ms=200)
+            listener.close()
+            facts = FakeFacts()
+            try:
+                with patch.object(tool, "prepare_write_facts", return_value=facts):
+                    report = tool.run_probe(probe, client, write_facts_fd=0,
+                                            accept_barrier=barrier)
+            finally:
+                client.close()
+            self.assertEqual(report["termination_reason"], "connect_failed")
+            self.assertEqual([event[0] for event in facts.events], ["start", "finish"])
+            self.assertEqual(facts.events[1][1], "connect_failed")
+
+    def test_accept_barrier_rebases_schedule_and_facts_start_anchor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            barrier = Path(directory) / "accept-barrier"
+            client, listener, probe, echo = self.fixture(
+                count=2, timeout_ms=200, interval_ms=50, duration_ms=400)
+            ready = threading.Event()
+            result = {}
+            facts = FakeFacts()
+            worker = threading.Thread(
+                target=lambda: result.update(echo=tool.run_echo(
+                    echo, listener, ready.set, accept_barrier=barrier)))
+            worker.start()
+            try:
+                self.assertTrue(ready.wait(1))
+                with patch.object(tool, "prepare_write_facts", return_value=facts):
+                    report = tool.run_probe(probe, client, write_facts_fd=0,
+                                            accept_barrier=barrier)
+            finally:
+                client.close()
+                worker.join(2)
+                listener.close()
+            self.assertFalse(worker.is_alive())
+            records = tool.validate_probe(report)
+            self.assertEqual([r["status"] for r in records], ["success", "success"])
+            self.assertTrue(barrier.is_file())
+            events = [event[0] for event in facts.events]
+            self.assertEqual(events[0], "start")
+            self.assertIn("socket", events)
+            self.assertEqual(events[-1], "finish")
+            self.assertLess(events.index("start"), events.index("socket"))
+            self.assertLess(events.index("socket"), events.index("send"))
+            sent = {event[1]: event[2] for event in facts.events if event[0] == "send"}
+            for record in records:
+                self.assertEqual(
+                    facts.started + record["sent_offset_ns"], sent[record["sequence"]])
 
     def test_wrong_request_response_cannot_credit_and_no_reconnect(self):
         client, listener, probe, _ = self.fixture()

@@ -61,11 +61,18 @@ def wait_accept_barrier(path: Path, deadline: int) -> None:
     if not path.is_absolute():
         raise ValueError("accept barrier must be an absolute path outside Git checkouts")
     while True:
+        if time.monotonic_ns() >= deadline:
+            raise AcceptBarrierTimeout("peer accept barrier deadline")
         if path.is_symlink() or path.exists():
+            if time.monotonic_ns() >= deadline:
+                raise AcceptBarrierTimeout("peer accept barrier deadline")
             if (path.is_symlink() or not path.is_file()
                     or path.stat().st_size != len(ACCEPT_BARRIER_BYTES)):
                 raise ValueError("accept barrier is not the expected regular file")
-            if path.read_bytes() != ACCEPT_BARRIER_BYTES:
+            content = path.read_bytes()
+            if time.monotonic_ns() >= deadline:
+                raise AcceptBarrierTimeout("peer accept barrier deadline")
+            if content != ACCEPT_BARRIER_BYTES:
                 raise ValueError("accept barrier content invalid")
             return
         left = deadline - time.monotonic_ns()
@@ -188,9 +195,11 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
     end = started + config.duration_ms * NS_PER_MS
     sock = None
     termination = "completed"
+    facts_started = False
     try:
         if facts is not None and accept_barrier is None:
             facts.start(started, config.duration_ms)
+            facts_started = True
         sock = bound_socket(config, supplied_socket)
         sock.settimeout(remaining(min(end, started + config.timeout_ms * NS_PER_MS)))
         report["connection_attempts"] += 1
@@ -210,6 +219,7 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
             end = started + config.duration_ms * NS_PER_MS
             if facts is not None:
                 facts.start(started, config.duration_ms)
+                facts_started = True
         if facts is not None:
             facts.socket(sock, config.target)
         if observations is not None:
@@ -298,6 +308,13 @@ def run_probe(config: Config, supplied_socket: socket.socket | None = None,
         if sock is not None and supplied_socket is None:
             sock.close()
         if facts is not None:
+            if not facts_started:
+                # Failure before the post-barrier schedule anchor (for example
+                # an expected TCP connect_deadline): the original start event
+                # must still precede the finish event so the write stream is
+                # evaluable. Successful barrier runs already emitted start
+                # with the rebased schedule clock inside try.
+                facts.start(started, config.duration_ms)
             report["write_facts"] = facts.finish(termination)
     report.update(elapsed_ns=elapsed, termination_reason=termination)
     return report
