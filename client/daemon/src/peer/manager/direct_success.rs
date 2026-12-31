@@ -799,6 +799,16 @@ impl PeerManager {
                         );
                     }
                 }
+                None if conn.state == ConnectionState::Direct => {
+                    // An authenticated inbound punch/probe proves only the
+                    // peer->local direction. It may keep candidate/traversal
+                    // evidence, but must not refresh confirmed Direct health
+                    // or clear the keepalive failure streak: on a one-way
+                    // path the peer's inbound punches would otherwise prevent
+                    // this end from ever reaching the existing deactivation
+                    // threshold.
+                    conn.direct_health.record_observation();
+                }
                 None => conn.direct_health.record_success(),
             }
             if !ack_confirmed {
