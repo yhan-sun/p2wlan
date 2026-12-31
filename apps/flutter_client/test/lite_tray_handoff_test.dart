@@ -607,6 +607,22 @@ void main() {
       }
     },
   );
+
+  test(
+    'window focus and restore surface a fallback notice after native reopen',
+    () async {
+      var shown = 0;
+      final h = await _Harness.create(onWindowShown: () => shown += 1);
+      await h.controller.initialize();
+
+      // A Dock/Finder reopen shows or restores the native window without
+      // going through the Flutter tray's showWindow callback.
+      h.controller.onWindowFocus();
+      h.controller.onWindowRestore();
+
+      expect(shown, 2);
+    },
+  );
 }
 
 class _Harness {
@@ -641,6 +657,7 @@ class _Harness {
     Duration cleanupDeadline = liteTrayCleanupDeadline,
     Completer<void>? destroyHang,
     Completer<void>? windowDestroyHang,
+    void Function()? onWindowShown,
   }) async {
     const liteChannel = MethodChannel(liteTrayChannelName);
     const windowChannel = MethodChannel('window_manager');
@@ -730,6 +747,7 @@ class _Harness {
         fallbackReasons.add(reason);
         calls.add('fallback.${reason.name}');
       },
+      onWindowShown: onWindowShown,
       exitUiProcess:
           exitUiProcess ??
           () async {

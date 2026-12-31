@@ -146,6 +146,27 @@ void main() {
           find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
           findsOneWidget,
         );
+        // A Dock/Finder reopen shows the hidden native window without the
+        // Flutter tray callback. The pending fallback notice must reappear
+        // after it expires while the window is hidden.
+        await tester.pump(const Duration(seconds: 7));
+        expect(
+          find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
+          findsNothing,
+        );
+        await binding.defaultBinaryMessenger.handlePlatformMessage(
+          'window_manager',
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('onEvent', {'eventName': 'focus'}),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(
+          find.text(AppStrings.fromCode('en').liteTrayReleaseFailedNotice),
+          findsOneWidget,
+        );
       } else {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),

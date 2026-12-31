@@ -210,6 +210,19 @@ class DesktopTrayController with TrayListener, WindowListener {
   );
 
   @override
+  void onWindowFocus() {
+    // Dock/Finder activation (including macOS applicationShouldHandleReopen)
+    // shows the hidden window without going through the Flutter tray's
+    // _showWindow callback. Deliver any pending fallback notice again.
+    onWindowShown?.call();
+  }
+
+  @override
+  void onWindowRestore() {
+    onWindowShown?.call();
+  }
+
+  @override
   void onTrayIconMouseDown() {
     _handleTrayPointer(mouseDown: true, rightButton: false);
   }
