@@ -765,12 +765,38 @@ pub(super) fn prepare_signal_candidates_and_network_identity(
     candidates: &mut Vec<String>,
     candidate_sources: &mut HashMap<String, String>,
 ) -> Vec<String> {
+    let previous_network_identity =
+        stable_network_candidate_signature(previous_candidates, previous_candidate_sources);
+    prepare_signal_candidates_and_network_identity_with_previous_identity(
+        &previous_network_identity,
+        previous_candidates,
+        previous_candidate_sources,
+        candidates,
+        candidate_sources,
+    )
+}
+
+/// Same preparation, with the authoritative committed network identity from
+/// the previous snapshot. Callers that already hold a snapshot must pass its
+/// `network_identity` here: it may contain a stale/missing category carried
+/// forward across transient interface loss, which cannot be reconstructed
+/// from `previous_candidates` after an intermediate candidate commit.
+pub(super) fn prepare_signal_candidates_and_network_identity_with_previous_identity(
+    previous_network_identity: &[String],
+    previous_candidates: &[String],
+    previous_candidate_sources: &HashMap<String, String>,
+    candidates: &mut Vec<String>,
+    candidate_sources: &mut HashMap<String, String>,
+) -> Vec<String> {
+    let previous_network_identity = if previous_network_identity.is_empty() {
+        stable_network_candidate_signature(previous_candidates, previous_candidate_sources)
+    } else {
+        previous_network_identity.to_vec()
+    };
     // A peer-reflexive endpoint is evidence about a remote path, not about
     // this machine's active interface/NAT identity.  Keep the previous
     // stable identity available while a STUN report is temporarily missing so
     // a single incomplete report cannot revoke a healthy relay generation.
-    let previous_network_identity =
-        stable_network_candidate_signature(previous_candidates, previous_candidate_sources);
     preserve_peer_reflexive_candidates(
         previous_candidates,
         previous_candidate_sources,

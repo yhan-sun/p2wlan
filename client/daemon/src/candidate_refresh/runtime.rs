@@ -611,16 +611,18 @@ pub(super) async fn run_udp_candidate_refresh(context: UdpCandidateRefreshContex
             .as_ref()
             .map(|snapshot| snapshot.candidate_sources.clone())
             .unwrap_or_default();
-        let next_network_identity = prepare_signal_candidates_and_network_identity(
-            &previous_candidates,
-            &previous_candidate_sources,
-            &mut candidates,
-            &mut candidate_sources,
-        );
         let previous_network_identity = previous_snapshot
             .as_ref()
             .map(|snapshot| snapshot.network_identity.clone())
             .unwrap_or_default();
+        let next_network_identity =
+            prepare_signal_candidates_and_network_identity_with_previous_identity(
+                &previous_network_identity,
+                &previous_candidates,
+                &previous_candidate_sources,
+                &mut candidates,
+                &mut candidate_sources,
+            );
         let should_advance_generation =
             network_identity_changed(&previous_network_identity, &next_network_identity);
         let public_candidate_readiness_changed = public_candidate_readiness_changed(

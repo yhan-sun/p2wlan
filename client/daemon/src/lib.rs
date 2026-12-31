@@ -135,6 +135,7 @@ use candidate_refresh::{
     candidate_set_change_reason, candidate_set_hash, control_udp_endpoint_from_candidates,
     control_udp_endpoint_from_candidates_with_loopback, maybe_add_port_mapping_udp_candidate,
     network_identity_changed, prepare_signal_candidates_and_network_identity,
+    prepare_signal_candidates_and_network_identity_with_previous_identity,
     publish_local_candidates_to_known_peers, run_udp_candidate_refresh, UdpCandidateRefreshContext,
 };
 #[cfg(test)]
