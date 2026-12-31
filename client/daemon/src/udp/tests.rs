@@ -31,6 +31,9 @@ mod keepalive_business;
 #[path = "tests/candidate_cleanup_scope.rs"]
 mod candidate_cleanup_scope;
 
+#[path = "tests/direct_one_way_health.rs"]
+mod direct_one_way_health;
+
 #[tokio::test]
 async fn audit_cancel_inbound_must_release_primary_socket_with_ipv6() {
     for enable_ipv6 in [false, true] {
