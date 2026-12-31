@@ -59,6 +59,13 @@ jobs:
             ${{ runner.temp }}/openwrt/vm/*.img.gz
           key: openwrt-v1-${{ matrix.series }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'scripts/openwrt/targets.json') }}-${{ github.sha }}
           restore-keys: openwrt-v1-${{ matrix.series }}-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'scripts/openwrt/targets.json') }}-
+      - name: Restore OpenWrt dependency cache
+        id: openwrt-deps-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/openwrt/vm/deps
+          key: openwrt-deps-v2-${{ matrix.series }}-${{ matrix.arch }}-${{ hashFiles('scripts/openwrt/targets.json', 'scripts/openwrt/build.py', 'scripts/openwrt/verify_vm.py') }}
+          restore-keys: openwrt-deps-v2-${{ matrix.series }}-${{ matrix.arch }}-
       - name: Install SDK and VM dependencies
         run: |
           sudo apt-get update
@@ -92,6 +99,7 @@ jobs:
           --work-dir "$RUNNER_TEMP/openwrt"
           --output dist-release
       - name: Install and verify on matching OpenWrt kernel
+        id: openwrt-verify
         run: >
           python3 scripts/openwrt/build.py --stage verify
           --series '${{ matrix.series }}' --arch '${{ matrix.arch }}'
@@ -110,6 +118,12 @@ jobs:
             ${{ runner.temp }}/openwrt/vm/*.bin
             ${{ runner.temp }}/openwrt/vm/*.img.gz
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Save OpenWrt dependency cache
+        if: success() && steps.openwrt-verify.outcome == 'success' && steps.openwrt-deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/openwrt/vm/deps
+          key: ${{ steps.openwrt-deps-cache.outputs.cache-primary-key }}
       - name: Upload verified package candidates
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
