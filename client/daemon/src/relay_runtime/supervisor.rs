@@ -86,12 +86,7 @@ impl RelaySupervisor {
                 );
                 continue;
             }
-            let permanent_auth = diagnostics.candidates.iter().any(|candidate| {
-                candidate
-                    .error_code
-                    .as_deref()
-                    .is_some_and(crate::relay::is_permanent_relay_auth_error_code)
-            });
+            let permanent_auth = relay_selection_requires_permanent_auth_backoff(&diagnostics);
             let failure_kind = relay_selection_failure_kind(&diagnostics);
             let failure_summary = relay_failure_summary(&diagnostics);
             *self.relay_selection.write().await = diagnostics;
@@ -313,6 +308,10 @@ impl RelaySupervisor {
                         "No configured relay candidate was reachable ({failure_summary}); retrying in {:?}",
                         retry_delay
                     ),
+                    RelaySelectionFailureKind::Mixed => warn!(
+                        "Relay candidates failed with mixed errors ({failure_summary}); retrying in {:?}",
+                        retry_delay
+                    ),
                 }
             }
 
@@ -372,30 +371,51 @@ enum RelaySelectionFailureKind {
     TlsConnectionFailed,
     TicketAcquisitionFailed,
     Unreachable,
+    Mixed,
+}
+
+fn relay_candidate_failure_kind(code: Option<&str>) -> RelaySelectionFailureKind {
+    match code {
+        Some(code) if crate::relay::is_relay_auth_rejection_error_code(code) => {
+            RelaySelectionFailureKind::AuthenticationRejected
+        }
+        Some("tls_error") => RelaySelectionFailureKind::TlsConnectionFailed,
+        Some("ticket_fetch_failed") => RelaySelectionFailureKind::TicketAcquisitionFailed,
+        _ => RelaySelectionFailureKind::Unreachable,
+    }
 }
 
 fn relay_selection_failure_kind(
     diagnostics: &RelaySelectionDiagnostics,
 ) -> RelaySelectionFailureKind {
-    let has_code = |predicate: fn(&str) -> bool| {
-        diagnostics
-            .candidates
-            .iter()
-            .any(|candidate| candidate.error_code.as_deref().is_some_and(predicate))
-    };
-    if has_code(crate::relay::is_relay_auth_rejection_error_code) {
-        RelaySelectionFailureKind::AuthenticationRejected
-    } else if has_code(|code| code == "tls_error") {
-        RelaySelectionFailureKind::TlsConnectionFailed
-    } else if diagnostics
+    let mut kinds = diagnostics
         .candidates
         .iter()
-        .any(|candidate| candidate.error_code.as_deref() == Some("ticket_fetch_failed"))
-    {
-        RelaySelectionFailureKind::TicketAcquisitionFailed
+        .map(|candidate| relay_candidate_failure_kind(candidate.error_code.as_deref()));
+    let Some(first) = kinds.next() else {
+        return RelaySelectionFailureKind::Unreachable;
+    };
+    if kinds.all(|kind| kind == first) {
+        first
     } else {
-        RelaySelectionFailureKind::Unreachable
+        RelaySelectionFailureKind::Mixed
     }
+}
+
+/// Slow retries and suppress network-edge wakeups only when every configured
+/// candidate is permanently rejected on authentication. One permanent-auth
+/// candidate must not park other candidates (refreshable tickets, temporary
+/// auth limits, or merely unreachable endpoints) for 30 seconds.
+fn relay_selection_requires_permanent_auth_backoff(
+    diagnostics: &RelaySelectionDiagnostics,
+) -> bool {
+    !diagnostics.candidates.is_empty()
+        && diagnostics.candidates.iter().all(|candidate| {
+            candidate
+                .error_code
+                .as_deref()
+                .is_some_and(crate::relay::is_permanent_relay_auth_error_code)
+        })
 }
 
 pub(super) fn relay_failure_summary(diagnostics: &RelaySelectionDiagnostics) -> String {
@@ -406,17 +426,33 @@ pub(super) fn relay_failure_summary(diagnostics: &RelaySelectionDiagnostics) -> 
             .unwrap_or_else(|| "no relay candidates configured".to_string());
     }
 
-    diagnostics
+    const MAX_FAILURE_SUMMARY_CANDIDATES: usize = 4;
+    let failures: Vec<_> = diagnostics
         .candidates
         .iter()
-        .find(|candidate| candidate.error.is_some() || candidate.error_code.is_some())
-        .map(|candidate| {
-            let code = candidate.error_code.as_deref().unwrap_or("unknown_error");
-            let error = candidate.error.as_deref().unwrap_or("no detail");
-            format!("{}: {code}: {error}", candidate.endpoint)
-        })
-        .or_else(|| diagnostics.last_error.clone())
-        .unwrap_or_else(|| "no candidate failure detail".to_string())
+        .filter(|candidate| candidate.error.is_some() || candidate.error_code.is_some())
+        .collect();
+    if !failures.is_empty() {
+        let mut summary = failures
+            .iter()
+            .take(MAX_FAILURE_SUMMARY_CANDIDATES)
+            .map(|candidate| {
+                let code = candidate.error_code.as_deref().unwrap_or("unknown_error");
+                let error = candidate.error.as_deref().unwrap_or("no detail");
+                format!("{}: {code}: {error}", candidate.endpoint)
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        if failures.len() > MAX_FAILURE_SUMMARY_CANDIDATES {
+            summary.push_str("; …");
+        }
+        summary
+    } else {
+        diagnostics
+            .last_error
+            .clone()
+            .unwrap_or_else(|| "no candidate failure detail".to_string())
+    }
 }
 
 pub(super) fn duration_millis(duration: Duration) -> u64 {
@@ -736,34 +772,41 @@ mod backoff_route_tests {
 
 #[cfg(test)]
 mod failure_visibility_tests {
-    fn diagnostics_with_code(code: Option<&str>) -> crate::relay::RelaySelectionDiagnostics {
-        let mut diagnostics = crate::relay::RelaySelectionDiagnostics::default();
-        if let Some(code) = code {
-            diagnostics
-                .candidates
-                .push(crate::relay::RelayCandidateDiagnostics {
-                    region: "local".to_string(),
-                    endpoint: "tls://127.0.0.1:1".to_string(),
-                    connect_latency_ms: None,
-                    cooldown_remaining_ms: None,
-                    error: Some("detail".to_string()),
-                    error_code: Some(code.to_string()),
-                    outcome: Some("failed".to_string()),
-                });
+    use crate::relay::{RelayCandidateDiagnostics, RelaySelectionDiagnostics};
+
+    fn diagnostics_with_codes(codes: &[&str]) -> RelaySelectionDiagnostics {
+        let mut diagnostics = RelaySelectionDiagnostics::default();
+        for (index, code) in codes.iter().enumerate() {
+            diagnostics.candidates.push(RelayCandidateDiagnostics {
+                region: "local".to_string(),
+                endpoint: format!("tls://127.0.0.1:{}", index + 1),
+                connect_latency_ms: None,
+                cooldown_remaining_ms: None,
+                error: Some(format!("detail-{index}")),
+                error_code: Some((*code).to_string()),
+                outcome: Some("failed".to_string()),
+            });
         }
         diagnostics
     }
 
+    fn diagnostics_with_code(code: Option<&str>) -> RelaySelectionDiagnostics {
+        match code {
+            Some(code) => diagnostics_with_codes(&[code]),
+            None => diagnostics_with_codes(&[]),
+        }
+    }
+
     #[test]
-    fn failure_kinds_distinguish_auth_tls_ticket_unreachable_and_cancelled() {
+    fn failure_kinds_distinguish_auth_tls_ticket_unreachable_mixed_and_cancelled() {
         for code in [
             "invalid_ticket",
             "ticket_expired",
+            "ticket_not_yet_valid",
             "auth_required",
             "audience_mismatch",
             "identity_mismatch",
             "network_mismatch",
-            "ticket_not_yet_valid",
             "unknown_ticket_key",
             "permanent_auth",
             "auth_rate_limited",
@@ -804,6 +847,31 @@ mod failure_visibility_tests {
                 "code={code}"
             );
         }
+        assert_eq!(
+            super::relay_selection_failure_kind(&diagnostics_with_code(None)),
+            super::RelaySelectionFailureKind::Unreachable
+        );
+        for codes in [
+            ["invalid_ticket", "timeout"],
+            ["tls_error", "connect_failed"],
+            ["ticket_fetch_failed", "timeout"],
+        ] {
+            assert_eq!(
+                super::relay_selection_failure_kind(&diagnostics_with_codes(&codes)),
+                super::RelaySelectionFailureKind::Mixed,
+                "codes={codes:?}"
+            );
+        }
+        for codes in [
+            ["ticket_expired", "ticket_not_yet_valid"],
+            ["invalid_ticket", "ticket_expired"],
+        ] {
+            assert_eq!(
+                super::relay_selection_failure_kind(&diagnostics_with_codes(&codes)),
+                super::RelaySelectionFailureKind::AuthenticationRejected,
+                "codes={codes:?} remain auth-rejected for display even when retry pacing differs"
+            );
+        }
     }
 
     #[test]
@@ -812,11 +880,9 @@ mod failure_visibility_tests {
             "permanent_auth",
             "auth_required",
             "invalid_ticket",
-            "ticket_expired",
             "audience_mismatch",
             "identity_mismatch",
             "network_mismatch",
-            "ticket_not_yet_valid",
             "unknown_ticket_key",
         ] {
             assert!(
@@ -825,6 +891,8 @@ mod failure_visibility_tests {
             );
         }
         for code in [
+            "ticket_expired",
+            "ticket_not_yet_valid",
             "auth_rate_limited",
             "connect_failed",
             "timeout",
@@ -836,11 +904,74 @@ mod failure_visibility_tests {
                 "code={code} must not use permanent-auth retry pacing"
             );
         }
-        assert!(crate::relay::is_relay_auth_rejection_error_code(
-            "auth_rate_limited"
+        for code in ["ticket_expired", "ticket_not_yet_valid"] {
+            assert!(
+                crate::relay::is_refreshable_relay_ticket_error_code(code),
+                "code={code} must refresh the cached ticket"
+            );
+            assert!(crate::relay::is_relay_auth_rejection_error_code(code));
+        }
+        for code in [
+            "invalid_ticket",
+            "unknown_ticket_key",
+            "auth_rate_limited",
+            "timeout",
+        ] {
+            assert!(
+                !crate::relay::is_refreshable_relay_ticket_error_code(code),
+                "code={code} must not discard a reusable cached ticket"
+            );
+        }
+    }
+
+    #[test]
+    fn global_permanent_auth_backoff_requires_every_candidate_permanently_rejected() {
+        assert!(super::relay_selection_requires_permanent_auth_backoff(
+            &diagnostics_with_code(Some("invalid_ticket"))
         ));
-        assert!(!crate::relay::is_relay_auth_rejection_error_code(
-            "connect_failed"
+        assert!(super::relay_selection_requires_permanent_auth_backoff(
+            &diagnostics_with_codes(&["invalid_ticket", "audience_mismatch"])
         ));
+        for codes in [
+            ["invalid_ticket", "ticket_expired"],
+            ["invalid_ticket", "timeout"],
+            ["invalid_ticket", "auth_rate_limited"],
+        ] {
+            assert!(
+                !super::relay_selection_requires_permanent_auth_backoff(&diagnostics_with_codes(
+                    &codes
+                )),
+                "one permanent-auth candidate must not park other candidates: {codes:?}"
+            );
+        }
+        for code in [
+            "ticket_expired",
+            "ticket_not_yet_valid",
+            "auth_rate_limited",
+        ] {
+            assert!(!super::relay_selection_requires_permanent_auth_backoff(
+                &diagnostics_with_code(Some(code))
+            ));
+        }
+        assert!(!super::relay_selection_requires_permanent_auth_backoff(
+            &diagnostics_with_code(None)
+        ));
+    }
+
+    #[test]
+    fn failure_summary_includes_mixed_candidate_errors_with_a_bound() {
+        let summary =
+            super::relay_failure_summary(&diagnostics_with_codes(&["invalid_ticket", "timeout"]));
+        assert!(summary.contains("tls://127.0.0.1:1"), "{summary}");
+        assert!(summary.contains("invalid_ticket"), "{summary}");
+        assert!(summary.contains("tls://127.0.0.1:2"), "{summary}");
+        assert!(summary.contains("timeout"), "{summary}");
+
+        let bounded = super::relay_failure_summary(&diagnostics_with_codes(&[
+            "timeout", "timeout", "timeout", "timeout", "timeout",
+        ]));
+        assert!(bounded.contains("tls://127.0.0.1:4"), "{bounded}");
+        assert!(!bounded.contains("tls://127.0.0.1:5"), "{bounded}");
+        assert!(bounded.contains('…'), "{bounded}");
     }
 }

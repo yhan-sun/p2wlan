@@ -861,14 +861,72 @@ async fn relay_selector_preserves_authentication_rejection_code() {
         outcome.diagnostics.last_error_code.as_deref(),
         Some("invalid_ticket")
     );
-    assert!(
-        candidate
-            .error
-            .as_deref()
-            .is_some_and(|error| error.contains("4012"))
-    );
+    assert!(candidate
+        .error
+        .as_deref()
+        .is_some_and(|error| error.contains("4012")));
     assert!(crate::relay::is_permanent_relay_auth_error_code(
         candidate.error_code.as_deref().unwrap()
     ));
     rejected_server.await.unwrap();
+}
+
+#[tokio::test]
+async fn relay_selector_invalidates_cache_only_for_refreshable_ticket_rejection() {
+    for (wire_code, error_code, should_invalidate) in [
+        (4013u16, "ticket_expired", true),
+        (4017u16, "ticket_not_yet_valid", true),
+        (4012u16, "invalid_ticket", false),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let rejected_server = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let _ = p2pnet_relay::protocol::read_frame(&mut stream).await;
+                use tokio::io::AsyncWriteExt;
+                let _ = stream
+                    .write_all(
+                        &p2pnet_relay::protocol::Frame::error(wire_code, "ticket rejected")
+                            .encode(),
+                    )
+                    .await;
+            }
+        });
+        let cache = Arc::new(RelayTicketCache::new(
+            crate::control::ControlClient::disabled_for_test(),
+        ));
+        let cache_key = RelayTicketKey::checked("aud-1", "region-1").unwrap();
+        let expiry = now_unix() + 3600;
+        cache
+            .cache_ticket(cache_key.clone(), "fixture-ticket", expiry)
+            .await
+            .unwrap();
+        let specs = vec![RelayCandidateConfig::catalog(
+            "region-1",
+            "aud-1",
+            format!("tcp://{addr}"),
+        )];
+        let outcome = select_relay(
+            &specs,
+            &[],
+            Duration::from_secs(1),
+            "node-a",
+            peer_manager(),
+            Some(cache.clone()),
+            None,
+            true,
+            None,
+        )
+        .await;
+        assert!(outcome.transport.is_none());
+        let candidate = &outcome.diagnostics.candidates[0];
+        assert_eq!(candidate.error_code.as_deref(), Some(error_code));
+        assert_eq!(candidate.outcome.as_deref(), Some("failed"));
+        assert_eq!(
+            cache.cached_ticket(&cache_key).await.is_some(),
+            !should_invalidate,
+            "wire_code={wire_code}"
+        );
+        rejected_server.await.unwrap();
+    }
 }

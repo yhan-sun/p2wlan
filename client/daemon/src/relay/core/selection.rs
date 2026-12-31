@@ -165,8 +165,12 @@ pub(crate) async fn select_relay_with_cooldowns_for_read<I: RelayReadItem>(
             let started = Instant::now();
             let deadline = tokio::time::Instant::now().checked_add(selection_timeout);
             let result = timeout(selection_timeout, async {
-                let ticket: Option<(String, i64)> =
-                    relay_ticket_for_candidate(&candidate, ticket_cache, static_ticket).await?;
+                let ticket: Option<(String, i64)> = relay_ticket_for_candidate(
+                    &candidate,
+                    ticket_cache.clone(),
+                    static_ticket.clone(),
+                )
+                .await?;
                 let (transport, relay_rx) = RelayTransport::connect_in_region_for_read::<I>(
                     &candidate.endpoint,
                     &candidate.region,
@@ -195,6 +199,16 @@ pub(crate) async fn select_relay_with_cooldowns_for_read<I: RelayReadItem>(
                 Ok::<_, RelayAttemptError>((transport, relay_rx))
             })
             .await;
+            if let Ok(Err(error)) = &result {
+                let code = error.error_code();
+                if crate::relay::is_refreshable_relay_ticket_error_code(&code) {
+                    if let (Some(cache), Some((audience, region))) =
+                        (ticket_cache.as_ref(), relay_ticket_lookup_key(&candidate))
+                    {
+                        cache.invalidate(audience, region).await;
+                    }
+                }
+            }
             let latency_ms = duration_millis(started.elapsed());
             (candidate, latency_ms, result)
         });
