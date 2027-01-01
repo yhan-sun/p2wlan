@@ -737,8 +737,12 @@ async fn b19_original_fanout_first_full_with_other_unknown() {
     first.fanout_with(&second);
     let (full_tx, full_rx) = tokio::sync::oneshot::channel();
     let (capture_tx, capture_rx) = tokio::sync::oneshot::channel();
+    let (queued_tx, mut queued_rx) = tokio::sync::mpsc::unbounded_channel();
     let _setup = install_relay_capture_setup_for_test(&f.record, move |storage, packet| {
         let capture = storage.relay_for_test(packet);
+        capture.after_queued_for_test(move || {
+            let _ = queued_tx.send(());
+        });
         capture.after_full_for_test(move || {
             let _ = full_tx.send(());
         });
@@ -796,6 +800,13 @@ async fn b19_original_fanout_first_full_with_other_unknown() {
     late_cell.after_original_for_test(move || {
         let _ = late_tx.send(());
     });
+    // Both fanout branch tasks must enqueue their real writer commands before
+    // the original caller is sealed here. Dropping it earlier drops its JoinSet
+    // and can abort the second branch before it enqueues, leaving the later
+    // real write (and its late original cell) absent.
+    for _ in 0..branches.len() {
+        budget.step(queued_rx.recv()).await.unwrap();
+    }
     drop(send);
     let record = f.record.physical_publication.record().unwrap();
     assert_eq!(
@@ -803,6 +814,8 @@ async fn b19_original_fanout_first_full_with_other_unknown() {
         first.transport().endpoint()
     );
     let pointer = record as *const _;
+    eprintln!("B19 phase=fanout-release-before-join");
+    release_tx.send(()).unwrap();
     eprintln!("B19 phase=fanout-first-frame");
     let a = first.next_frame(budget).await;
     let wire = a.parse_forward_payload().unwrap().1;
@@ -811,8 +824,6 @@ async fn b19_original_fanout_first_full_with_other_unknown() {
         remote.decrypt_from_bytes(wire).unwrap(),
         f.record.original_packet()
     );
-    eprintln!("B19 phase=fanout-release-before-join");
-    release_tx.send(()).unwrap();
     eprintln!("B19 phase=fanout-stall-owned-join");
     assert!(matches!(
         budget.step(stall_task).await.unwrap(),

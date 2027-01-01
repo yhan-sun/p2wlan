@@ -6,6 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
 use tokio::sync::oneshot;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PublicationOrderCase {
+    Normal,
+    RelayPolicyRejected,
+}
+
 struct PublicationRelease(Option<SyncSender<()>>);
 impl PublicationRelease {
     fn release(&mut self) -> Check {
@@ -32,6 +38,7 @@ pub(super) async fn exercise_publication_order(
     owners: &mut Owners,
     budget: Budget,
     path: PathKind,
+    case: PublicationOrderCase,
 ) -> Check {
     let (request, routed) = mint_actual(a, budget).await?;
     let (entered_tx, entered_rx) = oneshot::channel();
@@ -102,12 +109,27 @@ pub(super) async fn exercise_publication_order(
             == OverlayCreditOutcome::Unknown(OverlayCreditUnknown::OriginalPublication),
         "early real ACK gained credit before Full was observably published",
     )?;
+    let completed_before = burst_complete_count(a);
+    a.bursts.insert(
+        a.remote_node.to_string(),
+        OverlayBurst {
+            armed: true,
+            nonces: vec![request.clone()],
+            sent: 1,
+            received: 0,
+            fired_at: Some(Instant::now()),
+        },
+    );
     native_handler(a, early.clone(), budget).await?;
     require(
         !request.native_ack_credited_for_test()
             && a.stats.received_valid == 0
             && a.stats.verified_round_trips == 0,
         "native early ACK gained credit in the real publication gap",
+    )?;
+    require(
+        a.bursts.contains_key(a.remote_node),
+        "unknown-publication rejection consumed a delivery burst",
     )?;
     release.release()?;
     require(
@@ -161,6 +183,79 @@ pub(super) async fn exercise_publication_order(
             "Relay early ACK read actually preceded physical write completion",
         )?;
     }
+    if case == PublicationOrderCase::RelayPolicyRejected {
+        require(
+            path == PathKind::Relay,
+            "Relay policy rejection control requires Relay",
+        )?;
+        let relay = request
+            .physical_publication
+            .record()
+            .ok_or("Relay policy rejection record missing")?
+            .relay()
+            .ok_or("Relay policy rejection fact missing")?;
+        let endpoint = relay.endpoint().to_string();
+        let replacement_id = relay.connection_id().saturating_add(1);
+        a.peers
+            .mark_relay_transport_ready_with_transport(
+                a.remote_node,
+                &endpoint,
+                generation,
+                Some(replacement_id),
+            )
+            .await;
+        require(
+            a.peers
+                .confirm_relay_peer_with_transport(
+                    a.remote_node,
+                    &endpoint,
+                    generation,
+                    Some(replacement_id),
+                )
+                .await,
+            "Relay policy rejection could not update confirmed connection identity",
+        )?;
+        let outcome = commit(a, &request, &early)?;
+        require(
+            outcome == OverlayCreditOutcome::Stale(Stale::Policy),
+            &format!("early ACK under Relay policy rejection returned {outcome:?}"),
+        )?;
+        native_handler(a, early, budget).await?;
+        require(
+            !request.native_ack_credited_for_test()
+                && a.stats.received_valid == 0
+                && a.stats.verified_round_trips == 0
+                && a.bursts.contains_key(a.remote_node)
+                && burst_complete_count(a) == completed_before,
+            "Relay policy-rejected early ACK completed burst or gained credit",
+        )?;
+        return Ok(());
+    }
+    let anomalous = {
+        let mut copy = early.clone();
+        copy.source = Some(
+            early
+                .source
+                .as_ref()
+                .ok_or("abnormal early ACK source missing")?
+                .with_read_after_authentication_for_test(),
+        );
+        copy
+    };
+    require(
+        commit(a, &request, &anomalous)?
+            == OverlayCreditOutcome::Stale(Stale::ReadAfterAuthentication),
+        "abnormal read-after-authentication ACK was not rejected",
+    )?;
+    native_handler(a, anomalous, budget).await?;
+    require(
+        !request.native_ack_credited_for_test()
+            && a.stats.received_valid == 0
+            && a.stats.verified_round_trips == 0
+            && a.bursts.contains_key(a.remote_node)
+            && burst_complete_count(a) == completed_before,
+        "abnormal read-after-authentication ACK completed burst or gained credit",
+    )?;
     require(
         commit(a, &request, &early)? == OverlayCreditOutcome::Stale(Stale::ReadBeforePublication),
         "early actual ACK inherited a later observable Full publication",
@@ -169,13 +264,30 @@ pub(super) async fn exercise_publication_order(
     require(
         !request.native_ack_credited_for_test()
             && a.stats.received_valid == 0
-            && a.stats.verified_round_trips == 0,
-        "native stale early ACK consumed once after publication",
+            && a.stats.verified_round_trips == 0
+            && a.bursts.contains_key(a.remote_node)
+            && burst_complete_count(a) == completed_before,
+        "stale ReadBeforePublication echo completed a Fresh-only burst",
     )?;
     // Independently encrypt the actual sealed echo again. The canonical is
     // unchanged, while the new actual reader/authentication times are later.
     let fresh_ack = repeat_actual_echo(a, b, echo, path, budget).await?;
+    let duplicate_ack = fresh_ack.clone();
     native_fresh(a, &request, fresh_ack, path, budget).await?;
+    require(
+        !a.bursts.contains_key(a.remote_node) && burst_complete_count(a) == completed_before + 1,
+        "one later normal ACK did not complete the still-armed burst exactly once",
+    )?;
+    let valid_before = a.stats.received_valid;
+    let rounds_before = a.stats.verified_round_trips;
+    native_handler(a, duplicate_ack, budget).await?;
+    require(
+        a.stats.received_valid == valid_before
+            && a.stats.verified_round_trips == rounds_before
+            && !a.bursts.contains_key(a.remote_node)
+            && burst_complete_count(a) == completed_before + 1,
+        "duplicate normal ACK re-completed burst or inflated diagnostics",
+    )?;
     let (fresh, _echo, ack) = original_request_and_echo(a, b, path, budget).await?;
     require(
         !Arc::ptr_eq(&request, &fresh),

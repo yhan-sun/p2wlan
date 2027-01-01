@@ -106,6 +106,7 @@ pub(crate) enum OverlayCreditStale {
     RelayPublication,
     OriginalWindow,
     ReadBeforePublication,
+    ReadAfterAuthentication,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OverlayCreditLockSite {

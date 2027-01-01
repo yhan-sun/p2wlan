@@ -31,6 +31,40 @@ impl fmt::Display for RelayAttemptError {
     }
 }
 
+/// Stable relay error-code labels that mean the relay rejected the presented
+/// credential permanently (until local configuration/credentials change).
+/// These must not be reported as an unreachable relay or retried at the
+/// unreachable retry cadence; the detailed server error remains in the
+/// candidate's `error` text and `error_code` for diagnostics.
+pub(crate) fn is_permanent_relay_auth_error_code(code: &str) -> bool {
+    matches!(
+        code,
+        "permanent_auth"
+            | "auth_required"
+            | "invalid_ticket"
+            | "audience_mismatch"
+            | "identity_mismatch"
+            | "network_mismatch"
+            | "unknown_ticket_key"
+    )
+}
+
+/// Relay ticket rejections that a fresh Control-issued ticket can resolve.
+/// The selection path drops the cached credential so the next attempt fetches
+/// a fresh one instead of retrying the same rejected ticket at a 30s cadence.
+pub(crate) fn is_refreshable_relay_ticket_error_code(code: &str) -> bool {
+    matches!(code, "ticket_expired" | "ticket_not_yet_valid")
+}
+
+/// Relay authentication rejections, including the temporary rate-limit code.
+/// Used only to classify user-visible failure text; permanent-auth retry
+/// pacing is governed by [`is_permanent_relay_auth_error_code`].
+pub(crate) fn is_relay_auth_rejection_error_code(code: &str) -> bool {
+    is_permanent_relay_auth_error_code(code)
+        || code == "auth_rate_limited"
+        || is_refreshable_relay_ticket_error_code(code)
+}
+
 fn parse_candidate(
     index: usize,
     spec: &RelayCandidateConfig,

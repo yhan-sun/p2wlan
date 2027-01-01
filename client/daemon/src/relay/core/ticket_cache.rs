@@ -67,6 +67,16 @@ impl RelayTicketCache {
             .map(|(ticket, _)| ticket)
     }
 
+    /// Drop one cached ticket after the relay rejects it in a refreshable way.
+    /// Existing transports and in-flight refresh ownership are untouched; the
+    /// next `ticket_with_expiry_for` call requests a fresh ticket from Control.
+    pub(crate) async fn invalidate(&self, audience: &str, region: &str) {
+        let Ok(key) = RelayTicketKey::checked(audience, region) else {
+            return;
+        };
+        self.entries.lock().await.remove(&key);
+    }
+
     /// Return the credential and its own server expiry as one owned pair.
     /// A later cache eviction cannot strip renewal metadata from this result.
     pub(crate) async fn ticket_with_expiry_for(

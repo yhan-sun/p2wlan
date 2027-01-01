@@ -367,8 +367,11 @@ impl PeerManager {
         let Some(recorded_at) = request.physical_publication.recorded_observed_at() else {
             return Unknown(CreditUnknown::OriginalPublication);
         };
-        if read_at < recorded_at || read_at > source.session().authenticated_at() {
-            return Stale(CreditStale::ReadBeforePublication);
+        // Keep provenance ordering distinct from authorization outcomes. A
+        // decrypt-before-read timestamp inversion is an invalid original
+        // source, not a normal publication-observation gap.
+        if read_at > source.session().authenticated_at() {
+            return Stale(CreditStale::ReadAfterAuthentication);
         }
         let fallback_reason =
             match conn.verified_first_usable_policy(request.generation, path, endpoint) {
@@ -386,6 +389,12 @@ impl PeerManager {
         }
         if !crate::request_carriage::in_original_window(request.sent_at, commit_at) {
             return Stale(CreditStale::OriginalWindow);
+        }
+        // Authorization and final current-owner checks stay authoritative over
+        // this historical publication observation gap. They still fail closed
+        // before any once consumption or burst completion can be considered.
+        if read_at < recorded_at {
+            return Stale(CreditStale::ReadBeforePublication);
         }
         if !request.consume_native_ack_once(OriginalOverlayAckCommitPermit { _private: () }) {
             return OverlayCreditOutcome::AlreadyCommitted;

@@ -174,3 +174,24 @@ async fn candidate_retains_same_ticket_expiry_after_intervening_cache_eviction()
     assert!(cache.cached_ticket(&key(0)).await.is_none());
     assert_eq!(returned, ("fixture-ticket".to_owned(), expiry));
 }
+
+#[tokio::test]
+async fn invalidating_one_refreshable_ticket_removes_only_its_key() {
+    let cache = cache();
+    let expiry = now_unix() + 3600;
+    cache
+        .cache_ticket(key(0), "ticket-0", expiry)
+        .await
+        .unwrap();
+    cache
+        .cache_ticket(key(1), "ticket-1", expiry)
+        .await
+        .unwrap();
+    cache.invalidate("audience-0", "fixture-region").await;
+    assert!(cache.cached_ticket(&key(0)).await.is_none());
+    assert_eq!(
+        cache.cached_ticket(&key(1)).await,
+        Some(("ticket-1".to_string(), expiry))
+    );
+    assert_eq!(cache.entries.lock().await.len(), 1);
+}

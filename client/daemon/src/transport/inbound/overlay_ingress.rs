@@ -155,4 +155,21 @@ impl OriginalOverlayIngressSource {
     pub(crate) fn original_relay_read(&self) -> Option<&p2pnet_relay::OriginalRelayFrameRead> {
         self.envelope.original_relay_read.as_ref()
     }
+
+    /// Negative-test provenance only: no production path can authenticate a
+    /// packet before the reader completed its original frame read. This helper
+    /// models that inconsistent ordering explicitly for fail-closed controls.
+    #[cfg(test)]
+    pub(crate) fn with_read_after_authentication_for_test(&self) -> Self {
+        let read_at = match (self.original_udp_read(), self.original_relay_read()) {
+            (Some(read), None) => read.received_at(),
+            (None, Some(read)) => read.completed_at(),
+            _ => return self.clone(),
+        };
+        let mut copy = self.clone();
+        copy.session.authenticated_at = read_at
+            .checked_sub(std::time::Duration::from_nanos(1))
+            .unwrap_or(read_at);
+        copy
+    }
 }

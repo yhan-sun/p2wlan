@@ -619,6 +619,11 @@ async fn b28_relay_actual_ack_before_observable_full_cannot_inherit_later_public
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn b28_relay_policy_rejected_early_ack_does_not_complete_burst() -> Result<(), String> {
+    exercise(PathKind::Relay, Scenario::PublicationOrderPolicyRejected).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b28_runtime_vip_direct_fresh_marker_once_and_source_rejection() -> Result<(), String> {
     exercise_bootstrap_runtime_vip(
         PathKind::Direct,

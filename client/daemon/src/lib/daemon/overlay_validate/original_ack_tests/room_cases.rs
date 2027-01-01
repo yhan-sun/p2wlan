@@ -33,6 +33,16 @@ async fn b01_original_room_shortened_relay() -> Result<(), String> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn b01_original_room_expired_direct() -> Result<(), String> {
+    exercise(PathKind::Direct, Scenario::Room(RoomCase::Expired)).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn b01_original_room_expired_relay() -> Result<(), String> {
+    exercise(PathKind::Relay, Scenario::Room(RoomCase::Expired)).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn b01_original_room_revoked_direct() -> Result<(), String> {
     exercise(PathKind::Direct, Scenario::Room(RoomCase::Revoked)).await
 }
